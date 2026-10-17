@@ -1,0 +1,31 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-public-number.json",
+    "bytes": 2734019,
+    "sha256": "eb6adfa3a27fc62214e50a1de5cb501299fb8101575b500c86b014fb682efcf4",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "sdk-public-number",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function",
+      "--test",
+      "public_number_task",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:09:18.038546+00:00",
+    "elapsed_seconds": 40.64829029099201,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "82767d1fc3bdc0fb4104a9e6a1e3586242bd6e77872a9f4e0144e451a5abd669"
+  }
+}

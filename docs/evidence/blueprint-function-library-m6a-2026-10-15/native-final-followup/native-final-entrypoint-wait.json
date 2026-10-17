@@ -1,0 +1,35 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "9925d7dc-e765-45c9-92ad-2f56a7e944c5",
+    "receipt": {
+      "result": {
+        "entry": {
+          "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+          "display_name": "New Blueprint.bp",
+          "kind": "blueprint",
+          "relative_path": "New Blueprint.bp",
+          "saved_revision": "revision:01a13e75-cb2d-7e50-8ad6-ca24dd80c315"
+        },
+        "policy": {
+          "allowed_kinds": [
+            "blueprint",
+            "scene",
+            {
+              "custom": "ui"
+            }
+          ],
+          "role": "main"
+        },
+        "policy_generation": 1,
+        "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+        "project_revision": 15,
+        "role": "main"
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

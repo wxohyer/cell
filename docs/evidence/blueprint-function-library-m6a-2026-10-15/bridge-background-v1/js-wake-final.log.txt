@@ -1,0 +1,30 @@
+✔ eight cancelled loading tasks release slots, payloads and timers (1.141208ms)
+✔ a completed result retains its slot until one Rust take and preserves i64 text (1.0655ms)
+✔ close before loading retires factory and timers before the late import (0.093667ms)
+✔ hung loading times out all eight slots once; late import cannot start any guest (0.3215ms)
+✔ late import is rejected by monotonic deadline even if browser timer delivery is delayed (0.267375ms)
+✔ nine seconds of loading leave only one second for preparation (0.574041ms)
+✔ preparation acceptance checks the original deadline before guest submission (0.131708ms)
+✔ ready host uses each submission's own deadline and leaves guest deadlines to M2 (0.144208ms)
+✔ repeated submit/cancel during one hung load adds no hidden per-task import continuations (0.608958ms)
+✔ close during preparation aborts it and cannot reenter a dropped factory (0.108792ms)
+✔ module loading rejection produces one bounded failure and releases all timers (0.089417ms)
+✔ buffer submit passes bounded credit only after preparation, one take preserves raw capacity until detach (0.57375ms)
+✔ buffer cancellation waits for actual executor rejection before execution/output credits retire (0.144959ms)
+✔ cancel during buffer loading detaches App source copies and prevents late guest creation (0.068459ms)
+✔ unconsumed successful buffer is explicitly detached on cancel and scope mismatch never publishes (0.201791ms)
+✔ buffer business errors keep code and field while transport disposal precedes output credit (0.151125ms)
+✔ close during buffer preparation leaves credits until the actual rejection continuation cleans copies (0.080417ms)
+✔ terminal buffer failure retains control credit until its single take is explicitly disposed (0.099542ms)
+✔ typed App retains peak lease until complete result disposal and guards receipt until retirement (0.180959ms)
+✔ typed running cancel waits for invocation promise retirement before releasing peak lease (0.074583ms)
+✔ task wake is takeable only after retirement, supports late registration and callback removal (0.45925ms)
+✔ running cancellation wake follows actual buffer and typed resource retirement (0.3745ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 61.647917

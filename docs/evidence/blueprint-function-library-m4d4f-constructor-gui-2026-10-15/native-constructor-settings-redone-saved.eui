@@ -1,0 +1,589 @@
+{
+  "schema_id": "cell.ui",
+  "schema_version": 1,
+  "title": "UI Document",
+  "root": "uinode:32f3ec67-61bd-5a1d-a65a-f54dda1549cf",
+  "nodes": [
+    {
+      "id": "uinode:01a13d83-b679-7fa3-aaeb-d0a07b58c0e8",
+      "name": "PublicCtorInstance",
+      "visible": true,
+      "children": [],
+      "content": {
+        "kind": "resource_instance",
+        "instance": "uiinst:01a13d83-b67a-7d81-93c5-428741529f9f",
+        "resource": {
+          "asset": "asset:01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+          "expected_kind": {
+            "custom": "ui"
+          },
+          "pinned_revision": null
+        },
+        "properties": {
+          "bpexport:01a13d83-5e2f-7b43-b457-6ee9be0c5613": {
+            "signature": {
+              "required_library_types": [
+                {
+                  "reference_owner": {
+                    "project": "01a13d71-20f4-7551-a426-a76339b9d179",
+                    "asset": "01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+                    "definition": "bpdefinition:01a13d81-0680-7483-8e42-a84cba3dda7e",
+                    "pinned_revision": null
+                  },
+                  "id": "bplibraryimport:01a13d81-ad07-7421-ac70-3d52785aa47f",
+                  "library": {
+                    "schema_id": "cell.blueprint_function_library",
+                    "schema_version": 1,
+                    "id": "test.typed",
+                    "namespace": "51419c36-9808-45d2-a76d-83bfda45b3d5",
+                    "version": "1.0.0",
+                    "name": "Typed data conformance",
+                    "description": "",
+                    "functions": [
+                      {
+                        "id": "author_demo",
+                        "version": "1.0.0",
+                        "name": "Compound author values",
+                        "category": "函数库",
+                        "description": "",
+                        "effect": "compute",
+                        "call_kind": "task",
+                        "determinism": "input_deterministic",
+                        "query_epoch": "none",
+                        "state_model": "invocation",
+                        "inputs": [
+                          {
+                            "key": "samples",
+                            "name": "samples",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+                            },
+                            "default": {
+                              "kind": "array",
+                              "value": {
+                                "ty": {
+                                  "named_type": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+                                },
+                                "items": [
+                                  {
+                                    "kind": "struct",
+                                    "value": {
+                                      "ty": {
+                                        "named_type": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                                      },
+                                      "fields": {
+                                        "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95": {
+                                          "kind": "integer",
+                                          "value": "2"
+                                        },
+                                        "bpfield:66367c35-4895-5500-8084-6842c68348b4": {
+                                          "kind": "vector",
+                                          "value": [
+                                            0.0,
+                                            1.25,
+                                            -2.0
+                                          ]
+                                        },
+                                        "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285": {
+                                          "kind": "color",
+                                          "value": [
+                                            0.2,
+                                            0.0,
+                                            1.5,
+                                            1.0
+                                          ]
+                                        },
+                                        "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93": {
+                                          "kind": "number",
+                                          "value": 0.10000000149011612
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          }
+                        ],
+                        "parameters": [
+                          {
+                            "key": "settings",
+                            "name": "settings",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+                            },
+                            "default": {
+                              "kind": "struct",
+                              "value": {
+                                "ty": {
+                                  "named_type": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+                                },
+                                "fields": {
+                                  "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266": {
+                                    "kind": "number",
+                                    "value": 1.0
+                                  },
+                                  "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52": {
+                                    "kind": "color",
+                                    "value": [
+                                      0.25,
+                                      0.0,
+                                      1.5,
+                                      1.0
+                                    ]
+                                  },
+                                  "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00": {
+                                    "kind": "enum",
+                                    "value": {
+                                      "ty": {
+                                        "named_type": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719"
+                                      },
+                                      "variant": "bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f"
+                                    }
+                                  },
+                                  "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff": {
+                                    "kind": "string",
+                                    "value": "复合默认值"
+                                  },
+                                  "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817": {
+                                    "kind": "vector",
+                                    "value": [
+                                      0.0,
+                                      0.5,
+                                      0.0
+                                    ]
+                                  }
+                                }
+                              }
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "key": "result",
+                            "name": "result",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          },
+                          {
+                            "key": "state",
+                            "name": "state",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719"
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          },
+                          {
+                            "key": "maximum",
+                            "name": "maximum",
+                            "value_type": "integer",
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          },
+                          {
+                            "key": "caption",
+                            "name": "caption",
+                            "value_type": "string",
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          }
+                        ],
+                        "capabilities": [],
+                        "errors": [
+                          {
+                            "code": "test.typed.range",
+                            "name": "Range",
+                            "description": "Result exceeds the allowed gain range",
+                            "retryable": false
+                          }
+                        ]
+                      },
+                      {
+                        "id": "transform",
+                        "version": "1.0.0",
+                        "name": "Transform samples",
+                        "category": "函数库",
+                        "description": "",
+                        "effect": "compute",
+                        "call_kind": "task",
+                        "determinism": "input_deterministic",
+                        "query_epoch": "none",
+                        "state_model": "invocation",
+                        "inputs": [
+                          {
+                            "key": "samples",
+                            "name": "samples",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          }
+                        ],
+                        "parameters": [
+                          {
+                            "key": "scale",
+                            "name": "scale",
+                            "value_type": "number32",
+                            "default": {
+                              "kind": "number",
+                              "value": 1.0
+                            },
+                            "constraints": {
+                              "kind": "number",
+                              "min": 0.0,
+                              "max": 2.0
+                            }
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "key": "result",
+                            "name": "result",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          },
+                          {
+                            "key": "state",
+                            "name": "state",
+                            "value_type": {
+                              "kind": "named",
+                              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719"
+                            },
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          },
+                          {
+                            "key": "maximum",
+                            "name": "maximum",
+                            "value_type": "integer",
+                            "constraints": {
+                              "kind": "none"
+                            }
+                          }
+                        ],
+                        "capabilities": [],
+                        "errors": [
+                          {
+                            "code": "test.typed.range",
+                            "name": "Range",
+                            "description": "Result exceeds the allowed gain range",
+                            "retryable": false
+                          }
+                        ]
+                      }
+                    ],
+                    "types": [
+                      {
+                        "id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8",
+                        "name": "Sample",
+                        "body": {
+                          "kind": "struct",
+                          "fields": [
+                            {
+                              "id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                              "name": "count",
+                              "data_type": "integer",
+                              "numeric": {
+                                "value_type": "integer",
+                                "constraints": {
+                                  "kind": "integer",
+                                  "min": "1",
+                                  "max": "255"
+                                }
+                              }
+                            },
+                            {
+                              "id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                              "name": "gain",
+                              "data_type": "number",
+                              "numeric": {
+                                "value_type": "number32",
+                                "constraints": {
+                                  "kind": "number",
+                                  "min": 0.0,
+                                  "max": 2.0
+                                }
+                              }
+                            },
+                            {
+                              "id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                              "name": "color",
+                              "data_type": "color"
+                            },
+                            {
+                              "id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                              "name": "position",
+                              "data_type": "vector"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8",
+                        "name": "Samples",
+                        "body": {
+                          "kind": "array",
+                          "element": {
+                            "named_type": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                          },
+                          "max_items": 16
+                        }
+                      },
+                      {
+                        "id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+                        "name": "State",
+                        "body": {
+                          "kind": "enum",
+                          "variants": [
+                            {
+                              "id": "bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f",
+                              "name": "Ready"
+                            },
+                            {
+                              "id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174",
+                              "name": "Done"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17",
+                        "name": "Settings",
+                        "body": {
+                          "kind": "struct",
+                          "fields": [
+                            {
+                              "id": "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266",
+                              "name": "scale",
+                              "data_type": "number",
+                              "numeric": {
+                                "value_type": "number32",
+                                "constraints": {
+                                  "kind": "number",
+                                  "min": 0.0,
+                                  "max": 2.0
+                                }
+                              }
+                            },
+                            {
+                              "id": "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff",
+                              "name": "caption",
+                              "data_type": "string"
+                            },
+                            {
+                              "id": "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817",
+                              "name": "offset",
+                              "data_type": "vector"
+                            },
+                            {
+                              "id": "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52",
+                              "name": "accent",
+                              "data_type": "color"
+                            },
+                            {
+                              "id": "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00",
+                              "name": "mode",
+                              "data_type": {
+                                "named_type": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "callables": [
+                    {
+                      "identity": {
+                        "library": {
+                          "id": "test.typed",
+                          "namespace": "51419c36-9808-45d2-a76d-83bfda45b3d5",
+                          "version": "1.0.0"
+                        },
+                        "function_id": "author_demo",
+                        "contract_version": "1.0.0",
+                        "contract_digest": "sha256:155592de12a281c74c43f03e4d8878aca7ad00b978405d33e99ef5cbd35bfabb"
+                      },
+                      "implementation": {
+                        "kind": "wasm",
+                        "package_digest": "sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f",
+                        "module_digest": "sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+                        "entry_key": 1,
+                        "abi_version": 1,
+                        "profile": "cell.typed.v1"
+                      }
+                    }
+                  ],
+                  "package_source": {
+                    "project": "01a13d71-20f4-7551-a426-a76339b9d179",
+                    "asset": "75f0392b-616b-5908-bbb1-c2d383ad0cfe",
+                    "revision": "4892e2bf-59b7-5f9e-b68d-eff1b96b924f"
+                  }
+                }
+              ],
+              "declaration_source": {
+                "project": "01a13d71-20f4-7551-a426-a76339b9d179",
+                "asset": "01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+                "definition": "bpdefinition:01a13d81-0680-7483-8e42-a84cba3dda7e",
+                "pinned_revision": null
+              },
+              "qualified": {
+                "project": "01a13d71-20f4-7551-a426-a76339b9d179",
+                "owner_asset": "01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+                "definition": "bpdefinition:01a13d81-0680-7483-8e42-a84cba3dda7e",
+                "export": "bpexport:01a13d83-5e2f-7b43-b457-6ee9be0c5613"
+              },
+              "kind": "property",
+              "inputs": [
+                {
+                  "id": "bpport:01a13d83-5e2f-7b43-b457-6efad29493a8",
+                  "name": "value",
+                  "data_type": {
+                    "library_type": {
+                      "import": "bplibraryimport:01a13d81-ad07-7421-ac70-3d52785aa47f",
+                      "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+                    }
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "id": "bpport:01a13d83-5e2f-7b43-b457-6f0686034df0",
+                  "name": "value",
+                  "data_type": {
+                    "library_type": {
+                      "import": "bplibraryimport:01a13d81-ad07-7421-ac70-3d52785aa47f",
+                      "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+                    }
+                  }
+                }
+              ]
+            },
+            "value": {
+              "kind": "struct",
+              "value": {
+                "ty": {
+                  "library_type": {
+                    "import": "bplibraryimport:01a13d81-ad07-7421-ac70-3d52785aa47f",
+                    "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+                  }
+                },
+                "fields": {
+                  "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266": {
+                    "kind": "number",
+                    "value": 0.30000001192092896
+                  },
+                  "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52": {
+                    "kind": "color",
+                    "value": [
+                      2.0,
+                      0.5,
+                      0.0,
+                      1.0
+                    ]
+                  },
+                  "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00": {
+                    "kind": "enum",
+                    "value": {
+                      "ty": {
+                        "library_type": {
+                          "import": "bplibraryimport:01a13d81-ad07-7421-ac70-3d52785aa47f",
+                          "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719"
+                        }
+                      },
+                      "variant": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+                    }
+                  },
+                  "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff": {
+                    "kind": "string",
+                    "value": "UI 构造参数：来源与保存已验证"
+                  },
+                  "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817": {
+                    "kind": "vector",
+                    "value": [
+                      1.25,
+                      0.0,
+                      2.5
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "uinode:32f3ec67-61bd-5a1d-a65a-f54dda1549cf",
+      "name": "root",
+      "visible": true,
+      "children": [
+        {
+          "child": "uinode:01a13d83-b679-7fa3-aaeb-d0a07b58c0e8",
+          "slot": {
+            "kind": "overlay",
+            "item": {
+              "width": {
+                "unit": "auto"
+              },
+              "height": {
+                "unit": "auto"
+              },
+              "min": [
+                0.0,
+                0.0
+              ],
+              "max": [
+                null,
+                null
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "horizontal": "start",
+            "vertical": "start"
+          }
+        }
+      ],
+      "content": {
+        "kind": "builtin",
+        "tag": "OverlayPanel",
+        "text": "",
+        "attributes": {}
+      }
+    }
+  ],
+  "stylesheet": "",
+  "public_slots": {}
+}

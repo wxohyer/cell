@@ -1,0 +1,66 @@
+# M6A Core/Runtime/Compiler 独立只读审计（进行中）
+
+基线784f2da83e0f7ed6e845f8b82021f088ea1ff118，共享工作树。收证源码SHA见
+core-runtime-compiler-audit-source.json；owner仍在实现，不把此快照当最终冻结。
+只读，无Core/Runtime/Compiler/作者文件修改，未运行Cargo，不重复Definition测试。
+
+## 发现与复核状态
+
+P1（已由owner补源码门，实际回归待确认）：手写CompiledProgram的nested legacy SubGraph可藏一个wrong-kind capture binding。
+program.rs validate_library_error_graph的capture谓词（读取时约1285）仅认LibraryTask，
+并把全部library kind/frozen output核对（约1356）置于if has_capture内。
+若嵌套Graph只有LibraryFunction { call: 合法Task+CaptureBusiness binding }，has_capture
+为false，整个门跳过。顶层program.validate的library核对只遍历program.graphs；
+PreparedProgram准备对子图会Graph.validate，但该门只核图连接，不核binding.kind一致。
+VM invocation.rs约1844合并LibraryFunction/LibraryTask，并按binding.is_task()实际
+发begin_library_task；legacy child继承父帧function（约2253），父Task下不会触发
+wait-in-function拒绝。因而当前源码链可以发起Task并走capture，而未经过分支支配
+分析；还可能由legacy data-entry返回错误数据，不经过failed flow。后者尚未执行复现。
+
+已将路径、触发条件发送Root及Core owner。建议对子图所有library节点无条件核kind
+和冻结binding/ports，或至少按call.error_mode发现capture后首先拒wrong-kind。
+现Core owner已将发现谓词扩为LibraryFunction/LibraryTask的实际binding.mode，
+随后同一signature gate拒wrongkind；本审计已重读确认源码闭合。
+须有手写nested Program回归，不能只用Definition/compiler生成的永远正确variant。
+本审计没有运行该触发用例，执行层影响待owner实测；上述分支跳过与实际dispatch
+路径为当前源码直接观察。
+
+P1（新发现，等待owner执行复现）：隐式frame返回未作为分支数据消费者建模。
+invocation.rs约2500 complete_frame在具名context/latest输出缺失且只有一个entry输出
+时使用frame.last_value；约1227 capture failure将该值设为第一个error String。
+手写Task Entry.outputs可声明一个String成功输出，graph最后visit为合法Capture Task，
+两个flow分支均未连接、没有node.inputs显式消费者：当前analysis没有required使用，
+可接纳；Business后complete_frame可能用error String填成功entry输出。
+legacy SubGraph约2239构造单输出，递归analysis只携带entry，不携带output_pin，
+同样存在隐式返回通路。已发送Root/Core owner具体位置，建议将implicitreturn计入
+proof或阻止capture来源参与这种fallback，并测试顶层Task与legacy。
+没有运行Cargo；明确区分源码可达链与尚待owner执行确认的最终影响。
+
+## 当前观察到的正确边界
+
+- CompiledLibraryCall.with_error_mode验证compute Task且declared errors非空，核host错误
+  ID不冲突；spec/outputs/output_types仍只代表真实成功ABI，error_output_types独立。
+- VM LibraryTask resume先匹配真实ticket/冻结call，再先error_attribution_bytes retain
+  后attributed；Business需声明code/field校验通过才capture。系统或未声明错误仍终止。
+- 捕获文本按value_bytes预检，控制rows/text预算retain在3个String与output-type map
+  分配前；错误数据不经过成功spec验证，也没有被成功输出验证放行。
+- Flow访问Library节点时清该node旧effects、latest_outputs/last_value，进入每个新flow
+  visit清cache，resume后invalidate所有frame缓存；当前结果只存对应分支map。
+- 三态U/S/F分析对每个capture call分别追踪，所有entry root从U开始，call再次访问
+  在其分支出口重置最新结果。pure data mask传播到真实effect消费者；合流/另一entry
+  可达会携带U或错误分支状态并拒绝，不仅检查“分支可达”。
+- legacy SubGraph正确LibraryTask变体已经按其实际entry递归同一分析，深度64、
+  work8M；roots已改为可clone借用iterator，graph索引/adj/state/queue在结构/text/
+  scratch预检后构造。早先roots Vec的疑虑已由owner窄修，不记成仍开放问题。
+- Editor最终compile仍调用program.validate，新增owner编译器测试声明8项涵盖跨entry、
+  合流与loop；实际执行结果由owner提供，本审计未自行运行。
+- Runtime依旧在consume ticket前核scope、完整成功outputs/queue预算，FIFO满保留同ticket；
+  队列转LibraryTask resume，Pause/Stop/owner退休沿原队列机制。新增六项测试源包含
+  pause、FIFO、Stop、late reply、system/undeclared、Propagate；未据源代码称测试已通过。
+
+## 尚未关闭
+
+nested wrong-kind源码门已补、实际回归待确认；隐式frame返回新风险等待owner复核。
+Core check-complete.log已直接读到cargo check成功，仅编译不等于回归通过。Core gate最终测试、真实SDK/
+WASM业务及Native/Web产品GUI由对应owner/Root继续。本审计不以正面源码观察代替
+这些实际验收，不写整M6A完成。

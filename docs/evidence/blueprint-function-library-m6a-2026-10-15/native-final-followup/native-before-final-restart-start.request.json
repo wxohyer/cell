@@ -1,0 +1,17 @@
+{
+  "instance": "c15874af-5eae-45d8-a133-5195c78459c5",
+  "method": "query",
+  "body": {
+    "query": {
+      "schema_version": 1,
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+      "query": {
+        "scope": null,
+        "kinds": [],
+        "include_descendants": true,
+        "cursor": null,
+        "limit": null
+      }
+    }
+  }
+}

@@ -1084,6 +1084,30 @@ impl Widget for ScrollView {
         }
     }
 
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.content.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 {
+            self.content.as_deref()
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            if let Some(child) = &mut self.content {
+                return Some(child.as_mut());
+            }
+        }
+        None
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(content) = &self.content {
             visitor(content.as_ref());

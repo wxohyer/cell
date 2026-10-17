@@ -13,9 +13,11 @@ mod production_authoring;
 mod project_save;
 #[cfg(feature = "memory-authoring-test")]
 pub use production_authoring::ProjectAuthoringMode;
+mod function_packages;
 pub(crate) mod project_settings;
 mod read_tasks;
 mod resource_packages;
+mod run_release_export;
 mod scene_edit_queue;
 mod scene_loading;
 mod scene_read_retry;
@@ -134,6 +136,9 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     access_presentation: std::cell::RefCell<Option<ProjectAccessPresentation>>,
     session_binding_generation: u64,
+    /// Disposable directory invalidation projection, derived from an already
+    /// read Explorer snapshot. It never authorizes or resolves an implementation.
+    function_package_stamp: Vec<(AssetId, String)>,
     #[cfg(feature = "memory-authoring-test")]
     authoring_activation_retry: production_authoring::AuthoringActivationRetry,
     external_command_pending: bool,
@@ -395,6 +400,11 @@ enum ProjectTaskEvent {
         event: Box<ProjectTaskEvent>,
     },
     PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
+    SavedRunExported {
+        project: ProjectId,
+        session: cell_project::ProjectSessionHandle,
+        result: Result<crate::run_release::RunRelease, String>,
+    },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
@@ -569,6 +579,7 @@ impl ProjectController {
                 session: None,
                 access_presentation: Default::default(),
                 session_binding_generation: 0,
+                function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
                 external_command_pending: false,
@@ -634,6 +645,7 @@ impl ProjectController {
                 session: None,
                 access_presentation: Default::default(),
                 session_binding_generation: 0,
+                function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
                 external_command_pending: false,
@@ -858,6 +870,9 @@ impl ProjectController {
     pub(crate) fn application_session_generation(&self) -> u64 {
         self.session_binding_generation
     }
+    pub(crate) fn function_package_stamp(&self) -> &[(AssetId, String)] {
+        &self.function_package_stamp
+    }
     pub(crate) fn application_source_is_current(
         &self,
         source: &ProjectSessionHandle,
@@ -868,6 +883,18 @@ impl ProjectController {
                 .session
                 .as_ref()
                 .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, source))
+    }
+    /// Clone the existing session only for a paced, readonly availability probe.
+    /// Its future completion is never a freeze or execution authorization.
+    pub(crate) fn application_authorization_retry_source(
+        &self,
+        project: ProjectId,
+        generation: u64,
+    ) -> Option<ProjectSessionHandle> {
+        (self.session_binding_generation == generation
+            && self.current_project_id() == Some(project))
+        .then(|| self.session.clone())
+        .flatten()
     }
     /// Typed install preflight over the already open unique session.
     pub(crate) fn application_run_install_source(
@@ -914,8 +941,7 @@ impl ProjectController {
     }
     /// Publication is independent of author admission. Awaiters must drain this
     /// lane, but subsequent scalar edits must not be blocked by it.
-    #[cfg(test)]
-    pub fn has_pending_publication(&self) -> bool {
+    pub(crate) fn has_pending_publication(&self) -> bool {
         self.session_save_pending()
     }
     #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
@@ -3423,6 +3449,14 @@ impl ProjectController {
                 self.document_revision =
                     Some(cell_project::ProjectRevision::new(snapshot.generation));
                 self.document_metadata = document_metadata_from_snapshot(&snapshot);
+                self.function_package_stamp = snapshot.entries.iter().filter_map(|entry| {
+                    if !matches!(&entry.kind, ProjectEntryKind::Asset { asset_kind } if asset_kind == &blueprint_editor::function_package_kind()) {
+                        return None;
+                    }
+                    let ProjectEntryRef::Asset { id } = entry.key else { return None; };
+                    Some((id, format!("{}\n{}", entry.relative_path.as_ref().map_or("", |p|p.as_str()), entry.display_name)))
+                }).take(33).collect();
+                self.function_package_stamp.sort();
             }
             self.refresh_image_cache();
             self.refresh_asset_thumbnails();
@@ -3664,6 +3698,24 @@ impl ProjectController {
         self.current_catalog()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_pending_recovery_for_test(&self) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.session_recovery.has_work()
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(all(test, feature = "memory-authoring-test"))]
+    pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
+        self.session_recovery
+            .hold_background_publication_for_test(hold);
+    }
+
     /// A deterministic first-writer barrier for real host interaction regressions.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn pause_writer_for_test(&mut self) -> std::sync::mpsc::Sender<()> {
@@ -3855,6 +3907,35 @@ impl ProjectController {
                     );
                 }
                 result
+            }
+            ProjectTaskEvent::SavedRunExported {
+                project,
+                session,
+                result,
+            } => {
+                if self.current_project_id() != Some(project)
+                    || !self.session.as_ref().is_some_and(|bound| {
+                        cell_project::ProjectSessionHandle::ptr_eq(bound, &session)
+                    })
+                {
+                    return outcome("原项目的运行包核验已结束；项目已切换，未打开保存窗口");
+                }
+                match result {
+                    Ok(release) => {
+                        let target = match release.report.target {
+                            cell_blueprint_function::LibraryTarget::Native => "Native",
+                            cell_blueprint_function::LibraryTarget::Web => "Web",
+                        };
+                        self.package_export = Some(release.cellpack);
+                        outcome(format!(
+                            "已核验 {target} 已保存版本 PR{}，共 {} 项资源及依赖；未保存的正文草稿不包含，请选择保存位置",
+                            release.report.project_revision, release.report.exported_asset_count
+                        ))
+                    }
+                    Err(message) => {
+                        scene_controller_error(ProjectSessionErrorCode::InvalidRequest, message)
+                    }
+                }
             }
             ProjectTaskEvent::PackageExported(result) => match result {
                 Ok(export) => {
@@ -5109,6 +5190,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
         Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
         Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
+        Arc::new(blueprint_editor::FunctionPackageProjectAdapter),
         Arc::new(ui_editor::UiProjectAdapter::new()),
         Arc::new(scene_editor::SceneProjectAdapter::new()),
         Arc::new(scene_editor::PrefabProjectAdapter::new()),

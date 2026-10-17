@@ -1,0 +1,36 @@
+{
+  "schema": "cell.m6.c3d.products_source_handoff.v1",
+  "created_utc": "2026-10-17T00:42:01.417625+00:00",
+  "state": "frozen actual C3d development products/source, not Main or formal GUI acceptance",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/source/snapshot.json",
+  "source_snapshot_sha256": "407af060cc0e96b4c6d97f9366925c4a3802a09889ab9f577bd76f257979bc98",
+  "source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+  "source_file_count": 9067,
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/product-receipt.json",
+  "product_receipt_sha256": "94634d2515f679567cc079e54d3e4eee82c150820a105d71ae2f3feaffa598a3",
+  "artifact_inventory": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/artifact-inventory.json",
+  "artifact_inventory_sha256": "f34e6d6caf57d9ede4fae1e38f860dcd1d4a8f428b6fd648de095d1cf56eb569",
+  "final_verify": {
+    "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/logs/c3d-products-final-verify-v1.json",
+    "sha256": "629b8f2049f36a1e9e82b6ff0ea5d6a905cf8c04f91c6403751f4b80a170919a",
+    "exit": 0,
+    "source_equal": true,
+    "elapsed_seconds": 5.800121082997066
+  },
+  "helper_sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+  "actual_Chrome": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/final-probe-receipt.json",
+  "actual_Chrome_sha256": "d4f6b925324a3eb099c2b7d8b2f84e18997021508a5b91aa5d029eaa946c116a",
+  "actual_App_scopes": "r02 originalApp19; r04 Scene2; r06 saved export1 PASS in original1/3group and Console1; r07 Actor3 with production equal to r06 and only cfgtest output consumption changed; not one same-global-source App24",
+  "pending": [
+    "actual Native App project Run/cold/save/reopen UI",
+    "actual Web Editor formal import/Run/cold/save/reopen UI",
+    "formal version acceptance/Main commit"
+  ],
+  "next_authorized": "fresh exact capture/new independent development checkpoint before minimalC4; no Main/build-main/UI; preserve all frozen C3d source/products/receipts",
+  "ownership": {
+    "BASE/build": "/root/m6_b2b_app, Root already authorized C4 continuation after this freeze",
+    "source": "/root/m6_b2b_app, same fixed shadow; only after fresh capture/checkpoint",
+    "Main_build_main": "Root exclusive, untouched"
+  },
+  "no_running_Cargo_Trunk_after_final_verify": true
+}

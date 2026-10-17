@@ -1,0 +1,102 @@
+{
+  "Main_base": "75d4efe53eb1f491a8ea0d22be06fc8e5885a582",
+  "scope": "D3 only plus approved Palette cfgtest/dev dependency local lock edge",
+  "phase_patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-version-integration/versions-current/d3.patch",
+  "phase_patch_sha256": "bfea639b250a20975b4e72af365baee3e3f98fbd24ac6a7975729d2f57d647e4",
+  "palette_patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/palette-fixture-fix/incremental.patch",
+  "palette_patch_sha256": "aeb730ce38b41952acb12726dc2f430fea294bf25507482314504b60c50a1239",
+  "comparison": {
+    "source.json": {
+      "snapshot_sha256": "7cb083316761440c0fa56f8fffadc777f45f0869ead76b61714fc47b7e329e37",
+      "checked_files": 2441,
+      "differences": [
+        {
+          "path": "Cargo.lock",
+          "product_source_sha256": "020d79880cc9644dccd737a3adee45ad1b9b953eb7919baa9ed1a6dff60e2a03",
+          "Main_sha256": "433926a58a300c49130e6b267eff98f475e664c2397facb1d71eebd375f8d01a"
+        },
+        {
+          "path": "frontend/blueprint/Cargo.toml",
+          "product_source_sha256": "8634db980f510fe430c29c3a20fc238fede28cd1c6687b9f290fb355ab1b6648",
+          "Main_sha256": "cea6b00348ddcadb8b453c7f16bc5ee00b12e988fba6372df2732cec158f1f94"
+        },
+        {
+          "path": "frontend/blueprint/src/sync_number_palette_tests.rs",
+          "product_source_sha256": "94c9a353e50111e14ee3bee092e873ab4a8922144ccb4fd8fdcabe9355e7266a",
+          "Main_sha256": "92aa8d61f5ad92038261ae549779205f6c04d4647a5726ca1dc0f0b9e518c239"
+        }
+      ],
+      "registry_equal": false
+    },
+    "source-web.json": {
+      "snapshot_sha256": "624780712958d3287069af963a75783dea57c1ad8386c459414efcfc945e54e3",
+      "checked_files": 2441,
+      "differences": [],
+      "registry_equal": true
+    }
+  },
+  "production_compilation_inputs_equal": true,
+  "native_original_scope_preserved": true,
+  "lock_third_party_versions_checksums_unchanged": true,
+  "lock_local_edges": [
+    {
+      "package": "blueprint_editor_frontend",
+      "before_dependencies": [
+        "blueprint",
+        "blueprint_editor",
+        "cell_graphics",
+        "cell_icons",
+        "cell_id",
+        "cell_project",
+        "cell_semantics",
+        "db",
+        "editor_ui_shared",
+        "eui",
+        "eui_components",
+        "eui_winit",
+        "input",
+        "log",
+        "math",
+        "pollster",
+        "render",
+        "wasm-bindgen-test",
+        "web-time",
+        "wgpu",
+        "winit"
+      ],
+      "after_dependencies": [
+        "blueprint",
+        "blueprint_editor",
+        "cell_graphics",
+        "cell_icons",
+        "cell_id",
+        "cell_project",
+        "cell_semantics",
+        "db",
+        "editor_ui_shared",
+        "eui",
+        "eui_components",
+        "eui_winit",
+        "input",
+        "log",
+        "math",
+        "pollster",
+        "render",
+        "serde_json",
+        "wasm-bindgen-test",
+        "web-time",
+        "wgpu",
+        "winit"
+      ]
+    }
+  ],
+  "tests_not_repeated": "App minimal8 and realChrome3 retained original product sources; no Cargo in this integration",
+  "docs_released_to": "/root/m6_b2b_editor",
+  "docs_paths": [
+    "app/cell_editor/README.md",
+    "app/cell_editor/docs/sync-number-functions.md",
+    "docs/development/blueprint-function-library-progress.md"
+  ],
+  "status_at_handoff": " M Cargo.lock\n M app/cell_editor/src/application_runtime_host.rs\n M app/cell_editor/src/frozen_function_input.rs\n M app/cell_editor/src/frozen_library_types.rs\n M app/cell_editor/src/lib.rs\n M app/cell_editor/src/library_diagnostics.rs\n M app/cell_editor/src/project_controller/blueprint_edit_tests.rs\n M app/cell_editor/src/run_compile.rs\n M app/cell_editor/src/run_compile/shared_library_type_tests.rs\n M app/cell_editor/src/runtime_scene_host/library_animator/tests.rs\n M app/cell_editor/src/runtime_ui_host/library_number.rs\n M app/cell_editor/src/runtime_ui_host/plan_tests.rs\n M app/cell_editor/src/runtime_ui_host/resource_tests.rs\n M app/cell_editor/src/ui/application_run.rs\n M blueprint_function_wasm/Cargo.toml\n M blueprint_function_wasm/src/lib.rs\n M docs/architecture/dependencies.md\n M docs/architecture/workspace-dependencies.md\n M editor/blueprint/Cargo.toml\n M editor/blueprint/README.md\n M editor/blueprint/src/function_library.rs\n M editor/blueprint/src/incremental_adapter.rs\n M editor/blueprint/src/library_context_tests.rs\n M editor/blueprint/src/library_project_adapter.rs\n M editor/blueprint/src/project_adapter.rs\n M frontend/blueprint/Cargo.toml\n M frontend/blueprint/src/blueprint_palette.rs\n?? app/cell_editor/src/application_runtime_host/library_sync_number.rs\n?? app/cell_editor/src/frozen_sync_input.rs\n?? app/cell_editor/src/project_controller/sync_number_tests.rs\n?? blueprint_function_wasm/src/sync_web.rs\n?? blueprint_function_wasm/tests/sync_web.rs\n?? editor/blueprint/tests/sync_number_authoring.rs\n?? frontend/blueprint/src/sync_number_palette_tests.rs\n",
+  "staged": false
+}

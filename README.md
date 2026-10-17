@@ -49,6 +49,9 @@ cargo test --locked --workspace --all-targets
 | `blueprint/` | 运行时图、类型化 Host 协议、多入口执行与调试 |
 | `runtime/` | 应用运行会话、Owner/行为实例、事件 FIFO、任务和资源句柄预算；不拥有作者状态 |
 | `blueprint_definition/` | 纯作者定义、稳定图/节点/Pin 身份与结构预算；不包含编辑器或运行状态 |
+| `blueprint_function/` | Rust 函数库 SDK：标量类型适配、精确注册、受控调用与契约摘要 |
+| `blueprint_function_macros/` | 函数标签与显式库导出的编译期宏 |
+| [`blueprint_function_wasm/`](blueprint_function_wasm/README.md) | 标量 WASM 静态包、打包器与 Native/Web 有界执行探针 |
 | `db/` | 统一资源目录、内容寻址版本、项目布局、设置与可逆操作历史 |
 | `input/` | 平台事件到语义 Action 的转换 |
 | `eui/` | 保留式 UI、布局、控件和事件传播 |

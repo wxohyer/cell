@@ -1,0 +1,245 @@
+[
+  {
+    "label": "b2c-app-public-number-after-author-pin-fix",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 8,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "27bd93ffb2a6203e4730e81dcab78ff7b98e116f7f9f88397ffcaac57497ae88",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-app-public-number-after-observe-fix",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 101,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 2,
+        "failed": 6,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "248fdbe03bccdb7da65c27e2f95a8f99f02a74912eca6fcc065feab075f5d407",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-app-public-number-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 101,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "66a6ed0073fc7001414dad1233a538dca424d37935ae9b51e536a49c1fa4d8b7",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-author-metadata-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "13326ece4f8eac1372968ba13e4179f4a8e2500fcdb23fcf9b7b28a149c9928f",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-b2b-bindings-regression-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "7a0e3ee1772156b14383bcc789498f27449b2c549b18d8b605b88d4c96a66dc6",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-bridge-v1-build",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "0fa06848ace4218c6c106f98f485652a00b2989a3902509fb83b9dcb195a9002",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-bridge-v1-freeze",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-core-runtime-after-scope-fix",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 214,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "passed": 262,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "a1e6429a60c547af16c339abe89805934f3e821f6b8b941e42ed7d51e9a6c2ad",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-core-runtime-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 101,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "ddf4153cac9401cdbaff507de65fad5946163017326e1833e0fcc8ecf94d14ad",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-definition-host-context-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 16,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "aa8d62f05e880bc8c3188766fb2d70f51b65c567d7cc9d279b4ace67e04d4574",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-editor-frontends-after-context-fix",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 97,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "passed": 268,
+        "failed": 0,
+        "ignored": 2
+      }
+    ],
+    "log_sha256": "b6586eda8c583798c6486fd355cbd7c1cb9f75b9e8a1d6c2f6a1c1929d337663",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-editor-frontends-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 101,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 96,
+        "failed": 1,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "6e74ca0194c404b74f7018b1c81a7ad90556f348865b463ff57cdde5b8495b5a",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-native-v1-build",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "8c31fb84d4d6f42ff2e56db5c7caa5c2b5eca5dd6f3f0bc987dc2ee47893fe7c",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-qa-export",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "1d2ef021f4076551a907d4b999a6810bb21a6e732768541095b8d28df21032e6",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-revoke-policy-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "780add623c82c0697d2b901421bf5150bdfd15cbf6e413bec3635ecd8d283e08",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-sdk-task-macros-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [
+      {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "log_sha256": "ba53163b90758aba4d40cff5618f34d2581999253ba4e50e955f16c2988b7688",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-wasm-all-targets-first",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "19745711eff98c5fcc19315b4f2d57f031856b8791451a1066ebca497425f6b9",
+    "watched_source_count": 8758
+  },
+  {
+    "label": "b2c-web-v1-build",
+    "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+    "exit": 0,
+    "source_equal": true,
+    "counts": [],
+    "log_sha256": "cb077cdd7c1b72f13e6d275bc0b95a1f4a8c32aef88e5d3eabc771757cf4e940",
+    "watched_source_count": 404
+  }
+]

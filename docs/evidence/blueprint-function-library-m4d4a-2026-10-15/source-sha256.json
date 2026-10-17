@@ -1,0 +1,20 @@
+{
+  "baseline": "bbc3e3c4cba89b30a20fab030decfb8a92900bc7",
+  "files": {
+    "Cargo.lock": "5ecae049f122b6b678776f7a7998c3acda3e90852e7b97b7f137ab8eefc84741",
+    "blueprint_definition/src/controlled_types.rs": "dbbd53bd37696dd5534137335dc3fb0639e5fa9d811f56a1412abcf5d67a8ad9",
+    "docs/architecture/format-baseline-registry.json": "39a31a1da56a018ef5976c69fea52d1b104ff0282cfb89b2fc62b801eb5f7a74",
+    "docs/development/blueprint-function-library-progress.md": "7d90c49208738d32e2304b1bfaf6ba92d5c8e4e07e31bbd2571e60d5a0dea575",
+    "editor/ui/Cargo.toml": "50ee6f44bb540f7418dd4e56daf5d5cac22acd37f2822d40eed2255d2dc550f2",
+    "editor/ui/README.md": "cd9ea4d1e0b1cfc88841d1998b2d5ff9b82a33f6091bd1d326d6820b83934eb1",
+    "editor/ui/src/layout_adapter.rs": "743ca8b91d4c8e114db9b1b1d73ec6a3e70206bfc95587d26a86fcfafa001769",
+    "editor/ui/src/project_adapter.rs": "4c8507cbc20af521952e839342c45c046482785d2fc8b55211c3c8b2f6270a81",
+    "editor/ui/src/resource_actions.rs": "6f243d46eea4590f4adfd6a4a6f7f53fb56ba9991b57061e919a41e62aa4354e",
+    "editor/ui/src/resource_relations.rs": "155a33daa346dae95686154c4474daebaf77a8d39902a2d577390ee98a6ca599",
+    "editor/ui/tests/constructor_compound_authoring.rs": "060d43d7ec8ff397ee6793f83dfa31c27d21aa9101c3a4fb81a03518cb55339a",
+    "editor/ui/tests/constructor_forwarded_authoring.rs": "94ddfe8cc158b987ab0400e5170121d3f12497b18d56c499abcd27b436490826",
+    "project/docs/session-incremental-authoring.md": "1df8bf0cb3e4cf93fe919e6625782280ec4748702c3e9c298f080b0accecb66e",
+    "project/src/domain.rs": "aeba7e55124dfc924ac2b97a0646dca4a3ac75db4761606d1c4a46e8bd3c9180",
+    "project/src/session_edit.rs": "71c8d3f2961394ca83d6c712343c031b71a95f51777000613c2097defb8576a7"
+  }
+}

@@ -904,7 +904,14 @@ impl Widget for TextInput {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
             role: SemanticsRole::TextInput,
             actions: if self.read_only {
                 vec![crate::SemanticsActionKind::SetTextSelection]
@@ -916,13 +923,16 @@ impl Widget for TextInput {
             },
             text_selection: (!self.password)
                 .then_some((self.selection_anchor.unwrap_or(self.cursor), self.cursor)),
-            label: self.placeholder.clone(),
-            description: self.error.clone(),
-            value: (!self.password).then(|| self.text.clone()),
+            label: budget.copy_optional_text(self.placeholder.as_deref())?,
+            description: budget.copy_optional_text(self.error.as_deref())?,
+            value: budget.copy_optional_text((!self.password).then_some(self.text.as_str()))?,
             sensitive: self.password,
             read_only: self.read_only,
             ..WidgetSemantics::default()
-        }
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

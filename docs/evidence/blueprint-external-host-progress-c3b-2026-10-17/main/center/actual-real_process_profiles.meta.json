@@ -1,0 +1,24 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-real_process_profiles.json",
+    "bytes": 2734020,
+    "sha256": "2b0d55e9e52fb466e272d69749861e683c66bbb2cef2a78cf2cda82950392d66",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "actual-real_process_profiles",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/real_process_profiles-1be16aa932b5ff79",
+      "--include-ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:20:35.338076+00:00",
+    "elapsed_seconds": 78.46217687499302,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "74a1de24d89e04413aed583751c4f9851d4d1350d34942ca40b0f34bbb6a4e31"
+  }
+}

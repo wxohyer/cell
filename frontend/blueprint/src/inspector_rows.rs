@@ -17,8 +17,44 @@ use crate::blueprint_surface::BlueprintViews;
 
 #[path = "inspector_color.rs"]
 mod color;
+#[path = "inspector_library_error_mode.rs"]
+mod library_error_mode;
+#[path = "inspector_library_value.rs"]
+mod library_value;
+
+#[cfg(test)]
+#[path = "inspector_library_error_mode_tests.rs"]
+mod library_error_mode_tests;
+
+#[cfg(test)]
+#[path = "inspector_compound_tests.rs"]
+mod compound_tests;
+
+#[cfg(test)]
+#[path = "inspector_library_tests.rs"]
+mod library_tests;
 
 thread_local! {
+    static LIBRARY_ERROR_MODE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-error-mode", 1,
+        include_str!("../ui/inspector_library_error_mode_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library error mode field");
+    static LIBRARY_VALUE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-value", 1,
+        include_str!("../ui/inspector_library_value_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library value field");
+    static LIBRARY_TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-text", 1,
+        include_str!("../ui/inspector_library_text_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library text field");
+    static LIBRARY_BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-boolean", 1,
+        include_str!("../ui/inspector_library_boolean_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library boolean field");
     static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-color", 1,
         include_str!("../ui/inspector_color_row.eui.xml"),
@@ -51,6 +87,9 @@ type Target = (
 pub struct BlueprintInspectorRows {
     container: WidgetId,
     color_draft: Option<color::ColorDraft>,
+    library_value_draft: Option<library_value::LibraryValueDraft>,
+    error_mode_draft: Option<library_error_mode::ErrorModeDraft>,
+    library_value_errors: BTreeMap<FieldRowKey<Target>, String>,
     advanced_toggle: WidgetId,
     advanced_target: Option<Target>,
     show_advanced: bool,
@@ -74,6 +113,9 @@ impl BlueprintInspectorRows {
         Ok(Self {
             container,
             color_draft: None,
+            library_value_draft: None,
+            error_mode_draft: None,
+            library_value_errors: BTreeMap::new(),
             advanced_toggle: output.id("blueprint-inspector-advanced").ok_or_else(|| {
                 DeclarativeError::Build {
                     tag: "BlueprintInspectorRows".into(),
@@ -92,7 +134,11 @@ impl BlueprintInspectorRows {
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.rows.outputs_mut()
+        let mut outputs = self.rows.outputs_mut();
+        if let Some(draft) = &mut self.library_value_draft {
+            outputs.push(draft.form.output_mut());
+        }
+        outputs
     }
 
     pub fn sync(
@@ -102,9 +148,29 @@ impl BlueprintInspectorRows {
     ) -> Result<(), DeclarativeError> {
         self.finish_cancelled_blurs(ui);
         let mut snapshot = views.inspector_snapshot();
+        if snapshot.is_none()
+            && (self.library_value_draft.is_some() || self.error_mode_draft.is_some())
+        {
+            self.sync_library_value_draft(ui, views);
+            if let Some(key) = self
+                .error_mode_draft
+                .as_ref()
+                .map(|draft| draft.key.clone())
+            {
+                self.sync_error_mode_row(ui, &key, None, None);
+            }
+            return Ok(());
+        }
         let target = snapshot
             .as_ref()
             .map(|s| (s.context.project, s.context.asset, s.context.graph, s.node));
+        if self
+            .error_mode_draft
+            .as_ref()
+            .is_some_and(|draft| target.is_some_and(|target| draft.key.targets != vec![target]))
+        {
+            self.cancel_error_mode_draft();
+        }
         if target != self.advanced_target {
             self.advanced_target = target;
             self.show_advanced = false;
@@ -127,7 +193,7 @@ impl BlueprintInspectorRows {
                         .is_some_and(|(field, _)| *field == spec.field)
             });
         }
-        let desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+        let mut desired = snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .fields
                 .iter()
@@ -140,17 +206,36 @@ impl BlueprintInspectorRows {
                             snapshot.context.graph,
                             snapshot.node,
                         )],
-                        spec.key,
-                        variant(spec.editor),
+                        spec.key.clone(),
+                        field_variant(spec.field, spec.editor),
                     )
                 })
                 .collect::<Vec<_>>()
         });
+        // A changed declaration may retire the choice, but retains one disabled
+        // row so the original local candidate can still be explicitly cancelled.
+        if let Some(draft) = &self.error_mode_draft
+            && !desired.contains(&draft.key)
+        {
+            desired.push(draft.key.clone());
+        }
         let theme = ui.theme();
         self.rows
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
                 let factories = eui::WidgetFactoryRegistry::new();
                 match key.variant.as_str() {
+                    "library-error-mode-v1" => {
+                        LIBRARY_ERROR_MODE_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
+                    "library-value-v1" => {
+                        LIBRARY_VALUE_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
+                    "library-text-v1" => {
+                        LIBRARY_TEXT_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
+                    "library-boolean-v1" => {
+                        LIBRARY_BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
                     "color-v1" => COLOR_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" | "reference-v1" => {
@@ -160,6 +245,8 @@ impl BlueprintInspectorRows {
                 }
             })?;
         self.current = desired;
+        self.library_value_errors
+            .retain(|key, _| self.current.contains(key));
         self.baseline_values
             .retain(|key, _| self.current.contains(key));
         self.draft_leases
@@ -174,6 +261,7 @@ impl BlueprintInspectorRows {
         views.set_inspector_title_widget(None);
         if let Some(snapshot) = snapshot {
             for (key, spec) in self.current.clone().iter().zip(&snapshot.fields) {
+                let editable = snapshot.editable && !self.error_mode_has_unconfirmed_draft();
                 let row = self.rows.row(key).expect("reconciled Blueprint field");
                 let label = row.id("blueprint-row-label").expect("field label");
                 ui.runtime_mut()
@@ -183,7 +271,7 @@ impl BlueprintInspectorRows {
                             .as_any_mut()
                             .downcast_mut::<eui::Label>()
                             .unwrap()
-                            .set_text(spec.label);
+                            .set_text(spec.label.to_string());
                     });
                 let pending = snapshot
                     .pending
@@ -193,14 +281,62 @@ impl BlueprintInspectorRows {
                 let value = pending.unwrap_or(&spec.value);
                 self.baseline_values.insert(key.clone(), value.to_owned());
                 let submitted = self.submitted.as_ref() == Some(key);
+                if spec.field == Field::LibraryErrorMode {
+                    self.sync_error_mode_row(ui, key, Some(spec), Some(&snapshot));
+                    continue;
+                }
+                if let Some(reset) = row.id("blueprint-row-reset") {
+                    let enabled = editable
+                        && spec.editor != FieldEditorKind::ReadOnly
+                        && views.inspector_field_has_override(
+                            snapshot.context,
+                            snapshot.node,
+                            spec.field,
+                        );
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(reset, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::Button>()
+                                .unwrap()
+                                .set_enabled(enabled);
+                        });
+                }
                 match spec.editor {
+                    FieldEditorKind::AuthorValue => {
+                        let error_id = row.id("blueprint-value-error").expect("compound error");
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(error_id, |widget| {
+                                widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::Label>()
+                                    .unwrap()
+                                    .set_text(
+                                        self.library_value_errors
+                                            .get(key)
+                                            .cloned()
+                                            .unwrap_or_default(),
+                                    );
+                            });
+                        let id = row.id("blueprint-row-value").expect("compound field");
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(id, |widget| {
+                                let button =
+                                    widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                                button.set_label(value);
+                                button.set_enabled(editable);
+                            });
+                    }
                     FieldEditorKind::Boolean => {
                         let id = row.id("blueprint-row-boolean").expect("boolean field");
                         ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                             let checkbox =
                                 widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
                             checkbox.set_checked(value == "true");
-                            checkbox.set_enabled(snapshot.editable);
+                            checkbox.set_enabled(editable);
                         });
                     }
                     FieldEditorKind::Choice | FieldEditorKind::Reference => {
@@ -236,7 +372,7 @@ impl BlueprintInspectorRows {
                             };
                             select.set_value(Some(&value));
                             select.set_enabled(
-                                snapshot.editable
+                                editable
                                     && (spec.editor != FieldEditorKind::Reference
                                         || !choices.is_empty()),
                             );
@@ -261,14 +397,14 @@ impl BlueprintInspectorRows {
                                     input.set_text(value);
                                 }
                                 input.set_read_only(
-                                    !snapshot.editable || spec.editor == FieldEditorKind::ReadOnly,
+                                    !editable || spec.editor == FieldEditorKind::ReadOnly,
                                 );
                             });
                         if spec.field == Field::Title {
                             views.set_inspector_title_widget(Some(id));
                         }
                         if spec.editor == FieldEditorKind::Color {
-                            self.sync_color_row(ui, key, value, snapshot.editable);
+                            self.sync_color_row(ui, key, value, editable);
                         }
                         if submitted && pending.is_none() {
                             self.submitted = None;
@@ -276,15 +412,33 @@ impl BlueprintInspectorRows {
                     }
                 }
             }
+            if !snapshot
+                .fields
+                .iter()
+                .any(|spec| spec.field == Field::LibraryErrorMode)
+                && let Some(key) = self
+                    .error_mode_draft
+                    .as_ref()
+                    .map(|draft| draft.key.clone())
+            {
+                self.sync_error_mode_row(ui, &key, None, Some(&snapshot));
+            }
         }
         self.sync_color_draft(ui, views);
+        self.sync_library_value_draft(ui, views);
         Ok(())
     }
 
     /// Cancel only the focused text buffer. A dispatched author command keeps its
     /// pending presentation and receipt ownership in BlueprintViews / ProjectSession.
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) -> bool {
-        if self.cancel_color_draft(ui) {
+        if self.cancel_error_mode_draft() {
+            // Escape/navigation cancellation must project the author value back
+            // into the retained row, just like its explicit Cancel button.
+            let _ = self.sync(ui, views);
+            return true;
+        }
+        if self.cancel_library_value_draft(ui) || self.cancel_color_draft(ui) {
             return true;
         }
         if ui
@@ -303,7 +457,11 @@ impl BlueprintInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(&key)
+        {
             return false;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
@@ -372,7 +530,10 @@ impl BlueprintInspectorRows {
 
     /// Focus alone is not an author Draft. Submitted/unknown commands retain their receipt.
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
-        if self.color_has_unconfirmed_draft() {
+        if self.error_mode_has_unconfirmed_draft()
+            || self.library_value_has_unconfirmed_draft(scene)
+            || self.color_has_unconfirmed_draft()
+        {
             return true;
         }
         let Some(source) = scene.focused_widget() else {
@@ -381,8 +542,10 @@ impl BlueprintInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1")
-            || !self.current.contains(key)
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(key)
             || self.submitted.as_ref() == Some(key)
         {
             return false;
@@ -398,6 +561,54 @@ impl BlueprintInspectorRows {
                     .is_some_and(|input| !input.preedit().is_empty() || input.text() != baseline)
             })
             .unwrap_or(false)
+    }
+
+    /// Read-only admission for a bounded semantic Inspector input. An existing
+    /// mode candidate may receive its own choice/confirm/cancel; changing the
+    /// selection (`target == None`) never implicitly discards any candidate.
+    pub fn semantics_target_blocked_by_draft(
+        &self,
+        scene: &eui::UiScene,
+        target: Option<WidgetId>,
+        limits: eui::SemanticsLimits,
+    ) -> bool {
+        if self.current.len() > limits.nodes || self.submitted.is_some() {
+            return true;
+        }
+        let owner = target.and_then(|target| self.rows.owner_for_widget(target));
+        if target.is_some() && owner.is_none() {
+            return true;
+        }
+        if self.color_draft.is_some() || self.library_value_draft.is_some() {
+            return true;
+        }
+        if let Some(draft) = &self.error_mode_draft {
+            return owner != Some(&draft.key);
+        }
+        let Some(source) = scene.focused_widget() else {
+            return false;
+        };
+        let Some(key) = self.rows.owner_for_widget(source) else {
+            return false;
+        };
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(key)
+        {
+            return false;
+        }
+        let Some(baseline) = self.baseline_values.get(key) else {
+            return false;
+        };
+        scene
+            .with_widget_bounded(source, limits, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .is_some_and(|input| !input.preedit().is_empty() || input.text() != baseline)
+            })
+            .unwrap_or(true)
     }
 
     pub fn handle_action(
@@ -416,11 +627,19 @@ impl BlueprintInspectorRows {
             }
             return true;
         }
+        if let Some(handled) = self.handle_library_value_form_action(action, views, ui) {
+            return handled;
+        }
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
             return false;
         };
         if !self.current.contains(&key) {
             return false;
+        }
+        // Local cancellation does not require a currently available author
+        // context. Admission still guards every actual mode confirmation.
+        if self.handle_error_mode_cancel(action, &key, views, ui) {
+            return true;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
             return true;
@@ -435,9 +654,72 @@ impl BlueprintInspectorRows {
         {
             return true;
         }
+        if key.field == Field::LibraryErrorMode.key() {
+            return self.handle_error_mode_action(action, &key, &snapshot, views, ui);
+        }
+        if self.error_mode_has_unconfirmed_draft() {
+            // Keep the original lease even for a late text event emitted before
+            // the mode Draft disabled the other controls. It may never bind its
+            // old buffer to a newer author revision after mode confirmation.
+            if matches!(
+                (&action.kind, &action.value),
+                (UiActionKind::ValueChanged, UiActionValue::Text(_))
+            ) {
+                self.draft_leases
+                    .entry(key.clone())
+                    .or_insert(snapshot.context);
+            }
+            if let Some(draft) = &mut self.error_mode_draft {
+                draft.error = Some("请先确认或取消错误模式草稿，再编辑其它字段".into());
+            }
+            return true;
+        }
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
+        if let Some(handled) =
+            self.handle_library_value_row_action(action, &key, spec, &snapshot, views, ui)
+        {
+            return handled;
+        }
+        let reset = self
+            .rows
+            .row(&key)
+            .and_then(|row| row.id("blueprint-row-reset"));
+        if reset == Some(action.source) {
+            if action.kind == UiActionKind::Pressed && snapshot.editable {
+                let context = self
+                    .draft_leases
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(snapshot.context);
+                if views
+                    .reset_inspector_library_field(context, snapshot.node, spec.field)
+                    .unwrap_or(false)
+                {
+                    self.draft_leases.remove(&key);
+                    self.submitted = Some(key.clone());
+                    if let Some(input) = self
+                        .rows
+                        .row(&key)
+                        .and_then(|row| row.id("blueprint-row-text"))
+                    {
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(input, |widget| {
+                                let input = widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::TextInput>()
+                                    .unwrap();
+                                input.set_text_silent(&spec.value);
+                                input.retire_edit_session(true);
+                                input.clear_error();
+                            });
+                    }
+                }
+            }
+            return true;
+        }
         if let Some(handled) = self.handle_color_action(action, &key, spec, &snapshot, views, ui) {
             return handled;
         }
@@ -518,13 +800,20 @@ impl BlueprintInspectorRows {
             _ => return false,
         };
         let context = if action.kind == UiActionKind::Submitted {
-            self.draft_leases.remove(&key).unwrap_or(snapshot.context)
+            // Validation or revision rejection must not silently rebase the same
+            // buffer on the next Enter/blur. Only acceptance or cancellation
+            // retires the revision captured by the first local text edit.
+            *self
+                .draft_leases
+                .entry(key.clone())
+                .or_insert(snapshot.context)
         } else {
             snapshot.context
         };
         match views.submit_inspector_field(context, snapshot.node, spec.field, value) {
             Ok(true) => {
                 if action.kind == UiActionKind::Submitted {
+                    self.draft_leases.remove(&key);
                     self.submitted = Some(key);
                 }
             }
@@ -540,7 +829,7 @@ impl BlueprintInspectorRows {
                                 .as_any_mut()
                                 .downcast_mut::<eui::TextInput>()
                                 .unwrap()
-                                .set_error("编辑基线已变化，请重新确认");
+                                .set_error("编辑基线已变化，请取消后重新编辑");
                         });
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }
@@ -576,6 +865,22 @@ fn variant(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Reference => "reference-v1",
         FieldEditorKind::ReadOnly => "readonly-v1",
         _ => "text-v1",
+    }
+}
+
+fn field_variant(field: Field, kind: FieldEditorKind) -> &'static str {
+    if field == Field::LibraryErrorMode {
+        "library-error-mode-v1"
+    } else if matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
+        if kind == FieldEditorKind::AuthorValue {
+            "library-value-v1"
+        } else if kind == FieldEditorKind::Boolean {
+            "library-boolean-v1"
+        } else {
+            "library-text-v1"
+        }
+    } else {
+        variant(kind)
     }
 }
 

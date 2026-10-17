@@ -1,0 +1,64 @@
+{
+  "scope": "D3 minimal8 actual automated cases; individual source preserved, no whole-source relabel. Native runtime receipt separate. Palette first1/1 and compile E0433 retained; mirrored-intermediate assertions superseded by direct decode final.",
+  "passed": 8,
+  "failed": 0,
+  "ignored": 0,
+  "gates": [
+    {
+      "name": "App-frozen-source1",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/App-frozen-source1.json",
+      "receipt_sha256": "2a7c8735b6310e78880a144f02dbefe0c69a1231fe417675754cbd6de32f86db",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/App-frozen-source1.log",
+      "raw_log_sha256": "268eafc858d60d5ba164e848efb5a93cc789196a3241fa39e034ceade3df5c46"
+    },
+    {
+      "name": "App-formal-QA2",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/App-formal-QA2.json",
+      "receipt_sha256": "366f52caea6b03193f5adeb65ffbf2341dc5b9643ff03b9aa3dc0f0178dde891",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/App-formal-QA2.log",
+      "raw_log_sha256": "41c629f9c82f05860e3b6bb84a406b22970cd06f8456d4d189c72d7f87d0a2c4"
+    },
+    {
+      "name": "Author1",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Author1.json",
+      "receipt_sha256": "34e972e93a7c38f3cd7e6e4ab0a7983f75c778e65f5381c3df74b2ca640bce43",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Author1.log",
+      "raw_log_sha256": "4186e28c319714104361a0724ba69965a6f00aa4c027d5c231eb1e9ca34a4386"
+    },
+    {
+      "name": "Noop2",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Noop2.json",
+      "receipt_sha256": "177f0994bec7e73687d32fa66817e5f8d96c2b41667399631d2b3f9ddbe23328",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Noop2.log",
+      "raw_log_sha256": "6fa557c1216c3daea96d0737e0c07d9ffb110d7ccd61739d3be3c2d030de4ba3"
+    },
+    {
+      "name": "Palette2-decoded",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Palette2-decoded.json",
+      "receipt_sha256": "fae5e77a2819c278655ddd6375235bd4b999b062cd9639dc1cd0e0501e8be2b0",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Palette2-decoded.log",
+      "raw_log_sha256": "e7935dc75dfaaf709aec45725066732df9975af071d4e4285155ca20cd85459e"
+    }
+  ],
+  "negative_history": [
+    "logs/Palette2.json",
+    "logs/Palette2-final.json"
+  ],
+  "final_palette_patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/palette-fixture-fix/incremental.patch",
+  "native_acceptance_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/d3/acceptance-r01/native-receipt.json"
+}

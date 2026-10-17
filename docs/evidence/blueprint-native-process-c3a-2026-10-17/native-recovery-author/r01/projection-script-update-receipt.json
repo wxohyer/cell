@@ -1,0 +1,18 @@
+{
+  "kind": "append-only-recovery-projection-fix-update-r01",
+  "created_utc": "2026-10-17T01:27:17.248291+00:00",
+  "script": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/recovery_author.py",
+    "sha256": "2c65e53f7072d30ef643bbf0b9e98f3832149456b46c869774287905eb6a3fc4"
+  },
+  "recipe_sha256": "627a85e7afc246a33b8fed1ce226a91263642c7b2ec3635545d59a46867e3fb5",
+  "first_red_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/recovery-projection-first-red-r01/projection-fix-receipt.json",
+  "first_red_receipt_sha256": "f592dbae3a8cd25ebc0fb7be4ba822ee1cb9ca5f9afb8c8b69da1053c73f2f9c",
+  "original_preparation_receipts_unchanged_sha256": {
+    "preparation-receipt.json": "f84134bead784ec4473984de1841b9cae58b09293629ea6162cbffd88374c1e8",
+    "recovery-author-preparation.json": "656984cb420d7708168cf904c4719f39e827143f8e6074fa3970c7ea7592063f",
+    "generated-recovery-clean-env-update-r01.json": "9506ee59974d154d361bb15107eaf62afafe40d5f1cbaaf3e5660f17dae75c47"
+  },
+  "current_journal_qa_main_not_modified": true,
+  "no_bridge_ui_cargo": true
+}

@@ -100,6 +100,13 @@ impl Frame {
                 .checked_add(entry.node.len())
                 .ok_or("execution retained data budget exhausted")?,
         )?;
+        let args = canonical_owned_arguments(
+            &prepared.program().types,
+            &entry.inputs,
+            args,
+            &budget,
+            1024 * 1024,
+        )?;
         let mut context = FrameValues::default();
         let layout = prepared.graph_layout(&graph)?;
         let parameters = match entry_key {
@@ -128,7 +135,7 @@ impl Frame {
                 data.checked_add(rows)
                     .ok_or("execution retained data budget exhausted")?,
             )?;
-            let value = cast(value.clone(), port.ty)?;
+            let value = cast(value.clone(), port.ty.clone())?;
             context.inputs.insert(key.clone(), value.clone());
             context
                 .named_inputs
@@ -137,7 +144,7 @@ impl Frame {
         }
         let mut locals = BTreeMap::new();
         if let Some(declarations) = prepared.program().locals.get(&entry.graph) {
-            for (id, local) in declarations {
+            for local in declarations.values() {
                 let rows = crate::run_support::private_rows_bytes::<(
                     blueprint_definition::LocalVariableId,
                     Value,
@@ -146,8 +153,16 @@ impl Frame {
                     rows.checked_add(value_bytes(&local.default))
                         .ok_or("execution retained data budget exhausted")?,
                 )?;
-                locals.insert(*id, local.default.clone());
             }
+            let values = canonical_borrowed_inputs(
+                &prepared.program().types,
+                declarations
+                    .values()
+                    .map(|local| (&local.data_type, &local.default)),
+                &budget,
+                1024 * 1024,
+            )?;
+            locals.extend(declarations.keys().copied().zip(values));
         }
         let node = graph
             .nodes
@@ -184,9 +199,12 @@ impl Frame {
     }
 }
 fn cast(value: Value, ty: ValueType) -> Result<Value, String> {
-    if ty.can_cast_from(value.value_type()) {
+    if value.value_type() == ty {
+        return Ok(value);
+    }
+    if ty.can_cast_from(&value.value_type()) {
         value
-            .cast_to(ty)
+            .cast_to(&ty)
             .ok_or_else(|| "runtime value conversion is incompatible".into())
     } else {
         Err(format!(
@@ -196,6 +214,7 @@ fn cast(value: Value, ty: ValueType) -> Result<Value, String> {
     }
 }
 fn validate_value(value: &Value, limit: usize) -> Result<(), String> {
+    crate::run_support::check_bytes_lengths(value)?;
     if value_bytes(value) > limit {
         return Err("execution value size budget exhausted".into());
     }
@@ -217,6 +236,8 @@ pub struct ProgramInvocation {
     scope: InvocationScope,
     limits: ExecutionLimits,
     budget: RunBudget,
+    sync_tick_remaining: u32,
+    sync_tick_used: u32,
     frames: Vec<Frame>,
     state: InvocationState,
     host_epoch: Option<u64>,
@@ -224,6 +245,8 @@ pub struct ProgramInvocation {
     suspended_outputs: BTreeMap<String, ValueType>,
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,
+    library_error: Option<crate::LibraryCallError>,
+    suspended_library: Option<Arc<crate::CompiledLibraryCall>>,
     synchronous: bool,
     public_synchronous: bool,
     emitted_messages: usize,
@@ -290,19 +313,19 @@ impl ProgramInvocation {
         // Compare BEFORE RunBudget::with_limits allocates its three Arc cells.
         let budget = RunBudget::with_limits(limits);
         budget.retain(Self::body_control_bytes())?;
+        let args = canonical_owned_arguments(
+            &program.types,
+            &compiled.inputs,
+            args,
+            &budget,
+            limits.value_bytes,
+        )?;
         for value in args.values() {
             validate_value(value, limits.value_bytes)?;
-            if matches!(value.value_type(), ValueType::Typed(_)) {
-                crate::validate_typed_value(
-                    &program.types,
-                    value.value_type(),
-                    value,
-                    crate::ValueVisitLimits {
-                        bytes: limits.value_bytes,
-                        ..Default::default()
-                    },
-                )?;
-            }
+            // Invocation ingress is one logical delivery, separate from reference retention.
+            budget.process_value(value)?;
+            // The sealed canonical ingress already checked the actual table
+            // and recursive shape without allocating a second validation stack.
             budget.retain(value_bytes(value))?;
         }
         let frame = Frame::new(
@@ -320,6 +343,8 @@ impl ProgramInvocation {
             scope,
             limits,
             budget,
+            sync_tick_remaining: 0,
+            sync_tick_used: 0,
             frames: vec![frame],
             state: InvocationState::Ready,
             host_epoch: None,
@@ -327,6 +352,8 @@ impl ProgramInvocation {
             suspended_outputs: BTreeMap::new(),
             suspended_host_outputs: None,
             last_source: None,
+            library_error: None,
+            suspended_library: None,
             synchronous: false,
             public_synchronous: false,
             emitted_messages: 0,
@@ -882,6 +909,52 @@ impl ProgramInvocation {
                 | InvocationState::Faulted(_)
         )
     }
+    pub fn suspended_library_call(&self) -> Option<&crate::CompiledLibraryCall> {
+        self.suspended_library.as_deref()
+    }
+    pub fn library_error(&self) -> Option<&crate::LibraryCallError> {
+        self.library_error.as_ref()
+    }
+    fn record_library_error(
+        &mut self,
+        call: &crate::CompiledLibraryCall,
+        error: crate::LibraryCallError,
+    ) -> String {
+        let error = error.attributed(call, self.last_source.clone());
+        let message = error.to_string();
+        self.library_error = Some(error);
+        message
+    }
+    fn capture_budget_result<T>(
+        &mut self,
+        call: &crate::CompiledLibraryCall,
+        result: Result<T, String>,
+    ) -> Result<T, String> {
+        result.map_err(|message| {
+            self.record_library_error(
+                call,
+                crate::LibraryCallError::new(
+                    crate::LibraryCallErrorKind::Budget,
+                    "cell.library.capture_budget",
+                    message,
+                ),
+            )
+        })
+    }
+    fn resume_budget_result<T>(
+        &mut self,
+        result: Result<T, String>,
+        captured: bool,
+    ) -> Result<T, String> {
+        if !captured {
+            return result;
+        }
+        let call = self
+            .suspended_library
+            .clone()
+            .ok_or("captured resume has no frozen library binding")?;
+        self.capture_budget_result(&call, result)
+    }
     pub fn source_location(&self) -> Option<SourceLocation> {
         self.last_source.clone()
     }
@@ -905,6 +978,94 @@ impl ProgramInvocation {
         }
     }
     pub fn resume(&mut self, payload: ResumePayload) -> Result<(), String> {
+        let event_payload = matches!(&payload, ResumePayload::Event { .. });
+        let mut captured_business = false;
+        let mut failure_outputs = None;
+        let payload = if let ResumePayload::LibraryTask { ticket, result } = payload {
+            if !matches!(self.state, InvocationState::Suspended(Suspension::HostTask { ticket: expected }) if expected == ticket)
+            {
+                return Err("library resume ticket does not match suspended invocation".into());
+            }
+            let call = self
+                .suspended_library
+                .clone()
+                .ok_or("library result targets a non-library task")?;
+            match result {
+                Ok(values) => ResumePayload::HostTask {
+                    ticket,
+                    result: Ok(values),
+                },
+                Err(error) => {
+                    // Attribution validates the exact declared code and field before
+                    // capture. Reserve its diagnostic/identity copies first.
+                    self.capture_budget_result(
+                        &call,
+                        self.budget.retain(call.error_attribution_bytes()),
+                    )?;
+                    let error = error.attributed(&call, self.last_source.clone());
+                    if call.error_mode() != blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        || error.kind != crate::LibraryCallErrorKind::Business
+                    {
+                        return Err(self.record_library_error(&call, error));
+                    }
+                    let text = error.code.len()
+                        + error.message.len()
+                        + error.field.as_ref().map_or(0, String::len);
+                    if [&error.code, &error.message]
+                        .into_iter()
+                        .any(|s| s.len() > self.limits.value_bytes)
+                        || error
+                            .field
+                            .as_ref()
+                            .is_some_and(|s| s.len() > self.limits.value_bytes)
+                    {
+                        return self.capture_budget_result(
+                            &call,
+                            Err("captured business error exceeds single-value budget".into()),
+                        );
+                    }
+                    let reservation = (|| {
+                        let bytes =
+                            crate::run_support::private_rows_bytes::<(String, Value)>(
+                                3,
+                                3 * 64 + text,
+                            )?
+                            .checked_add(crate::run_support::private_rows_bytes::<(
+                                String,
+                                ValueType,
+                            )>(3, 3 * 64)?)
+                            .ok_or("captured business error budget reservation overflow")?;
+                        self.budget.retain(bytes)
+                    })();
+                    self.capture_budget_result(&call, reservation)?;
+                    // Copy only bounded logical text after preflight; transport
+                    // String capacity is never retained as an uncharged value.
+                    let values = [
+                        ("code", error.code.clone()),
+                        ("message", error.message.clone()),
+                        ("field", error.field.as_ref().cloned().unwrap_or_default()),
+                    ]
+                    .into_iter()
+                    .map(|(key, text)| {
+                        (
+                            blueprint_definition::library_error_port_id(key)
+                                .expect("reserved error key")
+                                .to_string(),
+                            Value::Str(text),
+                        )
+                    })
+                    .collect();
+                    failure_outputs = Some(call.error_output_types());
+                    captured_business = true;
+                    ResumePayload::HostTask {
+                        ticket,
+                        result: Ok(values),
+                    }
+                }
+            }
+        } else {
+            payload
+        };
         let values = match (&self.state, payload) {
             (InvocationState::Suspended(Suspension::Delay(_)), ResumePayload::DelayElapsed) => {
                 HostValues::new()
@@ -928,13 +1089,36 @@ impl ProgramInvocation {
                 {
                     return Err("event resume contains an undeclared port".into());
                 }
+                let values = canonical_owned_arguments(
+                    &self.program.types,
+                    schema,
+                    values,
+                    &self.budget,
+                    self.limits.value_bytes,
+                )?;
+                let alias_copy = values.values().try_fold(0usize, |sum, value| {
+                    sum.checked_add(
+                        clone_payload_bytes(value)
+                            .checked_mul(2)
+                            .ok_or("event alias copy overflow")?,
+                    )
+                    .ok_or("event alias copy overflow")
+                })?;
+                self.budget.retain(
+                    alias_copy
+                        .checked_add(crate::run_support::private_rows_bytes::<(String, Value)>(
+                            schema.len() * 2,
+                            schema.iter().map(|p| p.name.len() + 64).sum(),
+                        )?)
+                        .ok_or("event alias reservation overflow")?,
+                )?;
                 let mut output = HostValues::new();
                 for port in schema {
                     let value = values
                         .get(&port.id)
                         .ok_or("event resume is missing a declared port")?;
-                    output.insert(port.id.to_string(), cast(value.clone(), port.ty)?);
-                    output.insert(port.name.clone(), cast(value.clone(), port.ty)?);
+                    output.insert(port.id.to_string(), cast(value.clone(), port.ty.clone())?);
+                    output.insert(port.name.clone(), cast(value.clone(), port.ty.clone())?);
                 }
                 output
             }
@@ -946,6 +1130,30 @@ impl ProgramInvocation {
                 },
             ) if *ticket == actual => {
                 let values = result?;
+                let values = if captured_business {
+                    values
+                } else if let Some(call) = self.suspended_library.clone() {
+                    self.budget.retain(
+                        crate::run_support::private_rows_bytes::<(PortId, Value)>(values.len(), 0)?,
+                    )?;
+                    let named = library_named_values(values)
+                        .map_err(|error| self.record_library_error(&call, error))?;
+                    let checked = call
+                        .validate_outputs_in(&self.program.types, named, self.limits.value_bytes)
+                        .map_err(|error| self.record_library_error(&call, error))?;
+                    self.budget.retain(
+                        crate::run_support::private_rows_bytes::<(String, Value)>(
+                            checked.len(),
+                            checked.len() * 64,
+                        )?,
+                    )?;
+                    checked
+                        .into_iter()
+                        .map(|(id, value)| (id.to_string(), value))
+                        .collect()
+                } else {
+                    values
+                };
                 if self
                     .suspended_node
                     .as_ref()
@@ -956,49 +1164,102 @@ impl ProgramInvocation {
                         validate_public_value(value)?;
                     }
                 }
-                validate_parameters(
-                    &values,
-                    self.suspended_host_outputs
-                        .as_deref()
-                        .ok_or("frozen host result schema is missing")?,
-                    self.limits.value_bytes,
-                )
-                .map_err(|error| {
-                    self.host_parameter_error(
-                        error,
-                        self.suspended_node.as_ref().and_then(|id| {
-                            self.frames
-                                .last()
-                                .and_then(|frame| frame.graph.nodes.get(id))
-                        }),
-                        "result",
+                if !captured_business {
+                    validate_parameters(
+                        &values,
+                        self.suspended_host_outputs
+                            .as_deref()
+                            .ok_or("frozen host result schema is missing")?,
+                        self.limits.value_bytes,
                     )
-                })?;
+                    .map_err(|error| {
+                        self.host_parameter_error(
+                            error,
+                            self.suspended_node.as_ref().and_then(|id| {
+                                self.frames
+                                    .last()
+                                    .and_then(|frame| frame.graph.nodes.get(id))
+                            }),
+                            "result",
+                        )
+                    })?;
+                }
                 values
             }
             _ => {
                 return Err("resume does not match the suspended invocation and generation".into());
             }
         };
+        let values = if !event_payload
+            && values
+                .values()
+                .any(|value| matches!(value, Value::Array(_) | Value::Struct(_) | Value::Enum(_)))
+        {
+            self.budget
+                .retain(crate::run_support::private_rows_bytes::<(
+                    String,
+                    ValueType,
+                    Value,
+                )>(
+                    values.len(), values.keys().map(String::len).sum()
+                )?)?;
+            let keys = values.keys().cloned().collect::<Vec<_>>();
+            let expected = keys
+                .iter()
+                .map(|k| {
+                    self.suspended_outputs
+                        .get(k)
+                        .cloned()
+                        .unwrap_or_else(|| values[k].value_type())
+                })
+                .collect::<Vec<_>>();
+            keys.into_iter()
+                .zip(self.canonical_owned_values(&expected, values.into_values().collect())?)
+                .collect()
+        } else {
+            values
+        };
         for value in values.values() {
-            validate_value(value, self.limits.value_bytes)?;
-            if matches!(value.value_type(), ValueType::Typed(_)) {
-                crate::validate_typed_value(
-                    &self.program.types,
-                    value.value_type(),
-                    value,
-                    crate::ValueVisitLimits {
-                        bytes: self.limits.value_bytes,
-                        ..Default::default()
-                    },
-                )?;
-            }
-            self.budget.retain(value_bytes(value))?;
+            self.resume_budget_result(
+                validate_value(value, self.limits.value_bytes),
+                captured_business,
+            )?;
+            // A completed host task delivers outputs once; cached aliases do not charge again.
+            self.resume_budget_result(self.budget.process_value(value), captured_business)?;
+            self.resume_budget_result(self.budget.retain(value_bytes(value)), captured_business)?;
         }
+        if self.suspended_node.is_some() {
+            let reservation = (|| {
+                let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
+                let payload_copy = resume_outputs.keys().try_fold(0usize, |sum, pin| {
+                    sum.checked_add(
+                        clone_payload_bytes(
+                            values
+                                .get(pin)
+                                .ok_or("resume result is missing a declared output")?,
+                        )
+                        .checked_mul(3)
+                        .ok_or("resume output copy overflow")?,
+                    )
+                    .ok_or("resume output copy overflow")
+                })?;
+                let rows = crate::run_support::private_rows_bytes::<(String, Value)>(
+                    resume_outputs.len() * 2,
+                    resume_outputs.keys().map(|s| s.len() * 2).sum(),
+                )?;
+                let bytes = payload_copy
+                    .checked_add(rows)
+                    .and_then(|n| n.checked_add(std::mem::size_of::<EffectResult>() + 256))
+                    .ok_or("resume output reservation overflow")?;
+                self.budget.retain(bytes)
+            })();
+            self.resume_budget_result(reservation, captured_business)?;
+        }
+        let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
         if let Some(node) = self.suspended_node.take() {
             let frame = self.frames.last_mut().ok_or("suspended frame is missing")?;
             let mut checked = HostValues::new();
-            for (pin, ty) in &self.suspended_outputs {
+            for (pin, ty) in resume_outputs {
                 checked.insert(
                     pin.clone(),
                     cast(
@@ -1006,12 +1267,18 @@ impl ProgramInvocation {
                             .get(pin)
                             .ok_or("resume result is missing a declared output")?
                             .clone(),
-                        *ty,
+                        ty.clone(),
                     )?,
                 );
             }
             frame.last_value = checked.values().next().cloned().unwrap_or(Value::None);
             frame.latest_outputs = checked.clone();
+            if captured_business {
+                frame.next = frame.graph.nodes[&node]
+                    .execution_outputs
+                    .get("failed")
+                    .cloned();
+            }
             frame.effects.insert(
                 node,
                 EffectResult {
@@ -1022,6 +1289,7 @@ impl ProgramInvocation {
         }
         self.suspended_outputs.clear();
         self.suspended_host_outputs = None;
+        self.suspended_library = None;
         self.invalidate();
         self.host_epoch = None;
         self.state = InvocationState::Ready;
@@ -1110,7 +1378,11 @@ impl ProgramInvocation {
                 };
                 break;
             }
-            if let Err(error) = self.tick(host) {
+            self.sync_tick_remaining = slice_steps - consumed;
+            self.sync_tick_used = 0;
+            let result = self.tick(host);
+            consumed = consumed.saturating_add(self.sync_tick_used);
+            if let Err(error) = result {
                 self.state = InvocationState::Faulted(error);
                 break;
             }
@@ -1147,6 +1419,15 @@ impl ProgramInvocation {
                     .nodes
                     .get(&id)
                     .ok_or("execution node is missing")?;
+                if matches!(
+                    source.kind,
+                    NodeKind::LibraryTask { .. } | NodeKind::LibraryFunction { .. }
+                ) {
+                    frame.effects.remove(&id);
+                    frame.latest_outputs.clear();
+                    frame.last_value = Value::None;
+                    self.library_error = None;
+                }
                 self.last_source = self
                     .program
                     .sources
@@ -1357,6 +1638,8 @@ impl ProgramInvocation {
         if pure_context
             && (node.kind.has_external_effect()
                 || node.kind.can_suspend()
+                || matches!(&node.kind, NodeKind::LibraryFunction { call }
+                    if call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
                 || matches!(
                     node.kind,
                     NodeKind::CallFunction {
@@ -1404,10 +1687,8 @@ impl ProgramInvocation {
             | NodeKind::EnumConst { .. }
             | NodeKind::EnumIs { .. } => {
                 let result = self.compute_collection(node, &evaluation.inputs)?;
-                let cost = crate::visit_value(&result, Default::default(), |_| Ok(()))?;
-                for _ in 0..cost.nodes {
-                    self.budget.step()?;
-                }
+                // Collection validation, copy work and output retention are precharged before cloning inputs.
+                output_precharged = true;
                 values.insert("out".into(), result);
             }
             NodeKind::ForEach { ty, body } => {
@@ -1418,7 +1699,7 @@ impl ProgramInvocation {
                 else {
                     return Err("ForEach expects typed array".into());
                 };
-                if array.ty() != *ty {
+                if array.ty() != ty {
                     return Err("ForEach array exact type differs".into());
                 }
                 if self.frames[index].function && matches!(body, EntryKey::Task(_)) {
@@ -1470,20 +1751,16 @@ impl ProgramInvocation {
                     .get(variable)
                     .ok_or("local is outside current frame graph")?
                     .clone();
-                values.insert("out".into(), cast(value, *ty)?);
+                values.insert("out".into(), cast(value, ty.clone())?);
             }
             NodeKind::SetLocal { variable, ty } => {
-                let value = cast(evaluation.inputs["value"].clone(), *ty)?;
+                let value = self
+                    .canonical_borrowed_values(&[(ty, &evaluation.inputs["value"])])?
+                    .pop()
+                    .expect("one value");
+                let value = cast(value, ty.clone())?;
                 if !self.frames[index].locals.contains_key(variable) {
                     return Err("local is outside current frame graph".into());
-                }
-                if matches!(ty, ValueType::Typed(_)) {
-                    crate::validate_typed_value(
-                        &self.program.types,
-                        *ty,
-                        &value,
-                        Default::default(),
-                    )?;
                 }
                 host.validate_local_value(&self.scope, &value)?;
                 self.budget.retain(value_bytes(&value))?;
@@ -1499,11 +1776,20 @@ impl ProgramInvocation {
             NodeKind::GetVariable { variable, ty } => {
                 values.insert(
                     "out".into(),
-                    cast(host.variable_get(&self.scope, *variable)?, *ty)?,
+                    cast(host.variable_get(&self.scope, *variable)?, ty.clone())?,
                 );
             }
             NodeKind::SetVariable { variable, ty } => {
-                let value = cast(evaluation.inputs["value"].clone(), *ty)?;
+                let value = self
+                    .canonical_borrowed_values(&[(ty, &evaluation.inputs["value"])])?
+                    .pop()
+                    .expect("one value");
+                let value = cast(value, ty.clone())?;
+                self.budget.retain(
+                    clone_payload_bytes(&value)
+                        .checked_add(std::mem::size_of::<Value>() + 64)
+                        .ok_or("variable copy reservation overflow")?,
+                )?;
                 host.variable_set(&self.scope, *variable, value.clone())?;
                 values.insert("out".into(), value);
                 changed = true;
@@ -1517,14 +1803,14 @@ impl ProgramInvocation {
             NodeKind::GetBinding { binding, ty } => {
                 values.insert(
                     "out".into(),
-                    cast(host.binding_get(&self.scope, *binding)?, *ty)?,
+                    cast(host.binding_get(&self.scope, *binding)?, ty.clone())?,
                 );
             }
             NodeKind::GetPublicProperty { import, port, ty } => {
                 let target = public_target(&evaluation.inputs)?;
                 let value = host.get_public_property(&self.scope, &call, *import, target)?;
                 validate_public_value(&value)?;
-                values.insert(port.to_string(), cast(value, *ty)?);
+                values.insert(port.to_string(), cast(value, ty.clone())?);
             }
             NodeKind::SubscribePublicSignal { import, event } => {
                 if self.frames[index].function {
@@ -1549,20 +1835,36 @@ impl ProgramInvocation {
                 if (self.frames[index].function || self.public_synchronous) && !synchronous {
                     return Err("function/public synchronous invocation cannot call a suspending public interface".into());
                 }
-                let mut args = NamedValues::new();
                 for (name, value) in &evaluation.inputs {
                     if name != "target" {
                         validate_public_value(value)?;
-                        args.insert(
-                            self.frames[index].layout.nodes[&node.id]
-                                .public_arguments
-                                .get(name)
-                                .copied()
-                                .ok_or("public port must have a stable PortId")?,
-                            value.clone(),
-                        );
+                        if !self.frames[index].layout.nodes[&node.id]
+                            .public_arguments
+                            .contains_key(name)
+                        {
+                            return Err("public port must have stable PortId".into());
+                        }
                     }
                 }
+                let args_values = self.canonical_borrowed_iter(
+                    evaluation
+                        .inputs
+                        .iter()
+                        .filter(|(name, _)| name.as_str() != "target")
+                        .map(|(name, value)| {
+                            (
+                                node.input_types.get(name).expect("validated frozen input"),
+                                value,
+                            )
+                        }),
+                )?;
+                let args = evaluation
+                    .inputs
+                    .keys()
+                    .filter(|name| name.as_str() != "target")
+                    .map(|name| self.frames[index].layout.nodes[&node.id].public_arguments[name])
+                    .zip(args_values)
+                    .collect();
                 host.invocation_retained_bytes(&self.scope, self.retained_bytes());
                 let ticket = if synchronous {
                     host.begin_synchronous_public_call(&self.scope, &call, *import, target, args)?
@@ -1580,7 +1882,7 @@ impl ProgramInvocation {
                         .iter()
                         .map(|(name, ty)| HostParameter {
                             name: name.clone(),
-                            ty: *ty,
+                            ty: ty.clone(),
                             object_kind: None,
                         })
                         .collect(),
@@ -1592,6 +1894,336 @@ impl ProgramInvocation {
                     self.capture_debug_wait(host, &call)?;
                 }
                 return Ok(());
+            }
+            NodeKind::LibraryFunction { call: binding }
+            | NodeKind::LibraryTask { call: binding } => {
+                self.library_error = None;
+                if binding.is_task() && self.frames[index].function {
+                    return Err(self.record_library_error(
+                        binding,
+                        crate::LibraryCallError::new(
+                            crate::LibraryCallErrorKind::Protocol,
+                            "cell.library.wait_in_function",
+                            "function cannot suspend on LibraryTask",
+                        ),
+                    ));
+                }
+                let public_target = if binding.public_context_import().is_some() {
+                    match evaluation
+                        .inputs
+                        .get(blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
+                    {
+                        Some(Value::Handle(
+                            target @ (RuntimeHandle::Owner(_) | RuntimeHandle::Instance(_)),
+                        )) => Some(*target),
+                        _ => {
+                            return Err(self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Input,
+                                    "cell.library.public_target",
+                                    "public_target requires an actual Owner or Instance handle",
+                                ),
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
+                let business_inputs: std::collections::BTreeMap<_, _> = evaluation
+                    .inputs
+                    .iter()
+                    .filter(|(key, _)| {
+                        !(public_target.is_some()
+                            && key.as_str() == blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
+                    })
+                    .collect();
+                if business_inputs.len() != binding.inputs().len() {
+                    return Err("library input set differs from frozen ports".into());
+                }
+                for key in business_inputs.keys() {
+                    let id = key
+                        .parse::<PortId>()
+                        .map_err(|_| "library input requires stable PortId")?;
+                    if binding.input_value_type(&id).is_none() {
+                        return Err("library input has unknown port".into());
+                    }
+                }
+                for (key, value) in &business_inputs {
+                    let id = key.parse::<PortId>().expect("validated stable port");
+                    binding
+                        .validate_input_ref_in(
+                            &self.program.types,
+                            id,
+                            value,
+                            self.limits.value_bytes,
+                        )
+                        .map_err(|e| self.record_library_error(binding, e))?;
+                }
+                binding
+                    .preflight_parameter_projection(&self.program.types, Default::default())
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                self.budget.retain(binding.parameter_bytes()).map_err(|m| {
+                    self.record_library_error(
+                        binding,
+                        crate::LibraryCallError::new(
+                            crate::LibraryCallErrorKind::Budget,
+                            "cell.library.parameter_budget",
+                            m,
+                        ),
+                    )
+                })?;
+                let args_values =
+                    self.canonical_borrowed_iter(business_inputs.iter().map(|(&key, &value)| {
+                        let id = key.parse::<PortId>().expect("validated stable port");
+                        (
+                            binding.input_value_type(&id).expect("validated port"),
+                            value,
+                        )
+                    }))?;
+                let args = business_inputs
+                    .keys()
+                    .map(|key| key.parse::<PortId>().expect("validated stable port"))
+                    .zip(args_values)
+                    .collect();
+                let args = binding
+                    .validate_inputs_in(&self.program.types, args, self.limits.value_bytes)
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                for value in args.values() {
+                    // Each actual library invocation processes all input aliases.
+                    self.budget.process_value(value)?;
+                    self.budget.retain(value_bytes(value)).map_err(|m| {
+                        self.record_library_error(
+                            binding,
+                            crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Budget,
+                                "cell.library.input_budget",
+                                m,
+                            ),
+                        )
+                    })?;
+                }
+                if binding.is_task() {
+                    host.invocation_retained_bytes(&self.scope, self.retained_bytes());
+                    let ticket = match public_target {
+                        Some(target) => host.begin_library_public_task(
+                            &self.scope,
+                            &call,
+                            binding,
+                            target,
+                            args,
+                        ),
+                        None => host.begin_library_task(&self.scope, &call, binding, args),
+                    }
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                    if ticket.instance != self.scope.instance {
+                        host.cancel_task(&self.scope, ticket);
+                        return Err(self.record_library_error(
+                            binding,
+                            crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Protocol,
+                                "cell.library.ticket",
+                                "library task returned a foreign instance",
+                            ),
+                        ));
+                    }
+                    self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                    self.suspended_node = Some(node.id.clone());
+                    self.suspended_outputs = binding.output_types();
+                    self.suspended_host_outputs = Some(
+                        binding
+                            .outputs()
+                            .iter()
+                            .map(|(id, _p)| HostParameter {
+                                name: id.to_string(),
+                                ty: binding.output_types()[&id.to_string()].clone(),
+                                object_kind: None,
+                            })
+                            .collect(),
+                    );
+                    self.suspended_library = Some(binding.clone());
+                    self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
+                    self.capture_debug_wait(host, &call)?;
+                    return Ok(());
+                }
+                let diagnostic_credit = binding.sync_error_capture_bytes();
+                if diagnostic_credit != 0 {
+                    self.capture_budget_result(binding, self.budget.retain(diagnostic_credit))?;
+                }
+                let outputs = if binding.is_sync_number_wasm() {
+                    let input = match args.values().next() {
+                        Some(Value::Float(input)) if args.len() == 1 => *input,
+                        _ => {
+                            return Err(self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Input,
+                                    "cell.library.sync_input",
+                                    "direct Number input is absent",
+                                ),
+                            ));
+                        }
+                    };
+                    let meter = crate::LibrarySyncMeter::new_with_slice(
+                        self.budget.clone(),
+                        self.sync_tick_remaining,
+                    )
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                    let result =
+                        host.library_sync_number(&self.scope, &call, binding, input, meter.clone());
+                    self.sync_tick_used =
+                        self.sync_tick_used.saturating_add(meter.slice_steps_used());
+                    self.sync_tick_remaining = self
+                        .sync_tick_remaining
+                        .saturating_sub(meter.slice_steps_used());
+                    let result = match result {
+                        Ok(value) => {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                meter.complete().map(|_| value)
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                meter.complete_after_sdk("ok").map(|_| value)
+                            }
+                        }
+                        Err(error) => {
+                            // A typed business signal cannot conceal an earlier
+                            // meter failure or omit actual guest accounting.
+                            let result = if error.kind == crate::LibraryCallErrorKind::Business {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    meter.complete().and_then(|_| Err(error))
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    meter
+                                        .complete_after_sdk("declared_business")
+                                        .and_then(|_| Err(error))
+                                }
+                            } else {
+                                Err(meter.failure().unwrap_or(error))
+                            };
+                            meter.close();
+                            result
+                        }
+                    };
+                    result.and_then(|value| {
+                        if !value.is_finite() {
+                            return Err(crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Output,
+                                "cell.library.sync_output",
+                                "direct Number result must be finite",
+                            ));
+                        }
+                        Ok([(
+                            binding
+                                .outputs()
+                                .keys()
+                                .next()
+                                .expect("validated sync output")
+                                .to_owned(),
+                            Value::Float(if value == 0.0 { 0.0 } else { value }),
+                        )]
+                        .into_iter()
+                        .collect())
+                    })
+                } else {
+                    match public_target {
+                        Some(target) => {
+                            host.library_public_function(&self.scope, &call, binding, target, args)
+                        }
+                        None => host.library_function(&self.scope, &call, binding, args),
+                    }
+                };
+                match outputs {
+                    Ok(outputs) => {
+                        let outputs = binding
+                            .validate_outputs_in(
+                                &self.program.types,
+                                outputs,
+                                self.limits.value_bytes,
+                            )
+                            .map_err(|e| self.record_library_error(binding, e))?;
+                        for value in outputs.values() {
+                            self.budget.process_value(value)?;
+                            self.budget
+                                .retain(value_bytes(value).saturating_add(node.id.len()))
+                                .map_err(|m| {
+                                    self.record_library_error(
+                                        binding,
+                                        crate::LibraryCallError::new(
+                                            crate::LibraryCallErrorKind::Budget,
+                                            "cell.library.output_budget",
+                                            m,
+                                        ),
+                                    )
+                                })?;
+                        }
+                        values = outputs
+                            .into_iter()
+                            .map(|(id, v)| (id.to_string(), v))
+                            .collect();
+                    }
+                    Err(error) => {
+                        // Sync errors have their own frozen-catalogue credit,
+                        // prepaid before Host/guest entry, never the scalar 8B.
+                        if diagnostic_credit == 0 {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        let error = error.attributed(binding, self.last_source.clone());
+                        // Profile validation applies to ordinary propagation too.
+                        // Attribution/system failures keep their original priority.
+                        if error.kind != crate::LibraryCallErrorKind::Business {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        if error.field.is_some()
+                            || !binding.spec().errors.iter().any(|declared| {
+                                declared.code == error.code && declared.description == error.message
+                            })
+                        {
+                            return Err(self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Protocol,
+                                    "cell.library.sync_error_catalog",
+                                    "synchronous business error differs from the frozen catalogue",
+                                ),
+                            ));
+                        }
+                        if binding.error_mode()
+                            != blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        if error.code.len() > self.limits.value_bytes
+                            || error.message.len() > self.limits.value_bytes
+                        {
+                            return self.capture_budget_result(
+                                binding,
+                                Err("captured business error exceeds single-value budget".into()),
+                            );
+                        }
+                        values = [
+                            ("code", error.code),
+                            ("message", error.message),
+                            ("field", String::new()),
+                        ]
+                        .into_iter()
+                        .map(|(key, text)| {
+                            (
+                                blueprint_definition::library_error_port_id(key)
+                                    .expect("reserved error key")
+                                    .to_string(),
+                                Value::Str(text),
+                            )
+                        })
+                        .collect();
+                        next = "failed";
+                    }
+                }
+                output_precharged = true;
+                changed = binding.is_write();
             }
             NodeKind::HostQuery {
                 operation, outputs, ..
@@ -1624,7 +2256,25 @@ impl ProgramInvocation {
                 {
                     return Err("compiled host node signature differs from the catalog".into());
                 }
-                let args: HostValues = evaluation.inputs.clone().into_iter().collect();
+                if evaluation.inputs.len() != spec.inputs.len() {
+                    return Err("host input set differs from frozen schema".into());
+                }
+                for port in &spec.inputs {
+                    if !evaluation.inputs.contains_key(&port.name) {
+                        return Err("host input missing declared field".into());
+                    }
+                }
+                let args_values = self.canonical_borrowed_iter(
+                    spec.inputs
+                        .iter()
+                        .map(|port| (&port.ty, &evaluation.inputs[&port.name])),
+                )?;
+                let args: HostValues = spec
+                    .inputs
+                    .iter()
+                    .map(|port| port.name.clone())
+                    .zip(args_values)
+                    .collect();
                 validate_parameters(&args, &spec.inputs, self.limits.value_bytes)
                     .map_err(|error| self.host_parameter_error(error, Some(node), "arguments"))?;
                 if expected == HostOperationKind::Task {
@@ -1680,15 +2330,18 @@ impl ProgramInvocation {
                     .event_schemas
                     .get(event)
                     .ok_or("emitted event is undeclared")?;
-                let mut args = NamedValues::new();
                 for port in schema {
-                    let value = evaluation
-                        .inputs
-                        .get(&port.id.to_string())
-                        .or_else(|| evaluation.inputs.get(&port.name))
-                        .ok_or("emitted event argument is missing")?;
-                    args.insert(port.id, cast(value.clone(), port.ty)?);
+                    if event_input(&evaluation.inputs, port).is_none() {
+                        return Err("emitted event argument missing".into());
+                    }
                 }
+                let args_values = self.canonical_borrowed_iter(schema.iter().map(|port| {
+                    (
+                        &port.ty,
+                        event_input(&evaluation.inputs, port).expect("validated event input"),
+                    )
+                }))?;
+                let args = schema.iter().map(|port| port.id).zip(args_values).collect();
                 let target = event_target(&evaluation.inputs, self.scope.instance)?;
                 if target != self.scope.instance && !self.program.public_events.contains(event) {
                     return Err("cross-instance emit requires a public event interface".into());
@@ -1736,7 +2389,7 @@ impl ProgramInvocation {
                             .checked_add(512)
                             .ok_or("execution retained data budget exhausted")?,
                     )?;
-                    args.insert(port.id, cast(value.clone(), port.ty)?);
+                    args.insert(port.id, cast(value.clone(), port.ty.clone())?);
                 }
                 let graph = self
                     .program
@@ -1830,7 +2483,7 @@ impl ProgramInvocation {
                     outputs: vec![EntryPort {
                         id: cell_id::SystemIdGenerator.generate(),
                         name: output_pin.clone(),
-                        ty: *output_ty,
+                        ty: output_ty.clone(),
                     }],
                 };
                 let mut child = Frame::new(
@@ -1868,7 +2521,7 @@ impl ProgramInvocation {
                                 .get(pin)
                                 .ok_or("return output is missing")?
                                 .clone(),
-                            *ty,
+                            ty.clone(),
                         )?,
                     );
                 }
@@ -1954,19 +2607,36 @@ impl ProgramInvocation {
                 values.insert(pin, value);
             }
         }
+        let values = if values
+            .values()
+            .any(|value| matches!(value, Value::Array(_) | Value::Struct(_) | Value::Enum(_)))
+        {
+            self.budget
+                .retain(crate::run_support::private_rows_bytes::<(
+                    String,
+                    ValueType,
+                    Value,
+                )>(
+                    values.len(), values.keys().map(String::len).sum()
+                )?)?;
+            let keys = values.keys().cloned().collect::<Vec<_>>();
+            let expected = keys
+                .iter()
+                .map(|k| {
+                    node.output_types
+                        .get(k)
+                        .cloned()
+                        .unwrap_or_else(|| values[k].value_type())
+                })
+                .collect::<Vec<_>>();
+            keys.into_iter()
+                .zip(self.canonical_owned_values(&expected, values.into_values().collect())?)
+                .collect()
+        } else {
+            values
+        };
         for value in values.values() {
             validate_value(value, self.limits.value_bytes)?;
-            if matches!(value.value_type(), ValueType::Typed(_)) {
-                crate::validate_typed_value(
-                    &self.program.types,
-                    value.value_type(),
-                    value,
-                    crate::ValueVisitLimits {
-                        bytes: self.limits.value_bytes,
-                        ..Default::default()
-                    },
-                )?;
-            }
             if !output_precharged {
                 self.budget
                     .retain(value_bytes(value).saturating_add(node.id.len()))?;
@@ -1976,8 +2646,9 @@ impl ProgramInvocation {
             self.invalidate();
             self.host_epoch = Some(host.state_epoch(&self.scope));
         }
-        let host_boundary =
-            matches!(node.kind, NodeKind::HostCommand { .. }) && host.safe_point_required();
+        let host_boundary = (matches!(node.kind, NodeKind::HostCommand { .. })
+            || matches!(&node.kind, NodeKind::LibraryFunction { call } if call.is_write()))
+            && host.safe_point_required();
         let debug_after = if node.kind.is_effect() {
             Some((
                 self.frames[index].id,
@@ -2024,6 +2695,17 @@ impl ProgramInvocation {
             .frames
             .last_mut()
             .ok_or("evaluation frame is missing")?;
+        let copy = values.values().try_fold(0usize, |sum, value| {
+            sum.checked_add(
+                clone_payload_bytes(value)
+                    .checked_mul(3)
+                    .ok_or("evaluation alias copy overflow")?,
+            )
+            .ok_or("evaluation alias copy overflow")
+        })?;
+        // Existing evaluation/layout reservations already cover these slots;
+        // only actual additional String payload copies belong to this delta.
+        self.budget.retain(copy)?;
         let value = values.get(&evaluation.pin).cloned().unwrap_or(Value::None);
         frame.last_value = value.clone();
         if evaluation.flow {
@@ -2056,6 +2738,66 @@ impl ProgramInvocation {
     }
     fn complete_frame(&mut self) -> Result<(), String> {
         let frame = self.frames.last().ok_or("completed frame is missing")?;
+        for (port, key) in frame
+            .entry
+            .outputs
+            .iter()
+            .zip(&frame.parameters.output_keys)
+        {
+            if frame
+                .context
+                .outputs
+                .get(key)
+                .or_else(|| frame.context.outputs.get(&port.name))
+                .or_else(|| frame.latest_outputs.get(key))
+                .or_else(|| frame.latest_outputs.get(&port.name))
+                .or_else(|| (frame.entry.outputs.len() == 1).then_some(&frame.last_value))
+                .is_none()
+            {
+                return Err("entry did not produce a declared output".into());
+            }
+        }
+        let snapshot = frame
+            .entry
+            .outputs
+            .iter()
+            .zip(&frame.parameters.output_keys)
+            .map(|(port, key)| {
+                (
+                    &port.ty,
+                    frame
+                        .context
+                        .outputs
+                        .get(key)
+                        .or_else(|| frame.context.outputs.get(&port.name))
+                        .or_else(|| frame.latest_outputs.get(key))
+                        .or_else(|| frame.latest_outputs.get(&port.name))
+                        .or_else(|| (frame.entry.outputs.len() == 1).then_some(&frame.last_value))
+                        .expect("validated output"),
+                )
+            });
+        let alias_copy = snapshot.clone().try_fold(0usize, |sum, (_, value)| {
+            sum.checked_add(
+                clone_payload_bytes(value)
+                    .checked_mul(2)
+                    .ok_or("return alias copy overflow")?,
+            )
+            .ok_or("return alias copy overflow")
+        })?;
+        self.budget.retain(
+            alias_copy
+                .checked_add(crate::run_support::private_rows_bytes::<(
+                    PortId,
+                    String,
+                    Value,
+                )>(
+                    frame.entry.outputs.len() * 3,
+                    frame.entry.outputs.iter().map(|p| p.name.len() + 64).sum(),
+                )?)
+                .ok_or("return alias reservation overflow")?,
+        )?;
+        let canonical = self.canonical_borrowed_iter(snapshot)?;
+        let mut canonical = canonical.into_iter();
         let mut output = NamedValues::new();
         let mut values = HostValues::new();
         for (port, key) in frame
@@ -2064,18 +2806,11 @@ impl ProgramInvocation {
             .iter()
             .zip(&frame.parameters.output_keys)
         {
-            let value = frame
-                .context
-                .outputs
-                .get(key)
-                .or_else(|| frame.context.outputs.get(&port.name))
-                .or_else(|| frame.latest_outputs.get(key))
-                .or_else(|| frame.latest_outputs.get(&port.name))
-                .cloned()
-                .or_else(|| (frame.entry.outputs.len() == 1).then(|| frame.last_value.clone()))
-                .ok_or("entry did not produce a declared output")?;
-            let value = cast(value, port.ty)?;
+            let value = canonical.next().expect("declared output snapshot");
+            let value = cast(value, port.ty.clone())?;
             validate_value(&value, self.limits.value_bytes)?;
+            // Returning a frame delivers its declared outputs, not intermediate cache slots.
+            self.budget.process_value(&value)?;
             output.insert(port.id, value.clone());
             values.insert(key.clone(), value.clone());
             // A canonical output always wins over an equal display-name alias,
@@ -2241,6 +2976,7 @@ fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
             | NodeKind::Delay
             | NodeKind::WaitEvent { .. }
             | NodeKind::HostTask { .. }
+            | NodeKind::LibraryTask { .. }
             | NodeKind::CallTask { .. }
             | NodeKind::PublicCall { .. }
             | NodeKind::SubscribePublicSignal { .. }
@@ -2275,7 +3011,9 @@ fn validate_parameters(
     for port in schema {
         let value = values.get(&port.name).ok_or("host parameter is missing")?;
         validate_value(value, limit)?;
-        cast(value.clone(), port.ty)?;
+        if !port.ty.can_cast_from(&value.value_type()) {
+            return Err("host parameter type is incompatible".into());
+        }
         if matches!(port.ty, ValueType::Handle) && !matches!(value, Value::Handle(_))
             || matches!(port.ty, ValueType::Resource) && !matches!(value, Value::Resource(_))
         {
@@ -2339,3 +3077,194 @@ pub fn validate_public_value(value: &Value) -> Result<(), String> {
 #[cfg(test)]
 #[path = "invocation/prepared_tests.rs"]
 mod prepared_tests;
+
+fn library_named_values(values: HostValues) -> Result<NamedValues, crate::LibraryCallError> {
+    values
+        .into_iter()
+        .map(|(key, value)| {
+            key.parse().map(|id| (id, value)).map_err(|_| {
+                crate::LibraryCallError::new(
+                    crate::LibraryCallErrorKind::Protocol,
+                    "cell.library.port",
+                    "library value key is not a stable PortId",
+                )
+            })
+        })
+        .collect()
+}
+
+impl ProgramInvocation {
+    fn canonical_owned_values(
+        &self,
+        expected: &[ValueType],
+        values: Vec<Value>,
+    ) -> Result<Vec<Value>, String> {
+        let mut limits = crate::CanonicalLimits {
+            value: crate::ValueVisitLimits {
+                bytes: self.limits.value_bytes,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cost = crate::estimate_canonical_cost(
+            &self.program.types,
+            expected.iter().zip(values.iter()),
+            limits,
+            false,
+        )?;
+        reserve_canonical_cost(&self.budget, cost, values.iter().map(value_bytes).sum(), 0)?;
+        limits.copy_bytes = cost.copy_bytes;
+        limits.temporary_bytes = cost.temporary_bytes;
+        let candidate =
+            crate::prepare_canonical_owned(&self.program.types, expected, values, limits)
+                .map_err(|e| e.message)?;
+        candidate.materialize().map_err(|e| e.message)
+    }
+    fn canonical_borrowed_values(
+        &self,
+        inputs: &[(&ValueType, &Value)],
+    ) -> Result<Vec<Value>, String> {
+        self.canonical_borrowed_iter(inputs.iter().copied())
+    }
+    fn canonical_borrowed_iter<'a, I>(&self, inputs: I) -> Result<Vec<Value>, String>
+    where
+        I: Iterator<Item = (&'a ValueType, &'a Value)> + Clone,
+    {
+        canonical_borrowed_inputs(
+            &self.program.types,
+            inputs,
+            &self.budget,
+            self.limits.value_bytes,
+        )
+    }
+}
+// Private callers use immutable standard slice/map iterators. Public preflight
+// consumes a single iterator pass and never relies on Clone stability.
+fn canonical_borrowed_inputs<'a, I>(
+    table: &crate::TypeTable,
+    inputs: I,
+    budget: &RunBudget,
+    value_limit: usize,
+) -> Result<Vec<Value>, String>
+where
+    I: Iterator<Item = (&'a ValueType, &'a Value)> + Clone,
+{
+    let mut limits = crate::CanonicalLimits {
+        value: crate::ValueVisitLimits {
+            bytes: value_limit,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let cost = crate::estimate_canonical_cost(table, inputs.clone(), limits, true)?;
+    let roots = inputs.clone().count();
+    let projection = crate::run_support::private_rows_bytes::<(&ValueType, &Value)>(roots, 0)?;
+    reserve_canonical_cost(
+        budget,
+        cost,
+        inputs.clone().map(|(_, value)| value_bytes(value)).sum(),
+        projection,
+    )?;
+    let mut expected = Vec::new();
+    expected
+        .try_reserve_exact(roots)
+        .map_err(|_| "canonical expected allocation failed")?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(roots)
+        .map_err(|_| "canonical references allocation failed")?;
+    for (ty, value) in inputs {
+        expected.push(ty.clone());
+        values.push(value);
+    }
+    limits.copy_bytes = cost.copy_bytes;
+    limits.temporary_bytes = cost.temporary_bytes;
+    let candidate = crate::prepare_canonical_borrowed(table, &expected, &values, limits)?;
+    candidate.materialize()
+}
+fn canonical_owned_arguments(
+    table: &crate::TypeTable,
+    schema: &[EntryPort],
+    mut args: NamedValues,
+    budget: &RunBudget,
+    limit: usize,
+) -> Result<NamedValues, String> {
+    if args.len() != schema.len()
+        || args
+            .keys()
+            .any(|id| !schema.iter().any(|port| port.id == *id))
+    {
+        return Err("canonical argument set differs from declared ports".into());
+    }
+    let mut limits = crate::CanonicalLimits {
+        value: crate::ValueVisitLimits {
+            bytes: limit,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let cost = crate::estimate_canonical_cost(
+        table,
+        schema.iter().map(|port| (&port.ty, &args[&port.id])),
+        limits,
+        false,
+    )?;
+    let wrappers =
+        crate::run_support::private_rows_bytes::<(PortId, ValueType, Value)>(schema.len(), 0)?;
+    reserve_canonical_cost(budget, cost, args.values().map(value_bytes).sum(), wrappers)?;
+    let expected = schema.iter().map(|p| p.ty.clone()).collect::<Vec<_>>();
+    let values = schema
+        .iter()
+        .map(|p| args.remove(&p.id).expect("validated port"))
+        .collect::<Vec<_>>();
+    limits.copy_bytes = cost.copy_bytes;
+    limits.temporary_bytes = cost.temporary_bytes;
+    let output = crate::prepare_canonical_owned(table, &expected, values, limits)
+        .map_err(|e| e.message)?
+        .materialize()
+        .map_err(|e| e.message)?;
+    Ok(schema.iter().map(|p| p.id).zip(output).collect())
+}
+
+// Existing boundary callers separately retain value_bytes after normalization.
+// Gate the full resulting capacity before creating recipes or copying payload,
+// and charge the additional capacity now so that later logical retention does
+// not omit spare String capacity or charge its existing logical bytes twice.
+fn reserve_canonical_cost(
+    budget: &RunBudget,
+    cost: crate::CanonicalCost,
+    logical_retained: usize,
+    projection: usize,
+) -> Result<(), String> {
+    let allocation = cost
+        .copy_bytes
+        .checked_add(cost.temporary_bytes)
+        .and_then(|n| n.checked_add(projection))
+        .ok_or("canonical reservation overflow")?;
+    let capacity_delta = cost.retained_bytes.saturating_sub(logical_retained);
+    let reservation = allocation
+        .checked_add(capacity_delta)
+        .ok_or("canonical capacity reservation overflow")?;
+    let complete = allocation
+        .checked_add(cost.retained_bytes.max(logical_retained))
+        .ok_or("canonical retained reservation overflow")?;
+    if complete > budget.remaining_bytes() {
+        return Err("execution retained data budget exhausted".into());
+    }
+    budget.retain(reservation)
+}
+
+fn clone_payload_bytes(value: &Value) -> usize {
+    match value {
+        Value::Str(v) | Value::Text(v) | Value::Name(v) | Value::Object(v) => v.len(),
+        _ => 0,
+    }
+}
+
+fn event_input<'a>(inputs: &'a HashMap<String, Value>, port: &EntryPort) -> Option<&'a Value> {
+    inputs
+        .iter()
+        .find(|(key, _)| key.parse::<PortId>().ok() == Some(port.id))
+        .map(|(_, value)| value)
+        .or_else(|| inputs.get(&port.name))
+}

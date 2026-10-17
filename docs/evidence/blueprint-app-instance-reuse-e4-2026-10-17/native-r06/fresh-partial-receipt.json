@@ -1,0 +1,91 @@
+{
+  "status": "blocked-output-count-mismatch",
+  "artifact": {
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "executable_sha256": "4a15fd8ff348107a83cba7ec01eacac4f71f32487bb5b71b9c8c195c9ac5c590",
+    "bridge": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+    "bridge_sha256": "ccd261866fe65215a24a787c310770b78058100eab29b269a857d0106588dde3",
+    "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/handoff.json",
+    "product_receipt_sha256": "15a7669605050efa9e911b4d6d1c28d854f0f2309ae9a02d18e36ca7f5341542",
+    "contract_sha256": "96efafaedb0af8004ab173c384d669589aa4ec82bfbffffc7d40dabd4e8b706d",
+    "engine_sha256": "53990e8a0412c95965edc32e1c043c405dffcdb5f4c2503698a7fc46a93f8e94",
+    "client_sha256": "1200931d0d94eb25c49e0260698ac11322d1a1a2c25747de05c329d0e1c3a583",
+    "script_sha256": "e37a66a10504b71c650a6a148134dd384f9daabd348d894ae07b27940f965921",
+    "qa_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/qa-copies/E4R6ButtonQA.cell"
+  },
+  "run": "bprun:01a14933-c495-7e40-a69d-6e8de8f5d087",
+  "ui_owner": {
+    "generation": 1,
+    "owner": "bpowner:01a14933-c496-7b00-a212-ad1e72ac8a34",
+    "run": "bprun:01a14933-c495-7e40-a69d-6e8de8f5d087"
+  },
+  "real_mouse_inputs": [
+    {
+      "ordinal": 1,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    },
+    {
+      "ordinal": 2,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    },
+    {
+      "ordinal": 3,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    },
+    {
+      "ordinal": 4,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    },
+    {
+      "ordinal": 5,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    },
+    {
+      "ordinal": 6,
+      "coordinates": [
+        36,
+        51
+      ],
+      "fresh_AX_after": true
+    }
+  ],
+  "public_observe_after_first": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-fresh-r06/event-1-ui.json",
+  "observe_interaction_blocked": false,
+  "normal_stop": true,
+  "visible_console_values": [
+    0
+  ],
+  "visible_total_log_rows": 3,
+  "expected_values": [
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/fresh-six-clicks-actual-console.png",
+  "limits": "未证明六事件被Button接受；不以鼠标发送次数冒充事件成功，未做qualified。",
+  "journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-fresh-r06/journal.json"
+}

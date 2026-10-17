@@ -1,0 +1,70 @@
+{
+  "status": "preparation_v3_frozen_targeted12_passed_full_products_pending",
+  "phase_commit": null,
+  "recorded_at_UTC": "2026-10-15T10:33:50.185343+00:00",
+  "manifest_sha256": "d220a6e30be571937254f4b0db9fc35810ba34be55a6cd755e282e6077a24327",
+  "v2_source_not_overwritten": true,
+  "changed_from_v2": {
+    "production_sources": [
+      "app/cell_editor/src/application_run.rs",
+      "app/cell_editor/src/ui/application_run.rs"
+    ],
+    "test_sources": [
+      "app/cell_editor/src/ui/function_library_background_tests.rs"
+    ]
+  },
+  "original_six_four_source_proof": [
+    {
+      "path": "app/cell_editor/src/ui/application_run_preparation_tests.rs",
+      "v3_recorded_sha256": "415810ec05007da0b49b7c3a0c1562f7ec5c8900cb5d97ecab306784419f4b29",
+      "v2_full_before_sha256": "415810ec05007da0b49b7c3a0c1562f7ec5c8900cb5d97ecab306784419f4b29",
+      "v2_full_after_sha256": "415810ec05007da0b49b7c3a0c1562f7ec5c8900cb5d97ecab306784419f4b29",
+      "git_HEAD_sha256": "415810ec05007da0b49b7c3a0c1562f7ec5c8900cb5d97ecab306784419f4b29",
+      "all_equal": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/breakpoint_binding_tests.rs",
+      "v3_recorded_sha256": "1adee92b2313613100df411b0d30a23353c189bd697afea0d9e41b04556d4e93",
+      "v2_full_before_sha256": "1adee92b2313613100df411b0d30a23353c189bd697afea0d9e41b04556d4e93",
+      "v2_full_after_sha256": "1adee92b2313613100df411b0d30a23353c189bd697afea0d9e41b04556d4e93",
+      "git_HEAD_sha256": "1adee92b2313613100df411b0d30a23353c189bd697afea0d9e41b04556d4e93",
+      "all_equal": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/debug_execution_p6_tests.rs",
+      "v3_recorded_sha256": "60d4830d11e80e70d732a87ddc822082679a06cba1e0de26c14b53a5083ae1db",
+      "v2_full_before_sha256": "60d4830d11e80e70d732a87ddc822082679a06cba1e0de26c14b53a5083ae1db",
+      "v2_full_after_sha256": "60d4830d11e80e70d732a87ddc822082679a06cba1e0de26c14b53a5083ae1db",
+      "git_HEAD_sha256": "60d4830d11e80e70d732a87ddc822082679a06cba1e0de26c14b53a5083ae1db",
+      "all_equal": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/debug_inspection_tests.rs",
+      "v3_recorded_sha256": "5e13bcf9995c791bf269918bff7abba31c54db01b18e517961fe2fbab5cbe685",
+      "v2_full_before_sha256": "5e13bcf9995c791bf269918bff7abba31c54db01b18e517961fe2fbab5cbe685",
+      "v2_full_after_sha256": "5e13bcf9995c791bf269918bff7abba31c54db01b18e517961fe2fbab5cbe685",
+      "git_HEAD_sha256": "5e13bcf9995c791bf269918bff7abba31c54db01b18e517961fe2fbab5cbe685",
+      "all_equal": true
+    }
+  ],
+  "red_binary_metadata_matches_v2_manifest": true,
+  "scope": "Uses recorded v2/v3 manifests, raw logs and HEAD test bytes only; current preparation-v3 production code not read or reclassified as v2. Current shared binary is not claimed to still equal the historical red binary.",
+  "results": {
+    "exact_v2_original_six_red": {
+      "passed": 0,
+      "failed": 6,
+      "seconds": 20.04
+    },
+    "final_original_six_plus_Host_six": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 26.13
+    }
+  },
+  "pending": [
+    "Post-v3 complete App/Host gates",
+    "Native/Web v3 products and fresh actual acceptance",
+    "Phase source/commit confirmation; M6A not passed or complete"
+  ]
+}

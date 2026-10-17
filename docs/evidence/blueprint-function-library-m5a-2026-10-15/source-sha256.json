@@ -1,0 +1,8 @@
+{
+  "project/README.md": "d25a5b522bb1e6ae980c379fe8b88393581b9da8e84f1568dc3f5ada3f7d4917",
+  "project/src/lib.rs": "7020692251edd5795a94ef0e0518ae5c2e89d551e4f553a1504623b66b89c1c9",
+  "project/src/open.rs": "418d39215cf318997cc518e8c9a27af108e2bb15ddf2d4340be394ef37a1f410",
+  "project/src/resource_package.rs": "85b875de60a635218c957adc66f94d7fbf36c7576fa0471a05d98803544ca564",
+  "project/src/saved_resource_package_access_tests.rs": "a46e3dc15da71cd06de7631f4793e6834e5668cd054824e9778e6ea665c4a0e1",
+  "project/tests/saved_resource_package.rs": "4d075097750c77766b2ebc553542423578adf749fa4442d0ca2e333d446381a8"
+}

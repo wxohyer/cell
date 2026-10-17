@@ -15,7 +15,7 @@ cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_storage = { workspace = true }
 editor_resources = { path = "../resources" }
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }
@@ -23,6 +23,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Exact author-contract fixtures use the production SDK digest, never a parallel hash.
+cell_blueprint_function = { workspace = true, default-features = false }
 cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }

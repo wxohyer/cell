@@ -1,0 +1,60 @@
+[package]
+name = "cell_blueprint_function"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["macros"]
+macros = ["dep:cell_blueprint_function_macros"]
+
+[dependencies]
+blueprint_definition = { workspace = true }
+cell_id = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_canonicalizer = { workspace = true }
+sha2 = { workspace = true }
+cell_blueprint_function_macros = { workspace = true, optional = true }
+
+[[example]]
+name = "tagged_library"
+required-features = ["macros"]
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
+
+[[example]]
+name = "host_task_guest"
+path = "examples/host_task_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "host_task_vectors"
+path = "examples/host_task_vectors.rs"
+required-features = ["macros"]
+
+[[example]]
+name = "public_number_guest"
+path = "examples/public_number_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "public_number_vectors"
+path = "examples/public_number_vectors.rs"
+required-features = ["macros"]
+
+[[example]]
+name = "animator_guest"
+path = "examples/animator_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "animator_vectors"
+path = "examples/animator_vectors.rs"
+required-features = ["macros"]

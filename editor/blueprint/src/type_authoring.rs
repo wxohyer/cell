@@ -252,7 +252,23 @@ pub fn apply(
             if !(1..=4096).contains(max) {
                 return Err(fail("array capacity out of range"));
             }
+            let element_numeric = match old.as_ref().map(|d| &d.body) {
+                Some(TypeDeclarationKind::Array {
+                    element: prior,
+                    element_numeric: Some(numeric),
+                    ..
+                }) => {
+                    if *prior != element {
+                        return Err(fail(
+                            "NeedsRebind: explicitly constrained array element type cannot be changed implicitly",
+                        ));
+                    }
+                    Some(numeric.clone())
+                }
+                _ => None,
+            };
             TypeDeclarationKind::Array {
+                element_numeric,
                 element,
                 max_items: *max as u32,
             }
@@ -311,14 +327,23 @@ pub fn apply(
                     } else {
                         SystemIdGenerator.generate()
                     };
+                    let data_type = crate::public_interface::parse_pin_type_semantic(
+                        values
+                            .get(&name("behavior.type"))
+                            .ok_or_else(|| fail("field type required"))?,
+                    )?;
+                    let numeric=match old.as_ref().map(|d| &d.body) {
+                        Some(TypeDeclarationKind::Struct { fields }) => fields.iter().find(|f| f.id==field).map(|prior| {
+                            if prior.numeric.is_some() && prior.data_type!=data_type {return Err(fail("NeedsRebind: explicitly constrained field type cannot be changed implicitly"));}
+                            Ok(prior.numeric.clone())
+                        }).transpose()?.flatten(),
+                        _ => None,
+                    };
                     fields.push(StructFieldDeclaration {
+                        numeric,
                         id: field,
                         name: label.clone(),
-                        data_type: crate::public_interface::parse_pin_type_semantic(
-                            values
-                                .get(&name("behavior.type"))
-                                .ok_or_else(|| fail("field type required"))?,
-                        )?,
+                        data_type,
                     });
                 } else {
                     if values
@@ -372,4 +397,62 @@ pub fn apply(
     definition
         .validate(Default::default())
         .map_err(|e| fail(e.to_string()))
+}
+
+/// A member choice carries the selected import address; library member IDs stay
+/// immutable even when the containing author document is copied.
+pub fn resolved_member_ref(
+    document: CellId,
+    definition: &BlueprintDefinition,
+    ty: PinType,
+    group: &str,
+    id: impl std::fmt::Display,
+) -> Result<SemanticRef, ProjectCommandError> {
+    definition
+        .type_declaration(ty)
+        .map_err(|e| fail(e.to_string()))?;
+    let path = match ty {
+        PinType::LibraryType { import, type_id } => format!(
+            "behavior/{}/library_imports/{import}/types/{type_id}/{group}/{id}",
+            definition.id
+        ),
+        PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        } => format!(
+            "behavior/{}/imports/{import}/library_types/{library}/types/{type_id}/{group}/{id}",
+            definition.id
+        ),
+        PinType::ImportedType { import, type_id } => {
+            let signature = &definition
+                .imports
+                .iter()
+                .find(|i| i.id == import)
+                .ok_or_else(|| fail("type context missing"))?
+                .signature;
+            let (source, _) =
+                crate::public_interface::definition_type_contract(signature, type_id)?;
+            return Ok(member_ref(
+                source.asset,
+                source.definition,
+                type_id,
+                group,
+                id,
+            ));
+        }
+        PinType::NamedType(type_id) => {
+            return Ok(member_ref(document, definition.id, type_id, group, id));
+        }
+        _ => return Err(fail("member selection requires nominal type")),
+    };
+    Ok(SemanticRef::document_path(
+        name(if group == "fields" {
+            "blueprint.type_field"
+        } else {
+            "blueprint.type_variant"
+        }),
+        document,
+        SemanticPath::new(path).map_err(|e| fail(e.to_string()))?,
+    ))
 }

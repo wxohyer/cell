@@ -44,6 +44,54 @@ pub(crate) fn local_kind(
         }
     })
 }
+/// Read-only categories from the owning Scene/Prefab's actual complete local targets.
+/// The caller must keep this projection with its original owner/graph/revision metadata.
+pub fn library_binding_context(
+    scene: &SceneDocument,
+    is_prefab: bool,
+) -> Result<blueprint_editor::inspector_schema::LibraryBindingContext, ProjectCommandError> {
+    let bindings = scene
+        .attachment
+        .as_ref()
+        .map(|attachment| {
+            attachment
+                .slot
+                .targets
+                .iter()
+                .map(|(binding, target)| Ok((*binding, local_kind(scene, target)?)))
+                .collect::<Result<std::collections::BTreeMap<_, _>, ProjectCommandError>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok(blueprint_editor::inspector_schema::LibraryBindingContext {
+        host_kind: if is_prefab {
+            LibraryHostKind::Prefab
+        } else {
+            LibraryHostKind::Scene
+        },
+        public_ui_imports: scene
+            .attachment
+            .as_ref()
+            .and_then(|attachment| {
+                attachment
+                    .inline_definition()
+                    .map(|definition| (attachment, definition))
+            })
+            .map(|(attachment, definition)| {
+                definition
+                    .imports
+                    .iter()
+                    .filter(|import| {
+                        attachment.slot.resources.get(&import.binding).is_some_and(|resource|
+                    matches!(&resource.kind, AssetKind::Custom(kind) if kind == "ui"))
+                    })
+                    .map(|import| import.id)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        bindings,
+    })
+}
 pub(crate) fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, ProjectCommandError> {
     Ok(match kind {
         AssetKind::Blueprint => ResourceKind::Blueprint,

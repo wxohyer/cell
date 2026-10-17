@@ -1,0 +1,202 @@
+{
+  "status": "historical_snapshots_compared_to_verified_final_source90",
+  "observed_at_UTC": "2026-10-15T11:03:42.333106+00:00",
+  "whole_current_source_frozen": false,
+  "reason": "Later source-closure/frontend/scheduler followups have distinct snapshots. Frozen fairness v2 and preparation v3 have separate records. Current source/product acceptance is pending; prior successful runs keep recorded source identity and no global freeze is claimed.",
+  "groups": [
+    {
+      "label": "Core final6",
+      "recorded_source_count": 6,
+      "drift": []
+    },
+    {
+      "label": "Project final9",
+      "recorded_source_count": 9,
+      "drift": []
+    },
+    {
+      "label": "author final33",
+      "recorded_source_count": 33,
+      "drift": [
+        {
+          "path": "editor/blueprint/src/function_library.rs",
+          "recorded_sha256": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+          "live_sha256": "adee4b86061e5c8eedcfd69d0b1d0f52c66b43c94ce9249986900a3f0b6048d6"
+        }
+      ]
+    },
+    {
+      "label": "owner definition",
+      "recorded_source_count": 5,
+      "drift": []
+    },
+    {
+      "label": "owner compiler",
+      "recorded_source_count": 8,
+      "drift": [
+        {
+          "path": "editor/blueprint/src/function_library.rs",
+          "recorded_sha256": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+          "live_sha256": "adee4b86061e5c8eedcfd69d0b1d0f52c66b43c94ce9249986900a3f0b6048d6"
+        },
+        {
+          "path": "blueprint/src/program.rs",
+          "recorded_sha256": "f26fc4e9c1f5cb6b02fc8bb7906646dcd24e00dbe6c5e4fbcf3eb81c7b225a51",
+          "live_sha256": "590d59931af0efef542eabf4569af89f640e4ebcbe8f9a63a3ee22587e53fc5d"
+        }
+      ]
+    },
+    {
+      "label": "owner frontend",
+      "recorded_source_count": 4,
+      "drift": [
+        {
+          "path": "frontend/blueprint/src/inspector_rows.rs",
+          "recorded_sha256": "446917ac1f9361b528bee658ea7bc0ae66ee3b3a7dfc870c8c0e4edfc8f5b687",
+          "live_sha256": "0bea56c1fd86c2db27a3b0b09a111d3da0087b066183250fa1d361bd8d795992"
+        },
+        {
+          "path": "frontend/blueprint/src/inspector_library_error_mode.rs",
+          "recorded_sha256": "b24e328f5be7d5c888fb5c2b750391ddb9d0be5a5cf775886c3b9d257df26559",
+          "live_sha256": "0f2d621b03bc2d1254d4f6ef95c3967851469ed07b53165bfc315a9e014935b7"
+        },
+        {
+          "path": "frontend/blueprint/src/inspector_library_error_mode_tests.rs",
+          "recorded_sha256": "d96a38fe3432570a1195bbea70afcc968c7580fa50c6794da908b798a2ed17cc",
+          "live_sha256": "d9914268607d5819365788480c4727e6177ddae41d6db52ab33cdaca1ad0a0a8"
+        }
+      ]
+    },
+    {
+      "label": "owner app",
+      "recorded_source_count": 9,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/application_runtime_host/function_tasks.rs",
+          "recorded_sha256": "ffb6b8b102fe2aa93ee3253ce3db3a191a4de0b48663284b71ac6a7b863a400f",
+          "live_sha256": "56796c4a71e0555fcc92ba27c5979c0ec2fb0b7aa14272f7fb13398c1ccd5bb7"
+        },
+        {
+          "path": "app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs",
+          "recorded_sha256": "664416a1968ecd4cb58e1a0cc9fdabbf4f7e2a94ae5db1ae7f06670dd8b05aec",
+          "live_sha256": "4f8d17d7010eb3a0f0f644ef9a1254f79b8df7d5c1efe77c585983ae48fd4453"
+        },
+        {
+          "path": "app/cell_editor/src/project_controller/function_library_capture_tests.rs",
+          "recorded_sha256": "99efbc34add74062393cc2bae53adf23176c85062d60884fe07fab82a9af88fc",
+          "live_sha256": "040bcc53dc5bc0dae20662e1422ad92c49c7e7a2c09b74319c78e928037b956b"
+        }
+      ]
+    },
+    {
+      "label": "owner core-final",
+      "recorded_source_count": 6,
+      "drift": []
+    },
+    {
+      "label": "owner project-noop-final",
+      "recorded_source_count": 9,
+      "drift": []
+    },
+    {
+      "label": "owner frontend-final-Escape-Activated8",
+      "recorded_source_count": 3,
+      "drift": []
+    },
+    {
+      "label": "owner source-closure-final",
+      "recorded_source_count": 4,
+      "drift": []
+    },
+    {
+      "label": "owner bridge-background-v1-production13",
+      "recorded_source_count": 13,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/application_run.rs",
+          "recorded_sha256": "6ba924c736f1c7ebc4c85d253ad519a53e96d56f1001d3e42d733089d07776f7",
+          "live_sha256": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0"
+        },
+        {
+          "path": "app/cell_editor/src/ui/application_run.rs",
+          "recorded_sha256": "96d4c887588b280c7c20dbf42ee88d92fa8d78e35e6f1aef274dd0883a282bc9",
+          "live_sha256": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea"
+        }
+      ]
+    },
+    {
+      "label": "owner bridge-background-v1-tests7",
+      "recorded_source_count": 7,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/ui/function_library_background_tests.rs",
+          "recorded_sha256": "4d273ace90dc05e55cdb433024bfd1bc9f5274038a7ac96b71abb9c56943e8ad",
+          "live_sha256": "85e55d1c78ac4234ccd63e40f61fa0d289675224ae97eb382e12a7e8bc066633"
+        }
+      ]
+    },
+    {
+      "label": "owner background-P1-platform-review-capture",
+      "recorded_source_count": 20,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/application_run.rs",
+          "recorded_sha256": "6ba924c736f1c7ebc4c85d253ad519a53e96d56f1001d3e42d733089d07776f7",
+          "live_sha256": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0"
+        },
+        {
+          "path": "app/cell_editor/src/ui/application_run.rs",
+          "recorded_sha256": "96d4c887588b280c7c20dbf42ee88d92fa8d78e35e6f1aef274dd0883a282bc9",
+          "live_sha256": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea"
+        },
+        {
+          "path": "eui_winit/src/lib.rs",
+          "recorded_sha256": "df6326475079c1cc15b2198b7a16d6638365c66cbfe9ae6b4d5e1a1574de97be",
+          "live_sha256": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b"
+        }
+      ]
+    },
+    {
+      "label": "owner background-v2-production14",
+      "recorded_source_count": 14,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/application_run.rs",
+          "recorded_sha256": "6ba924c736f1c7ebc4c85d253ad519a53e96d56f1001d3e42d733089d07776f7",
+          "live_sha256": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0"
+        },
+        {
+          "path": "app/cell_editor/src/ui/application_run.rs",
+          "recorded_sha256": "96d4c887588b280c7c20dbf42ee88d92fa8d78e35e6f1aef274dd0883a282bc9",
+          "live_sha256": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea"
+        }
+      ]
+    },
+    {
+      "label": "owner background-v2-tests8",
+      "recorded_source_count": 8,
+      "drift": [
+        {
+          "path": "app/cell_editor/src/ui/function_library_background_tests.rs",
+          "recorded_sha256": "4d273ace90dc05e55cdb433024bfd1bc9f5274038a7ac96b71abb9c56943e8ad",
+          "live_sha256": "85e55d1c78ac4234ccd63e40f61fa0d289675224ae97eb382e12a7e8bc066633"
+        }
+      ]
+    },
+    {
+      "label": "owner preparation-v3-production14",
+      "recorded_source_count": 14,
+      "drift": []
+    },
+    {
+      "label": "owner preparation-v3-tests8",
+      "recorded_source_count": 8,
+      "drift": []
+    },
+    {
+      "label": "owner preparation-v3-original-six-test-sources4",
+      "recorded_source_count": 4,
+      "drift": []
+    }
+  ]
+}

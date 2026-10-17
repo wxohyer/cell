@@ -1,0 +1,27 @@
+{
+  "signal_sent": true,
+  "signal": "SIGKILL",
+  "target": {
+    "pid": 67519,
+    "ppid": 63745,
+    "uid": 501,
+    "start_tvsec": 1792192762,
+    "start_tvusec": 617943
+  },
+  "parent": {
+    "pid": 63745,
+    "ppid": 1,
+    "uid": 501,
+    "start_tvsec": 1792191802,
+    "start_tvusec": 651094
+  },
+  "helper_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+  "elapsed_seconds": 2.8899174999969546,
+  "polls": 3082,
+  "vanished_candidates": 0,
+  "editor_not_signalled": true,
+  "one_signal_maximum": true,
+  "identity_checks": "exact executable path, direct PPID, same uid, repeated PID start sec/usec; parent start identity pinned",
+  "limitation": "macOS kill(pid) has no atomic expected-starttime parameter; final read-to-kill PID reuse window cannot be eliminated by libproc. No crash acceptance until actual original Run failure/reap/Stop and UI continued edit evidence."
+}

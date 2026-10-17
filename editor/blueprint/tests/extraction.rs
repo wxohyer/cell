@@ -116,6 +116,7 @@ impl Fixture {
     fn compile(&self, def: &BlueprintDefinition) -> Arc<CompiledProgram> {
         Arc::new(
             program_compiler::compile_definition(CompileDefinitionInput {
+                library_catalog: &[],
                 owner: self.owner,
                 definition: def,
                 source: fixture_source(self.owner),

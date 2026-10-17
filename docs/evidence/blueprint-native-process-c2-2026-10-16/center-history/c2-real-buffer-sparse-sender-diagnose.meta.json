@@ -1,0 +1,57 @@
+{
+  "label": "c2-real-buffer-sparse-sender-diagnose",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c2-real-profiles/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_blueprint_function_wasm",
+    "--no-default-features",
+    "--features",
+    "native-process-profiles",
+    "--test",
+    "real_process_profiles",
+    "real_buffer_sixteen_mib_sparse_inputs_preserve_slot_identity",
+    "--",
+    "--exact",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "start_utc": "2026-10-16T15:13:10.169758+00:00",
+  "elapsed_seconds": 101.09982466600195,
+  "exit": 101,
+  "head": "e364ef6d2ec27d9949114faff2a74fd2fbea3d29",
+  "source_equal": true,
+  "log_sha256": "e9f0c41130e9121c08148f3bc5d6cc1ca2f9d48918b6514f98504d02d4432e31",
+  "metadata_kind": "extracted summary; full original source maps preserved at original_receipt_path",
+  "original_receipt_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c2-real-buffer-sparse-sender-diagnose.json",
+  "original_receipt_sha256": "438ca914ace70331727c43ae331cab1e4890d750e38acb3f627dbd3b6e75e1b6",
+  "source_maps": {
+    "before": {
+      "files": 8612,
+      "canonical_manifest_sha256": "c57dc868acadb547d5bc241badabfd97c0fe99872c463a25646a2b40e400c9d0"
+    },
+    "after": {
+      "files": 8612,
+      "canonical_manifest_sha256": "c57dc868acadb547d5bc241badabfd97c0fe99872c463a25646a2b40e400c9d0"
+    }
+  },
+  "test_counts": [
+    [
+      0,
+      1,
+      0
+    ]
+  ],
+  "binary_counts": {
+    "real_process_profiles": [
+      0,
+      1,
+      0
+    ]
+  },
+  "raw_log_gzip_sha256": "9a1854e7ef6e3699014dcc5c41865788026b78c650772db9015855236bbdbcee",
+  "raw_log_gzip_bytes": 982
+}

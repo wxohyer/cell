@@ -1,0 +1,18 @@
+Set timeout to 180 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:51648/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 2 tests
+Invoking test: application_runtime_host::function_tasks::web::typed_web_tests::actual_app_typed_worker_complete_values_and_peak_lease
+Worker harness diagnostic {"testHarnessWorker":"no-message","nativeWorker":"compiled"}
+App linked validator ms=145
+App linked validator ms=145
+test application_runtime_host::function_tasks::web::typed_web_tests::actual_app_typed_worker_complete_values_and_peak_lease ... ok
+Invoking test: application_runtime_host::function_tasks::web::typed_web_tests::actual_app_typed_cancel_loading_reclaims_peak_lease_once
+App linked validator ms=140
+test application_runtime_host::function_tasks::web::typed_web_tests::actual_app_typed_cancel_loading_reclaims_peak_lease_once ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 2 filtered out; finished in 1.88s

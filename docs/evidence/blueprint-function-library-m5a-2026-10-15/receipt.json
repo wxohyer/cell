@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "phase": "M5A Project SavedOnly portable export",
+  "status": "passed",
+  "baseline": "054a5c511a0a64316e246d6e7a363bc82100b33a",
+  "scope": "Project export only; excludes Apppublisher/GUI/offline release/performance acceptance",
+  "native_new": {
+    "integration": 6,
+    "actual_desktop_permission": 1,
+    "failed": 0,
+    "ignored": 0,
+    "features": [
+      "memory-first-authoring"
+    ]
+  },
+  "native_existing": {
+    "resource_package": 3,
+    "package_history": 1,
+    "resource_package_session": 2,
+    "failed": 0,
+    "ignored": 0
+  },
+  "wasm32_check": "passed",
+  "browser_execution": "not run; Native tests cfg exclude wasm",
+  "initial_failures_preserved": [
+    "initial-privacy-compile.txt",
+    "initial-unsaved-fixture.txt"
+  ],
+  "code_policy": {
+    "default": "existing ConfirmedAuthor unchanged",
+    "saved": "exact current+historical saved docs/refs/roles; saved existence after view authorization",
+    "snapshot": "expected PR and captured author cursor checked to completion",
+    "inventory": "derived from same encoded Package, complete content+aux role identities",
+    "writes": "none during export; no grant/guest creation"
+  },
+  "reports": [
+    "native-saved-export.txt",
+    "native-existing-codec.txt",
+    "wasm-check.txt",
+    "commands.json",
+    "source-sha256.json",
+    "docs-check.txt"
+  ],
+  "documentation_check": {
+    "passed": true,
+    "markdown_files": 686
+  },
+  "diff_check": "passed"
+}

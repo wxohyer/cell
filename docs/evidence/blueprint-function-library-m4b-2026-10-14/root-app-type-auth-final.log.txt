@@ -1,0 +1,15 @@
+    Blocking waiting for file lock on build directory
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.08s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 3 tests
+test frozen_library_types::tests::application_bootstrap_installs_type_only_values_through_the_actual_frozen_host ... ok
+test frozen_library_types::tests::type_only_catalog_authorization_requires_complete_actual_contract_and_publication ... ok
+test frozen_library_types::tests::type_only_catalog_cannot_choose_conflicting_snapshot_by_entry_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1175 filtered out; finished in 6.70s

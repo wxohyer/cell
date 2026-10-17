@@ -595,6 +595,7 @@ fn lifecycle(
 fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
     let lab = lab(false);
     let (mut run, mut host) = running(&lab);
+    let root_instance = run.root_instance().unwrap();
     drain(&mut run, &mut host);
     let [a, b] = children(&lab, &run);
     assert_ne!(a, b);
@@ -610,9 +611,9 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
             cell_runtime::OwnerState::Preparing
         );
         assert!(
-            run.session()
+            run.session_mut()
                 .resolve_public_endpoint(
-                    run.root_instance().unwrap(),
+                    root_instance,
                     lab.property_import,
                     RuntimeHandle::Owner(owner)
                 )
@@ -630,15 +631,15 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
     invoke(&mut run, &mut host, lab.start);
     for (owner, value) in [(a, 11.), (b, 21.)] {
         let lease = run
-            .session()
+            .session_mut()
             .resolve_public_endpoint(
-                run.root_instance().unwrap(),
+                root_instance,
                 lab.property_import,
                 RuntimeHandle::Owner(owner),
             )
             .unwrap();
         assert_eq!(
-            run.session().get_public_property(&lease).unwrap(),
+            run.session_mut().get_public_property(&lease).unwrap(),
             Value::Float(value)
         );
     }
@@ -672,15 +673,15 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
             Value::Float(value)
         );
         let lease = run
-            .session()
+            .session_mut()
             .resolve_public_endpoint(
-                run.root_instance().unwrap(),
+                root_instance,
                 lab.property_import,
                 RuntimeHandle::Owner(owner),
             )
             .unwrap();
         assert_eq!(
-            run.session().get_public_property(&lease).unwrap(),
+            run.session_mut().get_public_property(&lease).unwrap(),
             Value::Float(value)
         );
     }
@@ -696,6 +697,7 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
 fn blueprint_close_retires_grandchildren_first_keeps_other_instance_and_exact_output_source() {
     let lab = lab(true);
     let (mut run, mut host) = running(&lab);
+    let root_instance = run.root_instance().unwrap();
     drain(&mut run, &mut host);
     invoke(&mut run, &mut host, lab.init);
     invoke(&mut run, &mut host, lab.start);
@@ -738,12 +740,8 @@ fn blueprint_close_retires_grandchildren_first_keeps_other_instance_and_exact_ou
             .unwrap();
     }
     assert!(
-        run.session()
-            .resolve_public_endpoint(
-                run.root_instance().unwrap(),
-                lab.property_import,
-                RuntimeHandle::Owner(a)
-            )
+        run.session_mut()
+            .resolve_public_endpoint(root_instance, lab.property_import, RuntimeHandle::Owner(a))
             .is_err()
     );
     invoke(&mut run, &mut host, lab.call_tasks[1]);

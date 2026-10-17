@@ -1500,6 +1500,12 @@ mod tests {
                     controller.source_busy_observation_for_test()
                 );
             }
+            // The App requests cache-only work each frame. A disposable read can
+            // return Busy or retire with an old context; let the same bounded
+            // reader policy schedule it again without enabling generation.
+            if controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
+                controller.request_asset_thumbnail_cache_lookup();
+            }
             assert!(
                 Instant::now() < deadline,
                 "cold thumbnail lookup timed out: PR={:?}; publication={}; worker={}; pending={:?}; next={:?}; {}",
@@ -1536,6 +1542,13 @@ mod tests {
             .cache_contains(asset)
         {
             controller.poll_async();
+            if !controller
+                .asset_thumbnails
+                .coordinator
+                .cache_contains(asset)
+            {
+                controller.request_asset_thumbnail_cache_lookup();
+            }
             assert!(Instant::now() < deadline, "hot thumbnail lookup timed out");
             std::thread::sleep(Duration::from_millis(1));
         }

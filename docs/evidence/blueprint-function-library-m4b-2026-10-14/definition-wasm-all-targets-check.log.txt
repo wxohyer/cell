@@ -1,0 +1,6 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling serde_json v1.0.151
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.98s

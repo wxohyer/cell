@@ -204,6 +204,8 @@ pub struct CompiledProgram {
     pub owner: SourceOwner,
     pub definition_source: Option<crate::DefinitionSourceKey>,
     pub types: crate::TypeTable,
+    pub library_type_sources:
+        BTreeMap<blueprint_definition::LibraryImportId, Arc<crate::LibraryTypeSource>>,
     pub locals: BTreeMap<
         GraphId,
         BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
@@ -226,6 +228,7 @@ pub struct CompiledProgram {
     pub public_events: std::collections::BTreeSet<EventId>,
     pub startup: Vec<EntryKey>,
     pub required_specs: Vec<HostOperationSpec>,
+    pub required_library_calls: Vec<Arc<crate::CompiledLibraryCall>>,
     pub variable_bindings: BTreeMap<VariableId, blueprint_definition::BindingId>,
     pub bindings: BTreeMap<blueprint_definition::BindingId, CompiledBinding>,
 }
@@ -247,7 +250,11 @@ impl CompiledProgram {
                 .ok_or("function graph missing")?;
             if *purity == FunctionPurity::Pure {
                 for node in graph.nodes.values() {
-                    if node.kind.has_external_effect() || node.kind.can_suspend() {
+                    if node.kind.has_external_effect()
+                        || node.kind.can_suspend()
+                        || matches!(&node.kind, crate::NodeKind::LibraryFunction { call }
+                            if call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                    {
                         return Err(format!(
                             "pure function contains an external effect or suspension: {}",
                             node.id
@@ -320,7 +327,10 @@ impl CompiledProgram {
                 let source = self
                     .definition_source
                     .ok_or("named type lacks code source")?;
-                let key = crate::TypeKey { source, id };
+                let key = crate::TypeKey {
+                    source: source.into(),
+                    id,
+                };
                 if !self.types.contains_key(&key) {
                     return Err("named type is undeclared".into());
                 }
@@ -333,7 +343,7 @@ impl CompiledProgram {
                     .ok_or("imported type lacks resolved import signature")?;
                 let source = Self::contract_source(signature, type_id)?;
                 let key = crate::TypeKey {
-                    source,
+                    source: source.into(),
                     id: type_id,
                 };
                 if !self.types.contains_key(&key) {
@@ -341,17 +351,70 @@ impl CompiledProgram {
                 }
                 Ok(ValueType::Typed(key))
             }
+            P::LibraryType { import, type_id } => self.library_type(import, type_id),
+            P::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } => {
+                let signature = self
+                    .import_signatures
+                    .get(&import)
+                    .ok_or("library type lacks resolved public import")?;
+                let source = signature
+                    .library_type_sources
+                    .get(&library)
+                    .ok_or("public library source is missing")?;
+                self.checked_library_type(source, type_id)
+            }
             _ => builtin_value_type(ty),
         }
+    }
+    pub fn library_type(
+        &self,
+        import: blueprint_definition::LibraryImportId,
+        type_id: blueprint_definition::TypeId,
+    ) -> Result<ValueType, String> {
+        let source = self
+            .library_type_sources
+            .get(&import)
+            .ok_or("library type lacks actual import source")?;
+        self.checked_library_type(source, type_id)
+    }
+    fn checked_library_type(
+        &self,
+        source: &Arc<crate::LibraryTypeSource>,
+        id: blueprint_definition::TypeId,
+    ) -> Result<ValueType, String> {
+        let key = crate::TypeKey {
+            source: crate::TypeSource::Library(source.clone()),
+            id,
+        };
+        let canonical = self
+            .types
+            .get_key_value(&key)
+            .ok_or("library type is undeclared in receiver table")?
+            .0;
+        Ok(ValueType::Typed(canonical.clone()))
     }
     fn contract_source(
         signature: &crate::CompiledPublicSignature,
         id: blueprint_definition::TypeId,
     ) -> Result<crate::DefinitionSourceKey, String> {
-        let (declaration, _) = signature
+        let address = signature
             .declaration
-            .type_contract(id)
+            .unique_definition_type_address(id)
             .map_err(|error| error.to_string())?;
+        let blueprint_definition::PublicTypeContract::Definition {
+            source: declaration,
+            ..
+        } = signature
+            .declaration
+            .type_contract(address)
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("definition contract requires actual definition source".into());
+        };
         let local = signature
             .declaration
             .required_types
@@ -393,19 +456,31 @@ impl CompiledProgram {
                 .ok_or("resolved public port identity missing")?;
             let expected = match port.data_type {
                 P::NamedType(id) => ValueType::Typed(crate::TypeKey {
-                    source: Self::contract_source(resolved, id)?,
+                    source: Self::contract_source(resolved, id)?.into(),
                     id,
                 }),
                 P::ImportedType { type_id, .. } => ValueType::Typed(crate::TypeKey {
-                    source: Self::contract_source(resolved, type_id)?,
+                    source: Self::contract_source(resolved, type_id)?.into(),
                     id: type_id,
                 }),
+                P::LibraryType { import, type_id }
+                | P::ImportedLibraryType {
+                    library: import,
+                    type_id,
+                    ..
+                } => {
+                    let source = resolved
+                        .library_type_sources
+                        .get(&import)
+                        .ok_or("public library type has no frozen source")?;
+                    self.checked_library_type(source, type_id)?
+                }
                 ty => builtin_value_type(ty)?,
             };
             if compiled.ty != expected {
                 return Err("resolved public port type differs from declaration".into());
             }
-            if let ValueType::Typed(key) = expected
+            if let ValueType::Typed(ref key) = expected
                 && !self.types.contains_key(&key)
             {
                 return Err("public type table closure missing".into());
@@ -460,6 +535,57 @@ impl CompiledProgram {
         {
             return Err("resolved signature declaration/source/arity mismatch".into());
         }
+        if resolved.library_type_sources.len() != raw.required_library_types.len() {
+            return Err("public library source set differs from retained contract".into());
+        }
+        for import in &raw.required_library_types {
+            let source = resolved
+                .library_type_sources
+                .get(&import.id)
+                .ok_or("public library source missing actual import")?;
+            if source.identity() != &import.library.identity()
+                || source.package_source() != import.package_source
+            {
+                return Err("public library identity/provenance differs".into());
+            }
+            let first = import
+                .callables
+                .first()
+                .ok_or("public library lacks exact publication")?;
+            let publication = match (&source.publication(), &first.implementation) {
+                (
+                    crate::LibraryTypePublication::Builtin { release, targets },
+                    blueprint_definition::function_library::ImplementationRef::Builtin {
+                        implementation_release,
+                        targets: actual,
+                    },
+                ) => {
+                    release == implementation_release
+                        && targets.len() == actual.len()
+                        && targets.iter().all(|target| actual.contains(target))
+                }
+                (
+                    crate::LibraryTypePublication::Wasm { package_digest },
+                    blueprint_definition::function_library::ImplementationRef::Wasm {
+                        package_digest: actual,
+                        ..
+                    },
+                ) => package_digest == actual,
+                _ => false,
+            };
+            if !publication {
+                return Err("public library publication differs".into());
+            }
+            let table = crate::compile_library_type_table(source, &import.library.types)?;
+            for (key, body) in table {
+                if self.types.get(&key) != Some(&body) {
+                    return Err(
+                        "public library declaration closure differs from actual receiver table"
+                            .into(),
+                    );
+                }
+            }
+        }
         for (raw, compiled) in raw
             .inputs
             .iter()
@@ -492,6 +618,86 @@ impl CompiledProgram {
     pub fn validate(&self) -> Result<(), String> {
         crate::validate_type_table(&self.types)?;
         self.validate_function_purities()?;
+        if self.required_library_calls.len() > 256
+            || self
+                .required_library_calls
+                .iter()
+                .map(|c| c.retained_bytes())
+                .fold(0usize, usize::saturating_add)
+                > 4 * 1024 * 1024
+        {
+            return Err("compiled library bindings exceed budget".into());
+        }
+        for call in &self.required_library_calls {
+            if let Some(target) = call.context_target() {
+                if self.required_bindings.get(&target)
+                    != Some(&crate::CompiledBindingRequirement::Local {
+                        object_kind: call
+                            .spec()
+                            .host_context
+                            .ok_or("bound library context metadata is missing")?
+                            .bound_object_kind()
+                            .ok_or("expected bound object context")?,
+                    })
+                {
+                    return Err(
+                        "bound library context differs from required local object kind".into(),
+                    );
+                }
+            }
+            if let Some(import) = call.public_context_import() {
+                call.validate_public_signature(
+                    self.import_signatures
+                        .get(&import)
+                        .ok_or("public library import is missing")?,
+                )?;
+            }
+            call.preflight_parameter_projection(&self.types, Default::default())
+                .map_err(|e| e.to_string())?;
+        }
+        for graph in self.graphs.values() {
+            for node in graph.nodes.values() {
+                if let crate::NodeKind::LibraryFunction { call }
+                | crate::NodeKind::LibraryTask { call } = &node.kind
+                {
+                    let mut expected_outputs = call.output_types();
+                    expected_outputs.extend(call.error_output_types());
+                    if !self
+                        .required_library_calls
+                        .iter()
+                        .any(|registered| Arc::ptr_eq(registered, call))
+                        || call.is_task()
+                            != matches!(node.kind, crate::NodeKind::LibraryTask { .. })
+                        || node.input_types.iter().collect::<BTreeMap<_, _>>()
+                            != call.input_types().iter().collect::<BTreeMap<_, _>>()
+                        || node.output_types.iter().collect::<BTreeMap<_, _>>()
+                            != expected_outputs.iter().collect::<BTreeMap<_, _>>()
+                        || node.outputs.len() != expected_outputs.len()
+                        || node
+                            .outputs
+                            .iter()
+                            .any(|pin| !expected_outputs.contains_key(pin))
+                        || node
+                            .outputs
+                            .iter()
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
+                            != node.outputs.len()
+                    {
+                        return Err("library node differs from frozen binding".into());
+                    }
+                    for (pin, (source, output)) in &node.inputs {
+                        if graph
+                            .nodes
+                            .get(source)
+                            .is_none_or(|n| n.output_type(output) != node.input_type(pin))
+                        {
+                            return Err("library input requires exact type; use an explicit conversion node".into());
+                        }
+                    }
+                }
+            }
+        }
         if !self.required_bindings.is_empty() && self.definition_source.is_none() {
             return Err("static binding code requires exact definition source".into());
         }
@@ -556,6 +762,9 @@ impl CompiledProgram {
                     .fold(0usize, usize::saturating_add),
             })
             .fold(0usize, usize::saturating_add);
+        bytes = bytes
+            .checked_add(self.type_source_bytes()?)
+            .ok_or("compiled type source budget overflow")?;
         for graph in self.graphs.values() {
             for node in graph.nodes.values() {
                 crate::validate_collection_node(&self.types, &self.entries, node)?;
@@ -571,7 +780,7 @@ impl CompiledProgram {
                 {
                     crate::validate_typed_value(
                         &self.types,
-                        value.value_type(),
+                        &value.value_type(),
                         value,
                         Default::default(),
                     )?;
@@ -586,6 +795,12 @@ impl CompiledProgram {
                     bytes = bytes.saturating_add(key.len());
                 }
                 if let crate::NodeKind::Const { value } = &node.kind {
+                    crate::visit_value(value, Default::default(), |value| {
+                        if matches!(value, Value::Bytes(_)) {
+                            return Err("compiled constants cannot contain runtime Bytes".into());
+                        }
+                        Ok(())
+                    })?;
                     if crate::run_support::value_bytes(value) > 1024 * 1024 {
                         return Err("compiled constant exceeds single-value budget".into());
                     }
@@ -606,14 +821,14 @@ impl CompiledProgram {
                     || local.name.trim().is_empty()
                     || local.name.len() > 1024
                     || !names.insert(&local.name)
-                    || !local.data_type.can_cast_from(local.default.value_type())
+                    || !local.data_type.can_cast_from(&local.default.value_type())
                 {
                     return Err("local declaration identity/type/name invalid".into());
                 }
                 crate::visit_value(&local.default, Default::default(), |value| {
                     if matches!(
                         value,
-                        Value::Handle(_) | Value::Resource(_) | Value::Object(_)
+                        Value::Handle(_) | Value::Resource(_) | Value::Object(_) | Value::Bytes(_)
                     ) {
                         return Err("local defaults cannot contain runtime references".into());
                     }
@@ -622,7 +837,7 @@ impl CompiledProgram {
                 if matches!(local.data_type, ValueType::Typed(_)) {
                     crate::validate_typed_value(
                         &self.types,
-                        local.data_type,
+                        &local.data_type,
                         &local.default,
                         Default::default(),
                     )?;
@@ -651,7 +866,7 @@ impl CompiledProgram {
         }
         for (id, (ty, value)) in &self.variables {
             if matches!(ty, ValueType::Typed(_)) {
-                crate::validate_typed_value(&self.types, *ty, value, Default::default())?;
+                crate::validate_typed_value(&self.types, ty, value, Default::default())?;
             }
             let pending_binding = value == &Value::None
                 && self
@@ -677,9 +892,17 @@ impl CompiledProgram {
                                     })
                             })
                     })
-                    .is_some_and(|binding| ty.can_cast_from(binding));
+                    .is_some_and(|binding| ty.can_cast_from(&binding));
+            crate::visit_value(value, Default::default(), |value| {
+                if matches!(value, Value::Bytes(_)) {
+                    return Err("compiled variable defaults cannot contain runtime Bytes".into());
+                }
+                Ok(())
+            })?;
             if crate::run_support::value_bytes(value) > 1024 * 1024
-                || !pending_binding && !ty.can_cast_from(value.value_type())
+                || !pending_binding
+                    && !(*ty == ValueType::Bytes && *value == Value::None)
+                    && !ty.can_cast_from(&value.value_type())
             {
                 return Err("compiled variable default has invalid type or size".into());
             }
@@ -799,7 +1022,7 @@ impl CompiledProgram {
             match &public.implementation {
                 CompiledPublicImplementation::Property { variable } => {
                     if public.signature.kind != blueprint_definition::InterfaceKind::Property
-                        || self.variables.get(variable).map(|v| v.0)
+                        || self.variables.get(variable).map(|v| v.0.clone())
                             != Some(
                                 self.signature_type(
                                     &public.signature,
@@ -851,7 +1074,7 @@ impl CompiledProgram {
                                 .and_then(|id| ports.iter().find(|v| v.id == *id))
                                 .is_none_or(|v| {
                                     v.name != p.name
-                                        || Some(v.ty)
+                                        || Some(v.ty.clone())
                                             != self.signature_type(&public.signature, p).ok()
                                 })
                         })
@@ -967,7 +1190,7 @@ impl CompiledProgram {
                             || signature.inputs.len() != e.len()
                             || signature.inputs.iter().zip(e).any(|(p, e)| {
                                 p.name != e.name
-                                    || Some(e.ty) != self.signature_type(signature, p).ok()
+                                    || Some(e.ty.clone()) != self.signature_type(signature, p).ok()
                             })
                         {
                             return Err("signal receiver signature mismatch".into());
@@ -1014,6 +1237,35 @@ impl CompiledProgram {
                 return Err("variable initial binding is undeclared".into());
             }
         }
+        self.validate_library_error_branches()?;
+        Ok(())
+    }
+    /// Shared compiler/runtime protection for branch-exclusive captured results.
+    /// A three-state flow analysis tracks the most recent visit of each call,
+    /// rather than accepting a branch merely because it was visited in an older
+    /// loop iteration. Every entry starts without an available result.
+    pub fn validate_library_error_branches(&self) -> Result<(), String> {
+        let limits = blueprint_definition::DefinitionLimits::default();
+        if self.graphs.len() > limits.graphs
+            || self.entries.len() > limits.declarations
+            || self.required_library_calls.len() > 256
+        {
+            return Err("library capture validation exceeds structure budget".into());
+        }
+        let mut work = 0usize;
+        for (id, graph) in &self.graphs {
+            let roots = self
+                .entries
+                .values()
+                .filter(|entry| entry.graph == *id)
+                .map(|entry| {
+                    (
+                        entry.node.as_str(),
+                        CaptureReturnSchema::Entry(&entry.outputs),
+                    )
+                });
+            validate_library_error_graph(self, graph, roots, 0, &mut work)?;
+        }
         Ok(())
     }
     pub fn new(owner: SourceOwner) -> Self {
@@ -1021,6 +1273,7 @@ impl CompiledProgram {
             owner,
             definition_source: None,
             types: Default::default(),
+            library_type_sources: Default::default(),
             locals: Default::default(),
             required_bindings: Default::default(),
             public_signatures: Default::default(),
@@ -1038,10 +1291,339 @@ impl CompiledProgram {
             public_events: std::collections::BTreeSet::new(),
             startup: Vec::new(),
             required_specs: Vec::new(),
+            required_library_calls: Vec::new(),
             variable_bindings: BTreeMap::new(),
             bindings: BTreeMap::new(),
         }
     }
+}
+
+fn capture_validation_work(work: &mut usize, count: usize) -> Result<(), String> {
+    *work = work
+        .checked_add(count)
+        .filter(|n| *n <= 8_000_000)
+        .ok_or("library capture validation exceeds work budget")?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum CaptureReturnSchema<'a> {
+    Entry(&'a [EntryPort]),
+    Legacy(&'a str, &'a ValueType),
+}
+impl CaptureReturnSchema<'_> {
+    fn port_count(self) -> usize {
+        match self {
+            Self::Entry(ports) => ports.len(),
+            Self::Legacy(..) => 1,
+        }
+    }
+    fn text_bytes(self) -> usize {
+        match self {
+            Self::Entry(ports) => ports
+                .iter()
+                .fold(0usize, |n, p| n.saturating_add(p.name.len() + 64)),
+            Self::Legacy(pin, _) => pin.len(),
+        }
+    }
+    fn matches(self, outputs: &BTreeMap<String, ValueType>) -> bool {
+        match self {
+            Self::Entry(ports) => {
+                outputs.len() == ports.len()
+                    && ports
+                        .iter()
+                        .all(|port| outputs.get(&port.id.to_string()) == Some(&port.ty))
+            }
+            Self::Legacy(pin, ty) => outputs.len() == 1 && outputs.get(pin) == Some(ty),
+        }
+    }
+}
+
+fn validate_library_error_graph<'a>(
+    program: &'a CompiledProgram,
+    graph: &'a Graph,
+    roots: impl Iterator<Item = (&'a str, CaptureReturnSchema<'a>)> + Clone,
+    depth: usize,
+    work: &mut usize,
+) -> Result<(), String> {
+    if depth >= 64 {
+        return Err("library capture validation exceeds graph depth".into());
+    }
+    capture_validation_work(work, graph.nodes.len())?;
+    let capture = |node: &crate::Node| {
+        matches!(&node.kind,
+        crate::NodeKind::LibraryTask { call } | crate::NodeKind::LibraryFunction { call }
+            if call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+    };
+    let has_capture = graph.nodes.values().any(capture);
+    if has_capture {
+        let limits = blueprint_definition::DefinitionLimits::default();
+        let mut edges = 0usize;
+        let mut pins = 0usize;
+        let return_ports = roots.clone().fold(0usize, |n, (_, schema)| {
+            n.saturating_add(schema.port_count())
+        });
+        let mut text = roots.clone().fold(0usize, |n, (root, schema)| {
+            n.saturating_add(root.len())
+                .saturating_add(schema.text_bytes())
+        });
+        for node in graph.nodes.values() {
+            edges = edges
+                .saturating_add(node.inputs.len())
+                .saturating_add(node.execution_outputs.len());
+            text = text.saturating_add(node.id.len());
+            pins = pins
+                .saturating_add(node.input_types.len())
+                .saturating_add(node.output_types.len())
+                .saturating_add(node.outputs.len());
+            for pin in node
+                .input_types
+                .keys()
+                .chain(node.output_types.keys())
+                .chain(&node.outputs)
+            {
+                text = text.saturating_add(pin.len());
+            }
+            for (pin, (source, output)) in &node.inputs {
+                text = text
+                    .saturating_add(pin.len())
+                    .saturating_add(source.len())
+                    .saturating_add(output.len());
+            }
+            for (pin, target) in &node.execution_outputs {
+                text = text.saturating_add(pin.len()).saturating_add(target.len());
+            }
+        }
+        // Includes Graph::validate scratch, borrowed indexes, adjacency capacity,
+        // and all per-call queues/state arrays. Reserve before constructing them.
+        let scratch = graph
+            .nodes
+            .len()
+            .checked_mul(1024)
+            .and_then(|n| edges.checked_mul(128).and_then(|e| n.checked_add(e)))
+            .and_then(|n| pins.checked_mul(512).and_then(|p| n.checked_add(p)))
+            .and_then(|n| {
+                roots
+                    .clone()
+                    .count()
+                    .checked_mul(128)
+                    .and_then(|r| n.checked_add(r))
+            })
+            .ok_or("library capture validation scratch overflow")?;
+        if graph.nodes.len() > limits.nodes
+            || edges > limits.connections
+            || pins > limits.ports * 2
+            || return_ports > limits.ports
+            || text > limits.text_bytes
+            || scratch > crate::MAX_PREPARED_SCRATCH_BYTES
+        {
+            return Err("library capture validation exceeds scratch/graph budget".into());
+        }
+        graph.validate()?;
+        let nodes = graph.nodes.values().collect::<Vec<_>>();
+        let index = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.as_str(), i))
+            .collect::<HashMap<_, _>>();
+        let mut entry_roots = Vec::with_capacity(roots.clone().count());
+        for (root, explicit_return) in roots.clone() {
+            entry_roots.push((
+                *index.get(root).ok_or("capture entry node is absent")?,
+                explicit_return,
+            ));
+        }
+        let mut data = vec![Vec::<(usize, &str)>::new(); nodes.len()];
+        let mut flow = vec![Vec::<(&str, usize)>::new(); nodes.len()];
+        for (i, node) in nodes.iter().enumerate() {
+            for (source, output) in node.inputs.values() {
+                data[*index
+                    .get(source.as_str())
+                    .ok_or("capture data source is absent")?]
+                .push((i, output.as_str()));
+            }
+            for (pin, target) in &node.execution_outputs {
+                flow[i].push((
+                    pin.as_str(),
+                    *index
+                        .get(target.as_str())
+                        .ok_or("capture flow target is absent")?,
+                ));
+            }
+            if let crate::NodeKind::LibraryFunction { call }
+            | crate::NodeKind::LibraryTask { call } = &node.kind
+            {
+                if let Some(target) = call.context_target() {
+                    if program.required_bindings.get(&target)
+                        != Some(&crate::CompiledBindingRequirement::Local {
+                            object_kind: call
+                                .spec()
+                                .host_context
+                                .ok_or("bound library context metadata is missing")?
+                                .bound_object_kind()
+                                .ok_or("expected bound object context")?,
+                        })
+                    {
+                        return Err(
+                            "bound library context differs from required local object kind".into(),
+                        );
+                    }
+                }
+                if let Some(import) = call.public_context_import() {
+                    call.validate_public_signature(
+                        program
+                            .import_signatures
+                            .get(&import)
+                            .ok_or("public library import is missing")?,
+                    )?;
+                }
+                let mut outputs = call.output_types();
+                outputs.extend(call.error_output_types());
+                if !program
+                    .required_library_calls
+                    .iter()
+                    .any(|registered| Arc::ptr_eq(registered, call))
+                    || call.is_task() != matches!(node.kind, crate::NodeKind::LibraryTask { .. })
+                    || node.input_types.iter().collect::<BTreeMap<_, _>>()
+                        != call.input_types().iter().collect::<BTreeMap<_, _>>()
+                    || node.output_types.iter().collect::<BTreeMap<_, _>>()
+                        != outputs.iter().collect::<BTreeMap<_, _>>()
+                    || node.outputs.len() != outputs.len()
+                    || node.outputs.iter().any(|pin| !outputs.contains_key(pin))
+                    || node
+                        .outputs
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != node.outputs.len()
+                {
+                    return Err("library capture node differs from frozen binding".into());
+                }
+            }
+        }
+        for (call_index, node) in nodes.iter().enumerate().filter(|(_, node)| capture(node)) {
+            let (crate::NodeKind::LibraryTask { call } | crate::NodeKind::LibraryFunction { call }) =
+                &node.kind
+            else {
+                unreachable!()
+            };
+            let success = call.output_types();
+            let errors = call.error_output_types();
+            // Pure data propagation ends at an actual effect consumer. Explicit
+            // Variable/Local storage retains its existing, separately checked semantics.
+            let mut required = vec![0u8; nodes.len()];
+            let mut data_queue = Vec::with_capacity(nodes.len() * 2);
+            for &(consumer, output) in &data[call_index] {
+                let mask = if success.contains_key(output) {
+                    1
+                } else if errors.contains_key(output) {
+                    2
+                } else {
+                    return Err("capture output is not a declared branch port".into());
+                };
+                if required[consumer] & mask == 0 {
+                    required[consumer] |= mask;
+                    if !nodes[consumer].kind.is_effect() {
+                        data_queue.push((consumer, mask));
+                    }
+                }
+            }
+            while let Some((source, mask)) = data_queue.pop() {
+                capture_validation_work(work, 1 + data[source].len())?;
+                for &(consumer, _) in &data[source] {
+                    let added = mask & !required[consumer];
+                    if added != 0 {
+                        required[consumer] |= added;
+                        if !nodes[consumer].kind.is_effect() {
+                            data_queue.push((consumer, added));
+                        }
+                    }
+                }
+            }
+            // U=1, success=2, failure=4. A new call visit retires its old result;
+            // each outgoing edge establishes only the current visit's branch.
+            let mut states = vec![0u8; nodes.len()];
+            let mut queue = Vec::with_capacity(nodes.len() * 3);
+            for &(root, return_schema) in &entry_roots {
+                capture_validation_work(work, nodes.len())?;
+                states.fill(0);
+                queue.clear();
+                states[root] = 1;
+                queue.push((root, 1));
+                while let Some((i, state)) = queue.pop() {
+                    capture_validation_work(work, 1 + flow[i].len())?;
+                    let available = if i == call_index { 1 } else { state };
+                    if required[i] & 1 != 0 && available != 2
+                        || required[i] & 2 != 0 && available != 4
+                    {
+                        return Err(format!(
+                            "library capture branch does not dominate data consumer {}",
+                            nodes[i].id
+                        ));
+                    }
+                    // An empty or wrong-schema Return is not proof: VM legacy
+                    // return fallbacks could otherwise publish old error text.
+                    if return_schema.port_count() != 0 {
+                        if let crate::NodeKind::Return { outputs } = &nodes[i].kind {
+                            capture_validation_work(work, return_schema.port_count())?;
+                            if !return_schema.matches(outputs) {
+                                return Err("captured library Return differs from complete stable entry outputs".into());
+                            }
+                        } else if flow[i].is_empty()
+                            || ["then", "completed", "failed", "true", "false"]
+                                .into_iter()
+                                .any(|pin| {
+                                    nodes[i].kind.has_execution_output(pin)
+                                        && !nodes[i].execution_outputs.contains_key(pin)
+                                })
+                        {
+                            return Err("captured library entry outputs require an explicit Return on every terminal branch".into());
+                        }
+                    }
+                    for &(pin, next) in &flow[i] {
+                        let next_state = if i == call_index {
+                            match pin {
+                                "completed" if call.is_task() => 2,
+                                "then" if !call.is_task() => 2,
+                                "failed" => 4,
+                                _ => return Err("capture has a foreign branch".into()),
+                            }
+                        } else {
+                            state
+                        };
+                        if states[next] & next_state == 0 {
+                            states[next] |= next_state;
+                            queue.push((next, next_state));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Legacy embedded graph entries are executable roots too. They cannot bypass
+    // the same branch protection merely by living outside program.graphs.
+    for node in graph.nodes.values() {
+        if let crate::NodeKind::SubGraph {
+            graph,
+            entry,
+            output_pin,
+            output_ty,
+            ..
+        } = &node.kind
+        {
+            validate_library_error_graph(
+                program,
+                graph,
+                std::iter::once((
+                    entry.as_str(),
+                    CaptureReturnSchema::Legacy(output_pin, output_ty),
+                )),
+                depth + 1,
+                work,
+            )?;
+        }
+    }
+    Ok(())
 }
 pub type NamedValues = BTreeMap<PortId, Value>;
 pub type HostValues = BTreeMap<String, Value>;
@@ -1097,6 +1679,10 @@ pub struct StepResult {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResumePayload {
+    LibraryTask {
+        ticket: HostTaskHandle,
+        result: Result<HostValues, crate::LibraryCallError>,
+    },
     DelayElapsed,
     Event {
         event: EventId,
@@ -1324,6 +1910,64 @@ pub trait Host {
         _values: NamedValues,
     ) -> Result<(), String> {
         Err("event dispatcher unavailable".into())
+    }
+    /// True synchronous direct Number profile. The short-lived meter is backed
+    /// by this invocation's original shared budget, including nested evaluations.
+    fn library_sync_number(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _input: f64,
+        _meter: crate::LibrarySyncMeter,
+    ) -> Result<f64, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
+    }
+    fn library_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<NamedValues, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
+    }
+    fn begin_library_task(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
+    }
+    fn library_public_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<NamedValues, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::new(
+            crate::LibraryCallErrorKind::Permission,
+            "cell.library.public_context",
+            "public context is not authorized",
+        ))
+    }
+    fn begin_library_public_task(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::new(
+            crate::LibraryCallErrorKind::Permission,
+            "cell.library.public_context",
+            "public context is not authorized",
+        ))
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec>;
     fn state_epoch(&self, scope: &InvocationScope) -> u64;

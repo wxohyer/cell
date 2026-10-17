@@ -157,6 +157,29 @@ pub fn apply_typed_node_property(
         .graph(graph)
         .and_then(|g| g.nodes.iter().find(|n| n.id == node))
         .ok_or_else(|| failure("node missing"))?;
+    if matches!(
+        name,
+        "blueprint.library_input" | "blueprint.library_parameter" | "blueprint.library_context"
+    ) {
+        let mut property = current.property.clone();
+        if name == "blueprint.library_context" {
+            crate::function_library::apply_context(definition, &mut property, value)?;
+        } else {
+            crate::function_library::apply_override(definition, &mut property, name, value)?;
+        }
+        definition
+            .graphs
+            .iter_mut()
+            .find(|value| value.id == graph)
+            .unwrap()
+            .data
+            .nodes
+            .iter_mut()
+            .find(|value| value.id == node)
+            .unwrap()
+            .property = property;
+        return Ok(());
+    }
     let editor = BlueprintEditor::from_graph_data(&GraphData {
         presentation: Default::default(),
         nodes: vec![current.clone()],
@@ -184,6 +207,7 @@ pub fn apply_typed_node_property(
         },
         definition: std::sync::Arc::new(definition.clone()),
         host_specs: specs.to_vec(),
+        library_bindings: None,
     };
     if field != Field::CollectionCount
         && !choices(&editor.nodes[0], field, &ctx)

@@ -208,6 +208,9 @@ fn total_data_template(t: NodeTemplate) -> bool {
 }
 /// A value may cross an eager call boundary only if it cannot observe mutable state,
 /// execute effects, suspend, or fail through a partial operation such as ArrayGet.
+/// Library Compute/Function declarations do not prove totality: guest/native calls
+/// may fail or exhaust budgets. They deliberately remain outside this whitelist,
+/// even when declared pure, so extraction cannot move their evaluation boundary.
 fn stable_value(
     data: &GraphData,
     id: NodeId,
@@ -1086,4 +1089,28 @@ pub fn extract_selection(
         inputs: planned_inputs,
         outputs: planned_outputs,
     })
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    #[test]
+    fn pure_library_value_is_not_assumed_total_or_safe_to_move_across_call_boundary() {
+        let (definition, _, node) = crate::program_compiler::library_tests::fixture();
+        let semantic =
+            blueprint_definition::node_semantics(&definition, &definition.graphs[0].data.nodes[0])
+                .unwrap();
+        assert!(!semantic.has_external_effect);
+        assert!(!semantic.may_suspend);
+        assert!(
+            !stable_value(
+                &definition.graphs[0].data,
+                node,
+                &mut BTreeSet::new(),
+                &mut BTreeSet::new()
+            )
+            .unwrap()
+        );
+    }
 }

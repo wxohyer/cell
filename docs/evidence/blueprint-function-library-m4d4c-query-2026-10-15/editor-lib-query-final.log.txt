@@ -1,0 +1,160 @@
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.51s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_editor-cea722d737d07bdf)
+
+running 68 tests
+test author_commands::tests::invalid_position_never_produces_a_partial_command ... ok
+test author_commands::tests::property_and_pin_plans_bind_complete_author_identity ... ok
+test fragment::tests::fragment_copy_rejects_missing_empty_and_oversized_content ... ok
+test extraction::library_tests::pure_library_value_is_not_assumed_total_or_safe_to_move_across_call_boundary ... ok
+test behavior::schema_cache_tests::normalization_clones_only_live_actions_and_retains_current_author_state ... ok
+test behavior::schema_cache_tests::static_catalogs_are_borrowed_and_index_every_action ... ok
+test function_layout::tests::new_function_has_unique_anchors_and_stable_port_rebinding ... ok
+test behavior::schema_cache_tests::owned_discovery_changes_cannot_poison_static_descriptors ... ok
+test inspector_schema::bytes_field_tests::bytes_input_row_is_read_only_and_cannot_accept_a_persistent_scalar_default ... ok
+test inspector_schema::tests::boolean_value_uses_checkbox_semantics_and_one_property_command ... ok
+test function_layout::tests::many_parameters_fit_the_actual_canvas_pin_spacing ... ok
+test inspector_schema::tests::format_text_argument_count_has_bounded_integer_semantics ... ok
+test function_layout::tests::old_event_entry_is_rejected_and_not_converted ... ok
+test inspector_schema::tests::all_node_families_have_unique_stable_inspector_row_keys ... ok
+test model::tests::compile_rejects_incomplete_branch_control_flow ... ok
+test model::tests::basic_data_nodes_compile_to_their_runtime_values ... ok
+test model::tests::data_node_display_preserves_authored_numeric_precision ... ok
+test model::tests::connection_rules_reject_incompatible_types ... ok
+test function_layout::tests::entry_parameters_compile_to_invocation_inputs ... ok
+test model::tests::disconnect_pin_only_removes_selected_input_link ... ok
+test model::tests::default_graph_contains_typed_connections ... ok
+test model::tests::disconnect_pin_removes_all_links_from_output_pin ... ok
+test model::tests::print_string_exposes_ue_typed_pins ... ok
+test model::tests::format_text_starts_with_one_argument_and_can_add_more ... ok
+false
+test model::tests::select_and_move_node ... ok
+test model::tests::zoom_keeps_pointer_anchor_stable ... ok
+test model::tests::branch_condition_selects_only_one_execution_path ... ok
+3
+test organization::tests::align_and_distribute_touch_only_geometry_and_keep_endpoints ... ok
+test organization::tests::auto_arrange_is_deterministic_selection_scoped_and_logic_preserving ... ok
+test model::tests::default_editor_graph_compiles_and_executes_current_values ... ok
+test organization::tests::collapse_expand_preserve_real_nodes_and_nested_group_identity ... ok
+continued
+test model::tests::format_and_append_compile_their_string_pin_names ... ok
+test organization::tests::comment_member_movement_is_explicit_and_atomic ... ok
+test model::tests::delay_resumes_through_completed_pin_after_elapsed_duration ... ok
+test organization::tests::group_pin_exposure_rejects_foreign_members_and_is_bounded ... ok
+test organization::tests::invalid_selection_and_nonfinite_comment_are_atomic ... ok
+test organization::tests::group_pin_removal_expand_and_retention_clear_only_references ... ok
+test organization::tests::malformed_group_parent_and_partial_peer_overlap_are_atomic ... ok
+test organization::tests::owner_wrapper_updates_geometry_only_after_complete_validation ... ok
+test organization::tests::routes_require_actual_connections_and_reject_duplicates_atomically ... ok
+test organization::tests::member_move_translates_nested_cards_and_keeps_real_connections ... ok
+test fragment::tests::library_fragment_carries_exact_dependencies_and_remaps_only_local_identities ... ok
+test organization::tests::operation_roundtrip_rejects_unknown_fields ... ok
+test organization::tests::group_pin_exposure_is_atomic_and_does_not_change_logic ... ok
+test fragment::tests::library_fragment_rejects_incomplete_or_conflicting_dependencies_atomically ... ok
+test program_adapter::incremental::tests::library_uses_same_delta_and_structural_actions_explicitly_fall_back ... ok
+test program_compiler::library_tests::library_compile_preserves_sources_and_default_override_connection_precedence ... ok
+test program_adapter::incremental::tests::node_move_only_edits_presentation_and_inverse_removes_missing_entry ... ok
+test program_compiler::library_tests::library_integer_to_number_connection_requires_explicit_conversion ... ok
+test program_compiler::library_tests::library_semantic_gate_rejects_task_in_function_and_write_in_pure_function ... ok
+test program_compiler::trial::tests::called_incomplete_function_reports_function_node_and_pin_names ... ok
+test program_compiler::library_tests::retained_contract_can_save_but_missing_changed_or_ambiguous_real_catalog_cannot_compile ... ok
+test public_interface::query_json_key_tests::json_projection_preserves_typed_id_unicode_empty_and_reserved_keys_without_collision ... ok
+test program_compiler::library_tests::wasm_resolution_requires_same_exact_author_package_source ... ok
+test public_interface::query_json_key_tests::json_projection_rejects_noncanonical_aliases_malformed_hex_and_invalid_utf8 ... ok
+test program_adapter::incremental::library_incremental_tests::library_override_draft_history_and_reset_never_encode_or_clone_the_library ... ok
+test program_compiler::trial::tests::uncalled_incomplete_function_does_not_block_entry_trial_or_modify_author_data ... ok
+test semantics::tests::registry_covers_every_template_with_unique_stable_kinds ... ok
+test semantics::tests::edit_session_applies_revisioned_actions_without_owning_undo_history ... ok
+test semantics::tests::stale_revision_is_reported_as_conflict ... ok
+test semantics::tests::mutation_is_discoverable_and_validatable_but_read_only_prototype_never_applies ... ok
+test semantics::tests::snapshot_exposes_graph_nodes_pins_connections_and_affordances ... ok
+test fragment::tests::fragment_capacity_and_late_position_failure_leave_destination_unchanged ... ok
+test program_adapter::incremental::tests::move_many_is_one_sparse_reversible_atomic_batch ... ok
+test program_adapter::incremental::tests::unchanged_member_form_payload_renames_and_sets_scalar_default_without_graph_clone_or_codec ... ok
+test program_adapter::incremental::tests::scalar_delta_is_lossless_bounded_and_structurally_shared ... ok
+test program_adapter::incremental::tests::embedded_shell_preserves_other_host_fields_and_uses_no_warm_host_codecs ... ok
+test fragment::tests::fragment_connection_capacity_is_checked_before_insertion ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s

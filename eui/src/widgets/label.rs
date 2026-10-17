@@ -200,7 +200,18 @@ impl Widget for Label {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.text.clone())
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics::with_role(SemanticsRole::Text)
+            .with_label(budget.copy_text(&self.text)?))
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn preferred_size(&self) -> Vec2 {

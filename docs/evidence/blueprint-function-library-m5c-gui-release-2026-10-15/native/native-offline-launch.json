@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+  ],
+  "environment": {
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/NativeTypedReleaseQA.cell",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_USER_DATA_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-offline-user-state",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-offline-tmp",
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "RUST_LOG": "info"
+  },
+  "binary_sha256": "38c39fccfc664cfe204b2b8aa97fce40fd6b6f327238bea72999f05ec3ebac8f",
+  "HOME_unset": true,
+  "CARGO_HOME_unset": true,
+  "RUSTUP_HOME_unset": true,
+  "fresh_user_data": true,
+  "previous_pid": 75104,
+  "package": "NativeTypedRun.cellpack"
+}

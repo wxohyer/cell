@@ -1,0 +1,232 @@
+{
+  "kind": "C3a-Web-scalar-actual-and-refresh-reopen-observation-receipt",
+  "assessment": "Root actual runtime evidence; this receipt enumerates facts and does not declare whole C3a phase acceptance",
+  "created_utc": "2026-10-16T21:08:54.830904+00:00",
+  "execution_ownership": {
+    "Root": "Chrome CUA actual UI/AX/DOM, Run/Stop/Save and screenshots",
+    "this_agent": "Read existing screenshots/local files/ps and hash comparison only; no Bridge/UI/Cargo/HTTP"
+  },
+  "origin": "http://127.0.0.1:18127/",
+  "browser": {
+    "id": "3",
+    "tab": "1849945009",
+    "binding": "c3ExistingWeb",
+    "title": "Cell Editor"
+  },
+  "project": {
+    "visible_name": "WebM6CaptureQA",
+    "visible_asset_name": "New Blueprint.bp",
+    "project_id": "project:01a13e57-d2ef-7543-8961-2ddbf2b8cde0",
+    "author_asset_id": null,
+    "runtime_short_labels_only": {
+      "run": "1bdb10f67add",
+      "asset": "6f5f5d41704c",
+      "owner": "083760b797c7/1"
+    },
+    "native_qa_identity_not_inherited": true,
+    "project_id_source": "Root actual OpenWebProject dialog observation"
+  },
+  "package": {
+    "visible_name": "Cell 标量 WASM 探针",
+    "visible_version": "1.0.0",
+    "visible_source": "M6CaptureProbe.cellfunclib",
+    "visible_digest_prefix": "dd83971ba6a1",
+    "visible_functions": 7,
+    "full_digest_from_screenshot": null,
+    "reference_expected_scalar_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+    "full_digest_exact_binding_pending": true
+  },
+  "expected_console": "Web M6A：声明业务错误已捕获",
+  "first_run": {
+    "run_short": "1bdb10f67add",
+    "owner_short": "083760b797c7/1",
+    "asset_short": "6f5f5d41704c",
+    "completed": true,
+    "stop_visible": true,
+    "save_feedback": "no changes to save",
+    "historical_not_found_retained": true
+  },
+  "refresh_reopen": {
+    "source": "Root same tab/URL refresh and actual OpenWebProject dialog; existing grant reset screenshot",
+    "run_short": "8a8ed62f914b",
+    "owner_short": "8a9bfa4c592f/1",
+    "asset_short": "6f5f5d41704c",
+    "completed": true,
+    "console_before_stop": [
+      "OK start",
+      "INFO Web M6A：声明业务错误已捕获"
+    ],
+    "stop_visible": true,
+    "console_after_stop_rows": 3,
+    "visible_nodes": 3,
+    "visible_edges": 3,
+    "save_feedback": "no changes to save"
+  },
+  "product_binding": {
+    "server_pid": 42608,
+    "server_script": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-server/start-offline.py",
+      "bytes": 2350,
+      "sha256": "ff9650cf5986284cf94a7069d89274730985db73513a8d7fd7ee78bb532476c7"
+    },
+    "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1",
+    "build": {
+      "label": "c3a-web-v1-build",
+      "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+      "start_utc": "2026-10-16T18:44:50.343348+00:00",
+      "elapsed_seconds": 339.119609207999,
+      "exit": 0,
+      "source_equal": true,
+      "log_sha256": "5b608b386b0c982970d5ef8b7088e2da374827508cbee4e6739fe3e4184c8483"
+    },
+    "dist_check": {
+      "label": "c3a-web-v1-dist-check",
+      "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+      "start_utc": "2026-10-16T18:50:30.872240+00:00",
+      "elapsed_seconds": 1.1667499999966822,
+      "exit": 0,
+      "source_equal": true,
+      "log_sha256": "91d13c3d3b64e46d321324e37a85738e068f94bbd7d44b2174abd6b7e04da331"
+    },
+    "formal_inventory": {
+      "path": "/Volumes/App/worktrees/09ff/Cell/docs/evidence/blueprint-native-process-c3a-2026-10-17/products/web-dist-inventory.json",
+      "sha256": "91d13c3d3b64e46d321324e37a85738e068f94bbd7d44b2174abd6b7e04da331",
+      "six_recorded_digests_match_dist_check_and_current_local_files": true
+    },
+    "dom_reference_file_checks": [
+      {
+        "dom_reference": "/cell_editor-1b8f15222385f2d5.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/cell_editor-1b8f15222385f2d5.js",
+        "sha256": "6a58875b38d36964c91d77e680226608a199a7ff61f3a820467a6d7ebc735736",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-AkyrtQsb2jX61WE6vcSKT06D3y3RJRjsF+ANtcerM/nzwk7dVZeIylvo1IuiNnAS"
+      },
+      {
+        "dom_reference": "/cell_editor-1b8f15222385f2d5_bg.wasm",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/cell_editor-1b8f15222385f2d5_bg.wasm",
+        "sha256": "d0049da0b05cab43617ff706263252bd926d1c9308c7fdbe8bdcad8ce910e370",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-vS1S9kOf/9I4chwnqNAYy6L3rFxG13z18dPXBCYgL9NGIyJxlHzoIn8DybHhrPRl"
+      },
+      {
+        "dom_reference": "/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+        "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-V/0tpT3MwpTIbJY+dArOk0tt2fyqUErXtxtVrh3EOkRS5BIjbftrQjOfypZDyUTo"
+      },
+      {
+        "dom_reference": "/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+        "sha256": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-ZXQvCrX9xdXGjgcO6f8CCHKkB/fkY3pdUKIkdbgTgtgjt8pO8BXM26XHpFTtclyc"
+      }
+    ],
+    "six_original_inventory_files_match_current_local_bytes": true,
+    "limitation": "DOM exact references and origin + current server local bytes established; this agent did not hash browser HTTP response bodies"
+  },
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/initial-global-run-no-main.png",
+      "bytes": 111010,
+      "sha256": "d9246bfbeacec2173ead4edbd119c1638fd2faabc678bdf14e13e32b337e9846",
+      "visible_observations": [
+        "Project label WebM6CaptureQA; New Blueprint.bp main graph, 3 nodes/3 edges",
+        "Bottom status: project session resolve run input failed (NotFound): 项目没有 main 入口"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/baseline-main-set-saved.png",
+      "bytes": 109441,
+      "sha256": "84a1c4874e0c665fd670e1d6c8804f785e71f37035a9f2176b2259cff3b67660",
+      "visible_observations": [
+        "Same visible graph: Event BeginPlay -> 声明失败 -> Print String; failure exec and message connected",
+        "Bottom status: 保存项目: no changes to save; screenshot alone does not expose canonical entrypoint ID/history"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/exact-package-before-grant.png",
+      "bytes": 77500,
+      "sha256": "b08bcc3c0849bc018675c7aec0f510ee004f56c26d78f767784f7262eb14b8a2",
+      "visible_observations": [
+        "Cell 标量 WASM 探针 · 1.0.0; source M6CaptureProbe.cellfunclib; visible digest prefix dd83971ba6a1...; 7 functions",
+        "Button 允许本次执行"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/exact-package-granted.png",
+      "bytes": 78126,
+      "sha256": "51a82242b9c1bf0613343b1ddd29c29c3eb190dc5bf515c91a17adf58f218da7",
+      "visible_observations": [
+        "Same visible package prefix/name/version/functions",
+        "Button 撤销执行授权"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/actual-run-output.png",
+      "bytes": 42484,
+      "sha256": "6f5648db79bee21651b67e66b952bcbe5933404a1e3bc8a1be01e4f10bba7613",
+      "visible_observations": [
+        "项目运行已完成",
+        "Console INFO: Web M6A：声明业务错误已捕获",
+        "Console also retains earlier NotFound/no main error; do not describe entire Console as error-free",
+        "Visible Run short label 1bdb10f67add; Asset short label 6f5f5d41704c; Owner short label 083760b797c7/1"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/stopped-save-no-changes.png",
+      "bytes": 122566,
+      "sha256": "7a67a440513b73b4d6ed7ba9d849d8104d8699ec8c26a45ae5e3543b59b3f4ae",
+      "visible_observations": [
+        "项目运行已终止; Console preserves INFO plus stopped record",
+        "Same 3 nodes/3 edges visible; bottom 保存项目: no changes to save",
+        "Screenshot shows saved UI feedback, not fullQuery/body/history equality"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-exact-package-needs-grant.png",
+      "bytes": 77800,
+      "sha256": "e4257d6113208d843e4791bb5784238427f0a1d99b1ec6d621dad2919682506b",
+      "visible_observations": [
+        "Additional screenshot already exists; filename says cold reopen but screenshot alone cannot prove browser/context lifecycle",
+        "Same visible package prefix/name/version/functions; button 允许本次执行; no new run output visible"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-actual-run-output.png",
+      "bytes": 36362,
+      "sha256": "ee657ef0222f9eb6bdd2f78ea6c4018435a3c94677af824323e7a9dc1f840eb3",
+      "visible_observations": [
+        "项目运行已完成; 2 Console records: OK start and INFO Web M6A：声明业务错误已捕获",
+        "Visible fresh Run8a8ed62f914b/Owner8a9bfa4c592f/1/Asset6f5f5d41704c; initial NotFound record absent",
+        "Root reports actual refresh/reopen lifecycle; screenshot does not expose full Runtime IDs"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-stopped-save-no-changes.png",
+      "bytes": 115045,
+      "sha256": "efb3a7cd4dff94c41c6c9d4fa440edeff53ffd11568121094a96f56410ab56b4",
+      "visible_observations": [
+        "Graph main 3 nodes/3 edges; 项目运行已终止",
+        "Console 3 rows OK start/INFO Web M6A：声明业务错误已捕获/OK stopped retained",
+        "Same fresh Run8a8ed62f914b; footer 保存项目: no changes to save"
+      ]
+    }
+  ],
+  "details": {
+    "metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/evidence-metadata-draft.json",
+    "metadata_sha256": "29d4096e59f524ea878da295fc9486268ade5325eea0a57e6c65a328023d21c3",
+    "root_page_observation": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/root-page-observation.json",
+    "root_page_observation_sha256": "3f5276d29d86158261ce05c4ba2136d5b55e7b5c985b3ae7fea72b70099a10ab"
+  },
+  "limits": [
+    "Full author asset ID and exact package digest remain unobserved; never expand short labels/digest prefix into fabricated full identity",
+    "If claiming author exact/history unchanged, obtain full authority query/history receipts; screenshot no changes to save only supports visible UI feedback",
+    "Native/Typed/Buffer and helper-failure cases outside this scalar Web evidence scope"
+  ]
+}

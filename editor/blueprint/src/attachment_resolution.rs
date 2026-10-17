@@ -240,24 +240,15 @@ pub fn remap_literal_with_sources(
         }
         let original = value.data_type();
         let type_namespace = match original {
-            Some(PinType::ImportedType { import, .. }) => {
-                let source = definition
+            Some(PinType::ImportedType { import, type_id }) => {
+                let signature = &definition
                     .imports
                     .iter()
                     .find(|i| i.id == import)
-                    .and_then(|i| {
-                        if let PinType::ImportedType { type_id, .. } = original.unwrap() {
-                            i.signature
-                                .type_contract(type_id)
-                                .ok()
-                                .map(|(source, _)| source)
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or_else(|| {
-                        invalid("imported literal requires exact declaration source evidence")
-                    })?;
+                    .ok_or_else(|| invalid("imported literal context missing"))?
+                    .signature;
+                let (source, _) =
+                    crate::public_interface::definition_type_contract(signature, type_id)?;
                 identities
                     .assets
                     .get(&db::AssetId::from_raw(source.asset))
@@ -266,26 +257,56 @@ pub fn remap_literal_with_sources(
             Some(PinType::NamedType(_)) => Some(namespace),
             _ => None,
         };
-        let remap_ty = |ty: &mut PinType| match ty {
-            PinType::NamedType(id) => {
-                *id = blueprint_definition::copied_behavior_identity(namespace, "type", *id)
-            }
-            PinType::ImportedType { import, type_id } => {
-                *import =
-                    blueprint_definition::copied_behavior_identity(namespace, "import", *import);
-                if let Some(n) = type_namespace {
-                    *type_id = blueprint_definition::copied_behavior_identity(n, "type", *type_id);
+        let remap_ty = |ty: &mut PinType| -> Result<(), ProjectCommandError> {
+            match ty {
+                PinType::NamedType(id) => {
+                    *id = blueprint_definition::copied_behavior_identity(namespace, "type", *id)
                 }
+                PinType::ImportedType { import, type_id } => {
+                    *import = blueprint_definition::copied_behavior_identity(
+                        namespace, "import", *import,
+                    );
+                    if let Some(n) = type_namespace {
+                        *type_id =
+                            blueprint_definition::copied_behavior_identity(n, "type", *type_id);
+                    }
+                }
+                PinType::LibraryType { import, .. } => {
+                    *import = blueprint_definition::copied_behavior_identity(
+                        namespace,
+                        "library_import",
+                        *import,
+                    )
+                }
+                PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } => {
+                    let signature = &definition
+                        .imports
+                        .iter()
+                        .find(|i| i.id == *import)
+                        .ok_or_else(|| invalid("outer library copy context missing"))?
+                        .signature;
+                    *library = crate::public_interface::remap_public_library_id(
+                        signature, *library, *type_id, identities,
+                    )?;
+                    *import = blueprint_definition::copied_behavior_identity(
+                        namespace, "import", *import,
+                    );
+                }
+                _ => {}
             }
-            _ => {}
+            Ok(())
         };
         match value {
             AuthorValue::Array { ty, items } => {
-                remap_ty(ty);
+                remap_ty(ty)?;
                 work.extend(items.iter_mut());
             }
             AuthorValue::Struct { ty, fields } => {
-                remap_ty(ty);
+                remap_ty(ty)?;
                 if let Some(n) = type_namespace {
                     let old = std::mem::take(fields);
                     *fields = old
@@ -301,7 +322,7 @@ pub fn remap_literal_with_sources(
                 work.extend(fields.values_mut());
             }
             AuthorValue::Enum { ty, variant } => {
-                remap_ty(ty);
+                remap_ty(ty)?;
                 if let Some(n) = type_namespace {
                     *variant =
                         blueprint_definition::copied_behavior_identity(n, "variant", *variant);

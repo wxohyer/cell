@@ -1,0 +1,48 @@
+{
+  "schema": "cell.m6b1.web_acceptance",
+  "recorded_utc": "2026-10-16T06:53:49.671435+00:00",
+  "source_build": "web-product-b1-v3",
+  "url": "http://127.0.0.1:18128/",
+  "project": "project:01a14342-4ad4-7392-be37-5afff2401239",
+  "project_name": "WebM6DiagnosticsQA",
+  "authoring": "actual UI Create Blueprint, palette drag, three pin connections, formal settings main, Save",
+  "graph": {
+    "nodes": 3,
+    "connections": 3
+  },
+  "default_digest": "c73d5601f9946f1ad3444b516e45f66605000a4f52323723165c07ffa401bb5c",
+  "revoke": {
+    "rounds": 1000000,
+    "paused_work": 31250,
+    "actual_pointer_button": true,
+    "permission_became_disabled": true,
+    "progress_stayed_on_pause": true,
+    "resume_fault": "cell.builtin.diagnostic_revoked",
+    "current_run_suffix": "bba704751924",
+    "current_run_completion_or_digest": false,
+    "screenshot": "screenshots/revoked-console-v3.png"
+  },
+  "final_persistence": {
+    "reset_input_override": true,
+    "saved": true,
+    "cold_reload_and_reopen": true,
+    "project_picker_name": "WebM6DiagnosticsQA",
+    "visible_seed": "Cell",
+    "visible_rounds": 65536,
+    "screenshot": "screenshots/final-reset-cold-reopen-v3.png"
+  },
+  "final_default_run": {
+    "visible_status": "项目运行已完成",
+    "work_completed": 65536,
+    "work_total": 65536,
+    "output_admitted": true,
+    "current_run_suffix": "7792aabefb8a",
+    "records": 4,
+    "digest_matches_reference": true,
+    "screenshot": "screenshots/default-cold-final-v3.jpg"
+  },
+  "limits": [
+    "Web observations are actual UI and screenshots; no full-author document.query equality claimed",
+    "Old v2 missed pointer click/clipped row screenshots are retained as failed candidates, not acceptance"
+  ]
+}

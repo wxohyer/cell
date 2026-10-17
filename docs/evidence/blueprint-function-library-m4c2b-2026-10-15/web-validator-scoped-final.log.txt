@@ -1,0 +1,4 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Finished `release` profile [optimized] target(s) in 6.60s

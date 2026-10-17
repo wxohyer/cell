@@ -1,0 +1,23 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.13s
+     Running tests/library_types.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_types-b4e4748789e7ee90.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:64995/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 10 tests
+test typed_constructor_connection_uses_owned_policy_and_readonly_table_order_is_semantic ... ok
+test public_library_addresses_are_exact_and_never_use_definition_id_discovery ... ok
+test public_forwarding_keeps_actual_shared_reference_owner_and_copy_context ... ok
+test named_library_wire_is_single_strict_type_and_empty_metadata_preserves_old_bytes ... ok
+test named_defaults_parameters_constraints_and_old_wasm_profiles_are_explicitly_rejected ... ok
+test library_type_tables_are_pure_closed_finite_and_external_struct_sequences_are_rejected ... ok
+test library_children_and_author_values_reopen_and_copy_preserve_external_member_identity ... ok
+test library_call_pins_and_owner_connection_rule_use_full_source_not_shape_or_any ... ok
+test definition_public_addresses_keep_ambiguity_rejection_and_unknown_source_cannot_fall_back ... ok
+test borrowed_string_constraints_match_owned_policy_and_declared_member_bounds_remain_finite ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.05s

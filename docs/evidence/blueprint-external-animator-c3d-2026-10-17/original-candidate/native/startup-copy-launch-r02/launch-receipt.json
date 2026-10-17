@@ -1,0 +1,21 @@
+{
+  "kind": "cell.c3d.actual-startup-copy-launch.v1",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "pid": 8137,
+  "environment": {
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/qa-copies/NativeAnimatorQA.cell",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "RUST_LOG": "cell_host_trace=debug,eui_winit=warn,render=warn"
+  },
+  "executable_sha256": "a4e579778a56f50c9a8829aa6cb6630435b9d613a8dd196319a7f8a71b55893f",
+  "product_receipt_sha256": "94634d2515f679567cc079e54d3e4eee82c150820a105d71ae2f3feaffa598a3",
+  "prior_journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/center-native-driver-prep-r01/runs/native-r02/journal.json",
+  "prior_journal_sha256": "8c55ea885e9fd114e745163a75d6297e0c7d26414fcbd363385258b0f9ed2cab",
+  "prior_instance": "72c9372e-6765-4aca-b1ca-67abcc922e34",
+  "prior_pid": 5544,
+  "normal_quit_evidence": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/center-native-driver-prep-r01/startup-copy-launch-r01/process-exit.json"
+  ],
+  "started_utc": "2026-10-17T03:23:50.442242+00:00"
+}

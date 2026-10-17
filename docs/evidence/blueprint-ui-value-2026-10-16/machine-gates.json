@@ -1,0 +1,1783 @@
+{
+  "schema_id": "cell.evidence_summary",
+  "schema_version": 1,
+  "milestone": "M6B2a trusted bound UI Number functions",
+  "baseline": "76ab9662bd8a904be3579ceab0d2390b6d547771",
+  "recorded_utc": "2026-10-16T11:45:04.610380+00:00",
+  "status": {
+    "native_product_actual": "v2 passed; P7/D27 preserved manual positions; full query and saved byte comparisons independently recorded",
+    "web_product_build": "passed",
+    "web_product_actual": "v2 passed: cold official reopen, picker, read/write, actual revoke/rejection, stop and author0/0",
+    "app_full_lib": {
+      "passed": 1233,
+      "failed": 1,
+      "ignored": 52,
+      "configuration": "memory-first-authoring; test-threads=4",
+      "failure": "original readonly initial Prepare terminal Busy",
+      "after_cfgtest_fix": "entire affected Socket module 9/0; no sixth full lib rerun"
+    },
+    "final_display_repair": "Native and Web v2 actual passed",
+    "phase_submission": "This evidence is included with the B2a phase code; actual commit identity is Git history"
+  },
+  "counting_rule": "Each aggregate result stands alone. Do not add focused subsets or nested subprocess result lines to package/full-suite totals. wasm check and product build are compilation, not tests or browser acceptance.",
+  "gates": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_definition"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 65.45739099999992,
+      "source_equal": true,
+      "log_sha256": "4bac970d13b2d114d59312f058a35091008cf376f69324560c67cae362e62ce5",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/definition/definition-full-first.json",
+      "metadata_sha256": "f722f687923392f79d33ec6643ad27cf7c659056c6f65f7a4711060930b67845",
+      "watched_source_manifest_sha256": "3417a9f4cca587eb39d5c31b7f8947bc778c16f62c68e565c90c765e3356d115",
+      "test_result_lines": [
+        "test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_definition",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 23.84583591699993,
+      "source_equal": true,
+      "log_sha256": "11b88a01da94ab47f7f75ef64b7d53973ff2d6ebe90d71484856676027af8433",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/definition/definition-wasm-alltargets.json",
+      "metadata_sha256": "7e60d487c706c4a98965250aef36798065898e62c5423997d82f278282ce9238",
+      "watched_source_manifest_sha256": "29a0dc9cd3b04207bf9cf2bd51af58485a3c1755f0fb92dc30fe91b364c38cf0",
+      "test_result_lines": []
+    },
+    {
+      "label": "sdk-macros-full-b2-final-v3",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_blueprint_function",
+        "-p",
+        "cell_blueprint_function_macros"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 129.60590729199976,
+      "source_equal": true,
+      "log_sha256": "f58e0e4e64f73f099a611424e426ff17f20fb9e365a7c9e4475939dad9df87e7",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/sdk/logs/sdk-macros-full-b2-final-v3.json",
+      "metadata_sha256": "473ed78a39d779b01adf55a757cd83bafcdd3f7410aa83ef5d3feb127af43dec",
+      "watched_source_manifest_sha256": "363fee499cb91c7f5ede1b76ead5eb79629d8e7dfd30c1667d61f14dda33af0f",
+      "test_result_lines": [
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.26s",
+        "test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "label": "sdk-wasm-all-targets-b2-final",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_blueprint_function",
+        "--all-targets",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 43.31673962499917,
+      "source_equal": true,
+      "log_sha256": "9a8b90b33de45db8122ecf357c24ce64170665d0525190c741beee9e6ae83bde",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/sdk/logs/sdk-wasm-all-targets-b2-final.json",
+      "metadata_sha256": "21cc4f7c74cba742dbb41f363ef4745d0172380d4e521348a425281f351e5942",
+      "watched_source_manifest_sha256": "363fee499cb91c7f5ede1b76ead5eb79629d8e7dfd30c1667d61f14dda33af0f",
+      "test_result_lines": []
+    },
+    {
+      "label": "sdk-bound-owned-chrome-b2-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_blueprint_function",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--test",
+        "bound_context",
+        "--test",
+        "owned_task"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 23.750861249998707,
+      "source_equal": true,
+      "log_sha256": "24bc6fd27eac1f0a056a332d0b80578c0d89d9e10e91c55ad94d224e46b695e7",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/sdk/logs/sdk-bound-owned-chrome-b2-final.json",
+      "metadata_sha256": "9d1ce603d476c4d5c8b636af8d038c2f29688534e4973a04c9b49f502c562857",
+      "watched_source_manifest_sha256": "363fee499cb91c7f5ede1b76ead5eb79629d8e7dfd30c1667d61f14dda33af0f",
+      "test_result_lines": [
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.03s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.04s"
+      ]
+    },
+    {
+      "label": "core-runtime-final-all-targets",
+      "argv": [
+        "/Users/wcr/.cargo/bin/cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint",
+        "-p",
+        "cell_runtime",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 0.7318257080005424,
+      "source_equal": true,
+      "log_sha256": "0b7cb3bd31f3db08d97aa8445af865f4f1a74ee7d2f6b9b5b25cc534293b2d15",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/runtime/logs/core-runtime-final-all-targets.json",
+      "metadata_sha256": "7419d9fdc6f041abbe537d8ee990087bcc93e237cfbb80fa0a95ee67da174f46",
+      "watched_source_manifest_sha256": "76c086c8b56261ce50507cbf01aa1e12fe78624bcf659d6bbda1817da7e37f63",
+      "test_result_lines": [
+        "test result: ok. 212 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 237 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "label": "core-runtime-final-wasm-canonical-env",
+      "argv": [
+        "/Users/wcr/.cargo/bin/cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint",
+        "-p",
+        "cell_runtime",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 0.3724149590016168,
+      "source_equal": true,
+      "log_sha256": "a251472f8a0af08bf91e7c427a7429a14d593efe98e6a2a4a704c5d3e95e927f",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/runtime/logs/core-runtime-final-wasm-canonical-env.json",
+      "metadata_sha256": "493e7f8c207ef34f80ed3c9ff16d35da425daf7f5a213b27c856179093b42567",
+      "watched_source_manifest_sha256": "76c086c8b56261ce50507cbf01aa1e12fe78624bcf659d6bbda1817da7e37f63",
+      "test_result_lines": []
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 3.945826582999871,
+      "source_equal": true,
+      "log_sha256": "3fa9a480eb80cf278f04c580ee4e11b81651898fa1c7b366b9b1e6b06536a4d7",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/editor/editor-complete-lib.json",
+      "metadata_sha256": "d276d3d50d16190a85d03909954d23c860d3b85d4c990888a2aa15ed08adb326",
+      "watched_source_manifest_sha256": "4a8fe044b562cf303f64bda40109e42d38c12f484087f13db69b5991cc967ab2",
+      "test_result_lines": [
+        "test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.53s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_editor",
+        "--features",
+        "memory-first-authoring",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 65.50955208400046,
+      "source_equal": true,
+      "log_sha256": "a3ea45681e0b655b081bc08b692a65e100b6267482edfc094992f719dc1aafbe",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/editor/editor-wasm-alltargets.json",
+      "metadata_sha256": "4746e56516db47f864532d18a0c7dbb75a3634e6c316b04b4cc372ec741116ef",
+      "watched_source_manifest_sha256": "4a8fe044b562cf303f64bda40109e42d38c12f484087f13db69b5991cc967ab2",
+      "test_result_lines": []
+    },
+    {
+      "label": "frontend-number-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "ui_editor_frontend",
+        "--lib",
+        "runtime_instance::library_number_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 53.952130416997534,
+      "source_equal": true,
+      "log_sha256": "36bd6e10d8e6561710cd175c7a2d8da57bcede92a539eeebd32ed5215f9f7c53",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/ui-number/logs/frontend-number-first.json",
+      "metadata_sha256": "698d52edffb8aba2db69256d2f57f1c8d34981c55ac64972570921ea79eb3f6f",
+      "watched_source_manifest_sha256": "19b9255383c64e98eb75a9fdc572f30016581b43a7bfcd8a3e0ee73e9cb165df",
+      "test_result_lines": [
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 160 filtered out; finished in 7.29s"
+      ]
+    },
+    {
+      "label": "app-number-third",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "runtime_ui_host::library_number",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 41.479477458000474,
+      "source_equal": true,
+      "log_sha256": "9df106a6fae919fbdeafc9fbcb4d8a2fdf53093e5e8793370b8f88e674a8cb17",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/ui-number/logs/app-number-third.json",
+      "metadata_sha256": "04894f5596a12f86ba19bea452355380cba9023dcf54a858dc0b2db4cd8c6876",
+      "watched_source_manifest_sha256": "c9d4dde90bb891457b31ce1e81c2863cc555392c9f656d57e0a9b5b915d6d6c6",
+      "test_result_lines": [
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1275 filtered out; finished in 7.76s"
+      ]
+    },
+    {
+      "label": "app-bridge-third",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::automation_editor_ui",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 138.11074374999953,
+      "source_equal": true,
+      "log_sha256": "e333561d17442b55ae7b0c1f06c7862c41007b5493779aa837f2567b57719133",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/bridge-ui/logs/app-bridge-third.json",
+      "metadata_sha256": "e30f01f2d4e697daa522bf0001d9257df1df08190f095763b5cab6a419de39de",
+      "watched_source_manifest_sha256": "9880d753f72ab37deae88e82d42eafa4382a612591ee31ed8d32a817ef3b7024",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 10.08s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 9.35s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 9.66s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 9.05s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 7.93s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 8.97s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 7.91s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 8.57s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 11.56s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1275 filtered out; finished in 83.39s"
+      ]
+    },
+    {
+      "label": "app-ui-value-formal-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui_value",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 38.11799158299982,
+      "source_equal": true,
+      "log_sha256": "2f4836e91111269922c3ae96e1b44730e11edd4c7a88f4afe94082f023da3313",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/app-ui-value-formal-first.json",
+      "metadata_sha256": "9a38b30738943cc43cbebe56dc16f9227dc75932010740f2ef178d5db09d16fa",
+      "watched_source_manifest_sha256": "58c294151b3a12489e070a63c998a8124ab91168731e2ff555f9ff84cf88b1d4",
+      "test_result_lines": [
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1280 filtered out; finished in 12.53s"
+      ]
+    },
+    {
+      "label": "app-output-object-pointer-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "run_output::tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 8.799220999997488,
+      "source_equal": true,
+      "log_sha256": "5f5c9cab0aea388a7844ed97b2200a8f5417c6f7d6318070ada12c21be353dc2",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/app-output-object-pointer-first.json",
+      "metadata_sha256": "e72267dbcebbba7fb5b852042b4488024adb6effc783fd8e01903dd54c6564fe",
+      "watched_source_manifest_sha256": "58c294151b3a12489e070a63c998a8124ab91168731e2ff555f9ff84cf88b1d4",
+      "test_result_lines": [
+        "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 1272 filtered out; finished in 7.60s"
+      ]
+    },
+    {
+      "label": "integration-blueprint-frontend-lib",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_editor_frontend",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 83.75034591600343,
+      "source_equal": true,
+      "log_sha256": "b99f280e66e0c799be50235f7e9c3dbb189b73a95ac0d61ecd5044394bad38f6",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-blueprint-frontend-lib.json",
+      "metadata_sha256": "671f8ab4f36d93e5d99891f7afdbad74626fafc6745a53476fe81155270c7cc8",
+      "watched_source_manifest_sha256": "ef96d80c79144b59af27ee2a8a00fbf2d4ba55549184c6e28c91c87f86d756a3",
+      "test_result_lines": [
+        "test result: ok. 267 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 15.16s"
+      ]
+    },
+    {
+      "label": "integration-ui-editor-lib",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "ui_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 41.46005937500013,
+      "source_equal": true,
+      "log_sha256": "087010b771d77d54b3b0e2432632f8d1dd06da32a2b17bc9c2b7bdf2c121d62c",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-ui-editor-lib.json",
+      "metadata_sha256": "492aa53ca5fd1315dfe0ad2bca24dad05b2409416053edbc2288b0ab5517e919",
+      "watched_source_manifest_sha256": "64a3c2e6630bd0840b409b113a2750a4801644c3c8b34b1847868bbde33559d4",
+      "test_result_lines": [
+        "test result: ok. 92 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.40s"
+      ]
+    },
+    {
+      "label": "integration-ui-frontend-lib",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "ui_editor_frontend",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 83.4234728329975,
+      "source_equal": true,
+      "log_sha256": "18a91cf7f6a8102b39134d609d357d3ed5ff34f5257571618fc7e969c83eb063",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-ui-frontend-lib.json",
+      "metadata_sha256": "3a988e16a6345cfe2300b36001adbd51e59480b60b162937217b836c2c08503b",
+      "watched_source_manifest_sha256": "ef96d80c79144b59af27ee2a8a00fbf2d4ba55549184c6e28c91c87f86d756a3",
+      "test_result_lines": [
+        "test result: ok. 163 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.04s"
+      ]
+    },
+    {
+      "label": "integration-scene-editor-lib",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "scene_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 168.37852112499968,
+      "source_equal": true,
+      "log_sha256": "e718236d5db50691b11a14a5c4d56d4d119c638cf720a1acc79d54673de1acbf",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-scene-editor-lib.json",
+      "metadata_sha256": "1b271d6e642aaebac1dcb4812e492051ae58cca66e673df6eb53a5058a3fbdc3",
+      "watched_source_manifest_sha256": "64a3c2e6630bd0840b409b113a2750a4801644c3c8b34b1847868bbde33559d4",
+      "test_result_lines": [
+        "test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s"
+      ]
+    },
+    {
+      "label": "integration-cell-editor-lib-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 439.42921987500085,
+      "source_equal": true,
+      "log_sha256": "ee5039e1e3fc2f24a430aae1d606a41fdef79e7f54d118814be711793ed16ce6",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-cell-editor-lib-final.json",
+      "metadata_sha256": "79314f2ab6976f7f51d2b5a07c4c71e5fa9b2155193f7e328110d809041e6208",
+      "watched_source_manifest_sha256": "c4640e9c08f68e90ede3db7873899c69d855991a2bf0d5c177030d61e908f944",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 32.03s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 37.65s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 33.59s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 37.65s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 38.18s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 37.47s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 36.39s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 35.58s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 41.81s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 22.22s",
+        "test result: ok. 1232 passed; 0 failed; 52 ignored; 0 measured; 0 filtered out; finished in 437.66s"
+      ]
+    },
+    {
+      "label": "integration-cell-editor-wasm",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 113.37417229200219,
+      "source_equal": true,
+      "log_sha256": "c7e533d9fd09ae2f73d315bc73f7bc98be1a2206218ee2b36ab8193e92ba6fa9",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-cell-editor-wasm.json",
+      "metadata_sha256": "f3eac7c4854c97910a4bb1971f46d18d080a30ef89569de482b9026aa7674b43",
+      "watched_source_manifest_sha256": "c4640e9c08f68e90ede3db7873899c69d855991a2bf0d5c177030d61e908f944",
+      "test_result_lines": []
+    },
+    {
+      "label": "integration-bridge-cli",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--bin",
+        "cell_editor_bridge"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 8.110238042001583,
+      "source_equal": true,
+      "log_sha256": "ae372e85328836f3581df34c2ce71c0b5d7c11137ef3778cd9ccf7792e55c507",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-bridge-cli.json",
+      "metadata_sha256": "850135f836894e1d48d9ebdd64ea170f7241891318690740cbaed02465db801b",
+      "watched_source_manifest_sha256": "c4640e9c08f68e90ede3db7873899c69d855991a2bf0d5c177030d61e908f944",
+      "test_result_lines": []
+    },
+    {
+      "label": "integration-native-product",
+      "argv": [
+        "python3",
+        "scripts/package_macos_app.py",
+        "--offline",
+        "--output",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native-app-v1",
+        "--bundle-id",
+        "dev.cell.blueprint.ui-value.m6b2a",
+        "--project",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/NativeM6UiValueQA.cell",
+        "--automation-write"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 37.47804087500117,
+      "source_equal": true,
+      "log_sha256": "fe5f20182b36dd8b278a5cb3f9965bfc0118a91de8d9cac842865f1264f12c75",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-native-product.json",
+      "metadata_sha256": "8f4b900609284330ed9ce7dfbffa579e39c5f07b6591396f3031e5ca1ac26ab7",
+      "watched_source_manifest_sha256": "c4640e9c08f68e90ede3db7873899c69d855991a2bf0d5c177030d61e908f944",
+      "test_result_lines": []
+    },
+    {
+      "label": "integration-web-product-final",
+      "argv": [
+        "/Users/wcr/.cargo/bin/trunk",
+        "build",
+        "--offline",
+        "--locked",
+        "--dist",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web-dist-v1"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 22.875617957997747,
+      "source_equal": true,
+      "log_sha256": "8814280f7e2880b058c06064fa0318c8aeb9018c8ea786b55567c42765bb2363",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/app/logs/integration-web-product-final.json",
+      "metadata_sha256": "17bbbb6f8518fbf7ddae59cec9222366347e86dd754309682eb4917173df8a7e",
+      "watched_source_manifest_sha256": "c4640e9c08f68e90ede3db7873899c69d855991a2bf0d5c177030d61e908f944",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-query-revoke-red-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "real_ui_revoke_invalidates_same_pending_query_demand_before_resume",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 62.25041333400077,
+      "source_equal": true,
+      "log_sha256": "75544876882ac4449bcc5bb48f33e2cfa1f057c43aaf1b904ad84fd7a50e50fe",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-query-revoke-red-first.json",
+      "metadata_sha256": "0c9c5a6e30254a2b198798dd6e14cbbe2cc386538a2e52243dcc62a45e9a16fd",
+      "watched_source_manifest_sha256": "d0717440b20d62fe95de82af8949f6137eea7fba687077423a4607304749ee3e",
+      "test_result_lines": [
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1284 filtered out; finished in 13.83s"
+      ]
+    },
+    {
+      "label": "app-query-revoke-green-four",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::library_ui_value_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 65.73850070800108,
+      "source_equal": true,
+      "log_sha256": "84136ae0f514cbf0345c74123020654b6af5188560b39b40b0247f080595083e",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-query-revoke-green-four.json",
+      "metadata_sha256": "8818047f710cb7451cb0f5ca2cbdbb5eededef9d93c490d813f32ede85339904",
+      "watched_source_manifest_sha256": "b6130ef1ccf87f6a1abf784ce7dfd0481cbe1fb32f8bb40332f54107b707b0b0",
+      "test_result_lines": [
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1282 filtered out; finished in 15.67s"
+      ]
+    },
+    {
+      "label": "app-ui-grant-policy-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "read_permission_never_grants_write_and_old_revoke_cannot_retarget_a_new_run",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 1.1011696250025125,
+      "source_equal": true,
+      "log_sha256": "aa6cab6d575af82954e548de0836f5bf1e7e91e2187805099deffc30e777c5ce",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-ui-grant-policy-final.json",
+      "metadata_sha256": "2f93d0a6720d2d02bd6ff257b25ae6ba78262375ee102072e2945d27c08c3013",
+      "watched_source_manifest_sha256": "b6130ef1ccf87f6a1abf784ce7dfd0481cbe1fb32f8bb40332f54107b707b0b0",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "label": "app-final-native-v2",
+      "argv": [
+        "python3",
+        "scripts/package_macos_app.py",
+        "--offline",
+        "--output",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native-app-v2",
+        "--bundle-id",
+        "dev.cell.blueprint.ui-value.m6b2av2",
+        "--project",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/NativeM6UiValueQA.cell",
+        "--automation-write"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 42.14939745800075,
+      "source_equal": true,
+      "log_sha256": "a6c55a0b43bd6619aad24bba752928913bf6fd37dac35d5852635e7aa51d9fbd",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-native-v2.json",
+      "metadata_sha256": "a2a7d4a759638155dd5835536c5c24adcaaff3dea3be9862798d174d25f16e15",
+      "watched_source_manifest_sha256": "b6130ef1ccf87f6a1abf784ce7dfd0481cbe1fb32f8bb40332f54107b707b0b0",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-final-bridge-cli-v2",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--bin",
+        "cell_editor_bridge"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 12.580359457999293,
+      "source_equal": true,
+      "log_sha256": "ee24c0c6d13702258d808c94a60b959fb505acebbd6ff9a3768181f8c5e592d5",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-bridge-cli-v2.json",
+      "metadata_sha256": "59594246abd55027ba01cd8e9eec6b7527735124b023f5ba48584e30e1429fc6",
+      "watched_source_manifest_sha256": "b6130ef1ccf87f6a1abf784ce7dfd0481cbe1fb32f8bb40332f54107b707b0b0",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-final-full-lib-v2",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 528.4351088750009,
+      "source_equal": true,
+      "log_sha256": "8e2ba94a62fd11265f7aed7a3b48b0adbe2eedadbaabb3f770df8ea5b3e4c076",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-full-lib-v2.json",
+      "metadata_sha256": "0f8c4e0e76a9b1f95a3f042aadcadf4271e8e66e3d2db56fdb1d07e69eb75de0",
+      "watched_source_manifest_sha256": "b6130ef1ccf87f6a1abf784ce7dfd0481cbe1fb32f8bb40332f54107b707b0b0",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.53s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 32.87s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 28.84s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 34.38s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 31.21s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 30.74s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 33.58s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 34.23s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 37.18s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 30.23s",
+        "test result: FAILED. 1233 passed; 1 failed; 52 ignored; 0 measured; 0 filtered out; finished in 526.31s"
+      ]
+    },
+    {
+      "label": "app-read-lease-module-repair",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "project_controller::blueprint_author::read_lease_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 52.92609249999805,
+      "source_equal": true,
+      "log_sha256": "75e53c3e36eb931b11901932ec652cd7ef287189b03eb52bc6794c01e4c4bdba",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-read-lease-module-repair.json",
+      "metadata_sha256": "9c86f4cad5f81cfc198713e4952fba1548ab1c7bd34f681055e8aca8012c016b",
+      "watched_source_manifest_sha256": "e55be863467c0c8ce6065729a439232fa72b3010a81e7ecddfb973d58eea398a",
+      "test_result_lines": [
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 1276 filtered out; finished in 4.71s"
+      ]
+    },
+    {
+      "label": "app-final-full-lib-v3",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 515.074855625,
+      "source_equal": true,
+      "log_sha256": "bde02aa056344861a6b70c6174cfd02e3121b561cb37492a0f3e90a55a008a93",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-full-lib-v3.json",
+      "metadata_sha256": "00832f8809a69250eaaeb57bb6a9228e97f2630f53de50c057de38c70b453427",
+      "watched_source_manifest_sha256": "e55be863467c0c8ce6065729a439232fa72b3010a81e7ecddfb973d58eea398a",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 29.65s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 29.89s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 36.39s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 36.63s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 34.37s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 32.55s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 37.31s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 34.48s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 39.85s",
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 29.69s",
+        "test result: FAILED. 1233 passed; 1 failed; 52 ignored; 0 measured; 0 filtered out; finished in 513.22s"
+      ]
+    },
+    {
+      "label": "app-socket-module-repair",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::automation_integration_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 15.432286208000733,
+      "source_equal": true,
+      "log_sha256": "47605ea6620f11c31adaa1f6aecc98f7eeb81fbc272f4b4812b3db89dfc5134c",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-socket-module-repair.json",
+      "metadata_sha256": "15d67ba1e9ccaeb5297db40d93839dc741d6ae249040f7f64cc48f51bc478c62",
+      "watched_source_manifest_sha256": "01a276f07ca942c76f51986dcb94822cc7b0d1dac80071ca85a89abd6c02d22b",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-socket-module-repair-r2",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::automation_integration_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 52.89552845799699,
+      "source_equal": true,
+      "log_sha256": "0e9682f0ed4a39227f22e16a111db18afb36c74c5f628caf708d9d1169ee636e",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-socket-module-repair-r2.json",
+      "metadata_sha256": "efda5fa4a5eeb61931ca99473445f3d24ca26385fa9ac95727e599410a8090ee",
+      "watched_source_manifest_sha256": "62b6a0678b6849e769127448753534004a948ea17917c3285a8cc4172fe7502f",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 9.77s",
+        "test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 1277 filtered out; finished in 9.83s"
+      ]
+    },
+    {
+      "label": "app-socket-module-repair-r3",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::automation_integration_tests",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 50.45727504199749,
+      "source_equal": true,
+      "log_sha256": "735293efc307230d10f6d4dc838161ce1f132c5ff8804aa77992bdaf0b2d4b30",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-socket-module-repair-r3.json",
+      "metadata_sha256": "65cdd9929e147655bcd43e4bddae8d6c8e355901b4ea3de938605828da0bd085",
+      "watched_source_manifest_sha256": "962a32f2485b30381e67b4d30e1703ebcb85392fb89dfeadb7c6c12148d117be",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 9.61s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1277 filtered out; finished in 9.67s"
+      ]
+    },
+    {
+      "label": "label-blueprint-editor",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "blueprint_editor",
+        "--lib",
+        "--features",
+        "memory-first-authoring",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 32.06294820900075,
+      "source_equal": true,
+      "log_sha256": "78ee8f859eb0bc7a9f5cf70b19dde69eceba2eb0690d95c2eaa2ea7628f05076",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/picker-label/logs/label-blueprint-editor.json",
+      "metadata_sha256": "669fb336a360835b12d06188e4f8f9476d93c4e7951ed0db01faa39d9c6b1b59",
+      "test_result_lines": [
+        "test result: ok. 91 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.50s"
+      ]
+    },
+    {
+      "label": "label-app-bridge",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::automation_editor_ui",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 419.48358333299984,
+      "source_equal": true,
+      "log_sha256": "cee08a095d6aa829b1a7f8246c6abb9ef62ebe639be5cf805574d967a4250bfd",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/picker-label/logs/label-app-bridge.json",
+      "metadata_sha256": "17dafa2a2867695324f120d53b944d316da61e2d0341c7c94b871e4d43dd5f8d",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 31.61s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 25.28s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 20.72s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 19.46s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 17.83s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 18.50s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 16.35s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 11.37s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 16.07s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1275 filtered out; finished in 178.29s"
+      ]
+    },
+    {
+      "label": "label-environment",
+      "argv": [
+        "python3",
+        "scripts/check_environment.py"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 1.2132022910009255,
+      "source_equal": true,
+      "log_sha256": "b24db7452f3ab5655725711d2588dbda55ba11165dc16f1512341f03b3f01dbd",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/picker-label/logs/label-environment.json",
+      "metadata_sha256": "9286f6591c9dd7445168c1276e2af12f8b0edfaa1e1f34d0fd772ecfa65f70cd",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-final-full-lib-v4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 584.492849833001,
+      "source_equal": true,
+      "log_sha256": "9a1ef14730c4985b73bba9e7d456cd8b8ecc26d154c97d374b484042780f070d",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-full-lib-v4.json",
+      "metadata_sha256": "9245dcbf00fc1a3003a6fe9416381458529887f3be77f1f002d481048ac901f6",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 23.04s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.03s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.60s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 25.40s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 24.21s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 25.15s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.66s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.50s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 30.24s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 21.49s",
+        "test result: FAILED. 1229 passed; 5 failed; 52 ignored; 0 measured; 0 filtered out; finished in 582.61s"
+      ]
+    },
+    {
+      "label": "app-v4-png-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::document_tabs_tests::imported_png_opens_a_real_image_preview_tab",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 13.910090458997729,
+      "source_equal": true,
+      "log_sha256": "44b6f3016ac11c5a72dd0bb4f39e1bf82a598c9b05d6832bd0caf7c50d6060c8",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-v4-png-exact.json",
+      "metadata_sha256": "ad5e46eee614fd2d2d23a91debc6da295741bc26a84dd0756252746cc806554b",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 11.89s"
+      ]
+    },
+    {
+      "label": "app-v4-material-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::scene_tests::material::material_inspector_real_down_keys_and_enter_publish_highlighted_material",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 13.654564290998678,
+      "source_equal": true,
+      "log_sha256": "69706d27cc83c52241b7b991063243a68182412e573ce0e1013e61a5893ee616",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-v4-material-exact.json",
+      "metadata_sha256": "4dae3a18c26e8d53617be4dc7fd81d5884afcb03686944f74c8f38bc28b9ba8c",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 11.54s"
+      ]
+    },
+    {
+      "label": "app-v4-curve-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::scene_tests::parametric::parametric_curve_conversion_and_view_mode_are_distinct_transactions",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 17.25146254200081,
+      "source_equal": true,
+      "log_sha256": "484f0f6f86d8a0b6db3bae4aacfecb8b6e47458fc7ce0fd0ee9dbed364c24950",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-v4-curve-exact.json",
+      "metadata_sha256": "7a3ae7ce5a63925d1f44ab8c8ea544b2f7463e146cf8b83bafe112a7a20b68e6",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 15.07s"
+      ]
+    },
+    {
+      "label": "app-v4-gizmo-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::scene_tests::parametric::parametric_dimension_gizmo_updates_draft_and_confirms_one_command",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 15.908513624999614,
+      "source_equal": true,
+      "log_sha256": "8466eb40798e705e6f43375740df2e5482ff7da897628aec0af8a05f217ad50c",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-v4-gizmo-exact.json",
+      "metadata_sha256": "af96a53232b43ea64a1bfbbb0720163b64cd4e3576597058dd70cb865408433d",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 14.93s"
+      ]
+    },
+    {
+      "label": "app-v4-resize-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::ui_behavior_tests::contract_tests::host_resize_updates_mask_and_window_before_the_same_input_batch",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 26.10642866699709,
+      "source_equal": true,
+      "log_sha256": "4e82edf9a74eb3ecc71d86f60bbf924cb0f8ca81d0af66c0ca16f48db0215114",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-v4-resize-exact.json",
+      "metadata_sha256": "62ae9f0c7927dbef791b8f5d099c7b159b07a1d5bfbfb0eeb1c5fccb3b3b2a53",
+      "test_result_lines": [
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 24.47s"
+      ]
+    },
+    {
+      "label": "app-resize-saved-baseline-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::ui_behavior_tests::contract_tests::host_resize_updates_mask_and_window_before_the_same_input_batch",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 94.07269841599918,
+      "source_equal": true,
+      "log_sha256": "d562f6b1a3cd56aea6d34b62e6d23e2d74a3747c4b16e035d46be087b1ebfc19",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-resize-saved-baseline-exact.json",
+      "metadata_sha256": "b09e47dd2c3ab4825e2251921497d33997d09cd1036bb68e920f75a8906ba212",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 14.85s"
+      ]
+    },
+    {
+      "label": "app-ui-behavior-contract-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::ui_behavior_tests::contract_tests",
+        "--",
+        "--test-threads=4",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 58.1940222910016,
+      "source_equal": true,
+      "log_sha256": "6dca8d4e77804b612f7f36eacb360880fc1697f893251a1cdf5e40956e991e90",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-ui-behavior-contract-final.json",
+      "metadata_sha256": "f0c4b07032c1e502f1d4bec5c728bc6a156f3b25ebccc766bf966dd6fac198be",
+      "test_result_lines": [
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 1273 filtered out; finished in 56.47s"
+      ]
+    },
+    {
+      "label": "app-final-wasm-v5",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 112.26826237500063,
+      "source_equal": true,
+      "log_sha256": "dff59abb2ec70530bf0ba651e945776438a65607ccdd2e38265ef9a955e90024",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-wasm-v5.json",
+      "metadata_sha256": "d276b671136442d574d8ec1678c3099979a8fb452bc0c39b4e595d818f68c304",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-resize-cfg-baseline-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::ui_behavior_tests::contract_tests::host_resize_updates_mask_and_window_before_the_same_input_batch",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 45.46080045800045,
+      "source_equal": true,
+      "log_sha256": "3983d8c5b23d75a075d0493ec8bd75c17767ca1cb974a47605b6acae7403de39",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-resize-cfg-baseline-exact.json",
+      "metadata_sha256": "c82803f45d8de706a84156ebfb114fc2711702054db8eb74a3707532ec4d016a",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 16.55s"
+      ]
+    },
+    {
+      "label": "app-resize-durable-feature-off-exact",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--no-default-features",
+        "--lib",
+        "ui::ui_behavior_tests::contract_tests::host_resize_updates_mask_and_window_before_the_same_input_batch",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 84.44945562499925,
+      "source_equal": true,
+      "log_sha256": "07fe582c69f5c7101ab7bf1e8a9ef3d2596c1388e472427a8c64345e490c5910",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-resize-durable-feature-off-exact.json",
+      "metadata_sha256": "f6ac7b68e984735191f347493d974dc8074c8d4e092205aa0b16cb9451cf5e6e",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-durable-feature-off-lib-check",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--no-default-features",
+        "--lib"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 85.391161208001,
+      "source_equal": true,
+      "log_sha256": "c21a9c6127ebb6e3e71c9a5a0c54edc633ea17887a7ab5562ff4e7d46e01a015",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-durable-feature-off-lib-check.json",
+      "metadata_sha256": "dcb00bd6e3446941874f07a107d6a1a542fe3dd64f69bbb4997446828f550391",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-final-web-v2",
+      "argv": [
+        "/Users/wcr/.cargo/bin/trunk",
+        "build",
+        "--offline",
+        "--locked",
+        "--dist",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web-dist-v2"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 107.93750462499884,
+      "source_equal": true,
+      "log_sha256": "3066cd03581a04448cfb8d5ac2646baa1463b271c66b76537e7f5921cf195e0e",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-web-v2.json",
+      "metadata_sha256": "e42478404cbdfee211ebd64f2ef12d9fa641f2d1995f977ca144320a69e7433b",
+      "test_result_lines": []
+    },
+    {
+      "label": "app-final-full-lib-v5-four-threads",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "--",
+        "--test-threads=4",
+        "--nocapture"
+      ],
+      "exit": 101,
+      "elapsed_seconds": 691.8404341659989,
+      "source_equal": true,
+      "log_sha256": "e468fef530d9022fae2a17e61882dc4fe06a8e9d2c90414c5b4176a2c86dd516",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-final-full-lib-v5-four-threads.json",
+      "metadata_sha256": "c3686fa9fd0e0c944c49c2419ffc493fe68e439695f68934455988a4e544a26f",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 27.74s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 26.79s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 29.76s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 28.71s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 20.99s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 20.62s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 22.44s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 21.95s",
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 17.11s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 55.18s",
+        "test result: FAILED. 1233 passed; 1 failed; 52 ignored; 0 measured; 0 filtered out; finished in 690.24s"
+      ]
+    },
+    {
+      "label": "app-socket-module-final-initial-prepare",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::automation_integration_tests",
+        "--",
+        "--test-threads=4",
+        "--nocapture"
+      ],
+      "exit": 0,
+      "elapsed_seconds": 102.64108775000204,
+      "source_equal": true,
+      "log_sha256": "fd71b1bc6fdc56580456a596f2c00691ed89f2fa863133e3dbcf1d5243c56c61",
+      "metadata_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/query-revoke-audit/logs/app-socket-module-final-initial-prepare.json",
+      "metadata_sha256": "2bbbcec721b237ffdf10fe30119e48fd10705e3f8675e33f4f69c8cc8285719d",
+      "test_result_lines": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1285 filtered out; finished in 7.95s",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1277 filtered out; finished in 17.76s"
+      ]
+    }
+  ],
+  "non_build_checks": {
+    "head": "76ab9662bd8a904be3579ceab0d2390b6d547771",
+    "checks": {
+      "environment": {
+        "command": [
+          "python3",
+          "scripts/check_environment.py"
+        ],
+        "started_utc": "2026-10-16T08:47:07.853435+00:00",
+        "duration_seconds": 1.063,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/environment.log",
+        "log_sha256": "c82190b41344db72f55a9b9f64ebdf736aa05f5ba087c3c04f466b7239f4761f"
+      },
+      "docs": {
+        "command": [
+          "python3",
+          "scripts/check_docs.py"
+        ],
+        "started_utc": "2026-10-16T08:47:07.853757+00:00",
+        "duration_seconds": 0.614,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/docs.log",
+        "log_sha256": "98b9b595d53b47027104dcb29b994239cec34904b69c6ce5ab783e7fa7c48628"
+      },
+      "format-registry": {
+        "command": [
+          "python3",
+          "scripts/check_format_baseline.py",
+          "--check",
+          "--self-test"
+        ],
+        "started_utc": "2026-10-16T08:47:07.853822+00:00",
+        "duration_seconds": 56.427,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/format-registry.log",
+        "log_sha256": "cd406d76b51221fbb5eff25a5d4fa6c25684cbb3d12e3b1ee0f309ec99df2c5f"
+      },
+      "dependency": {
+        "command": [
+          "python3",
+          "scripts/workspace_dependencies.py",
+          "--check"
+        ],
+        "started_utc": "2026-10-16T08:47:07.856143+00:00",
+        "duration_seconds": 0.188,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/dependency.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "diff-check": {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "started_utc": "2026-10-16T08:47:07.856373+00:00",
+        "duration_seconds": 0.138,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/diff-check.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "fmt-check": {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "started_utc": "2026-10-16T08:48:22.395586+00:00",
+        "duration_seconds": 6.528,
+        "exit_code": 1,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/fmt-check.log",
+        "log_sha256": "b71aa2779c889f31e4a1fa91503da5b72dca8d39ff3c12b6b196d3d1c5d90c38"
+      },
+      "fmt-after": {
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "started_utc": "2026-10-16T08:51:59.412693+00:00",
+        "duration_seconds": 12.794,
+        "exit_code": 0,
+        "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/fmt-after.log",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sources_before": {
+          "app/cell_editor/src/ui/ui_behavior_tests.rs": "0b4a8e8da54825e4377117d35e9f56e4a032d5261b20bcd58b0d860d816116a0",
+          "blueprint_function_wasm/tests/static_seal.rs": "d2b24ee2852c1a7a8fc27294f83355d259dd2d5e093ac18ea886fa50e5347b9b"
+        },
+        "sources_after": {
+          "app/cell_editor/src/ui/ui_behavior_tests.rs": "0b4a8e8da54825e4377117d35e9f56e4a032d5261b20bcd58b0d860d816116a0",
+          "blueprint_function_wasm/tests/static_seal.rs": "d2b24ee2852c1a7a8fc27294f83355d259dd2d5e093ac18ea886fa50e5347b9b"
+        },
+        "source_equal": true,
+        "production_tests_rerun": false
+      }
+    },
+    "build_or_test_executed": false,
+    "metadata_only_cargo": false,
+    "cargo_usage": "read-only cargo metadata by environment/dependency scripts and cargo fmt --all -- --check; no build/test",
+    "recorded_utc": "2026-10-16T08:49:48.476806+00:00",
+    "environment_summary": {
+      "lfs_materialized": 646,
+      "lfs_failures": [],
+      "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+      "installed_targets": [
+        "aarch64-apple-darwin",
+        "wasm32-unknown-unknown"
+      ],
+      "locked_offline_metadata_exit": 0
+    },
+    "docs_markdown_count": 716,
+    "format_registry": {
+      "format_families": 74,
+      "envelope_codec_headers": 78,
+      "negative_cases": 12,
+      "rust_scanner_positive_exclusion_offset_cases": 14,
+      "rust_scanner_malformed_refusals": 3,
+      "header_inventory_cases": 8,
+      "explicit_field_cases": 8
+    },
+    "pending": [],
+    "checker_source_sha256": {
+      "docs/development/validation-matrix.md": "65097f0db6281c8c5c6dd7d79482ead60c5940c18485798d325394ae4e50a222",
+      "scripts/check_environment.py": "715da29c228957dbf22c904a2bd9f2db8530888be312f69e547e1f7c1c8b0040",
+      "scripts/check_docs.py": "bc480931bf2444c9cffe1d7fb7357084cdda9480980d87d4dd5afce98d2fccd3",
+      "scripts/check_format_baseline.py": "8825b9cecd880d0fb6f76ddc36926fb0bb07f026cd12916f733528c6ecc37e13",
+      "scripts/workspace_dependencies.py": "8245f1d3a643b61c085dcf1887b6bbed5b9e48520f4308b08adf48545efbbb47",
+      "scripts/workspace-policy.json": "6db3c26a837c5493cb9d0fad989d7e827de43432c0a122fc35d6f31e39d9a688",
+      "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+      "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+    },
+    "final_format_gate": "fmt-after",
+    "format_history": "fmt-check exit1 preserved; Root applied only reported formatting in two files; fmt-after is check-only, no production tests rerun by this agent"
+  },
+  "layer_receipts": [
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/definition/receipt.json",
+      "sha256": "cc392a25f4e78d61e6da6f36ddea00eaa30e0ac8433cce5c5738f778251ac1d7"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/sdk/receipt.json",
+      "sha256": "2bdf99a93232a8bae95533a2f7f89d44c1e201af977bf5d32eca10951bd235ee"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/runtime/receipt.json",
+      "sha256": "baa51859cf05c031b60a0fc6fc7eee09eeb28cbeb45fb77a8e7397644caa95b4"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/editor/receipt.json",
+      "sha256": "bd3a31b439934004df9ee415058fc93218e6052a4665ea51084a331fa89252a8"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/ui-number/receipt.json",
+      "sha256": "a937daf758937d6caf4473cd5411be23755cc45f8b9781166071cd716c3cd914"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/bridge-ui/receipt.json",
+      "sha256": "62f85e27d5f738ff491e24f509ace27f02cada90531d67be29d3810b361379ce"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/final-checks/receipt.json",
+      "sha256": "45290994638f5cf0890539066e223f69d4fefd51c133ce6024e201a4f7e37f9a"
+    }
+  ],
+  "native_selected_artifacts": [
+    {
+      "file": "inspector-acceptance.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/inspector-acceptance.json",
+      "sha256": "d69454e3f2b35cc6e559e2a3bd672b84e002c2abfcaaf514b804f3d98fdb03bd",
+      "bytes": 1229
+    },
+    {
+      "file": "draft-query-equality.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/draft-query-equality.json",
+      "sha256": "57f01e5e960ef95dfe70c1c99a7f93bf3db70065d649723003168b8a98d623eb",
+      "bytes": 172
+    },
+    {
+      "file": "native-runtime-values-focused-read-write.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-runtime-values-focused-read-write.json",
+      "sha256": "c0985523905b355bdbfac059f866244df7060bb8d8e423907ba237c58284db90",
+      "bytes": 16315
+    },
+    {
+      "file": "native-runtime-revoke-readback-button-revoke.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-runtime-revoke-readback-button-revoke.json",
+      "sha256": "f3eeae9bed1e48325c1ff5b6a8e04e5b1fbd65bdc332947a0acf40f638e80ddc",
+      "bytes": 10747
+    },
+    {
+      "file": "native-cold-new-process.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-cold-new-process.json",
+      "sha256": "719b0471dea035412de26a4786079c1bf6ac764938295bb1886134ca948b8460",
+      "bytes": 10397
+    },
+    {
+      "file": "native-draft.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-draft.jpg",
+      "sha256": "d03d6267b5c531c516c6bba49c7639dd319ab994a13673db584c641e1403f7b5",
+      "bytes": 480997
+    },
+    {
+      "file": "native-read-write.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-read-write.jpg",
+      "sha256": "1660a534e909c1279b495e293ef6409a5b09a4ebc55a0edf811392f03fafef21",
+      "bytes": 259675
+    },
+    {
+      "file": "native-revoked.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-revoked.jpg",
+      "sha256": "d037eb536da42c0655912258fdb788261b9f3096eea2ebbadbe544866039622b",
+      "bytes": 285645
+    },
+    {
+      "file": "native-cold-run.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/native-cold-run.jpg",
+      "sha256": "d80014f7f60807d3a36d7570f349f5a3d975b43bc5613155c8cd677d9b450b65",
+      "bytes": 212356
+    },
+    {
+      "file": "native-cold-initial-ui.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/evidence/native-cold-009-run-ui-observe-wait.json",
+      "sha256": "a610421f8388c8dfde5e2917bbe2f374e066de0bde156c6034654c89c95d2930",
+      "bytes": 6849
+    }
+  ],
+  "saved_author_body": {
+    "sha256": "469841a180955fc91e0a1eb02290eedff67307e38ad358b97afebe4c2b3d304f",
+    "bytes": 22581,
+    "raw_body_kept_outside_repository": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native/author-raw-baseline.eui",
+    "not_copied_to_repository": true
+  },
+  "authority_evidence_boundary": {
+    "native_semantic_query": "Complete query response equality, with original bounded ui.attachment/attachment_record omitted metadata; not complete Session bytes.",
+    "native_saved_body": "Separate Saved source full-byte equality to original hash, not proof of all unsaved Session/history.",
+    "app_formal": "Real Session author bytes/history/cursor tested in original Command integration fixtures.",
+    "draft": "Actual CUA keyboard Name TextInput draft and ESC; Bridge Name target actions=[] unsupported and never accepted author action.",
+    "web": "Visible UI, public Console and saved-project cold page reopen only; no complete Session bytes/history equality."
+  },
+  "limitations": [
+    "UI Owner remains Ready after permission-rejected event; faulted_instances=0 is expected, not missing denial.",
+    "Binding-dependent fragment copy/paste rejected; no declaration closure.",
+    "External JSON Schema validator unavailable; Rust/JSON syntax tests do not imply external validator success.",
+    "Dual-platform v1 business acceptance completed; long Binding UUID labels overlapped; scoped display repair and final v2 checks remain pending."
+  ],
+  "evidence_document_validation": {
+    "recorded_utc": "2026-10-16T09:47:24.390126+00:00",
+    "check_docs": {
+      "exit": 0,
+      "markdown_files": 717
+    },
+    "scoped_diff_check": {
+      "exit": 0
+    },
+    "no_cargo_or_window_operations_by_evidence_editor": true
+  },
+  "web_selected_artifacts": [
+    {
+      "file": "web-acceptance-v1.json",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/acceptance-v1.json",
+      "bytes": 3171,
+      "sha256": "80ac98634391b9ccf37643e822c196e066e2feedf3a03afed3ab245114ea9fe8"
+    },
+    {
+      "file": "web-read-write-stable.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-read-write-stable.jpg",
+      "bytes": 44834,
+      "sha256": "28f512b4017b5c863a54c4d94f6e54c91af219258bb2640c2c5979f13cb3b2d7"
+    },
+    {
+      "file": "web-revoked.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-revoked.jpg",
+      "bytes": 52219,
+      "sha256": "0a88b0ab57ed01ed5a59bda36b5fc8484780cdbebe92ce52ce0dc48b8cb32793"
+    },
+    {
+      "file": "web-cold-author.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-cold-author.jpg",
+      "bytes": 73798,
+      "sha256": "43f395cb8f22c19348921c251157b04adaec4d90727d3ee4e787a5b22726d179"
+    },
+    {
+      "file": "web-cold-run.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-cold-run.jpg",
+      "bytes": 36407,
+      "sha256": "70d3ab2a284578643622733b26cabbaa723cfc102c466994bc01481603d3ab87"
+    },
+    {
+      "file": "web-binding-cleared.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-binding-cleared.jpg",
+      "bytes": 82773,
+      "sha256": "ad74ce45561a65eece7f4602518c7e3b6391f86eb17b2569b220c5d4d55ba84e"
+    },
+    {
+      "file": "web-draft.jpg",
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web/web-draft.jpg",
+      "bytes": 82699,
+      "sha256": "fa3981912bf80e69a00b88afbd06a7009b40954b6eda360b32733f2215cce38d"
+    }
+  ],
+  "web_acceptance_scope": {
+    "receipt": "web-acceptance-v1.json",
+    "visible_slider_read": "0.24870465695858002",
+    "write_print": "0.75",
+    "full_session_bytes_or_history_equality_claimed": false,
+    "initial_second_slider_nonzero_cause": "unknown; not attributed",
+    "controlled_second_slider_check": "explicit reset to0, Button keeps0; clean cold Run starts0/0 then first0.75/second0",
+    "draft_actual_text": "W only, Escape restored original name"
+  },
+  "final_repair_evidence": {
+    "pending_query_red": "pending-query-red.json",
+    "green_app_module": {
+      "passed": 4,
+      "failed": 0
+    },
+    "grant_policy": {
+      "passed": 1,
+      "failed": 0
+    },
+    "read_lease_module": {
+      "passed": 10,
+      "failed": 0
+    },
+    "socket_module": {
+      "passed": 9,
+      "failed": 0,
+      "final_label": "app-socket-module-final-initial-prepare"
+    },
+    "test_stability_explanation": "test-stability.md",
+    "app_notification_exhaustion_stop": "source reviewed only; no forced MAX App injection"
+  },
+  "native_v2_selected_artifacts": {
+    "native-v2-picker.json": "e97eedbc3a012273dfbb69716ecd80796ae31c4c11223e0ba1c16c7dabc3dd1d",
+    "native-v2-late-observation.json": "b051612e30b542996a2a656c4a9928f6ac23972ce7212a9e4f9587414af09fda",
+    "native-v2-stop-final.json": "9b911b8f03c4fb838e1e9b484a29290cbc55790df0ce97d00dbea5c3ccfecd25",
+    "native-v2-picker.jpg": "7d1abc729937818d18786f394c8075119bd83c8876a5aa559229cb6ca13c1b96",
+    "native-v2-revoke-result.json": "e6b9649f52d1e3170b3aa49bd5e15383b374835e5d8d6bfa761e6773e81c3d58",
+    "native-v2-runtime-values.json": "9e39b778945cebff5ff42f2378e1a1d842893a0b3a86696468ce88fa0954dae3",
+    "native-v2-revoked.jpg": "5c3719cfe6b66a961e330582c2d7b1652994011736e6d93755b480f6aa03076a",
+    "native-v2-source-origin.json": "b9fa74dc1632e30d5982666270f18da2ca8fd814c064a19a0143182808fc827b",
+    "native-v2-values.jpg": "b9565b45b74162d1bdb987a5894f689c4ab48177e0443301be5c5d35dd3865f2"
+  },
+  "web_v2_selected_artifacts": {
+    "web-v2-revoked.jpg": "9f6adea3e05617b709677aa5df8452857774fdea0b1299f98f1f4a5b01f397b8",
+    "web-v2-initial-run.jpg": "ba73993e7b8bd533df179b0b372d4557f58ac8b8e89c3fd10266ef8c133ff3f7",
+    "web-v2-stopped-author.jpg": "64b422794761534c1e4c46dba0391d9c462a3f7ceb3b497498e63a97ee64d238",
+    "web-v2-revoked-fault-view.jpg": "6d57c0bbf14f12f5f143cfcc9ccd51cfe9678267c67890944596f3c5d842a575",
+    "web-v2-read-write.jpg": "9c8108d18deb3869b06738ccf2aa0e088c087785a5f7146dbe968e58263c331b",
+    "web-v2-picker.jpg": "09afefb326f518be372d5178b0470d29ab73857709b99b1e4b5209ef2808a5c5",
+    "web-v2-stopped.jpg": "51e15506ef1576aada2c05386f0e9632ef954aac9893d14c7078f6881d7cd9a2",
+    "web-v2-cold-author.jpg": "97f50bc5565642488b641f79dcbff62eda41aff60f63e260ee3fbe95686c1fb2"
+  },
+  "web_v2_acceptance": {
+    "path": "web-acceptance-v2.json",
+    "sha256": "1bfd1c6615a1b8d416a58adff73f13b97022d6382b272123d1b74f65cc209dbf"
+  },
+  "feature_off": {
+    "test": "harness compile failed32; actual selected test not executed",
+    "production_lib_check": "2 cfg compile errors; only these2 references confirmed in HEAD source, no HEAD gate executed"
+  },
+  "product_source_correspondence": {
+    "path": "product-source-correspondence.json",
+    "sha256": "09ed994d40bbf1bc98a9abfe433f1e2cd9e2c35257eb60216a9002be93976dae"
+  },
+  "final_static_checks": {
+    "docs": "719 Markdown passed",
+    "fmt_all": "passed",
+    "format_registry": "74 families/78 headers passed",
+    "dependency_policy": "passed",
+    "diff_check": "passed"
+  },
+  "supporting_commits": {
+    "portable_prior_evidence": "e834a3de",
+    "test_fixture_stability": "e482a0f6"
+  }
+}

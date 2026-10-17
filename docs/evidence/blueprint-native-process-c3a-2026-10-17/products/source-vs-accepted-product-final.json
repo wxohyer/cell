@@ -1,0 +1,22 @@
+{
+  "checked_utc": "2026-10-17T01:41:15.172726+00:00",
+  "frozen_native_build_meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3a-native-v1-automation-build.json",
+  "build_meta_sha256": "9da5cf98f147e3ff4fb2897f7fa46f3007ad92248d1ba720dccdbff0c455c724",
+  "frozen_watched_files": 9010,
+  "changed_existing": [
+    "app/cell_editor/README.md",
+    "app/cell_editor/docs/native-function-helper.md",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs",
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs",
+    "blueprint_function_wasm/docs/native-process-profiles.md",
+    "docs/development/blueprint-function-library-progress.md"
+  ],
+  "cfgtest_only_paths_exact_actual_Main38_source": [
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs",
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs"
+  ],
+  "normal_build_native_minus_exact_cfgtest_getter_equals_frozen": true,
+  "tests_module_cfg_all_test_not_wasm": true,
+  "production_or_config_changed": false,
+  "scope": "Root current byte comparison; exact two cfgtest deltas already actual Main38 tested, other changes only docs. No new product build/test."
+}

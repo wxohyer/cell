@@ -57,6 +57,7 @@ impl RunSession {
             .collect::<BTreeSet<_>>();
         for handle in &descendants {
             self.owners.records.get_mut(&handle.owner).unwrap().state = OwnerState::Closing;
+            self.bytes.retire_owner(*handle);
         }
         self.cancel_owner_work(&ids, host);
         let mut report = CloseReport::default();
@@ -155,6 +156,7 @@ impl RunSession {
                             vm.cancel(&mut bridge);
                             let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
                             error.source = source.map(Box::new);
+                            error.library_error = vm.library_error().cloned().map(Box::new);
                             return Err(error);
                         }
                         Ok(())

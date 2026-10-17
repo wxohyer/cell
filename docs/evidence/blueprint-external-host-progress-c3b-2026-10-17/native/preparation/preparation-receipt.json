@@ -1,0 +1,53 @@
+{
+  "kind": "C3b-Host-Native-driver-preparation-only",
+  "created_utc": "2026-10-17T01:48:11.863261+00:00",
+  "source_head": "854d30065305efd3f7589fcc7de9e844964d793d",
+  "source_test_matches_frozen_snapshot": true,
+  "source_test_sha256": "0a1c157ae71f407701923a49074dfab226dfab9b1eaa0d0ff7b9ad08b68a72b7",
+  "files_sha256": {
+    "copy_qa.py": "0d51b37a95aa5b3d6ff033b7af6aef5943fff7f800d7c70bd3e13bad50580d05",
+    "host_native.py": "e9255498cc0ce77e6269486e3ea2518831fe54f7f9ef8105e49727569d32a581",
+    "recipe.md": "0c29b0de3e111c97ec9e533bd10e82bc05798196186b3f8bdcb05d76fc1dcda2"
+  },
+  "reference_sha256": {
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/handoff-receipt.json": "e66ceae355f2b4655231557392a48df64575ca099b74332271b708a1f762dc8a",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/product-receipt.json": "1cb1e32237181e72cde4c396b8a0493c2db6c0c19eede1d0e01dae45e84516ba",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/source/snapshot.json": "5d748e895b93b64ec989ab6b25364fc3b1237266a0e848497c45f7448d35974d",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/artifact-inventory.json": "8ae11987607b4c7c7bf2e988fe490989f2ed186501a59d03981b6df4fbfe63eb",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell/app/cell_editor/src/ui/library_host_progress_tests.rs": "0a1c157ae71f407701923a49074dfab226dfab9b1eaa0d0ff7b9ad08b68a72b7",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental-v3/run-r01/fixtures/host-task-vectors.json": "4c9a5dc35cfe142beabec5b96969a35f2ca64f3517a93b934f1e270e25436823",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/qa/NativeHostProgressQA.cell/project.json": "2b61c74f60efa6c80922ea130cc6ae962c19b91459a3efe42796a3b31bd70e91",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/qa/NativeHostProgressQA.cell/Content/New Blueprint.bp": "1d0eb4a75ad600699489097e83fdbf2dbe3da466e21fdd770e402b40848ddeff",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/qa/NativeHostProgressQA.cell/Content/HostProgress.cellfunclib": "817fc0f002b9e16887024d80b7cf47926ef179f99100c51e1a7270c5001b9028"
+  },
+  "qa_project": "project:01a14684-072d-7a40-a605-1fb38451cfb9",
+  "original_entrypoints": {},
+  "original_file_count": 24,
+  "graph_nodes": 3,
+  "graph_connections": 3,
+  "iterations": 4096,
+  "expected_console": "8390656",
+  "oracle_scope": "Actual frozen App assertion + SDK vector, not inferred unexecuted algorithm",
+  "package_digest": "sha256:99a35bbeb752bc2af8ba6f83b1423300694bc0f966e5a1941076945775021fd4",
+  "checks": [
+    "AST only, scripts not imported/executed",
+    "Read-only original QA/project/package topology checks",
+    "Frozen source SHA and actual oracle cross-check"
+  ],
+  "not_executed": [
+    "copy",
+    "Bridge",
+    "UI",
+    "App",
+    "Cargo",
+    "any author command",
+    "QA/journal write"
+  ],
+  "pending": [
+    "Actual copy/open/setMain/Save/NativeRun/UIConsole/Stop/cold"
+  ],
+  "limits": [
+    "Bridge does not expose Console or progress rows; Root real perRun proof required",
+    "Deliberate main mutation on copy separate from Run no-author-change scope"
+  ]
+}

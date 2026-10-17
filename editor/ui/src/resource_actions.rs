@@ -4,11 +4,13 @@ use crate::resource_instance::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 
 pub(super) fn apply_resource_request(
+    adapter: &UiProjectAdapter,
     asset: AssetId,
     document: &mut LayoutDocument,
     request: &SemanticActionRequest,
     registry: &WidgetFactoryRegistry,
     budget: LayoutBudget,
+    sources: Option<&cell_project::ProjectDomainDescriptors>,
 ) -> Result<(), ProjectCommandError> {
     let target = target_widget(request)?;
     match request.operation.as_str() {
@@ -69,34 +71,20 @@ pub(super) fn apply_resource_request(
                 .as_mut()
                 .ok_or_else(|| invalid("target is not a resource instance"))?;
             let export_ref = argument_reference(request, "ui.export")?;
-            let SemanticIdentity::DocumentPath {
-                document: refdoc,
-                path,
-            } = &export_ref.identity
-            else {
-                return Err(invalid(
-                    "constructor export requires full document reference",
-                ));
-            };
-            if export_ref.kind.as_str() != "blueprint.interface"
-                || *refdoc != instance.resource.asset.into_raw()
-            {
-                return Err(invalid(
-                    "constructor property reference must identify the referenced UI endpoint",
-                ));
-            }
-            let parts: Vec<_> = path.as_str().split('/').collect();
-            if parts.len() != 4 || parts[0] != "behavior" || parts[2] != "interfaces" {
-                return Err(invalid("constructor property reference path is invalid"));
-            }
-            let export = parts[3]
-                .parse()
-                .map_err(|_| invalid("constructor property export identity invalid"))?;
+            let (_, export) = constructor_export(&instance.resource, export_ref)?;
             let value = argument(request, "ui.value")?;
             if value == &SemanticValue::Null {
+                super::super::resource_relations::validate_constructor_reset(
+                    adapter,
+                    &instance.resource,
+                    export,
+                    instance.properties.get(&export),
+                    export_ref,
+                    sources,
+                )?;
                 instance.properties.remove(&export);
             } else {
-                let property: UiConstructorProperty =
+                let mut property: UiConstructorProperty =
                     serde_json::from_value(semantic_json(value)?).map_err(adapter_error)?;
                 if property.signature.qualified.export != export {
                     return Err(invalid(
@@ -114,6 +102,15 @@ pub(super) fn apply_resource_request(
                         "constructor full reference differs from cached signature identity",
                     ));
                 }
+                super::super::resource_relations::normalize_constructor_property(
+                    adapter,
+                    &instance.resource,
+                    export,
+                    &mut property,
+                    sources.ok_or_else(|| {
+                        invalid("constructor write requires actual authorized source descriptors")
+                    })?,
+                )?;
                 instance.properties.insert(export, property);
             }
         }
@@ -227,6 +224,86 @@ pub(super) fn apply_resource_request(
     document
         .validate_tree(registry, budget)
         .map_err(adapter_error)
+}
+fn constructor_export(
+    resource: &cell_project::ProjectDomainAssetReference,
+    reference: &SemanticRef,
+) -> Result<
+    (
+        blueprint_definition::DefinitionId,
+        blueprint_definition::ExportId,
+    ),
+    ProjectCommandError,
+> {
+    let SemanticIdentity::DocumentPath { document, path } = &reference.identity else {
+        return Err(invalid(
+            "constructor export requires full document reference",
+        ));
+    };
+    if reference.kind.as_str() != "blueprint.interface" || *document != resource.asset.into_raw() {
+        return Err(invalid(
+            "constructor property reference must identify the referenced UI endpoint",
+        ));
+    }
+    let parts: Vec<_> = path.as_str().split('/').collect();
+    if parts.len() != 4 || parts[0] != "behavior" || parts[2] != "interfaces" {
+        return Err(invalid("constructor property reference path is invalid"));
+    }
+    Ok((
+        parts[1]
+            .parse()
+            .map_err(|_| invalid("constructor Definition identity invalid"))?,
+        parts[3]
+            .parse()
+            .map_err(|_| invalid("constructor export identity invalid"))?,
+    ))
+}
+/// Only the requested old relation is omitted during source collection. The
+/// actual reducer still starts from the original bytes and validates everything.
+pub(super) fn project_sources(
+    adapter: &UiProjectAdapter,
+    document: &mut LayoutDocument,
+    request: &SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
+    let target = target_widget(request)?;
+    let node = document
+        .nodes
+        .get_mut(&target)
+        .ok_or_else(|| invalid("resource target missing"))?;
+    if request.operation.as_str() == "ui.resource_instance_rebind" && !node.children.is_empty() {
+        return Err(invalid(
+            "detach caller slot content before rebinding to another resource",
+        ));
+    }
+    let instance = node
+        .resource_instance
+        .as_mut()
+        .ok_or_else(|| invalid("target is not a resource instance"))?;
+    match request.operation.as_str() {
+        "ui.constructor_property_set" => {
+            let reference = argument_reference(request, "ui.export")?;
+            let (_, export) = constructor_export(&instance.resource, reference)?;
+            if argument(request, "ui.value")? == &SemanticValue::Null
+                && instance.properties.contains_key(&export)
+            {
+                super::super::resource_relations::validate_constructor_reset(
+                    adapter,
+                    &instance.resource,
+                    export,
+                    instance.properties.get(&export),
+                    reference,
+                    None,
+                )?;
+            }
+            instance.properties.remove(&export);
+        }
+        "ui.resource_instance_rebind" => {
+            instance.resource = resource(request)?;
+            instance.properties.clear(); // Discovery retains its existing instance identity.
+        }
+        _ => return Err(invalid("unsupported resource source-discovery projection")),
+    }
+    Ok(())
 }
 fn resource(
     request: &SemanticActionRequest,

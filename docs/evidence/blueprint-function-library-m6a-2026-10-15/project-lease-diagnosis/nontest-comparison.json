@@ -1,0 +1,6 @@
+{
+  "nontest_production_equal_ignoring_whitespace": true,
+  "original_sha256": "7b483d16e6893a3d7b1356789871d921d70749b9f65b215f0861e6acfe6c0743",
+  "current_sha256": "3801eedcdd54dd012d3a8e4b17b73e0118e84a64b377b9769aa0893f1be98ae5",
+  "normalized_production_sha256": "c9062ef54d885a0cb35d5d94922d1936dc73843d7227a1d470e84b42317519ae"
+}

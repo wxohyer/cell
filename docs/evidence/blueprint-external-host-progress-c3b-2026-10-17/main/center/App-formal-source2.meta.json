@@ -1,0 +1,24 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-formal-source2.json",
+    "bytes": 2734012,
+    "sha256": "172059eec63affa86255715cd56f972b8cf5b726b231cc1c037ea00d3b1840aa",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "App-formal-source2",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-8798227f02d2860f",
+      "function_library_source_tests",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:34:21.990212+00:00",
+    "elapsed_seconds": 5.277183999991394,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "f3d5fdecfb2ed8b1b719dd24494092009f8d3dc21f6e11d6be81182ab7f43703"
+  }
+}

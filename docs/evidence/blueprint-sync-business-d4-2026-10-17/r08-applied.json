@@ -1,0 +1,32 @@
+{
+  "scope": "Root approved r08 five-path formal Web development configuration plus failure-only host timing; Main applied, actual pending",
+  "Main_base": "522efcc6e9664ebcba196d6c86e9b4cd9fdc9427",
+  "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-web-optimized-dev-r08/formal-five-path.patch",
+  "patch_sha256": "eae0155bda816ee4e67a6a471f869981a16785c1205e1ecac7013c8f9c953fa4",
+  "paths": {
+    "Cargo.toml": "dbd689d5c02a9c6eaf8db555bf19c5e3dffaeb5619139f47bda9fa12a9238c66",
+    "app/cell_editor/README.md": "94481be8d8f8e5212bbd7d5be5e6ab682b4763871cc0558107d2a6dc2e8c5c4b",
+    "app/cell_editor/Trunk.toml": "3a98c5e2981eeedfd8a2858f266718f3e62a86ab9490fb346ab7f343aab62c58",
+    "app/cell_editor/index.html": "0bb01ffce95793b5ebfe523b91e24afdc471279c445c869c1f1d40f536181729",
+    "blueprint_function_wasm/src/sync_web_pool.rs": "980a6ad95558a093279e370d0db384eee4c0d8d5a4f49abe6eef17f86b0b418d"
+  },
+  "Web_profile": "web-dev inherits dev, overall2, SDK and blueprint3; assertions/overflow true",
+  "Native": "unchanged dev settings and accepted Native r06 actual",
+  "release": "Trunk/HTML release-specific attribute retained",
+  "not_added": "temporary .cargo control overrides",
+  "diagnostic_scope": "failure-only bounded host timing; no budget change/no passing claim from diagnostic samples",
+  "pending": "new r08 product and full actual; no final docs/checks yet",
+  "targeted_fmt": {
+    "argv": [
+      "rustfmt",
+      "--edition",
+      "2024",
+      "--config",
+      "skip_children=true",
+      "--check",
+      "blueprint_function_wasm/src/sync_web_pool.rs"
+    ],
+    "exit": 0,
+    "output": ""
+  }
+}

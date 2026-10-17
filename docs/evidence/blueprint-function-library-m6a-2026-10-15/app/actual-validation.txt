@@ -1,0 +1,42 @@
+M6A App测试：Native正式Command与真实Chrome三profile（2026-10-15）
+
+基线：784f2da83e0f7ed6e845f8b82021f088ea1ff118 + manifest所列9个未提交test/test-module文件。
+没有改App生产行为、Cargo、客体ABI、guest包、运行限额或建第二套Runtime。没有commit。
+
+最终实际结果：
+- Native统一冻结test binary运行：8 passed / 0 failed / 0 ignored，17.55秒，native-frozen-binary.log。
+- App wasm测试构建成功，wasm-build-first.log。
+- 实际Chrome：1 passed / 0 failed / 0 ignored，3.80秒，chrome/actual-include-ignored.log。该单一async用例串行验证三profile；11次真实App-linked validator/guest调用，不是Promise假回执。
+- selected rustfmt --check与git diff --check通过。environment-first.log确认LFS实体化。
+
+Native正式Command链：
+1. 导入仓库冻结scalar .cellfn，正式CreateLibraryCall与SetLibraryErrorMode → blueprint.library_error_mode Command。
+2. fail中文错误code/message/field沿failed数据口连到三个真实PrintString；App RunSession完成无fault；保存、销毁controller、冷重开后同样运行。
+3. 同一个pair节点启用capture，输入7仍completed完整发布7/14；输入i64MAX只输出已声明org.cell.probe.integer_overflow，不执行成功Print。
+4. 默认Propagate的fail仍fault、无成功Print。
+5. 每次运行前后比较作者Graph、DocumentRevision、ProjectRevision与dirty；运行未写作者状态。
+
+共享App Runtime/Backend链（Native + Chrome）：
+- scalar真实pair成功与声明失败、原Propagate fail-fast、执行grant撤销仍Permission fault、一次ticket完成无重复。
+- buffer复用原冻结buffer.cellfn。负向是原from_utf8→gunzip非gzip输入（不是重写成invalidUTF8），org.cell.buffer.codec沿failed输出三字段；第三个to_utf8不执行。成功roundtrip启用gunzip capture，FIFO背压期间保留原ticket、copy/staging额度和sealed输出，3次drain均不退款/重提；恢复后真正to_utf8/Print一次，copy/staging/retained归零。
+- typed复用原冻结typed.cellfn。transform scale2 * gain1.5产生test.typed.range，failed写3个独立String变量，原Samples/maximum不发布；成功case启用capture后，idle FIFO背压保留原ticket与至少36MiB peak，3次drain计费不变；原seal/resume后完整tuple正确，failed变量保持初值，copy/retained归零。
+- Native实际Wasm负向vector保持合法声明A，仅等长改guest响应data为未声明B或invalidUTF8，不更改合同或ABI。前者严格Protocol/cell.sdk.undeclared_error，后者严格Output/cell.sdk.invalid_output；均fault无failed continuation。
+
+实际Chrome说明：
+Chrome155.0.8059.79 / driver155.0.8059.39 / wasm-bindgen-test-runner0.2.128。
+使用既有WBT正常静态文件服务，cwd为本目录chrome，精确复制production runner.js/worker.js及原buffer/typed包并记SHA。
+诊断再次观察官方测试Worker wrapper no-message，同Realm native Worker compiled；沿原测试helper仅临时替换测试仪器的Worker constructor并在结束还原。生产代码、截止、校验器、guest未改。
+仅去除App测试Wasm的.debug_* custom sections以适配runner，1,462,693,962B→170,821,017B；原件/副本SHA及所有section清单在strip receipt。不是修改guest。
+
+原始失败/未执行记录完整保留：
+- native-first.log：依赖Core helper正在写入的WIP缺符号，未执行App测试。
+- native-second.log：新测试将Box<LibraryCallError>收集为值类型的编译错误，修测试as_deref().cloned。
+- native-third.log：7通过，负向fixture缺failed显式Return被Core正确拒绝；补合法sentinel Return，若被错误捕获会产生completion而使测试失败。
+- native-negative-fixture-corrected.log / native-final.log：原测试把两个不同系统错误统一断言同一kind，分别暴露Output与Protocol；核对SDK validate_error和App sdk_error后分别精确断言kind+code，不放宽断言范围，不改生产分类。
+- native-negative-final.log：frontend并行WIP E0502，owner在inspector_rows.rs修复后继续；未修改别人的文件。
+- native-negative-after-frontend.log：精准negative两子例通过。
+- chrome/actual-first.log：--ignored在该runner只选择仍ignored，0passed/1ignored，不算通过。按既有配方改--include-ignored后实际运行通过；无test内容或guest修改。
+
+限制：这是实际App-linked功能集成测试与Native无窗口正式Command/保存重开，不是本代理完成真实GUI/视觉操作。Root拥有GUI和App全量门。
+Native debug链接器保留__eh_frame超16MiB compact-unwind warning；wasm构建55 warnings包括原Web代码和新增共享test helper unused，不宣称零warning。
+完整复跑命令在commands.txt；请用新日志输出名保留首轮证据。

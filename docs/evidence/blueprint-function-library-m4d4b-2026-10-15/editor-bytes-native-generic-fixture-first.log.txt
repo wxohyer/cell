@@ -1,0 +1,101 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+error[E0282]: type annotations needed for `blueprint_definition::EmbeddedBehavior<_, _>`
+   --> editor/blueprint/src/inspector_schema.rs:971:13
+    |
+971 |         let body = crate::behavior::deterministic_initial_behavior(asset.into_raw());
+    |             ^^^^   ----------------------------------------------------------------- type must be known at this point
+    |
+help: consider giving `body` an explicit type, where the type for type parameter `R` is specified
+    |
+971 |         let body: blueprint_definition::EmbeddedBehavior<R, L> = crate::behavior::deterministic_initial_behavior(asset.into_raw());
+    |                 ++++++++++++++++++++++++++++++++++++++++++++++
+
+For more information about this error, try `rustc --explain E0282`.
+error: could not compile `blueprint_editor` (lib test) due to 1 previous error

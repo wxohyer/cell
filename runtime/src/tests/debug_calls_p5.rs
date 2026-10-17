@@ -176,6 +176,7 @@ fn signature(
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: source.project,
             owner_asset: source.resource,

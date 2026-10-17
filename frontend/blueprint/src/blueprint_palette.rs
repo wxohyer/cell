@@ -1,7 +1,14 @@
 //! Blueprint template palette. Search and disclosure use standard EUI controls.
+#[cfg(test)]
+#[path = "sync_number_palette_tests.rs"]
+mod sync_number_palette_tests;
+
 use crate::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGeometry};
-use blueprint_editor::{BlueprintNodeRegistry, NodeTemplate};
+use blueprint_editor::function_library_contract::{
+    CallableKind, CallableSpec, ImplementationRef, LibraryTarget,
+};
+use blueprint_editor::{BlueprintNodeRegistry, LibraryCatalogEntry, NodeTemplate};
 use eui::widgets::ScrollView;
 use eui::{
     Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef, Renderer,
@@ -9,14 +16,17 @@ use eui::{
     WidgetDescriptor, WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
 use math::{Color32, Rect, Vec2};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PaletteDrop {
     pub context: BlueprintEditContext,
     pub template: NodeTemplate,
     pub point: Option<Vec2>,
     pub geometry: CanvasGeometry,
+    /// Exact immutable entry selected by the user; the Host sends it through
+    /// CreateLibraryCall and the ordinary Project Command admission path.
+    pub library: Option<LibraryCatalogEntry>,
 }
 #[derive(Default)]
 struct State {
@@ -25,6 +35,9 @@ struct State {
     writable: bool,
     generation: u64,
     preview: Option<(WidgetId, NodeTemplate, Vec2)>,
+    preview_label: Option<String>,
+    library_catalog: Vec<LibraryCatalogEntry>,
+    catalog_revision: u64,
     paint_epoch: u64,
     pointer: Option<(WidgetId, Vec2)>,
     drops: Vec<PaletteDrop>,
@@ -37,6 +50,29 @@ pub struct BlueprintPalette {
 impl BlueprintPalette {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// A read-only catalog from the composition root. Replacing it revokes old
+    /// drag leases, without changing any Blueprint document or author revision.
+    pub fn set_library_catalog(&self, catalog: Vec<LibraryCatalogEntry>) {
+        let mut state = self.state.borrow_mut();
+        if state.library_catalog.len() == catalog.len()
+            && state
+                .library_catalog
+                .iter()
+                .zip(&catalog)
+                .all(|(old, new)| {
+                    Arc::ptr_eq(&old.library, &new.library) && old.reference == new.reference
+                })
+        {
+            return;
+        }
+        state.library_catalog = catalog;
+        state.catalog_revision = state.catalog_revision.wrapping_add(1);
+        state.generation = state.generation.wrapping_add(1);
+        state.paint_epoch = state.paint_epoch.wrapping_add(1);
+        state.preview = None;
+        state.preview_label = None;
+        state.drops.clear();
     }
     #[allow(dead_code)]
     pub fn widget(&self) -> WidgetRef {
@@ -76,6 +112,7 @@ impl BlueprintPalette {
             s.generation = s.generation.wrapping_add(1);
             s.drops.clear();
             let cleared_preview = s.preview.take().is_some();
+            s.preview_label = None;
             if appearance_changed || cleared_preview {
                 s.paint_epoch = s.paint_epoch.wrapping_add(1);
             }
@@ -89,6 +126,7 @@ impl BlueprintPalette {
         s.generation = s.generation.wrapping_add(1);
         s.drops.clear();
         s.preview = None;
+        s.preview_label = None;
         s.paint_epoch = s.paint_epoch.wrapping_add(1);
     }
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
@@ -100,6 +138,22 @@ impl BlueprintPalette {
             .map(|(root, _)| *root)
             .collect();
         for id in ids {
+            let catalog_changed = scene
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Palette>()
+                        .is_some_and(Palette::catalog_changed)
+                })
+                .unwrap_or(false);
+            if catalog_changed {
+                scene.with_widget_mut(id, |widget| {
+                    if let Some(palette) = widget.as_any_mut().downcast_mut::<Palette>() {
+                        palette.refresh_catalog();
+                    }
+                });
+                continue;
+            }
             if scene.with_widget(id, |w| w.is_dirty()).unwrap_or(false) {
                 scene.with_widget_mut_preserving_structure(id, |_| {});
             }
@@ -153,7 +207,10 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     // Keep existing groups and ordering; new templates follow the shared
     // registry category rather than a second manually maintained allowlist.
     for template in NodeTemplate::ALL {
-        if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return) {
+        if matches!(
+            template,
+            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+        ) {
             continue;
         }
         if groups
@@ -183,6 +240,60 @@ fn matches(template: NodeTemplate, query: &str) -> bool {
         d.aliases.join(" ")
     )
     .to_lowercase();
+    query.split_whitespace().all(|word| text.contains(word))
+}
+fn library_function(entry: &LibraryCatalogEntry) -> Option<&CallableSpec> {
+    (entry.library.identity() == entry.reference.identity.library).then_some(())?;
+    entry.library.functions.iter().find(|function| {
+        function.id == entry.reference.identity.function_id
+            && function.version == entry.reference.identity.contract_version
+    })
+}
+fn library_problem(entry: &LibraryCatalogEntry) -> Option<&'static str> {
+    if library_function(entry).is_none() {
+        return Some("缺失的函数声明");
+    }
+    if let ImplementationRef::Builtin { targets, .. } = &entry.reference.implementation {
+        let target = if cfg!(target_arch = "wasm32") {
+            LibraryTarget::Web
+        } else {
+            LibraryTarget::Native
+        };
+        if !targets.contains(&target) {
+            return Some("当前平台不可用");
+        }
+    }
+    None
+}
+fn library_matches(entry: &LibraryCatalogEntry, query: &str) -> bool {
+    let function = library_function(entry);
+    let mut text = format!(
+        "{} {} {} {} {} {} {}",
+        entry.library.id,
+        entry.library.name,
+        entry.library.version,
+        entry.reference.identity.function_id,
+        function.map_or("", |function| function.name.as_str()),
+        function.map_or("", |function| function.category.as_str()),
+        function.map_or("", |function| function.description.as_str()),
+    );
+    if let Some(function) = function {
+        for input in &function.inputs {
+            text.push_str(&format!(
+                " {} {} {:?}",
+                input.key, input.name, input.value_type
+            ));
+        }
+        text.push_str(match function.call_kind {
+            CallableKind::Function => " 函数 function",
+            CallableKind::Task => " 任务 task",
+        });
+    }
+    text.push_str(match &entry.reference.implementation {
+        ImplementationRef::Builtin { .. } => " 内置 builtin",
+        ImplementationRef::Wasm { .. } => " 外部 wasm",
+    });
+    let text = text.to_lowercase();
     query.split_whitespace().all(|word| text.contains(word))
 }
 fn icon(template: NodeTemplate) -> (IconRef, Color32) {
@@ -228,6 +339,7 @@ struct Palette {
     saved: Vec<String>,
     dirty: bool,
     painted: u64,
+    catalog_revision: u64,
 }
 impl Palette {
     fn new(state: Rc<RefCell<State>>) -> Self {
@@ -255,6 +367,7 @@ impl Palette {
             saved: vec!["常用".into()],
             dirty: true,
             painted: 0,
+            catalog_revision: 0,
         };
         p.rebuild();
         p
@@ -283,6 +396,24 @@ impl Palette {
         self.query = query;
         self.rebuild();
         self.scroll.set_scroll_offset(Vec2::ZERO);
+        self.dirty = true;
+    }
+    fn catalog_changed(&self) -> bool {
+        self.catalog_revision != self.state.borrow().catalog_revision
+    }
+    fn refresh_catalog(&mut self) {
+        if !self.catalog_changed() {
+            return;
+        }
+        if self.query.is_empty() {
+            self.saved = self
+                .collapse()
+                .active_keys()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        }
+        self.rebuild();
         self.dirty = true;
     }
     fn rebuild(&mut self) {
@@ -330,6 +461,52 @@ impl Palette {
             item.set_extra(count.to_string());
             collapse.add_item(item).expect("unique template group");
         }
+        let mut library_groups: BTreeMap<String, Vec<LibraryCatalogEntry>> = BTreeMap::new();
+        for entry in &self.state.borrow().library_catalog {
+            if library_matches(entry, &self.query) {
+                let category = library_function(entry)
+                    .map_or("待修复", |function| function.category.as_str());
+                library_groups
+                    .entry(category.to_owned())
+                    .or_default()
+                    .push(entry.clone());
+            }
+        }
+        for (category, mut entries) in library_groups {
+            entries.sort_by(|a, b| {
+                (
+                    &a.library.id,
+                    &a.reference.identity.function_id,
+                    &a.reference.identity.contract_version,
+                )
+                    .cmp(&(
+                        &b.library.id,
+                        &b.reference.identity.function_id,
+                        &b.reference.identity.contract_version,
+                    ))
+            });
+            let key = format!("library:{category}");
+            let label = format!("函数库 · {category}");
+            let count = entries.len();
+            let body = Rows {
+                id: WidgetId::new_v4(),
+                bounds: empty_rect(),
+                dirty: true,
+                rows: entries
+                    .into_iter()
+                    .map(|entry| {
+                        let mut row = Row::library(entry, self.state.clone());
+                        row.owner = self.id;
+                        row
+                    })
+                    .collect(),
+            };
+            let mut item = CollapseItem::new(&key, label, body)
+                .with_expanded(!self.query.is_empty() || self.saved.contains(&key));
+            item.set_extra(count.to_string());
+            collapse.add_item(item).expect("unique library category");
+        }
+        self.catalog_revision = self.state.borrow().catalog_revision;
         self.scroll.set_content(Box::new(collapse));
     }
 }
@@ -358,6 +535,7 @@ impl Widget for Palette {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
     }
     fn arrange_in_slot(&mut self, r: Rect) {
+        self.refresh_catalog();
         self.bounds = r;
         self.search.arrange_in_slot(Rect::from_min_max(
             r.min + Vec2::new(8., 8.),
@@ -386,7 +564,7 @@ impl Widget for Palette {
         Some(self.bounds)
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.painted != self.state.borrow().paint_epoch
+        self.dirty || self.catalog_changed() || self.painted != self.state.borrow().paint_epoch
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -394,7 +572,7 @@ impl Widget for Palette {
         self.visit_children_mut(&mut |child| child.mark_clean());
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.dirty {
+        if self.dirty || self.catalog_changed() {
             eui::WidgetInvalidation::Layout
         } else if self.is_dirty() {
             eui::WidgetInvalidation::Paint
@@ -462,7 +640,11 @@ impl Widget for Palette {
         );
         r.draw_text(
             p + Vec2::new(48., 23.),
-            template.title(),
+            self.state
+                .borrow()
+                .preview_label
+                .as_deref()
+                .unwrap_or(template.title()),
             Color32::from_rgb(220, 228, 240),
             12.,
             None,
@@ -503,12 +685,15 @@ impl Widget for Rows {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(160., self.rows.len() as f32 * 34.)
+        Vec2::new(160., self.rows.iter().map(Row::height).sum())
     }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.bounds = Rect::from_min_max(p, p + size);
-        for (i, row) in self.rows.iter_mut().enumerate() {
-            row.layout(p + Vec2::new(0., i as f32 * 34.), Vec2::new(size.x, 34.));
+        let mut y = 0.;
+        for row in &mut self.rows {
+            let height = row.height();
+            row.layout(p + Vec2::new(0., y), Vec2::new(size.x, height));
+            y += height;
         }
         self.dirty = true;
     }
@@ -541,7 +726,7 @@ impl Widget for Rows {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Drag {
     drop: PaletteDrop,
     start: Vec2,
@@ -553,6 +738,9 @@ struct Row {
     owner: WidgetId,
     bounds: Rect,
     template: NodeTemplate,
+    library: Option<LibraryCatalogEntry>,
+    subtitle: Option<String>,
+    catalog_revision: u64,
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
     dirty: bool,
@@ -564,6 +752,9 @@ impl Row {
             id: WidgetId::new_v4(),
             bounds: empty_rect(),
             template,
+            library: None,
+            subtitle: None,
+            catalog_revision: 0,
             state,
             owner: WidgetId::new_v4(),
             drag: None,
@@ -571,10 +762,63 @@ impl Row {
             painted: 0,
         }
     }
+    fn library(entry: LibraryCatalogEntry, state: Rc<RefCell<State>>) -> Self {
+        let mut row = Self::new(NodeTemplate::LibraryCall, state);
+        let function = library_function(&entry);
+        let call = function.map_or("未解析", |function| match function.call_kind {
+            CallableKind::Function => "函数",
+            CallableKind::Task => "任务",
+        });
+        let source = match &entry.reference.implementation {
+            ImplementationRef::Builtin { .. } => "内置",
+            ImplementationRef::Wasm { .. } => "WASM",
+        };
+        row.subtitle = Some(format!(
+            "{} · {} {} · {}",
+            entry.library.name, source, entry.library.version, call
+        ));
+        row.catalog_revision = row.state.borrow().catalog_revision;
+        row.library = Some(entry);
+        row
+    }
+    fn title(&self) -> &str {
+        self.library
+            .as_ref()
+            .map_or(self.template.title(), |entry| {
+                library_function(entry)
+                    .map_or("缺失的函数声明", |function| function.name.as_str())
+            })
+    }
+    fn height(&self) -> f32 {
+        if self.library.is_some() { 50. } else { 34. }
+    }
+    fn visual_template(&self) -> NodeTemplate {
+        if self
+            .library
+            .as_ref()
+            .and_then(library_function)
+            .is_some_and(|function| function.call_kind == CallableKind::Task)
+        {
+            NodeTemplate::CallTask
+        } else {
+            self.template
+        }
+    }
     fn intent(&self) -> Option<PaletteDrop> {
         let s = self.state.borrow();
         if !s.writable {
             return None;
+        }
+        if self.template == NodeTemplate::LibraryCall && self.library.is_none() {
+            return None;
+        }
+        if let Some(entry) = &self.library {
+            if s.catalog_revision != self.catalog_revision
+                || library_function(entry).is_none()
+                || library_problem(entry).is_some()
+            {
+                return None;
+            }
         }
         let context = s.context?;
         let geometry = s.geometry.filter(|g| g.context == context)?;
@@ -583,6 +827,7 @@ impl Row {
             template: self.template,
             point: None,
             geometry,
+            library: self.library.clone(),
         })
     }
     fn begin(&mut self, point: Vec2) {
@@ -599,6 +844,7 @@ impl Row {
         };
         let mut s = self.state.borrow_mut();
         s.preview = None;
+        s.preview_label = None;
         s.paint_epoch = s.paint_epoch.wrapping_add(1);
         if s.generation != drag.generation
             || !s.writable
@@ -631,7 +877,7 @@ impl Widget for Row {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(180., 34.)
+        Vec2::new(180., self.height())
     }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.bounds = Rect::from_min_max(p, p + size);
@@ -662,20 +908,27 @@ impl Widget for Row {
         self
     }
     fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
-        c.request(&icon(self.template).0, self.icon_rect());
+        c.request(&icon(self.visual_template()).0, self.icon_rect());
         c.request(&cell_icons::builtin::actions::ADD, self.add_rect());
     }
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Button,
-            label: Some(format!("添加 {}", self.template.title())),
-            read_only: !self.state.borrow().writable,
+            label: Some(format!(
+                "添加 {}{}",
+                self.title(),
+                self.subtitle
+                    .as_ref()
+                    .map(|value| format!("，{value}"))
+                    .unwrap_or_default()
+            )),
+            read_only: self.intent().is_none(),
             ..Default::default()
         }
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
-        let (icon, tint) = icon(self.template);
+        let (icon, tint) = icon(self.visual_template());
         r.draw_icon(&icon, self.icon_rect(), tint);
         r.push_clip(Rect::from_min_max(
             self.bounds.min,
@@ -686,11 +939,21 @@ impl Widget for Row {
         ));
         r.draw_text(
             self.bounds.min + Vec2::new(42., 9.),
-            self.template.title(),
+            self.title(),
             Color32::from_rgb(205, 213, 225),
             12.,
             None,
         );
+        if let Some(subtitle) = &self.subtitle {
+            let diagnostic = self.library.as_ref().and_then(library_problem);
+            r.draw_text(
+                self.bounds.min + Vec2::new(42., 29.),
+                diagnostic.unwrap_or(subtitle),
+                muted(),
+                10.,
+                None,
+            );
+        }
         r.pop_clip();
         r.draw_icon(&cell_icons::builtin::actions::ADD, self.add_rect(), muted());
         r.pop_clip();
@@ -701,6 +964,7 @@ impl Widget for Row {
         }
         if self
             .drag
+            .as_ref()
             .is_some_and(|d| d.generation != self.state.borrow().generation)
         {
             self.drag = None;
@@ -723,12 +987,15 @@ impl Widget for Row {
                     }
                 }
                 PointerPhase::Update => {
+                    let preview_label = self.title().to_owned();
+                    let preview_template = self.visual_template();
                     if let Some(d) = &mut self.drag {
                         let v = point - d.start;
                         d.moved |= v.x * v.x + v.y * v.y > 16.;
                         let mut s = self.state.borrow_mut();
                         if s.generation == d.generation && d.moved {
-                            s.preview = Some((self.owner, self.template, point));
+                            s.preview = Some((self.owner, preview_template, point));
+                            s.preview_label = Some(preview_label);
                             s.paint_epoch = s.paint_epoch.wrapping_add(1);
                             ctx.request_paint();
                         }
@@ -744,6 +1011,7 @@ impl Widget for Row {
                     self.drag = None;
                     let mut s = self.state.borrow_mut();
                     s.preview = None;
+                    s.preview_label = None;
                     s.paint_epoch = s.paint_epoch.wrapping_add(1);
                     ctx.release_pointer();
                 }
@@ -753,6 +1021,7 @@ impl Widget for Row {
             self.drag = None;
             let mut s = self.state.borrow_mut();
             s.preview = None;
+            s.preview_label = None;
             s.paint_epoch = s.paint_epoch.wrapping_add(1);
             ctx.release_pointer();
         } else if editor_input::key(event) == Some(KeyIntent::Confirm) {
@@ -764,6 +1033,7 @@ impl Widget for Row {
             self.drag = None;
             let mut s = self.state.borrow_mut();
             s.preview = None;
+            s.preview_label = None;
             s.paint_epoch = s.paint_epoch.wrapping_add(1);
             ctx.release_pointer();
         }
@@ -773,7 +1043,7 @@ impl Widget for Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cell_id::IdGeneratorExt;
+    use cell_id::{IdGenerator, IdGeneratorExt};
     use eui::PointerEventKind;
     fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
@@ -807,6 +1077,11 @@ mod tests {
         }
         for template in NodeTemplate::ALL {
             let row = Row::new(template, palette.state.clone());
+            if template == NodeTemplate::LibraryCall {
+                assert!(row.intent().is_none());
+                assert!(row.semantics().read_only);
+                continue;
+            }
             assert_eq!(row.intent().unwrap().context, context);
             assert!(!row.semantics().read_only);
         }
@@ -834,7 +1109,10 @@ mod tests {
         for t in NodeTemplate::ALL {
             assert_eq!(
                 all.contains(&t),
-                !matches!(t, NodeTemplate::FunctionEntry | NodeTemplate::Return)
+                !matches!(
+                    t,
+                    NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::LibraryCall
+                )
             );
         }
         widget
@@ -903,7 +1181,7 @@ mod tests {
         let mut row = Row::new(NodeTemplate::Float, palette.state.clone());
         row.mark_clean();
         row.begin(Vec2::ZERO);
-        let pressed_generation = row.drag.unwrap().generation;
+        let pressed_generation = row.drag.as_ref().unwrap().generation;
         for step in 1..=12 {
             let mut panned = geometry;
             panned.origin += Vec2::new(step as f32 * 10., step as f32 * 5.);
@@ -1129,5 +1407,219 @@ mod tests {
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].point, Some(target));
         assert_eq!(drops[0].template, NodeTemplate::Branch);
+    }
+
+    fn library_entry(id: &str, name: &str) -> LibraryCatalogEntry {
+        use blueprint_editor::function_library_contract::*;
+        let library = Arc::new(LibrarySpec {
+            schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+            schema_version: 1,
+            id: id.into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+            name: name.into(),
+            description: "自定义算法库".into(),
+            types: Vec::new(),
+            functions: vec![CallableSpec {
+                host_context: None,
+                id: "custom_sum".into(),
+                version: "1.0.0".into(),
+                name: "相加".into(),
+                category: "自定义/数学".into(),
+                description: "Custom scalar addition".into(),
+                effect: CallableEffect::Compute,
+                call_kind: CallableKind::Function,
+                determinism: CallableDeterminism::InputDeterministic,
+                query_epoch: QueryEpoch::None,
+                state_model: CallableStateModel::Invocation,
+                inputs: vec![],
+                parameters: vec![],
+                outputs: vec![],
+                capabilities: vec![],
+                errors: vec![],
+            }],
+        });
+        let reference = ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id: "custom_sum".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: format!("sha256:{}", "a".repeat(64)),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "test-v1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+        };
+        LibraryCatalogEntry {
+            library,
+            reference,
+            package_source: None,
+        }
+    }
+
+    #[test]
+    fn catalog_lists_same_named_functions_as_distinct_exact_entries() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let first = library_entry("org.first.math", "第一函数库");
+        let second = library_entry("org.second.math", "第二函数库");
+        palette.set_library_catalog(vec![first.clone(), second.clone()]);
+        let mut widget = Palette::new(palette.state.clone());
+        widget.filter("custom");
+        assert_eq!(widget.collapse().items().len(), 1);
+        let rows = widget
+            .collapse()
+            .item("library:自定义/数学")
+            .unwrap()
+            .content()
+            .as_any()
+            .downcast_ref::<Rows>()
+            .unwrap();
+        assert_eq!(rows.rows.len(), 2);
+        assert_eq!(rows.rows[0].title(), "相加");
+        assert_eq!(rows.rows[1].title(), "相加");
+        assert_ne!(rows.rows[0].subtitle, rows.rows[1].subtitle);
+        for (row, expected) in rows.rows.iter().zip([&first, &second]) {
+            let drop = row.intent().unwrap();
+            assert_eq!(drop.template, NodeTemplate::LibraryCall);
+            assert_eq!(drop.library.as_ref(), Some(expected));
+            assert_eq!(drop.context, context);
+        }
+        widget.filter("org.second.math");
+        let rows = widget
+            .collapse()
+            .item("library:自定义/数学")
+            .unwrap()
+            .content()
+            .as_any()
+            .downcast_ref::<Rows>()
+            .unwrap();
+        assert_eq!(rows.rows.len(), 1);
+        assert_eq!(rows.rows[0].library.as_ref(), Some(&second));
+        assert!(
+            !groups()
+                .into_iter()
+                .flat_map(|(_, group)| group)
+                .any(|template| template == NodeTemplate::LibraryCall)
+        );
+    }
+
+    #[test]
+    fn catalog_refresh_preserves_stable_snapshot_and_retires_old_drag() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let first = library_entry("org.first.math", "第一函数库");
+        palette.set_library_catalog(vec![first.clone()]);
+        let mut widget = Palette::new(palette.state.clone());
+        widget.mark_clean();
+        let revision = palette.state.borrow().catalog_revision;
+        palette.set_library_catalog(vec![first.clone()]);
+        assert_eq!(palette.state.borrow().catalog_revision, revision);
+        assert_eq!(widget.invalidation(), eui::WidgetInvalidation::Clean);
+        let mut old = Row::library(first, palette.state.clone());
+        old.begin(Vec2::ZERO);
+        let replacement = library_entry("org.second.math", "第二函数库");
+        palette.set_library_catalog(vec![replacement.clone()]);
+        old.finish(Vec2::new(300., 100.));
+        assert!(old.intent().is_none());
+        assert!(palette.take_drops().is_empty());
+        assert_eq!(widget.invalidation(), eui::WidgetInvalidation::Layout);
+        widget.refresh_catalog();
+        widget.filter("org.second.math");
+        let row = widget
+            .collapse()
+            .item("library:自定义/数学")
+            .unwrap()
+            .content()
+            .as_any()
+            .downcast_ref::<Rows>()
+            .unwrap()
+            .rows
+            .first()
+            .unwrap();
+        assert_eq!(row.intent().unwrap().library.as_ref(), Some(&replacement));
+    }
+
+    #[test]
+    fn missing_or_unsupported_entries_are_visible_readonly_diagnostics() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let mut missing = library_entry("org.missing.math", "缺失目录");
+        missing.reference.identity.function_id = "absent".into();
+        palette.set_library_catalog(vec![missing.clone()]);
+        let row = Row::library(missing, palette.state.clone());
+        assert_eq!(row.title(), "缺失的函数声明");
+        assert!(row.intent().is_none());
+        assert!(row.semantics().read_only);
+        let mut unsupported = library_entry("org.foreign.math", "其它平台");
+        if let ImplementationRef::Builtin { targets, .. } =
+            &mut unsupported.reference.implementation
+        {
+            *targets = vec![if cfg!(target_arch = "wasm32") {
+                LibraryTarget::Native
+            } else {
+                LibraryTarget::Web
+            }];
+        }
+        palette.set_library_catalog(vec![unsupported.clone()]);
+        let row = Row::library(unsupported, palette.state.clone());
+        assert_eq!(
+            row.library.as_ref().and_then(library_problem),
+            Some("当前平台不可用")
+        );
+        assert!(row.intent().is_none());
+    }
+
+    #[test]
+    fn real_library_drag_keeps_entry_and_screen_geometry_without_document_write() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let entry = library_entry("org.custom.math", "自定义函数库");
+        palette.set_library_catalog(vec![entry.clone()]);
+        let mut widget = Palette::new(palette.state.clone());
+        widget.filter("custom");
+        let mut scene = eui::UiScene::new(widget);
+        let size = Vec2::new(280., 260.);
+        scene.update(size, Default::default());
+        let palette_widget = scene.root().as_any().downcast_ref::<Palette>().unwrap();
+        let rows = palette_widget
+            .collapse()
+            .item("library:自定义/数学")
+            .unwrap()
+            .content()
+            .as_any()
+            .downcast_ref::<Rows>()
+            .unwrap();
+        let start = rows.rows[0].bounds.min + Vec2::new(60., 16.);
+        let target = Vec2::new(500., 140.);
+        for (position, kind) in [
+            (start, PointerEventKind::Down),
+            (target, PointerEventKind::Move),
+            (target, PointerEventKind::Up),
+        ] {
+            scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed: kind != PointerEventKind::Up,
+                        released: kind == PointerEventKind::Up,
+                    }),
+                    pointer_pressed: kind == PointerEventKind::Down,
+                    ..Default::default()
+                },
+            );
+        }
+        let drops = palette.take_drops();
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].library.as_ref(), Some(&entry));
+        assert_eq!(drops[0].point, Some(target));
+        assert_eq!(drops[0].geometry, geometry);
+        assert_eq!(palette.state.borrow().context, Some(context));
     }
 }

@@ -1,0 +1,43 @@
+# M6A1 追加审计 v2：Running 连续唤醒可饿死 macOS 输入
+
+HEAD `784f2da83e0f7ed6e845f8b82021f088ea1ff118`。本追加不覆盖 `review.md`，原报告对 waiting/Paused 不自重 arm 的窄结论保留；原报告“当前无新增阻塞”的整体结论已被下述更完整的平台链审计取代。生产候选 13 文件在本次追加捕获时仍与原审计相同，`eui_winit/src/lib.rs` SHA `df6326475079c1cc15b2198b7a16d6638365c66cbfe9ae6b4d5e1a1574de97be`。完整项目与本机冻结 winit 依赖指纹见 `fairness-blocker-source-v2.json`。
+
+## [P1] UserEvent 同步服务 + Running 自重 arm 可形成无界同轮链
+
+源码链可达，足以阻塞产品重建/验收；本代理没有运行 Cargo、UI 或恶意循环实例。
+
+1. 正式 `eui_winit/src/lib.rs:124–129` 的 HostWaker 调 `proxy.send_event(ApplicationWork(window))`。
+2. 本机冻结 `winit-0.30.13/src/platform_impl/macos/event_loop.rs:513–520` 先把该事件同步 send 入 mpsc，再 signal/wake CFRunLoop。
+3. 同文件 `:170–179` 的 `map_user_event` 对 `receiver.try_iter()` 同步遍历，逐条调用用户 handler。这个 iterator 在每次 handler 返回后继续 try_recv，不是进入循环前的固定快照；handler 新 send 的事件同样可被本次 drain 取得。
+4. 当前 `eui_winit/src/lib.rs:689–693`（单窗）、`:966–971`（多窗）在 UserEvent handler 中直接调用 `app.service_host_work()`。Web `:1456–1462` 同样直接服务；本次已证实的平台饥饿链为 macOS，不能未经检查就宣称 Web 同一内部实现。
+5. `app/cell_editor/src/ui.rs:3322` 先 take_runtime_progress，`application_run_control.rs:184–185` 将 flag 清为 false。后台安全点用零 delta 完成有限一片后，`ui/application_run.rs:1094–1100` 发现 Running 且 ready_items 或 queued_events 非空即 request_runtime_progress；`:160–169` 再将 false→true 并同步调用 HostWaker，于是回到上述同一 channel drain。
+6. 合法长期程序不必突破预算。每个事件 handler 使用有限步骤（例如约 1000 步），在结束前再投递一个自身事件。Runtime `scheduler.rs:702–749` 先分发当前事件、`:750` 再有限执行 ready work；本轮 handler 新投递的下一事件留到下轮。每轮 invocation 都可以低于 `blueprint/program.rs:1586` 的 100000 steps，每个 tick 低于 `runtime/limits.rs:42–44` 的 events256/frame10000，常驻队列也可只有一个事件。却能令每次返回前 queued_events>0，再 send 一条 ApplicationWork。不存在会强制整条 Host drain 结束的累计预算。
+7. macOS `app_state.rs:382–392` 在清理阶段先 HandlePendingUserEvents、再 redraw、再 AboutToWait。若上述 drain 永远不空，则 redraw 与 AboutToWait 均到不了，AppKit/CFRunLoop 也拿不回控制，物理 Stop/Pause/窗口输入饥饿。零 delta、完整 ticket 与 per-tick budget 都不能提供 Host 公平性。
+
+原 App5 与 Chrome6 都是有限完成/等待/取消程序；它们通过不否定这一静态链。原报告对 queued_events/ready_items 重 arm 的描述在语义上正确，但漏审了平台同步队列的整轮边界；不能据此前结论宣称 Running 公平性。
+
+## 最窄修法建议
+
+在共享 Host 边界给 ApplicationWork 增加每窗口 pending 标记（可放 HostState，使 Native 单窗/多窗/Web 共用生命周期）。UserEvent 只核 owner/window 并置位，不调用 App、安全点或 advance_frame。每次 AboutToWait 获取并清除本轮 pending 快照，每个仍存活窗口至多执行一次 `service_host_work`；其返回 true 才保持原 advance_frame/request_redraw 行为，false 仍保持 runtime-only 零 delta、不消耗输入帧。
+
+Native 多窗应在执行任何窗口 App callback 前取得本轮窗口 ID/pending 快照，避免动态扫描或 while-drain 把服务过程中新增的 pending 又纳入同轮。取走标记后 callback 新发的 ApplicationWork 应留在 proxy channel，下一次 OS 轮收到后再标记，不再递归消费。窗口删除时 pending 自然随其 HostState 退役，错误窗口通知保持忽略。Web 分支也应采用同一一次快照语义，避免两个平台的 callback 时机继续分叉。
+
+冻结 macOS `app_state.rs:382–392` 的顺序对此修法有直接支持：AboutToWait 位于用户 channel drain 和 pending redraw 之后，在该 callback 中新 send 的事件不会回到已经结束的本次 try_iter。其 callback 返回后可回到 CFRunLoop，新唤醒再进入下轮。保留原 ControlFlow/GPU polling/普通帧处理，不为后台任务改成持续 redraw 或正 delta。
+
+不要只删除 App 的重 arm：FIFO 满后的原候选和分片后的剩余 ready work 仍需要后续提示。也不要用 sleep、无限 while、重试吞掉事件，或单独依赖单次 VM step 预算。修复位置应是 Host 调度的轮次边界，App continuation 保持原票据和零时间语义。
+
+## 最小有意义回归
+
+- 无 UI/GPU 的 Host 调度测试模拟冻结 macOS drain：受测 App 在每次 service 内都请求另一次 wake。UserEvent drain 只能置 pending，结束前 service 次数必须为 0；一次 AboutToWait 只能 service 一次，新增 wake 仍留队列，插入的普通 Window/Stop sentinel 必须能在第二次 service 前被观察。重复数轮，禁止通过限制 App 发 wake 来取得通过。
+- 两个窗口分别置位：一轮每窗最多一次，某窗 callback 为自身或另一窗产生新通知均延后；错误窗口不消费，关闭窗口不复活。
+- 保留 service 返回 true/false 对 frame 的原语义；runtime-only false 不 advance_frame、不读取 wall clock，不触发 scene sampling/focus/presentation。已有真实 App completion/Pause/FIFO/Stop/revoke 测试仍需在修后候选通过。
+- 代码接线审计要覆盖 Native 单窗、多窗与 Web ApplicationHandler 的三个 ApplicationWork 路由，避免 helper 单元测试通过但某生产路由仍同步 service。
+
+## 后续读取的旧候选证据（未视为修复验证）
+
+实现 owner 冻结清单为 `../bridge-background-audit/source-manifest.json`；其 13 个生产文件与本审计原候选一致。
+
+- `../bridge-background-audit/chrome/actual-final.log`：实际 Chrome 6 passed / 0 failed / 0 ignored，8.42s。
+- `../bridge-background-audit/app-background-final-fixed-import.log`：Native App Host-only 5 passed / 0 failed，17.17s，新增 cached-result 后撤销 grant。
+
+上述日志与 owner 清单 SHA 另存 `final-candidate-log-sha256-v2.json`。这些测试验证具体 receipt/wake/暂停/取消边界，未覆盖无界自唤醒的 Host 公平性；不作为本 P1 已关闭证据。需要修复后另版本源码指纹、接线复审与回归结果。本代理只写 Q 报告，无源码、Cargo 或 UI 操作。

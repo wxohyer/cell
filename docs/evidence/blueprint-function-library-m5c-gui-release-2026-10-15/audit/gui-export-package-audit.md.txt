@@ -1,0 +1,46 @@
+# GUI 实际导出资源包独立只读审计
+
+结论：**passed**。审计源基线 `6a176cdc10e558e04b018aacc23a8a84ebd76c47`。未 Cargo、未运行应用/guest、未写作者或项目。
+
+Native 与 Web 文件逐字节相同，均 260,601 字节；SHA-256 `sha256:482801deee6870236dcc05f8b97d00380b2be084ce9d7951240fe182b9f71def`。单 gzip member/CELLPKB1/schema1，展开 499,115 字节，无尾随数据。
+
+包只含两个资产：`New Blueprint.bp` 与 `typed-author.cellfunclib`，各一个一致的保存镜像；外部归档只有一个完整 `archive.0000` 对象，共 206,036 字节，actual SHA `sha256:220576c36b8e721eb477934bf2dad1832b1a757306f7d254f21c0f950639fff7`。
+
+Blueprint 保留完整 inline Definition、3 个节点与全部 3 条有效 PinId 连接：BeginPlay → author_demo 执行，completed → Print 执行，caption → Print 文本。库来源 project/asset/revision 与实际携带资产完全匹配。
+
+samples 两个 Record 的 count 为2/7、gain为 `0.10000000149011612` / `0.30000001192092896`；Settings scale `0.10000000149011612`，caption `Native typed：复合参数已生效`，offset `[1.25,0,2.5]`，accent `[2,0.5,0,1]`，enum `Done`。完整 typed source/import/type IDs 均保留，未降成无来源同形 JSON。
+
+精确 package `sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f` 已按正式域分隔 canonical-index 算法重算；module `sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22`、704,190 字节，与 Blueprint/descriptor/归档 index 一致。实际 WASM section 的 typed LibrarySpec/entries/ABI/profile 与 nodes.json 和 descriptor 一致，imports/start 均不存在。归档默认 Color 的 `0.20000000298023224` 与 Project 重序列化的 `0.2` 原 JSON 表示不同，但按正式 `[f32;4]` 解码后的 bits 均为 `cdcc4c3e`；此外 WASM 与 nodes 的函数列表顺序不同，按正式 codec 的 function.id 映射比较，两个完整契约相同；entry key 另按 entries 精确核验。
+
+归档完整文件清单：
+
+- `code/typed.wasm`：704,190 bytes，`sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22`。
+- `index.json`：515 bytes，`sha256:1a8f7f1a3127594c1d9428873a6873bb6b2cd4f22fbcd0d466db1e59dc3a0180`。
+- `license.txt`：113 bytes，`sha256:b5715c34bbdd83787808dad9d2ddcea6b92c4aa7a5004cf740750abe5368a95d`。
+- `manifest.json`：291 bytes，`sha256:0e7d35498c41050c071906606c8a3cf5a01c045ed9a03a8885877de0a4f3c52b`。
+- `nodes.json`：5,486 bytes，`sha256:4574faa26959dc08b84b81bbfd0026f17b9b11aca3e2979d94016be8fdb98ea1`。
+
+`license.txt` 非空且在 index 中，全部 archive/module/license/chunks 真实字节都内置，不依赖原项目外文件或缓存。
+
+检查到的外层/Blueprint/package document/归档 manifest、nodes 与 WASM metadata 无授权、权限、秘密配置、机器码缓存、Worker 状态、Runtime Store 或临时结果容器。source_project 是格式允许的可选来源字段，此包实际携带的 project/AssetId/Revision 与库来源一致；这些来源证明不授予执行权限。Print 节点的 authored flags/caption 是作者正文，不是缓存的运行输出。
+
+限制：
+
+- No Cargo/formal Rust codec execution in this read-only audit; Python independently follows inspected byte layout/checksum/schema rules.
+- No WASM instruction/profile validator or contract_digest algorithm rerun; actual module bytes match locked digest and complete declarations, not an execution claim.
+- No GUI import, guest run, lifecycle approval or cold reopen performed here.
+- No claim this resource archive is an App runnable release/offline distribution or a complete project.
+- No generic proof that arbitrary user literals/compiled WASM contain no secrets; inspected assets/archive have no session credentials/state containers.
+
+源码 SHA-256（实际读取工作区字节；HEAD 之外的其他 agent 修改未纳入本审计）：
+
+- `project/src/resource_package.rs`：`sha256:85b875de60a635218c957adc66f94d7fbf36c7576fa0471a05d98803544ca564`。
+- `blueprint_function_wasm/src/package.rs`：`sha256:6ab38a547d7caf15b458c27154328d6fcef8b2090d8c6ee4bdcf7a2305674b06`。
+- `blueprint_function_wasm/src/package/zip.rs`：`sha256:409c170fb5037bb146418319308b0d6d59d27763f0bcae1bd8875cf15dbcdb52`。
+- `blueprint_function_wasm/src/section.rs`：`sha256:61b38f67fa0c06f618973250e0d3a25038cdf240acfc554b48fc55fd3442a546`。
+- `editor/blueprint/src/function_package_document.rs`：`sha256:e58c2c23e2ec5c40b1a08242db36c15f62e0b5f6a1555779054db90dd702093e`。
+- `blueprint_definition/src/function_library/author_value_codec.rs`：`sha256:2df88a19151a17c742a6c7160aa85d57ce2e477cdab218e06d418fe1904b9491`。
+
+重放命令：`python3 /Volumes/App/codex/cell/blueprint-function-library/m5/gui-export-package-audit.py`。
+
+结构/字节检查共 151 项；完整来源 SHA 与每项结果见同目录 `gui-export-package-audit.json`。

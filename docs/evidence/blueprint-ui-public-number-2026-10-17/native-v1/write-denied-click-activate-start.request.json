@@ -1,0 +1,25 @@
+{
+  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
+  "method": "run-ui-perform",
+  "body": {
+    "owner": {
+      "generation": 1,
+      "owner": "bpowner:01a1458c-4a15-73b0-9486-0142525ad122",
+      "run": "bprun:01a1458c-4a15-73b0-9486-0124e162189e"
+    },
+    "expected_generation": "host-target:5f559c371839459c",
+    "target": {
+      "generation": 1,
+      "kind": "ui_widget",
+      "object": "bpruntimeobject:01a1458c-4a19-7dd0-ae60-30f93630306b",
+      "owner": {
+        "generation": 1,
+        "owner": "bpowner:01a1458c-4a15-73b0-9486-0142525ad122",
+        "run": "bprun:01a1458c-4a15-73b0-9486-0124e162189e"
+      }
+    },
+    "action": {
+      "action": "activate"
+    }
+  }
+}

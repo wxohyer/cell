@@ -84,7 +84,15 @@ fn same_frame_continuous_fields_report_busy_preserve_candidate_and_save_reopen()
         submit(name, "Login Heading"),
     ]);
     editor.process_frame(frame, SIZE);
-    assert!(editor.project_controller.has_pending_operation());
+    // process_frame also consumes ready author receipts. The same single
+    // submission can therefore still be pending or already accepted here.
+    if !editor.project_controller.has_pending_operation() {
+        let snapshot = editor.project_controller.ui_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, before + 1);
+        let accepted = &snapshot.document.as_ref().unwrap().nodes[&node];
+        assert_eq!(accepted.name, "Login Heading");
+        assert_eq!(accepted.text, original_text);
+    }
     assert_eq!(candidate(&editor, name).0, "Login Heading");
     assert_eq!(candidate(&editor, text).0, "欢迎登录");
     assert!(candidate(&editor, text).1.unwrap().contains("尚未接受"));
@@ -167,6 +175,13 @@ fn inspector_applied_is_consumed_after_selection_and_rows_are_removed() {
     let outcome = editor.project_controller.ui_select_node(node);
     settle(&mut editor, Some(outcome));
     let name = field_input(&mut editor, "名称");
+    let session = editor.project_controller.automation_session().unwrap();
+    let before = editor.project_controller.ui_snapshot().unwrap().clone();
+    let before_history = session.history_state().unwrap();
+    let before_cursor = session.author_cursor().unwrap();
+    // The frame itself polls completed tasks. Hold the real writer so a warm
+    // Session cannot finish before selection and the Inspector rows retire.
+    let resume = editor.project_controller.pause_writer_for_test();
     let mut frame = eui::UiFrame::default();
     frame
         .actions
@@ -174,8 +189,36 @@ fn inspector_applied_is_consumed_after_selection_and_rows_are_removed() {
     editor.process_frame(frame, SIZE);
     assert!(editor.project_controller.has_pending_operation());
     let outcome = editor.project_controller.ui_clear_selection();
+    assert!(outcome.error_code.is_none(), "{outcome:?}");
     editor.apply_project_outcome(outcome);
+    assert!(
+        editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(name, |_| ())
+            .is_none(),
+        "retire the actual row before the writer may return Applied"
+    );
+    assert!(editor.project_controller.has_pending_operation());
+    assert_eq!(session.author_cursor().unwrap(), before_cursor);
+    assert_eq!(session.history_state().unwrap(), before_history);
+    let pending = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(pending.document, before.document);
+    assert_eq!(pending.document_revision, before.document_revision);
+    resume.send(()).unwrap();
     settle(&mut editor, None);
+    let accepted = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(accepted.document_revision, before.document_revision + 1);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1
+    );
+    if let Some(before) = before_cursor {
+        let after = session.author_cursor().unwrap().unwrap();
+        assert_eq!(after.session, before.session);
+        assert_eq!(after.seq, before.seq + 1);
+    }
     assert_eq!(
         editor
             .project_controller

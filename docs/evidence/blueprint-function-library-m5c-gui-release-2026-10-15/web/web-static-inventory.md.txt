@@ -1,0 +1,58 @@
+# Web 静态发行闭包库存与离线启动边界
+
+只读源基线 `9dbdc9d584386bd74830e20d977b963b2058289a`。库存 11 个实际文件，合计 230,320,933 bytes；45 项静态检查全部通过。只向生成物目录写入辅助脚本和报告，未改 web-dist/runtime 源码，未 Cargo、UI 或运行 guest。
+
+结论：本构建的编辑器 runtime 静态闭包完整，启动链无 CDN/远程 API 固定依赖。必须通过持续运行的同源本地 HTTP 静态服务访问；不支持 file:// 或关闭 HTTP 后靠安装缓存启动。静态库存不替代实际浏览器任务执行验收。
+
+## 实际文件
+
+| 相对 web-dist 路径 | bytes | SHA-256 |
+| --- | ---: | --- |
+| `app-icons/apple-touch-icon.png` | 37,195 | `sha256:ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780` |
+| `app-icons/favicon.png` | 1,442 | `sha256:fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab` |
+| `app-icons/favicon.svg` | 715 | `sha256:924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761` |
+| `cell-function-wasm/runner.js` | 57,373 | `sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014` |
+| `cell-function-wasm/worker.js` | 16,035 | `sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09` |
+| `cell_editor-6fc394980251e70.js` | 216,385 | `sha256:744616234b012570e6ad3c3541b9f9328e0337eaaf984d16963e84960d7459b5` |
+| `cell_editor-6fc394980251e70_bg.wasm` | 227,885,295 | `sha256:99dff9ce50cc242b711b5686ee30ffd64754b97a71fa8800a600d476ee8d8a4b` |
+| `index.html` | 12,996 | `sha256:cad3537b1b3c68a54f3e33ce8a270d17f70ee081ba3f1e6ed4768212c74c25b2` |
+| `snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js` | 557 | `sha256:e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59` |
+| `snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js` | 15,853 | `sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a` |
+| `web-splash-cosmic-ark-v7.png` | 2,077,087 | `sha256:2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903` |
+
+## 实际入口与限制
+
+HTML 显式指定带 hash 的主 JS/WASM，2 个 snippet 的静态 import 均存在，4 个 HTML SRI 值与实际字节相符。App bridge、runner、worker 与当前源码逐字节一致，具体源 SHA 见 JSON。HTML、CSS、脚本本地资源引用全部存在。主 WASM 是 Core WASM1，实际检查其 966 个 import，未发现 fetch/XMLHttpRequest/WebSocket/EventSource/sendBeacon 网络 API import；HTML/JS 无 http(s)/ws(s) 远程 URL。SVG/XMP namespace 和 WASM 内 github 诊断链接是静态字符串，不是网络请求端点。
+
+- App bridge 从 document.baseURI 动态 import 同源 `cell-function-wasm/runner.js`；要求当前 HTTP(S) origin。
+- runner 相对 import.meta.url 启动 `worker.js`，同样执行同源 HTTP(S) 检查。Worker 不再 import/fetch 外部脚本，guest bytes 来自受控消息。
+- App 注入主 WASM 内已链接 Rust validator，实际路径不调用通用独立 probe 的 `WasmTaskExecutor.create()`；因此默认 probe 的 `./pkg/cell_blueprint_function_wasm.js` 未发行不构成 App 缺件。
+- wasm-bindgen JS 中无参数 init 的 `cell_editor_bg.wasm` fallback 未用于此入口：HTML 显式传实际存在的 hash WASM。
+- 此构建路径以 origin 根为基准，应将 web-dist 本身挂在 `/`，不能随意加 URL 前缀。
+- WebGPU/浏览器/WASM/Worker 能力及用户项目仍须独立验证；静态 runtime 不包含项目、执行 grant 或缓存输出。
+
+## 可直接启动
+
+启动器与中文说明位于 web-dist 的父目录，可随 web-dist 整体复制：
+
+```sh
+python3 /Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/start-offline.py --port 18125
+# 浏览器打开 http://127.0.0.1:18125/
+```
+
+启动器仅 bind 127.0.0.1、端口可配置，按自身位置找 sibling web-dist。响应含 COOP same-origin、COEP require-corp、CORP same-origin、no-store 与正确 JS/WASM MIME。本轮启动该真实脚本于临时空闲 loopback 端口，对全部 11 个文件实际 GET；HTTP200、长度、完整流 SHA、MIME 和隔离响应头全部通过，随后终止并回收该测试服务。未干预 Root 在 18125 的现有服务。实际结果见 `web-static-server-smoke.json`。首次 smoke 检查器把合法 HTTP `Content-type` 大小写误当缺失，原始失败 JSON/log 保留；修正为 HTTP 规范规定的大小写不敏感比较后通过，发行脚本未因它改动。
+
+## 保留的强制 Offline 失败
+
+Root 报告曾开启 CDP offline=true 后触发 Worker failed。原始 `web-network-offline-first.jpg` / `web-network-offline-first-events.json` 均保留并记录 SHA；事件实际记录向 loopback `/cell-function-wasm/worker.js` 发请求后 `Network.loadingFailed`（canceled=true，net::ERR_ABORTED）。这是浏览器强制 offline 可同时阻断 loopback 的已知限制，不能当作可无 HTTP 缓存启动的成功证据。外部互联网断开而本地 HTTP 可用，与 CDP 强制 offline 是不同条件。Root 恢复 offline=false 后的真实 GUI 成功链另行记录，本次不代验。
+
+## 重放与未验
+
+```sh
+python3 /Volumes/App/codex/cell/blueprint-function-library/m5/build-web-static-inventory.py
+python3 /Volumes/App/codex/cell/blueprint-function-library/m5/check-web-static-server.py
+```
+
+清单工具的源比对路径固定于本 checkout；离线启动器本身不依赖 checkout。没有调用 Cargo、实际浏览器或 guest；没有验证 OS/浏览器/GPU 泛化支持、Service Worker/PWA、file://、零 HTTP 启动、所有用户数据的外网独立性或 App 可运行作品发行。与 GUI 导出包的完整作者/归档/许可审计应分别引用 `gui-export-package-audit.json/.md`。
+
+机器清单 SHA-256：`4b89756737cf56699dbb2418a36c042f0184c1e0e39d9e8e3db887bfe40ae280`。

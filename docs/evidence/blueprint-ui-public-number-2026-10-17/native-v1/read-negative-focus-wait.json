@@ -1,0 +1,33 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "d1cd27f4-13c5-4fcf-ad9c-ff95d0f5c384",
+    "receipt": {
+      "result": {
+        "accepted": true,
+        "author_history_changed": false,
+        "event_effects": "queued for the shared runtime scheduler; observe run state separately",
+        "generation": "host:d89ffb1bf2f31bd3",
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+          "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+        },
+        "target": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a1458e-d79a-7261-a64b-339e36ad12f2",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+            "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+          }
+        }
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

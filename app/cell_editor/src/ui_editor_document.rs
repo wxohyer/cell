@@ -128,6 +128,19 @@ impl Widget for SurfaceLayer {
     fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
         visit(self.child.as_mut());
     }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then_some(self.child.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            Some(self.child.as_mut())
+        } else {
+            None
+        }
+    }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
     }
@@ -203,6 +216,19 @@ impl Widget for AuthorSurfaces {
         for child in &mut self.children {
             visit(child);
         }
+    }
+    // Preserve the exact visit_children slots, including the collapsed layer.
+    // EUI validates visibility on the real path before consuming an action.
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.children.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.children.get(index).map(|child| child as &dyn Widget)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.children
+            .get_mut(index)
+            .map(|child| child as &mut dyn Widget)
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly

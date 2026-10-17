@@ -1,0 +1,23 @@
+{
+  "label": "Web-Editor-product",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell",
+  "argv": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/trunk_from_workspace.py",
+    "build",
+    "--offline",
+    "--locked",
+    "--log",
+    "warn,trunk::pipelines::rust=trace",
+    "--dist",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/products/web-dist"
+  ],
+  "elapsed_seconds": 84.97421466599917,
+  "exit": 0,
+  "head": "c46aba502643a73902081da507b7bee8fb71d8ad",
+  "source_equal": true,
+  "log_sha256": "003e2f954bb6f1b3741eca2729cab537b4f1ab302b246509ced77e28b0e8aa39",
+  "scope": "selected original gate fields; complete original source/index metadata external",
+  "original_metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/logs/Web-Editor-product.json",
+  "original_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/logs/Web-Editor-product.log"
+}

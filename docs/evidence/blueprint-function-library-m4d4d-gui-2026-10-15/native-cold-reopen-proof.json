@@ -1,0 +1,8 @@
+{
+  "whole_snapshot_equal": true,
+  "dirty": false,
+  "document_revision": 8,
+  "project_revision": 13,
+  "before_pid": 72595,
+  "complete_projection_includes": "sources, all compound overrides, pins, 3 connections and presentation"
+}

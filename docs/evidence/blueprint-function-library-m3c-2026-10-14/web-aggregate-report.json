@@ -1,0 +1,1062 @@
+{
+  "schema_version": 1,
+  "profile": "cell.buffer.v1",
+  "browser": {
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+    "platform": "MacIntel",
+    "high_entropy": {
+      "architecture": "arm",
+      "brands": [
+        {
+          "brand": "Google Chrome",
+          "version": "155"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24"
+        }
+      ],
+      "fullVersionList": [
+        {
+          "brand": "Google Chrome",
+          "version": "155.0.8059.79"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155.0.8059.79"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24.0.0.0"
+        }
+      ],
+      "mobile": false,
+      "platform": "macOS",
+      "platformVersion": "27.0.1"
+    },
+    "origin": "http://127.0.0.1:18098",
+    "cross_origin_isolated": false
+  },
+  "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+  "limits": {
+    "controlBytes": 65536,
+    "errorBytes": 4096,
+    "chunkBytes": 65536,
+    "hostCalls": 4096,
+    "blockBytes": 8388608,
+    "inputBytes": 16777216,
+    "outputBytes": 16777216,
+    "processingBytes": 134217728,
+    "slots": 256
+  },
+  "cases": [
+    {
+      "name": "gzip-empty",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 20
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.5999999940395355,
+        "invoke_ms": 8.799999997019768,
+        "memory_bytes": 1572864,
+        "request_bytes": 173,
+        "input_bytes": 0,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 9,
+        "processing_bytes": 270,
+        "request_validation_ms": 7,
+        "response_validation_ms": 2.7999999970197678,
+        "queue_ms": 0.10000000894069672,
+        "worker_setup_ms": 7.699999988079071,
+        "host_execution_ms": 12.900000005960464,
+        "admission_ms": 2.7999999970197678
+      },
+      "output_sha256": {
+        "output": "sha256:ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83"
+      },
+      "pass": true,
+      "elapsed_ms": 563.2999999970198
+    },
+    {
+      "name": "gunzip-empty",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 0
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.5,
+        "invoke_ms": 2.1000000089406967,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 20,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 7,
+        "processing_bytes": 231,
+        "request_validation_ms": 0.5999999940395355,
+        "response_validation_ms": 0.5,
+        "queue_ms": 0,
+        "worker_setup_ms": 6.600000008940697,
+        "host_execution_ms": 3.5,
+        "admission_ms": 0.6000000089406967
+      },
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "pass": true,
+      "elapsed_ms": 13.400000005960464
+    },
+    {
+      "name": "gzip-binary",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 279
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.7000000029802322,
+        "memory_bytes": 1572864,
+        "request_bytes": 175,
+        "input_bytes": 256,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 10,
+        "processing_bytes": 788,
+        "request_validation_ms": 0.19999998807907104,
+        "response_validation_ms": 0.20000000298023224,
+        "queue_ms": 0.10000000894069672,
+        "worker_setup_ms": 7.0999999940395355,
+        "host_execution_ms": 1.2000000029802322,
+        "admission_ms": 0.20000000298023224
+      },
+      "output_sha256": {
+        "output": "sha256:7cdf3099c7c28fd1912440ccf6a251ca02ff97c9fce3ab53dec36977d6210923"
+      },
+      "pass": true,
+      "elapsed_ms": 11.5
+    },
+    {
+      "name": "gunzip-binary",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 256
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.5999999940395355,
+        "memory_bytes": 1245184,
+        "request_bytes": 136,
+        "input_bytes": 279,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 8,
+        "processing_bytes": 749,
+        "request_validation_ms": 0.3999999910593033,
+        "response_validation_ms": 0.3999999910593033,
+        "queue_ms": 0,
+        "worker_setup_ms": 5.600000008940697,
+        "host_execution_ms": 1.199999988079071,
+        "admission_ms": 0.3999999910593033
+      },
+      "output_sha256": {
+        "output": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+      },
+      "pass": true,
+      "elapsed_ms": 9.099999994039536
+    },
+    {
+      "name": "gzip-repetitive",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 65
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.29999999701976776,
+        "invoke_ms": 0.9000000059604645,
+        "memory_bytes": 1572864,
+        "request_bytes": 177,
+        "input_bytes": 32768,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 13,
+        "processing_bytes": 33087,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0,
+        "worker_setup_ms": 6,
+        "host_execution_ms": 1.7000000029802322,
+        "admission_ms": 0.3999999910593033
+      },
+      "output_sha256": {
+        "output": "sha256:6a6bba853879301d5e3ce6a666f9dc7cfb705543dffbf81ecd28879628da9a89"
+      },
+      "pass": true,
+      "elapsed_ms": 11
+    },
+    {
+      "name": "gunzip-repetitive",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 32768
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.3999999910593033,
+        "invoke_ms": 0.7999999970197678,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 65,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 11,
+        "processing_bytes": 33048,
+        "request_validation_ms": 0.4000000059604645,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0,
+        "worker_setup_ms": 5.700000002980232,
+        "host_execution_ms": 1.3999999910593033,
+        "admission_ms": 0.29999999701976776
+      },
+      "output_sha256": {
+        "output": "sha256:e1319fe98edde6e1fb2bed9422ee3b250239b1d8ae1fa88d0f8c10b7cdb81236"
+      },
+      "pass": true,
+      "elapsed_ms": 9.400000005960464
+    },
+    {
+      "name": "gzip-random",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 65569
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.3999999910593033,
+        "invoke_ms": 5.700000002980232,
+        "memory_bytes": 1572864,
+        "request_bytes": 177,
+        "input_bytes": 65536,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 19,
+        "processing_bytes": 131362,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0,
+        "worker_setup_ms": 5.700000002980232,
+        "host_execution_ms": 6.299999997019768,
+        "admission_ms": 0.29999999701976776
+      },
+      "output_sha256": {
+        "output": "sha256:d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374"
+      },
+      "pass": true,
+      "elapsed_ms": 15
+    },
+    {
+      "name": "gunzip-random",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 65536
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.7000000029802322,
+        "invoke_ms": 0.7000000029802322,
+        "memory_bytes": 1245184,
+        "request_bytes": 138,
+        "input_bytes": 65569,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 24,
+        "processing_bytes": 131323,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.7000000029802322,
+        "queue_ms": 0,
+        "worker_setup_ms": 7.299999997019768,
+        "host_execution_ms": 2.2000000029802322,
+        "admission_ms": 0.7999999970197678
+      },
+      "output_sha256": {
+        "output": "sha256:4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586"
+      },
+      "pass": true,
+      "elapsed_ms": 12.899999991059303
+    },
+    {
+      "name": "gzip-large",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 1052
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.29999999701976776,
+        "invoke_ms": 3.9000000059604645,
+        "memory_bytes": 1572864,
+        "request_bytes": 179,
+        "input_bytes": 1048576,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 137,
+        "processing_bytes": 1049886,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.5,
+        "queue_ms": 0.09999999403953552,
+        "worker_setup_ms": 5.600000008940697,
+        "host_execution_ms": 4.899999991059303,
+        "admission_ms": 0.5
+      },
+      "output_sha256": {
+        "output": "sha256:6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c"
+      },
+      "pass": true,
+      "elapsed_ms": 17.30000001192093
+    },
+    {
+      "name": "gunzip-large",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 1048576
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 1.7000000029802322,
+        "memory_bytes": 1245184,
+        "request_bytes": 137,
+        "input_bytes": 1052,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 135,
+        "processing_bytes": 1049847,
+        "request_validation_ms": 0.29999999701976776,
+        "response_validation_ms": 0.20000000298023224,
+        "queue_ms": 0,
+        "worker_setup_ms": 6.200000002980232,
+        "host_execution_ms": 2.2000000029802322,
+        "admission_ms": 0.20000000298023224
+      },
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "pass": true,
+      "elapsed_ms": 11.799999997019768
+    },
+    {
+      "name": "gunzip-bad-header",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "error": {
+          "code": "org.cell.buffer.codec",
+          "message": "invalid gzip header"
+        }
+      },
+      "status": "business_error",
+      "metrics": {
+        "instantiate_ms": 0.5,
+        "invoke_ms": 1,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 65,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 6,
+        "processing_bytes": 291,
+        "request_validation_ms": 0.29999999701976776,
+        "response_validation_ms": 1.4000000059604645,
+        "queue_ms": 0,
+        "worker_setup_ms": 6.5999999940395355,
+        "host_execution_ms": 2.9000000059604645,
+        "admission_ms": 1.4000000059604645
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 11.899999991059303
+    },
+    {
+      "name": "gunzip-bad-crc",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "error": {
+          "code": "org.cell.buffer.codec",
+          "message": "corrupt gzip stream does not have a matching checksum"
+        }
+      },
+      "status": "business_error",
+      "metrics": {
+        "instantiate_ms": 0.5,
+        "invoke_ms": 0.7000000029802322,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 65,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 10,
+        "processing_bytes": 33093,
+        "request_validation_ms": 0.3999999910593033,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0,
+        "worker_setup_ms": 7.600000008940697,
+        "host_execution_ms": 1.3999999910593033,
+        "admission_ms": 0.29999999701976776
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 11.300000011920929
+    },
+    {
+      "name": "gunzip-truncated",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "error": {
+          "code": "org.cell.buffer.codec",
+          "message": "unexpected end of file"
+        }
+      },
+      "status": "business_error",
+      "metrics": {
+        "instantiate_ms": 0.5,
+        "invoke_ms": 0.5999999940395355,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 63,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 10,
+        "processing_bytes": 33060,
+        "request_validation_ms": 0.4000000059604645,
+        "response_validation_ms": 0.20000000298023224,
+        "queue_ms": 0,
+        "worker_setup_ms": 7.899999991059303,
+        "host_execution_ms": 1.1000000089406967,
+        "admission_ms": 0.20000000298023224
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 12.099999994039536
+    },
+    {
+      "name": "gunzip-trailing",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "error": {
+          "code": "org.cell.buffer.codec",
+          "message": "trailing gzip data"
+        }
+      },
+      "status": "business_error",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.5999999940395355,
+        "memory_bytes": 1245184,
+        "request_bytes": 135,
+        "input_bytes": 66,
+        "output_capacity_bytes": 8388608,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 10,
+        "processing_bytes": 33059,
+        "request_validation_ms": 0.4000000059604645,
+        "response_validation_ms": 0.20000000298023224,
+        "queue_ms": 0.09999999403953552,
+        "worker_setup_ms": 5.700000002980232,
+        "host_execution_ms": 1.2000000029802322,
+        "admission_ms": 0.20000000298023224
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 9.200000002980232
+    },
+    {
+      "name": "bomb",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "missing or inconsistent buffer completion"
+      },
+      "pass": true,
+      "elapsed_ms": 10.399999991059303
+    },
+    {
+      "name": "empty-limit-zero",
+      "function_id": "gunzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 0
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.3999999910593033,
+        "memory_bytes": 1245184,
+        "request_bytes": 129,
+        "input_bytes": 20,
+        "output_capacity_bytes": 0,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 7,
+        "processing_bytes": 225,
+        "request_validation_ms": 0.29999999701976776,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0.10000000894069672,
+        "worker_setup_ms": 6.799999997019768,
+        "host_execution_ms": 1.0999999940395355,
+        "admission_ms": 0.29999999701976776
+      },
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "pass": true,
+      "elapsed_ms": 10.800000011920929
+    },
+    {
+      "name": "gzip-limit-zero",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "missing or inconsistent buffer completion"
+      },
+      "pass": true,
+      "elapsed_ms": 11
+    },
+    {
+      "name": "gzip-limit-small",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "missing or inconsistent buffer completion"
+      },
+      "pass": true,
+      "elapsed_ms": 10.599999994039536
+    },
+    {
+      "name": "byte-info-binary",
+      "function_id": "byte_info",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "length": {
+            "kind": "scalar",
+            "value": {
+              "kind": "integer",
+              "value": "256"
+            }
+          },
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 256
+          },
+          "rounded": {
+            "kind": "scalar",
+            "value": {
+              "kind": "number",
+              "value": 0.10000000149011612
+            }
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 1.7999999970197678,
+        "memory_bytes": 1245184,
+        "request_bytes": 173,
+        "input_bytes": 256,
+        "output_capacity_bytes": 256,
+        "admitted_output_capacity": 8388608,
+        "host_calls": 8,
+        "processing_bytes": 913,
+        "request_validation_ms": 1.3999999910593033,
+        "response_validation_ms": 1,
+        "queue_ms": 0,
+        "worker_setup_ms": 5.4000000059604645,
+        "host_execution_ms": 3.2000000029802322,
+        "admission_ms": 1
+      },
+      "output_sha256": {
+        "output": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+      },
+      "pass": true,
+      "elapsed_ms": 12.099999994039536
+    },
+    {
+      "name": "from-utf8-unicode",
+      "function_id": "from_utf8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 30
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.5,
+        "invoke_ms": 0.8999999910593033,
+        "memory_bytes": 1245184,
+        "request_bytes": 138,
+        "input_bytes": 0,
+        "output_capacity_bytes": 30,
+        "admitted_output_capacity": 8192,
+        "host_calls": 6,
+        "processing_bytes": 245,
+        "request_validation_ms": 0.4000000059604645,
+        "response_validation_ms": 0.5,
+        "queue_ms": 0,
+        "worker_setup_ms": 7.200000002980232,
+        "host_execution_ms": 1.7999999970197678,
+        "admission_ms": 0.5
+      },
+      "output_sha256": {
+        "output": "sha256:c2c46ef41a083d9c67c349d97721c8a6229541c5ba1518f85570129fbe4873fd"
+      },
+      "pass": true,
+      "elapsed_ms": 9.600000008940697
+    },
+    {
+      "name": "from-utf8-empty",
+      "function_id": "from_utf8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "slot": 1,
+            "length": 0
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.7999999970197678,
+        "invoke_ms": 0.7999999970197678,
+        "memory_bytes": 1245184,
+        "request_bytes": 107,
+        "input_bytes": 0,
+        "output_capacity_bytes": 0,
+        "admitted_output_capacity": 8192,
+        "host_calls": 6,
+        "processing_bytes": 183,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.3999999910593033,
+        "queue_ms": 0,
+        "worker_setup_ms": 8.700000002980232,
+        "host_execution_ms": 1.8999999910593033,
+        "admission_ms": 0.3999999910593033
+      },
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "pass": true,
+      "elapsed_ms": 11.099999994039536
+    },
+    {
+      "name": "to-utf8-unicode",
+      "function_id": "to_utf8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "text": {
+            "kind": "scalar",
+            "value": {
+              "kind": "string",
+              "value": "Hello，Cell 函数库！🙂\n"
+            }
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.5,
+        "memory_bytes": 1245184,
+        "request_bytes": 91,
+        "input_bytes": 30,
+        "output_capacity_bytes": 0,
+        "admitted_output_capacity": 0,
+        "host_calls": 5,
+        "processing_bytes": 244,
+        "request_validation_ms": 0.4000000059604645,
+        "response_validation_ms": 0.29999999701976776,
+        "queue_ms": 0,
+        "worker_setup_ms": 5.5,
+        "host_execution_ms": 1.2000000029802322,
+        "admission_ms": 0.29999999701976776
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 9
+    },
+    {
+      "name": "to-utf8-empty",
+      "function_id": "to_utf8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "outputs": {
+          "text": {
+            "kind": "scalar",
+            "value": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        }
+      },
+      "status": "ok",
+      "metrics": {
+        "instantiate_ms": 0.8999999910593033,
+        "invoke_ms": 0.7000000029802322,
+        "memory_bytes": 1245184,
+        "request_bytes": 90,
+        "input_bytes": 0,
+        "output_capacity_bytes": 0,
+        "admitted_output_capacity": 0,
+        "host_calls": 5,
+        "processing_bytes": 182,
+        "request_validation_ms": 0.20000000298023224,
+        "response_validation_ms": 0.4000000059604645,
+        "queue_ms": 0,
+        "worker_setup_ms": 8,
+        "host_execution_ms": 1.7000000029802322,
+        "admission_ms": 0.4000000059604645
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 11.700000002980232
+    },
+    {
+      "name": "to-utf8-invalid",
+      "function_id": "to_utf8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "wire": {
+        "wire_version": 1,
+        "error": {
+          "code": "org.cell.buffer.codec",
+          "message": "invalid UTF-8"
+        }
+      },
+      "status": "business_error",
+      "metrics": {
+        "instantiate_ms": 0.4000000059604645,
+        "invoke_ms": 0.3999999910593033,
+        "memory_bytes": 1245184,
+        "request_bytes": 90,
+        "input_bytes": 2,
+        "output_capacity_bytes": 0,
+        "admitted_output_capacity": 0,
+        "host_calls": 5,
+        "processing_bytes": 177,
+        "request_validation_ms": 0.5,
+        "response_validation_ms": 0.3999999910593033,
+        "queue_ms": 0,
+        "worker_setup_ms": 6.299999997019768,
+        "host_execution_ms": 1.2999999970197678,
+        "admission_ms": 0.3999999910593033
+      },
+      "output_sha256": {},
+      "pass": true,
+      "elapsed_ms": 11.299999997019768
+    },
+    {
+      "name": "wrong-input-type",
+      "function_id": "gzip",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "input scalar/buffer type mismatch"
+      },
+      "pass": true,
+      "elapsed_ms": 1.1000000089406967
+    }
+  ],
+  "faults": [],
+  "lifecycle": [
+    {
+      "name": "real-buffer-guest-wall-timeout",
+      "pass": true,
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "elapsed_ms": 1007.5
+    },
+    {
+      "name": "real-buffer-running-cancel",
+      "pass": true,
+      "error": {
+        "kind": "cancelled",
+        "code": "cell.wasm.cancelled",
+        "message": "invoke cancelled"
+      },
+      "elapsed_ms": 10
+    },
+    {
+      "name": "buffer-queue-bound-queued-cancel",
+      "pass": true,
+      "full": {
+        "accepted": 21,
+        "failed": 5,
+        "cancelled": 1,
+        "lateMessages": 0,
+        "active": 2,
+        "queued": 16,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 2,
+        "cacheBytes": 2213141,
+        "stagingBytes": 0,
+        "outputTransportBytes": 0,
+        "inputTransportBytes": 0,
+        "outputReservedBytes": 0
+      },
+      "overflow": {
+        "kind": "queue_full",
+        "code": "cell.wasm.queue_full",
+        "message": "task queue is full"
+      },
+      "after": {
+        "accepted": 21,
+        "failed": 23,
+        "cancelled": 19,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 2,
+        "cacheBytes": 2213141,
+        "stagingBytes": 0,
+        "outputTransportBytes": 0,
+        "inputTransportBytes": 0,
+        "outputReservedBytes": 0
+      },
+      "elapsed_ms": 2.6000000089406967
+    },
+    {
+      "name": "actual-held-output-saturation-refund",
+      "pass": true,
+      "full": {
+        "accepted": 25,
+        "failed": 23,
+        "cancelled": 19,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 3,
+        "cacheBytes": 2214667,
+        "stagingBytes": 0,
+        "outputTransportBytes": 33554432,
+        "inputTransportBytes": 0,
+        "outputReservedBytes": 0
+      },
+      "refused": {
+        "kind": "budget",
+        "code": "cell.wasm.budget",
+        "message": "aggregate buffer transport capacity is full"
+      },
+      "starts": 5,
+      "after": {
+        "accepted": 26,
+        "failed": 23,
+        "cancelled": 19,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 3,
+        "cacheBytes": 2214667,
+        "stagingBytes": 0,
+        "outputTransportBytes": 0,
+        "inputTransportBytes": 0,
+        "outputReservedBytes": 0
+      },
+      "elapsed_ms": 33.900000005960464
+    },
+    {
+      "name": "actual-queued-input-aggregate-refund",
+      "pass": true,
+      "full": {
+        "accepted": 26,
+        "failed": 23,
+        "cancelled": 19,
+        "lateMessages": 0,
+        "active": 2,
+        "queued": 2,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 3,
+        "cacheBytes": 2214667,
+        "stagingBytes": 0,
+        "outputTransportBytes": 0,
+        "inputTransportBytes": 33554432,
+        "outputReservedBytes": 0
+      },
+      "refused": {
+        "kind": "budget",
+        "code": "cell.wasm.budget",
+        "message": "aggregate buffer transport capacity is full"
+      },
+      "after": {
+        "accepted": 26,
+        "failed": 27,
+        "cancelled": 23,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 3,
+        "cacheBytes": 2214667,
+        "stagingBytes": 0,
+        "outputTransportBytes": 0,
+        "inputTransportBytes": 0,
+        "outputReservedBytes": 0
+      },
+      "elapsed_ms": 9.099999994039536
+    }
+  ],
+  "started_at": "2026-10-14T06:48:26.272Z",
+  "statistics": {
+    "accepted": 26,
+    "failed": 27,
+    "cancelled": 23,
+    "lateMessages": 0,
+    "active": 0,
+    "queued": 0,
+    "preparing": 0,
+    "prepareQueued": 0,
+    "cacheEntries": 3,
+    "cacheBytes": 2214667,
+    "stagingBytes": 0,
+    "outputTransportBytes": 0,
+    "inputTransportBytes": 0,
+    "outputReservedBytes": 0
+  },
+  "finished_at": "2026-10-14T06:48:28.189Z",
+  "pass": true
+}

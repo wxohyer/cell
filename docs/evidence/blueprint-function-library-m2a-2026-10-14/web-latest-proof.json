@@ -1,0 +1,28 @@
+{
+  "latest_tab": "1849944289",
+  "project": "project:01a1362a-8352-7361-90ad-de03df84c02e",
+  "project_name": "FunctionLibraryWebM2A",
+  "latest_build": "web-recovery-fix-build.log",
+  "comparison": "visible GUI fields, ports and three connections; no full document JSON equality claimed",
+  "parameters": [
+    10,
+    20,
+    0.25
+  ],
+  "node_count": 3,
+  "connection_count": 3,
+  "package_source": "Assets/function-library-probe.cellfunclib",
+  "package_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+  "fresh_page_missing_grant_refused": true,
+  "gui_exact_package_regrant": true,
+  "wasm_run_completed": true,
+  "output": "12.5",
+  "displayed_asset_short_id": "183d096cebf0",
+  "displayed_run_short_id": "e980dd101cbc",
+  "stop_author_restored": true,
+  "viewport": [
+    1710,
+    951
+  ],
+  "screenshot": "web-latest-final-author-output.png"
+}

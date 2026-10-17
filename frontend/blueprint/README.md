@@ -63,6 +63,38 @@ values into one author intent. `inspector_rows` mounts retained TextInput, Check
 Select templates by project/asset/node/field/editor identity; an ordinary author
 revision changes values without rebuilding the widgets or overwriting an active
 input/IME buffer. Canvas inline edits use their local Draft and the same command queue.
+Function-library catalog cards carry the exact callable identity when searched or dragged;
+replacing the catalog retires the old drag. Library inputs and parameters use the same
+retained Inspector rows and revision-bound `SetProperty` queue. Text changes stay in the
+local Draft; validation/revision rejection preserves its original lease until explicit
+cancellation or acceptance. Reset removes only an explicit override, without manufacturing
+zero/false for an absent default. Connected inputs are marked `已连线`; their editable
+value is the fallback used after disconnect, never the upstream runtime value. Regression
+coverage lives in `inspector_library_tests` and the palette tests; actual Native/Web
+authoring and save/reopen acceptance is recorded by the application milestone report.
+
+M4B nominal library types are readonly declaration choices. `SlotTypes::from_definition`
+validates the actual Definition snapshot; `SlotTypes::from_public_signature` validates an
+actual export contract for a resource constructor. Both retain whole `LibraryImport`
+descriptors. `libraries` keeps direct library import identity; `imported_libraries`
+additionally keeps the actual outer public ImportId. Nested Struct, Array and tag Enum
+Drafts retain the corresponding `LibraryType` / `ImportedLibraryType` at every child,
+using descriptor FieldId and VariantId choices. Library name, version and type name
+are displayed without inferring that an implementation is installed.
+The same SlotRequest / author member Command path handles confirmation; cancellation
+discards the Draft. No library declarations are rewritten as local types or JSON text.
+Wire hover, release and pending paint use Definition's source-aware compatibility rule;
+library types without authorized metadata cannot acquire a compatible preview.
+Typed Task execution/profile and compound defaults/parameters share the actual library
+contract. Library Record/List/tag Enum, Color and Vector fields open the existing bounded
+Slot form as a local Inspector Draft. Paths retain declared FieldId/VariantId and complete
+library import addresses; finite HDR Color values are not clamped. Number32 leaves show
+short f32 text while the candidate retains its canonical bits; ordinary f64 and Vector keep
+full precision. Confirm validates/normalizes the whole candidate before the original
+revision-bound SetProperty queue; Reset removes only the override. Busy, a rejected write
+or a new revision preserves the original Draft lease, and cancellation never undoes a
+submitted Project command. The form does not emit behavior.slot_* operations for these
+function fields. Frontend tests and actual Native/Web GUI acceptance remain separate gates.
 Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and
@@ -244,6 +276,17 @@ Canvas pan/zoom preferences are locally retained per key (bounded to 128 entries
 without author Revision or history changes. Host user-state persistence can use
 the same key. No graph switch creates or rewrites an author definition.
 
+`BlueprintViews::inspector_identity` returns only the valid author context and
+single selected node, using the same identity checks as the Inspector snapshot.
+It does not construct field values or choices. `semantics_interaction_blocked`
+checks the current Canvas through EUI's bounded structural reader; absent or stale
+geometry, unsupported ancestors and an active interaction block admission.
+The Inspector rows' `semantics_target_blocked_by_draft` permits an existing mode
+Draft to receive its own choice/confirm/cancel, while other Drafts, a submitted
+edit or selection navigation block it. These read-only helpers supply Host
+admission checks; the Host retains source/permission checks and the original
+Inspector actions still submit the existing Project Command.
+
 ## Runtime node author presentation
 
 The node palette follows `NodeTemplate::ALL` and the shared category registry, with
@@ -378,3 +421,21 @@ Frontend 只输出请求，不维护作品正文或运行 Widget。控件名和�
 使被 Host 拒绝的本地选择也能恢复到当前授权模型。Host 在调试视图隐藏、
 切到其他工具或折叠时继续处理运行、授权和断点状态，只延后 Widget 投影；
 重新显示时按当前租约恢复，变化的来源仍退休旧 Widget 身份。
+
+
+M6B2a 的 LibraryCall Inspector 增加“对象绑定”Reference selector，选择当前定义真实
+LocalTarget Binding，或清为空。选项保留 opaque selection key，沿原离散选择一次
+`SetProperty` / Project Command；打开后取消弹出层不改作者。Value/parameter 的连续输入
+仍使用原 Draft。运行模型或 Widget 当前值不成为选项或作者来源；具体 UI 类别、完整来源和
+授权分别由 owning Adapter、Compiler 与 Runtime 再核验。
+
+M6B2c 的同一 LibraryContext selector 也支持 UI 公开 Number 属性，选项只来自 owning
+Adapter 已核验的 `LibraryBindingContext.public_ui_imports`，携带原 Definition ImportId。
+标签为“公开 Number 属性”，未配置与清空仍使用 Null；只读属性不出现在写 Task 选项中。
+接收者保持画布保留 Handle pin 的实际数据连线，Inspector 不读 Widget 当前值或制造运行实例。
+选择沿原 opaque key、revision lease 与正式 Command 队列；同选不写，取消不产生作者历史。
+
+LibraryCall 的业务错误 Inspector 选择器沿同一 `SetLibraryErrorMode` 作者意图支持
+已声明错误的 Compute Task 和精确 `cell.sync-number-errors.v1` Function。
+选择只修改本地 Draft，取消产生零命令；确认提交一次原 Project Command，待原回执推进投影。
+同步捕获新增的执行分支和错误口来自 Definition 签名，不由前端创建端口或修改作品正文。

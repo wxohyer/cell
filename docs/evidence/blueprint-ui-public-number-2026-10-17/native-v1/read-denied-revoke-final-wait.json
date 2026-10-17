@@ -1,0 +1,158 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "0571f5be-9afd-4399-81a4-ab7ad55d8377",
+    "receipt": {
+      "result": {
+        "active_seconds": 0.172436126,
+        "audio": {
+          "device": "Running",
+          "listener_available": true,
+          "sources": []
+        },
+        "author_history_changed": false,
+        "diagnostics": [],
+        "faulted_instances": 0,
+        "instances": [
+          {
+            "faulted": false,
+            "handle": {
+              "generation": 1,
+              "instance": "bpinstance:01a1458e-d79c-7f83-a94b-e75b102bc995",
+              "owner": {
+                "generation": 1,
+                "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+                "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+              }
+            },
+            "owner_state": "ready",
+            "queued_events": 0,
+            "source": {
+              "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+              "definition": "bpdefinition:01a1457d-0d46-7083-bf74-e2271798c4ab",
+              "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e"
+            },
+            "tasks": 0,
+            "waiting": 0
+          }
+        ],
+        "library_diagnostics": {
+          "enabled": true,
+          "grant_generation": 1
+        },
+        "owners": [
+          {
+            "handle": {
+              "generation": 1,
+              "owner": "bpowner:01a1458e-d793-7fc1-83e7-47f2551eba57",
+              "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+            },
+            "instances": [],
+            "kind": "application",
+            "parent": null,
+            "state": "ready"
+          },
+          {
+            "handle": {
+              "generation": 1,
+              "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+              "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+            },
+            "instances": [
+              {
+                "generation": 1,
+                "instance": "bpinstance:01a1458e-d79c-7f83-a94b-e75b102bc995",
+                "owner": {
+                  "generation": 1,
+                  "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+                  "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+                }
+              }
+            ],
+            "kind": "ui",
+            "parent": {
+              "generation": 1,
+              "owner": "bpowner:01a1458e-d793-7fc1-83e7-47f2551eba57",
+              "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+            },
+            "state": "ready"
+          }
+        ],
+        "public_number_access": {
+          "grant_generation": 2,
+          "read_enabled": false,
+          "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
+          "write_enabled": true
+        },
+        "queued_events": 0,
+        "regions": [
+          {
+            "available": true,
+            "generation": 3,
+            "name": "left",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
+            "size": {
+              "height": 581.0,
+              "width": 720.0
+            }
+          },
+          {
+            "available": false,
+            "generation": 3,
+            "name": "main",
+            "occupant": {
+              "generation": 1,
+              "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+              "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+            },
+            "reserved": null,
+            "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
+            "size": {
+              "height": 581.0,
+              "width": 1440.0
+            }
+          },
+          {
+            "available": true,
+            "generation": 3,
+            "name": "right",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
+            "size": {
+              "height": 581.0,
+              "width": 720.0
+            }
+          }
+        ],
+        "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
+        "scene_animator_access": null,
+        "service_waits": 0,
+        "source_stale": false,
+        "state": "running",
+        "tasks": 0,
+        "ui": [
+          {
+            "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+            "mount_generation": 3,
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a1458e-d793-7fc1-83e7-4803f323d9c7",
+              "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+            },
+            "region": "main",
+            "root": "uinode:8822cbc5-4671-564f-adc8-61fcea24f554"
+          }
+        ],
+        "ui_value_access": null,
+        "waiting": 0
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

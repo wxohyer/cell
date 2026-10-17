@@ -1,0 +1,5 @@
+
+running 1 test
+test project_controller::tests::scoped_save_tests::ui_document_save_keeps_other_dirty_then_project_save_reopens_both ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1196 filtered out; finished in 0.52s

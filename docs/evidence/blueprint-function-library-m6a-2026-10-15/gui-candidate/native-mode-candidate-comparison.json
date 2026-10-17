@@ -1,0 +1,17 @@
+{
+  "stage": "candidate_before_escape_activation_fix",
+  "draft_full_result_equal": true,
+  "after_cancel_sequence_full_result_equal": true,
+  "cancel_sequence_limitation": "This included AX cancel attempts and Escape; this does not prove inline button activation or same-selected-row refresh. Later regression covers both defects.",
+  "confirm_doc_delta": 1,
+  "undo_full_snapshot_equal": true,
+  "redo_full_snapshot_equal": true,
+  "original_files": {
+    "native-mode-saved-baseline.json": "c256228f9426e20ea09b28570f4b68054ea29107d51b0d24bb75b8aff91c0382",
+    "native-mode-during-draft.json": "919aa5825853d4f10021ec59a7b24d5db272434349fd233e0290b5d3e09d98d3",
+    "native-mode-after-cancel.json": "95d304a7af2b4b68c5427e9c61ab68e695e8ef287f640f071b8e43530d5b9e81",
+    "native-mode-confirmed-mouse.json": "bcb1486f1b4f7a66280756aded0b38fd5218dd0548fd0963d492614af90b2cb9",
+    "native-mode-undone.json": "71bc4f32c6751f89d19caf1d138f3d8d284e4300be57aa3ab635312f637489ea",
+    "native-mode-redone.json": "e6a01ee71a6dd1ccd537a1d90e8d602b7c30298d8200ab5a0f97d340cac5af65"
+  }
+}

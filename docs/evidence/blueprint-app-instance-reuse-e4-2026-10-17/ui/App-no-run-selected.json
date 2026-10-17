@@ -1,0 +1,28 @@
+{
+  "label": "App-no-run",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_editor",
+    "--features",
+    "memory-first-authoring",
+    "--lib",
+    "--no-run",
+    "--message-format=json-render-diagnostics"
+  ],
+  "cargo_build_jobs": "2",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "start_utc": "2026-10-17T12:53:27.384268+00:00",
+  "elapsed_seconds": 136.8452807499998,
+  "exit": 0,
+  "head": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+  "source_equal": true,
+  "log_sha256": "661c005727fd350646391662d85e138271f96eb07a79998f350c97529ab5b8cb",
+  "scope": "selected metadata; original full source guard retained externally",
+  "original_metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-no-run.json",
+  "original_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-no-run.log"
+}

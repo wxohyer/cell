@@ -1,0 +1,111 @@
+{
+  "cases": [
+    {
+      "case_total_us": 725349.083,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.365416,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 126.458,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 34.041000000000004,
+        "input_file_read_us": 36.5,
+        "module_file_read_us": 299.25,
+        "module_static_validation_us": 84933.58300000001,
+        "output_full_byte_compare_us": 17.458000000000002,
+        "output_sha256_us": 1681.125,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 22.792,
+        "request_json_encode_us": 8.625,
+        "result_control_json_decode_us": 21.833,
+        "submit_to_receipt_us": 638066.208,
+        "submit_us": 13.292000000000002
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576",
+      "native_timings": {
+        "cache_hit": false,
+        "compilation_or_lookup_us": 633741.25,
+        "execution_us": 1365.416,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 95.25,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 5.625,
+        "preparation_us": 633749.042,
+        "queue_us": 11.708,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": null,
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    }
+  ],
+  "engine_version": "49.0.2",
+  "failed": 0,
+  "final_transport": {
+    "input_bytes": 0,
+    "output_bytes": 0
+  },
+  "host_debug_assertions": true,
+  "limits": {
+    "block_bytes": 8388608,
+    "buffer_fuel": 200000000,
+    "guest_deadline_ms": 2000,
+    "guest_memory_bytes": 33554432
+  },
+  "measurement_notes": [
+    "No phase sum: preparation already includes its preparation queue and compilation/lookup.",
+    "execution is a mixed guest ABI interval: guest JSON, algorithm, imported host copies and complete validation are not separately timed.",
+    "Buffer NativeTimings.validation defaults to zero because validation occurs inside invoke; validation_us null means unpartitioned, not free.",
+    "host_call_from_wire moves input Vec payloads and copies control/spec; its duration is not a large input-copy measurement.",
+    "Optional owned_output_clone is extra harness allocation after validation, not a production copy; OS RSS includes it.",
+    "submit_to_receipt includes a 1 ms polling observer; use backend phases for submillisecond work.",
+    "guest_memory_bytes is linear-memory extent; transport/capacity counters are not process RSS.",
+    "observation_only cases do not contribute to passed/failed; a limit rejection is not algorithm success."
+  ],
+  "observed": 1,
+  "passed": 0,
+  "schema_version": 1,
+  "source": {
+    "module_contract": {
+      "id": "org.cell.buffer",
+      "namespace": "d82fd7a6-1929-4f25-b385-80a8a40a9f16",
+      "version": "1.0.0"
+    },
+    "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+    "module_source_path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+    "producer_source_head": "not inferred from WASM; supply original build receipt separately",
+    "random": "xorshift32 reset to 0x93d571ab for each size; low byte after shifts13/17/5",
+    "reference": "independent flate2 1.1.10 rust_backend GzBuilder mtime=0 OS=255 level=6; no guest executed",
+    "reference_generator_build_debug_assertions": true
+  }
+}

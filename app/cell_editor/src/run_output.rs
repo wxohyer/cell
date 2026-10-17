@@ -11,9 +11,17 @@ use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{Button, DeclarativeUi, Label, Theme, UiAction, UiActionKind, WidgetId, WidgetRef};
 use eui_components::{LogEntry, LogKind, LogView};
 use std::{collections::VecDeque, sync::Arc};
+#[path = "library_task_progress_view.rs"]
+mod library_progress;
+#[path = "library_ui_access_view.rs"]
+mod library_ui_access;
+use crate::library_diagnostics::DiagnosticProgressSnapshot;
+use eui::Widget;
+use library_progress::LibraryTaskProgressView;
+use library_ui_access::LibraryUiAccessView;
 
 thread_local! {
-    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "run-output", 2,
+    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "run-output", 3,
         include_str!("../ui/run_output.eui.xml"), include_str!("../ui/run_output.eui.css"))
         .expect("valid process output template");
 }
@@ -36,6 +44,16 @@ pub(crate) struct RunOutputPanel {
     clipboard_text: Option<String>,
     last_tail_sequence: u64,
     last_at_tail: bool,
+    library_progress: LibraryTaskProgressView,
+    ui_access: LibraryUiAccessView,
+    animator_read_access: LibraryUiAccessView,
+    animator_seek_access: LibraryUiAccessView,
+    public_read_access: LibraryUiAccessView,
+    public_write_access: LibraryUiAccessView,
+    diagnostics_button: Option<(WidgetId, RunId, u64)>,
+    diagnostics_button_enabled: bool,
+    retired_diagnostics_buttons: VecDeque<(WidgetId, RunId, u64)>,
+    diagnostics_revoke: Option<(RunId, u64)>,
 }
 impl RunOutputPanel {
     pub(crate) fn new(theme: &Theme) -> (WidgetRef, Self) {
@@ -80,6 +98,28 @@ impl RunOutputPanel {
                 clipboard_text: None,
                 last_tail_sequence: 0,
                 last_at_tail: true,
+                library_progress: Default::default(),
+                ui_access: Default::default(),
+                animator_read_access: LibraryUiAccessView::with_labels(
+                    "撤销动画读取权限",
+                    "动画读取权限已结束",
+                ),
+                animator_seek_access: LibraryUiAccessView::with_labels(
+                    "撤销动画定位权限",
+                    "动画定位权限已结束",
+                ),
+                public_read_access: LibraryUiAccessView::with_labels(
+                    "撤销公开属性读取权限",
+                    "公开属性读取权限已结束",
+                ),
+                public_write_access: LibraryUiAccessView::with_labels(
+                    "撤销公开属性写入权限",
+                    "公开属性写入权限已结束",
+                ),
+                diagnostics_button: None,
+                diagnostics_button_enabled: false,
+                retired_diagnostics_buttons: VecDeque::new(),
+                diagnostics_revoke: None,
             },
         )
     }
@@ -119,12 +159,119 @@ impl RunOutputPanel {
             || self.service.generation() != self.seen_generation
             || self.clipboard_text.is_some()
             || self.follow_requested
+            || self.library_progress.needs_frame()
+            || self.ui_access.needs_frame()
+            || self.animator_read_access.needs_frame()
+            || self.animator_seek_access.needs_frame()
+            || self.public_read_access.needs_frame()
+            || self.public_write_access.needs_frame()
     }
     pub(crate) fn log_source(&self) -> WidgetId {
         self.template.id("run-output-log").unwrap()
     }
     pub(crate) fn take_clipboard_text(&mut self) -> Option<String> {
         self.clipboard_text.take()
+    }
+    /// Projection only: Runtime has already accepted and budgeted these rows.
+    pub(crate) fn set_library_progress(&mut self, snapshot: Option<DiagnosticProgressSnapshot>) {
+        self.library_progress.set(snapshot);
+    }
+    /// Only this readonly projection's settled deadline requests a Host frame.
+    /// Ordinary queued Console records retain their existing collection path.
+    pub(crate) fn library_ui_access_frame_due(&self) -> bool {
+        self.ui_access.needs_frame()
+            || self.animator_read_access.needs_frame()
+            || self.animator_seek_access.needs_frame()
+            || self.public_read_access.needs_frame()
+            || self.public_write_access.needs_frame()
+    }
+    pub(crate) fn library_progress_frame_due(&self) -> bool {
+        self.library_progress.frame_due(web_time::Instant::now())
+    }
+    /// The original displayed identity survives Stop, Run switches and grant rotation.
+    pub(crate) fn set_library_ui_access(
+        &mut self,
+        snapshot: Option<crate::application_runtime_host::UiValueAccessSnapshot>,
+    ) {
+        self.ui_access.set(snapshot);
+    }
+    pub(crate) fn set_library_animator_access(
+        &mut self,
+        snapshot: Option<crate::application_runtime_host::SceneAnimatorAccessSnapshot>,
+    ) {
+        self.animator_read_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.read_enabled,
+            }
+        }));
+        self.animator_seek_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.seek_enabled,
+            }
+        }));
+    }
+    pub(crate) fn take_library_animator_revoke(
+        &mut self,
+    ) -> Option<(
+        RunId,
+        u64,
+        crate::application_runtime_host::SceneAnimatorAccess,
+    )> {
+        use crate::application_runtime_host::SceneAnimatorAccess;
+        self.animator_read_access
+            .take()
+            .map(|(run, generation)| (run, generation, SceneAnimatorAccess::Read))
+            .or_else(|| {
+                self.animator_seek_access
+                    .take()
+                    .map(|(run, generation)| (run, generation, SceneAnimatorAccess::Seek))
+            })
+    }
+    pub(crate) fn set_library_public_number_access(
+        &mut self,
+        snapshot: Option<crate::application_runtime_host::PublicNumberAccessSnapshot>,
+    ) {
+        self.public_read_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.read_enabled,
+            }
+        }));
+        self.public_write_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.write_enabled,
+            }
+        }));
+    }
+    pub(crate) fn take_library_public_number_revoke(
+        &mut self,
+    ) -> Option<(
+        RunId,
+        u64,
+        crate::application_runtime_host::PublicNumberAccess,
+    )> {
+        use crate::application_runtime_host::PublicNumberAccess;
+        self.public_read_access
+            .take()
+            .map(|(run, generation)| (run, generation, PublicNumberAccess::Read))
+            .or_else(|| {
+                self.public_write_access
+                    .take()
+                    .map(|(run, generation)| (run, generation, PublicNumberAccess::Write))
+            })
+    }
+    pub(crate) fn take_library_ui_revoke(&mut self) -> Option<(RunId, u64)> {
+        self.ui_access.take()
+    }
+    pub(crate) fn take_library_diagnostics_revoke(&mut self) -> Option<(RunId, u64)> {
+        self.diagnostics_revoke.take()
     }
 
     /// Session separators use the frozen root; individual messages carry their host snapshot.
@@ -172,6 +319,7 @@ impl RunOutputPanel {
         self.set_status(&format!("正在准备：{label}"));
     }
     pub(crate) fn begin(&mut self, run: RunId, label: &str) {
+        self.library_progress.begin(run);
         self.active_run = Some(run);
         if self.source_run != Some(run) {
             self.source_run = Some(run);
@@ -191,6 +339,12 @@ impl RunOutputPanel {
         );
     }
     pub(crate) fn stop(&mut self) {
+        self.library_progress.stop();
+        self.ui_access.set(None);
+        self.animator_read_access.set(None);
+        self.animator_seek_access.set(None);
+        self.public_read_access.set(None);
+        self.public_write_access.set(None);
         if let Some(run) = self.active_run.take() {
             self.publish(
                 RunOutputKind::Session,
@@ -285,8 +439,28 @@ impl RunOutputPanel {
         self.last_tail_sequence = 0;
     }
     pub(crate) fn handle_action(&mut self, action: &UiAction) -> bool {
+        if self.ui_access.handle(action)
+            || self.animator_read_access.handle(action)
+            || self.animator_seek_access.handle(action)
+            || self.public_read_access.handle(action)
+            || self.public_write_access.handle(action)
+        {
+            return true;
+        }
         if action.kind != UiActionKind::Activated {
             return false;
+        }
+        let diagnostics_identity = self
+            .diagnostics_button
+            .iter()
+            .chain(self.retired_diagnostics_buttons.iter())
+            .find(|(id, _, _)| *id == action.source)
+            .map(|(_, run, grant)| (*run, *grant));
+        if let Some(identity) = diagnostics_identity {
+            if self.diagnostics_revoke.is_none() {
+                self.diagnostics_revoke = Some(identity);
+            }
+            return true;
         }
         if action.source == self.clear_source() {
             self.clear();
@@ -305,6 +479,42 @@ impl RunOutputPanel {
     }
     pub(crate) fn sync(&mut self, ui: &mut DeclarativeUi) {
         self.collect();
+        if ui
+            .runtime()
+            .scene()
+            .with_widget(self.root, |_| ())
+            .is_none()
+        {
+            return;
+        }
+        if self.library_progress.project(web_time::Instant::now()) {
+            self.sync_library_progress(ui);
+        } else if self.library_progress.take_controls_changed() {
+            self.sync_library_diagnostics_control(ui);
+        }
+        let access_slot = self.template.id("run-output-ui-access-slot").unwrap();
+        let style_source = self.clear_source();
+        self.ui_access.sync(ui, access_slot, style_source);
+        self.animator_read_access.sync(
+            ui,
+            self.template.id("run-output-animator-read-slot").unwrap(),
+            style_source,
+        );
+        self.animator_seek_access.sync(
+            ui,
+            self.template.id("run-output-animator-seek-slot").unwrap(),
+            style_source,
+        );
+        self.public_read_access.sync(
+            ui,
+            self.template.id("run-output-public-read-slot").unwrap(),
+            style_source,
+        );
+        self.public_write_access.sync(
+            ui,
+            self.template.id("run-output-public-write-slot").unwrap(),
+            style_source,
+        );
         let log_id = self.log_source();
         let scene = ui.runtime_mut().scene_mut();
         if scene.with_widget(self.root, |_| ()).is_none() {
@@ -417,6 +627,92 @@ impl RunOutputPanel {
         self.dirty = false;
         self.rows_dirty = false;
         self.follow_requested = false;
+    }
+    fn sync_library_progress(&mut self, ui: &mut DeclarativeUi) {
+        self.library_progress.take_controls_changed();
+        self.sync_library_diagnostics_control(ui);
+        let snapshot = self.library_progress.shown();
+        let rows = snapshot.map_or(0, |s| s.rows.len());
+        let text = self.library_progress.text();
+        let progress_id = self.template.id("run-output-progress").unwrap();
+        let text_id = self.template.id("run-output-progress-text").unwrap();
+        let log_id = self.log_source();
+        let scene = ui.runtime_mut().scene_mut();
+        scene.with_widget_mut_preserving_structure(text_id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<Label>()
+                .unwrap()
+                .set_text(text);
+        });
+        // Empty rows retain the original 59px LogView start exactly. A compact
+        // scroll area exposes every retained row without consuming the panel.
+        let height = (rows as f32 * 22.).min(88.);
+        scene.with_widget_mut_preserving_structure(self.root, |w| {
+            let panel = w.as_any_mut().downcast_mut::<eui::AnchorPanel>().unwrap();
+            let mut progress = *panel.slot(progress_id).unwrap();
+            progress.item.size.height = eui::LayoutLength::Pixels(height);
+            panel.set_slot(progress_id, progress).unwrap();
+            let mut log = *panel.slot(log_id).unwrap();
+            log.y = eui::AnchorAxis::Stretch {
+                min: 0.,
+                max: 1.,
+                start_inset: 59. + if rows == 0 { 0. } else { height + 4. },
+                end_inset: 8.,
+            };
+            panel.set_slot(log_id, log).unwrap();
+        });
+    }
+    fn sync_library_diagnostics_control(&mut self, ui: &mut DeclarativeUi) {
+        let snapshot = self.library_progress.shown();
+        let identity = snapshot.map(|s| (s.run, s.grant_generation));
+        let enabled = snapshot.is_some_and(|s| s.enabled);
+        let slot_id = self.template.id("run-output-revoke-slot").unwrap();
+        let scene = ui.runtime_mut().scene_mut();
+        if self
+            .diagnostics_button
+            .as_ref()
+            .map(|(_, run, grant)| (*run, *grant))
+            != identity
+            || self.diagnostics_button_enabled != enabled
+        {
+            if let Some(old) = self.diagnostics_button.take() {
+                if self.retired_diagnostics_buttons.len() == 8 {
+                    self.retired_diagnostics_buttons.pop_front();
+                }
+                self.retired_diagnostics_buttons.push_back(old);
+            }
+            let button = identity.map(|(run, grant)| {
+                let style = scene
+                    .with_widget(self.clear_source(), |w| {
+                        w.as_any().downcast_ref::<Button>().unwrap().style().clone()
+                    })
+                    .unwrap();
+                let mut button = Button::new("撤销此运行诊断权限").with_style(style);
+                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                self.diagnostics_button = Some((button.id(), run, grant));
+                Box::new(button) as WidgetRef
+            });
+            scene.with_widget_mut(slot_id, |w| {
+                let slot = w.as_any_mut().downcast_mut::<eui::SizeBox>().unwrap();
+                if let Some(button) = button {
+                    slot.set_child(button);
+                } else {
+                    slot.clear_child();
+                }
+            });
+            self.diagnostics_button_enabled = enabled;
+        }
+        if let Some((id, _, _)) = self.diagnostics_button {
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
+                button.set_enabled(enabled);
+                button.set_label(if enabled {
+                    "撤销此运行诊断权限"
+                } else {
+                    "此运行诊断权限已结束"
+                });
+            });
+        }
     }
 }
 fn log_row(record: &RunOutputEntry) -> LogEntry {
@@ -813,5 +1109,422 @@ mod tests {
         let copied = panel.take_clipboard_text().unwrap();
         assert!(copied.contains("line one\n  line two🙂"));
         assert!(panel.take_clipboard_text().is_none());
+    }
+    fn progress_snapshot(run: RunId) -> DiagnosticProgressSnapshot {
+        let mut source = message("diagnostic source");
+        source.scope.run = run;
+        source.scope.owner.run = run;
+        source.scope.instance.owner.run = run;
+        DiagnosticProgressSnapshot {
+            run,
+            enabled: true,
+            grant_generation: 1,
+            generation: 1,
+            rows: vec![crate::library_diagnostics::DiagnosticProgressRow {
+                scope: source.scope,
+                call: source.call,
+                source: source.source,
+                label: "迭代轮数".into(),
+                completed: 256,
+                total: 1024,
+                phase: crate::library_diagnostics::ProgressPhase::Working,
+            }],
+        }
+    }
+    #[test]
+    fn progress_uses_real_counts_clear_keeps_rows_and_empty_restores_original_log_space() {
+        let (mut ui, mut panel) = mounted();
+        let run = cell_id::SystemIdGenerator.generate();
+        panel.begin(run, "Task");
+        panel.sync(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(1000., 240.));
+        let original = ui
+            .runtime()
+            .scene()
+            .with_widget(panel.log_source(), |w| w.bounds())
+            .unwrap();
+        panel.set_library_progress(Some(progress_snapshot(run)));
+        // The initial empty projection may already have been drawn; advance
+        // only the projection clock in this deterministic presentation test.
+        panel
+            .library_progress
+            .project(web_time::Instant::now() + std::time::Duration::from_millis(100));
+        panel.sync_library_progress(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(1000., 240.));
+        let text = panel.library_progress.text();
+        assert!(text.contains("256/1024 · 计算中"));
+        let viewport = ui
+            .runtime()
+            .scene()
+            .with_widget(panel.template.id("run-output-progress").unwrap(), |w| {
+                w.as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .viewport_rect()
+            })
+            .unwrap();
+        let content = ui
+            .runtime()
+            .scene()
+            .with_widget(
+                panel.template.id("run-output-progress-text").unwrap(),
+                |w| w.bounds(),
+            )
+            .unwrap();
+        assert!(
+            viewport.height() >= content.height(),
+            "the compact single-row viewport must contain the complete label, not clip it: {viewport:?} / {content:?}"
+        );
+        let with_rows = ui
+            .runtime()
+            .scene()
+            .with_widget(panel.log_source(), |w| w.bounds())
+            .unwrap();
+        assert!(with_rows.min.y > original.min.y);
+        panel.clear();
+        assert!(panel.entries().is_empty());
+        assert_eq!(
+            panel.library_progress.text(),
+            text,
+            "clearing logs is not a diagnostic budget reset"
+        );
+        panel.set_library_progress(None);
+        panel.sync(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(1000., 240.));
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(panel.log_source(), |w| w.bounds())
+                .unwrap(),
+            original
+        );
+    }
+    #[test]
+    fn revoke_actions_keep_the_displayed_run_and_grant_across_run_switch_and_stop() {
+        let (mut ui, mut panel) = mounted();
+        let a = cell_id::SystemIdGenerator.generate();
+        let b = cell_id::SystemIdGenerator.generate();
+        panel.begin(a, "A");
+        panel.set_library_progress(Some(progress_snapshot(a)));
+        panel.sync(&mut ui);
+        let old_button = panel.diagnostics_button.unwrap().0;
+        assert!(panel.handle_action(&UiAction::new(old_button, UiActionKind::Activated)));
+        panel.begin(b, "B");
+        let mut current = progress_snapshot(b);
+        current.grant_generation = 9;
+        panel.set_library_progress(Some(current));
+        panel.sync(&mut ui);
+        let current_button = panel.diagnostics_button.unwrap().0;
+        assert_ne!(
+            old_button, current_button,
+            "retired UI identities must not target the next Run"
+        );
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((a, 1)));
+        assert!(panel.handle_action(&UiAction::new(old_button, UiActionKind::Activated)));
+        assert_eq!(
+            panel.take_library_diagnostics_revoke(),
+            Some((a, 1)),
+            "a late old action retains its original identity"
+        );
+        assert!(panel.handle_action(&UiAction::new(current_button, UiActionKind::Activated)));
+        panel.stop();
+        panel.sync(&mut ui);
+        assert!(panel.library_progress.shown().is_none());
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((b, 9)));
+        panel.set_library_progress(Some(progress_snapshot(b)));
+        panel.sync(&mut ui);
+        assert!(panel.library_progress.shown().is_none());
+        assert!(panel.diagnostics_button.is_none());
+    }
+    #[test]
+    fn same_stamp_permission_withdrawal_retires_the_button_before_the_next_numeric_tick() {
+        let (mut ui, mut panel) = mounted();
+        let run = cell_id::SystemIdGenerator.generate();
+        panel.begin(run, "Task");
+        panel.set_library_progress(Some(progress_snapshot(run)));
+        panel.sync(&mut ui);
+        let old_button = panel.diagnostics_button.unwrap().0;
+        let old_text = panel.library_progress.text();
+        let mut withdrawn = progress_snapshot(run);
+        withdrawn.enabled = false;
+        panel.set_library_progress(Some(withdrawn));
+        panel.sync(&mut ui);
+        let retired_button = panel.diagnostics_button.unwrap().0;
+        assert_ne!(old_button, retired_button);
+        assert!(!panel.diagnostics_button_enabled);
+        assert_eq!(panel.library_progress.text(), old_text);
+        assert!(panel.handle_action(&UiAction::new(old_button, UiActionKind::Activated)));
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((run, 1)));
+        panel.set_library_progress(Some(progress_snapshot(run)));
+        panel.sync(&mut ui);
+        assert!(!panel.diagnostics_button_enabled);
+    }
+
+    // Pointer input crosses the actual mounted widget tree; no UiAction is injected.
+    // DeclarativeUi currently exposes runtime().update_with_input; there is no
+    // separate DeclarativeUi::update API in this source snapshot.
+    fn pointer_revoke_component_frame(
+        ui: &mut DeclarativeUi,
+        panel: &mut RunOutputPanel,
+        input: &mut input::UiInputCollector,
+        size: math::Vec2,
+    ) -> eui::UiFrame {
+        let frame = ui
+            .runtime_mut()
+            .update_with_input(size, &input.next_frame_with_delta(None, 0.));
+        ui.capture_bindings(&frame);
+        for action in &frame.actions {
+            panel.handle_action(action);
+        }
+        panel.sync(ui);
+        ui.apply_bindings();
+        frame
+    }
+    fn pointer_revoke_button_center(
+        ui: &DeclarativeUi,
+        panel: &RunOutputPanel,
+        size: math::Vec2,
+    ) -> (WidgetId, math::Vec2) {
+        let id = panel
+            .diagnostics_button
+            .expect("displayed revoke identity")
+            .0;
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                assert!(
+                    widget.is_enabled(),
+                    "current revoke button is actually enabled"
+                );
+                widget.bounds()
+            })
+            .expect("dynamic button is mounted in SizeBox/HBox");
+        assert!(
+            bounds.width() > 1. && bounds.height() > 1.,
+            "real button bounds: {bounds:?}"
+        );
+        let center = (bounds.min + bounds.max) * 0.5;
+        assert!(
+            center.x >= 0. && center.y >= 0. && center.x < size.x && center.y < size.y,
+            "click point must be inside the actual fixture viewport: {bounds:?}"
+        );
+        let hit = ui.runtime().scene().hit_test_widget(center);
+        let slot_bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(panel.template.id("run-output-revoke-slot").unwrap(), |w| {
+                w.bounds()
+            });
+        assert_eq!(
+            hit,
+            Some(id),
+            "visible revoke geometry must be in the retained hit path: button={bounds:?}, slot={slot_bounds:?}, center={center:?}"
+        );
+        (id, center)
+    }
+    #[test]
+    fn object_grant_button_uses_real_pointer_and_never_retargets_a_held_gesture() {
+        let (mut ui, mut panel) = mounted();
+        let size = math::Vec2::new(1440., 260.);
+        let a = cell_id::SystemIdGenerator.generate();
+        let b = cell_id::SystemIdGenerator.generate();
+        let snapshot = |run| crate::application_runtime_host::UiValueAccessSnapshot {
+            run,
+            generation: 1,
+            enabled: true,
+        };
+        panel.set_library_ui_access(Some(snapshot(a)));
+        panel.sync(&mut ui);
+        let mut input = input::UiInputCollector::default();
+        input.focus_gained();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        let center = |ui: &DeclarativeUi, id: WidgetId| {
+            ui.runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let bounds = widget.bounds();
+                    (bounds.min + bounds.max) * 0.5
+                })
+                .unwrap()
+        };
+        let first = panel.ui_access.button_id().unwrap();
+        let point = center(&ui, first);
+        assert_eq!(ui.runtime().scene().hit_test_widget(point), Some(first));
+        input.pointer_moved(point);
+        input.primary_pressed();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(panel.take_library_ui_revoke().is_none());
+        panel.set_library_ui_access(Some(snapshot(a)));
+        panel.sync(&mut ui);
+        assert_eq!(panel.ui_access.button_id(), Some(first));
+        input.primary_released();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert_eq!(panel.take_library_ui_revoke(), Some((a, 1)));
+        input.primary_pressed();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        panel.set_library_ui_access(None);
+        panel.sync(&mut ui);
+        panel.set_library_ui_access(Some(snapshot(b)));
+        panel.sync(&mut ui);
+        input.primary_released();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            panel.take_library_ui_revoke().is_none(),
+            "old Down cannot activate the replacement grant"
+        );
+        let next = panel.ui_access.button_id().unwrap();
+        assert_ne!(first, next);
+        input.pointer_moved(center(&ui, next));
+        input.primary_pressed();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        input.primary_released();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert_eq!(panel.take_library_ui_revoke(), Some((b, 1)));
+        panel.set_library_ui_access(Some(
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                enabled: false,
+                ..snapshot(b)
+            },
+        ));
+        panel.sync(&mut ui);
+        panel.set_library_ui_access(None);
+        panel.sync(&mut ui);
+        panel.set_library_ui_access(Some(snapshot(b)));
+        panel.sync(&mut ui);
+        assert!(
+            !ui.runtime()
+                .scene()
+                .with_widget(panel.ui_access.button_id().unwrap(), |widget| widget
+                    .is_enabled())
+                .unwrap(),
+            "old same-generation projection cannot re-enable revoked grant"
+        );
+    }
+
+    #[test]
+    fn actual_pointer_revoke_button_emits_current_run_and_grant_after_down_up() {
+        let (mut ui, mut panel) = mounted();
+        let size = math::Vec2::new(1200., 260.);
+        let run = cell_id::SystemIdGenerator.generate();
+        let mut snapshot = progress_snapshot(run);
+        snapshot.grant_generation = 7;
+        panel.begin(run, "Pointer revoke");
+        panel.set_library_progress(Some(snapshot));
+        panel.sync(&mut ui);
+        let mut input = input::UiInputCollector::default();
+        input.focus_gained();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        let (button, center) = pointer_revoke_button_center(&ui, &panel, size);
+        assert!(panel.take_library_diagnostics_revoke().is_none());
+
+        input.pointer_moved(center);
+        input.primary_pressed();
+        let down = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            down.actions
+                .iter()
+                .any(|action| action.source == button && action.kind == UiActionKind::Pressed),
+            "physical Down must reach the mounted dynamic button: {:?}",
+            down.actions
+        );
+        assert!(
+            panel.take_library_diagnostics_revoke().is_none(),
+            "Down alone cannot revoke"
+        );
+        assert_eq!(
+            panel.diagnostics_button.unwrap().0,
+            button,
+            "normal row sync must preserve the pressed button identity"
+        );
+
+        input.primary_released();
+        let up = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert_eq!(
+            up.actions
+                .iter()
+                .filter(|action| action.source == button && action.kind == UiActionKind::Activated)
+                .count(),
+            1,
+            "one physical Up must produce exactly the original Button Activated: {:?}",
+            up.actions
+        );
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((run, 7)));
+        assert!(panel.take_library_diagnostics_revoke().is_none());
+    }
+    #[test]
+    fn actual_pointer_revoke_retirement_between_down_up_does_not_activate_replacement() {
+        let (mut ui, mut panel) = mounted();
+        let size = math::Vec2::new(1200., 260.);
+        let run = cell_id::SystemIdGenerator.generate();
+        let mut snapshot = progress_snapshot(run);
+        snapshot.grant_generation = 11;
+        panel.begin(run, "Pointer retirement");
+        panel.set_library_progress(Some(snapshot.clone()));
+        panel.sync(&mut ui);
+        let mut input = input::UiInputCollector::default();
+        input.focus_gained();
+        pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        let (old, center) = pointer_revoke_button_center(&ui, &panel, size);
+        input.pointer_moved(center);
+        input.primary_pressed();
+        let down = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            down.actions
+                .iter()
+                .any(|action| action.source == old && action.kind == UiActionKind::Pressed)
+        );
+
+        // Model the current !live.authorized -> None -> authorized-same-stamp
+        // presentation path, without claiming that SourceBusy caused a live run.
+        panel.set_library_progress(None);
+        panel.sync(&mut ui);
+        assert!(panel.diagnostics_button.is_none());
+        panel.set_library_progress(Some(snapshot));
+        // Advance only the disposable projection clock; no timer/sleep or fake UI
+        // event is needed to wait out its normal100ms coalescing interval.
+        assert!(
+            panel
+                .library_progress
+                .project(web_time::Instant::now() + std::time::Duration::from_millis(100))
+        );
+        panel.sync_library_progress(&mut ui);
+        // Layout is rebuilt on the real Up input frame below. At this point
+        // only inspect identity, not freshly mounted zero-size geometry.
+        let new = panel.diagnostics_button.unwrap().0;
+        assert_ne!(old, new);
+        input.primary_released();
+        let up = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            !up.actions
+                .iter()
+                .any(|action| action.source == new && action.kind == UiActionKind::Activated),
+            "old Down cannot activate the replacement Button: {:?}",
+            up.actions
+        );
+        assert!(
+            panel.take_library_diagnostics_revoke().is_none(),
+            "an interrupted physical gesture must not silently target the new identity"
+        );
+
+        // A new complete gesture on the actual replacement geometry must work.
+        let (current, fresh_center) = pointer_revoke_button_center(&ui, &panel, size);
+        assert_eq!(current, new);
+        input.pointer_moved(fresh_center);
+        input.primary_pressed();
+        let down = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            down.actions
+                .iter()
+                .any(|action| action.source == current && action.kind == UiActionKind::Pressed)
+        );
+        input.primary_released();
+        let up = pointer_revoke_component_frame(&mut ui, &mut panel, &mut input, size);
+        assert!(
+            up.actions
+                .iter()
+                .any(|action| action.source == current && action.kind == UiActionKind::Activated)
+        );
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((run, 11)));
     }
 }

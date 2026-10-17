@@ -1,0 +1,56 @@
+{
+  "phase": "D3",
+  "platform": "Chrome Web Editor",
+  "origin": "http://127.0.0.1:18204/",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/web-product-receipt.json",
+  "import": {
+    "initial_chooser_cancelled_twice": true,
+    "raw_cdp_fileinput_not_supported": true,
+    "actual_success": "activated task tab; native directory picker GoTo exact independent QA; Upload30files confirmation; official app imported",
+    "copy_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/qa-copies/web-d3/copy-receipt.json"
+  },
+  "passed_visible_author": {
+    "graph": "3nodes2wires; Number input/output noexec",
+    "input_draft4_escape3": true,
+    "same3_confirm_no_dirty_no_undo": true,
+    "true4_confirm_session_edit1": true,
+    "undo3_redo4_undo3_save3": true,
+    "save_reload_standard_open_same_project_input3": true,
+    "cold_grant_reset_run_denied_before_execution": true
+  },
+  "failed_runtime": [
+    {
+      "attempt": "initial",
+      "error": "cell.library.sync_timeout: original application advance deadline expired",
+      "input": 3,
+      "output7": false
+    },
+    {
+      "attempt": "quiet-one-new-run",
+      "run_visible_prefix": "bprun:01a14858-5182-7e32-b9d1-d8",
+      "author": "P7/D5",
+      "error": "cell.library.sync_timeout: original application advance deadline expired",
+      "input": 3,
+      "output7": false
+    }
+  ],
+  "not_claimed": [
+    "full machine author/history/cursor Web query",
+    "input4 output9",
+    "regrant cold output7",
+    "explicit in-session revoke denial"
+  ],
+  "screenshots": {
+    "first-run-timeout.png": "ae123023486fa009bbf6b18c7e6c78233abba7b8ed94ea578cc021ab9bb727ed",
+    "cold-input3.png": "4c6dd9930b4680e93bd9c62d5d24bba2c08a61efa7abaf47d24640d1bfc9d0b1",
+    "redo-author4.png": "404ac768aa8de613329f6e0cd71e88684f85a00a4d15a1ef8efa466f6c567b9a",
+    "cold-project-id.png": "d5314c84f11badd5f2be33cc5813927f6a6a558a033f67fd7f16c45557b1952d",
+    "cold-grant-reset-denied.png": "9ae9ac6cef92be424422e76359ce4f05fc45cf2427e4473e35e9d3cad39bb721",
+    "import-cancelled.png": "6ba65e676e76282fcf790e0f16d24f8c7b946d5ae393f33e4634621fcdd9beeb",
+    "undo-author3.png": "59719b6c6fdbf15decad685f9c171ff66f91fd6ae3730928bdd7ac88db9150be",
+    "quiet-run3-timeout.png": "c147ddadd9d85834689d2b3ffca59819f8294c06f31f318d5b4ee303d3248838",
+    "confirmed4-one-edit.png": "8c823e75fe04aa5dbaa9e6cc1a372e82d7347825d79e676c694241a599b7ea45",
+    "draft-cancel3.png": "1b4aa55ca8147e6f17bcbcb3055ef720fc17a7543179e05b002f7b5a7fb9d950"
+  },
+  "project_id": "project:01a14752-cc38-73d3-9d3e-bef59e7825db"
+}

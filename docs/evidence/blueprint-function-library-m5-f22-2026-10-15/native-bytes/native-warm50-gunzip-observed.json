@@ -1,0 +1,3511 @@
+{
+  "cases": [
+    {
+      "case_total_us": 726851.0,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.346458,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 140.291,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 42.416000000000004,
+        "input_file_read_us": 46.333,
+        "module_file_read_us": 464.25,
+        "module_static_validation_us": 88150.208,
+        "output_full_byte_compare_us": 21.5,
+        "output_sha256_us": 1901.875,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 40.292,
+        "request_json_encode_us": 9.334000000000001,
+        "result_control_json_decode_us": 5.25,
+        "submit_to_receipt_us": 635946.584,
+        "submit_us": 14.417
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-warmup",
+      "native_timings": {
+        "cache_hit": false,
+        "compilation_or_lookup_us": 631596.792,
+        "execution_us": 1346.458,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 94.209,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 10.665999999999999,
+        "preparation_us": 631609.958,
+        "queue_us": 12.125,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "warmup",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85997.709,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.160083,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 76.0,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 31.5,
+        "input_file_read_us": 31.25,
+        "module_file_read_us": 159.083,
+        "module_static_validation_us": 82345.5,
+        "output_full_byte_compare_us": 18.834,
+        "output_sha256_us": 1735.709,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.875,
+        "request_json_encode_us": 8.625,
+        "result_control_json_decode_us": 3.667,
+        "submit_to_receipt_us": 1517.4579999999999,
+        "submit_us": 9.707999999999998
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-00",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.583,
+        "execution_us": 1160.0829999999999,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 87.625,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.708,
+        "queue_us": 8.375,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84501.75,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 0.9977919999999999,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 67.0,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.625,
+        "input_file_read_us": 23.125,
+        "module_file_read_us": 131.291,
+        "module_static_validation_us": 80924.042,
+        "output_full_byte_compare_us": 18.875,
+        "output_sha256_us": 1698.625,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.583,
+        "request_json_encode_us": 6.583,
+        "result_control_json_decode_us": 15.875,
+        "submit_to_receipt_us": 1522.958,
+        "submit_us": 4.4159999999999995
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-01",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.875,
+        "execution_us": 997.7919999999999,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 52.75,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.9590000000000001,
+        "queue_us": 5.332999999999999,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84127.333,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 0.989375,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 60.417,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 16.416,
+        "input_file_read_us": 24.25,
+        "module_file_read_us": 110.0,
+        "module_static_validation_us": 80631.584,
+        "output_full_byte_compare_us": 17.459,
+        "output_sha256_us": 1681.5,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.0,
+        "request_json_encode_us": 6.333,
+        "result_control_json_decode_us": 3.4589999999999996,
+        "submit_to_receipt_us": 1513.334,
+        "submit_us": 4.292
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-02",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.5419999999999999,
+        "execution_us": 989.375,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 54.083999999999996,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.667,
+        "queue_us": 6.291,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84854.25,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.060834,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 64.417,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.375,
+        "input_file_read_us": 27.917,
+        "module_file_read_us": 98.167,
+        "module_static_validation_us": 81288.209,
+        "output_full_byte_compare_us": 18.75,
+        "output_sha256_us": 1750.125,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.458,
+        "request_json_encode_us": 6.75,
+        "result_control_json_decode_us": 3.7910000000000004,
+        "submit_to_receipt_us": 1512.875,
+        "submit_us": 5.5840000000000005
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-03",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.167,
+        "execution_us": 1060.834,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 52.5,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.333,
+        "queue_us": 7.083,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87109.29100000001,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.112833,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 85.95899999999999,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 35.791,
+        "input_file_read_us": 32.417,
+        "module_file_read_us": 108.0,
+        "module_static_validation_us": 83372.0,
+        "output_full_byte_compare_us": 19.542,
+        "output_sha256_us": 1844.209,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 16.0,
+        "request_json_encode_us": 9.041,
+        "result_control_json_decode_us": 4.542,
+        "submit_to_receipt_us": 1518.583,
+        "submit_us": 11.208
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-04",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.75,
+        "execution_us": 1112.8329999999999,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 76.625,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.917,
+        "queue_us": 9.375,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 89064.125,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.115958,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 87.208,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 40.833,
+        "input_file_read_us": 48.125,
+        "module_file_read_us": 152.166,
+        "module_static_validation_us": 85280.75,
+        "output_full_byte_compare_us": 19.0,
+        "output_sha256_us": 1824.4170000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.875,
+        "request_json_encode_us": 9.707999999999998,
+        "result_control_json_decode_us": 4.458,
+        "submit_to_receipt_us": 1518.041,
+        "submit_us": 11.833
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-05",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.708,
+        "execution_us": 1115.958,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 85.042,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.916,
+        "queue_us": 8.292,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86048.167,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.053375,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 78.25,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 30.416,
+        "input_file_read_us": 38.917,
+        "module_file_read_us": 155.542,
+        "module_static_validation_us": 82357.625,
+        "output_full_byte_compare_us": 18.875,
+        "output_sha256_us": 1764.917,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.75,
+        "request_json_encode_us": 8.417,
+        "result_control_json_decode_us": 3.792,
+        "submit_to_receipt_us": 1518.125,
+        "submit_us": 10.625
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-06",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.7910000000000001,
+        "execution_us": 1053.375,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 75.917,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.917,
+        "queue_us": 11.041,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84997.708,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.048375,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 65.16600000000001,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 13.916,
+        "input_file_read_us": 17.75,
+        "module_file_read_us": 136.875,
+        "module_static_validation_us": 81374.917,
+        "output_full_byte_compare_us": 18.916999999999998,
+        "output_sha256_us": 1780.708,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 18.333,
+        "request_json_encode_us": 6.292,
+        "result_control_json_decode_us": 3.5,
+        "submit_to_receipt_us": 1514.2910000000002,
+        "submit_us": 3.7910000000000004
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-07",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.9590000000000001,
+        "execution_us": 1048.375,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 48.416,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.083,
+        "queue_us": 7.375,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84674.792,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.046875,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 64.542,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.917,
+        "input_file_read_us": 25.916999999999998,
+        "module_file_read_us": 108.583,
+        "module_static_validation_us": 81075.0,
+        "output_full_byte_compare_us": 17.375,
+        "output_sha256_us": 1705.2079999999999,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.667000000000002,
+        "request_json_encode_us": 6.708,
+        "result_control_json_decode_us": 5.166,
+        "submit_to_receipt_us": 1515.7079999999999,
+        "submit_us": 4.875
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-08",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.875,
+        "execution_us": 1046.875,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 58.708,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.0410000000000001,
+        "queue_us": 8.625,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84980.75,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.1576250000000001,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 69.458,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 21.875,
+        "input_file_read_us": 32.792,
+        "module_file_read_us": 101.209,
+        "module_static_validation_us": 81313.041,
+        "output_full_byte_compare_us": 18.916999999999998,
+        "output_sha256_us": 1826.1670000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.917,
+        "request_json_encode_us": 7.0,
+        "result_control_json_decode_us": 4.042,
+        "submit_to_receipt_us": 1514.667,
+        "submit_us": 6.583
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-09",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.042,
+        "execution_us": 1157.625,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 69.416,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.208,
+        "queue_us": 7.083,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86774.166,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.095,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 80.584,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 30.834000000000003,
+        "input_file_read_us": 31.0,
+        "module_file_read_us": 119.875,
+        "module_static_validation_us": 83068.417,
+        "output_full_byte_compare_us": 18.959,
+        "output_sha256_us": 1822.1660000000002,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.833,
+        "request_json_encode_us": 8.75,
+        "result_control_json_decode_us": 4.0,
+        "submit_to_receipt_us": 1517.708,
+        "submit_us": 9.5
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-10",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.541,
+        "execution_us": 1095.0,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 74.583,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.667,
+        "queue_us": 9.292,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87464.208,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.109208,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 80.5,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 41.334,
+        "input_file_read_us": 36.708,
+        "module_file_read_us": 143.667,
+        "module_static_validation_us": 83747.458,
+        "output_full_byte_compare_us": 18.958000000000002,
+        "output_sha256_us": 1782.875,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.834000000000001,
+        "request_json_encode_us": 9.208,
+        "result_control_json_decode_us": 4.459,
+        "submit_to_receipt_us": 1521.792,
+        "submit_us": 14.167
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-11",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.833,
+        "execution_us": 1109.208,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 87.08399999999999,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.9589999999999999,
+        "queue_us": 13.167,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85297.459,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.051333,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 63.125,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.084,
+        "input_file_read_us": 19.875,
+        "module_file_read_us": 141.333,
+        "module_static_validation_us": 81716.458,
+        "output_full_byte_compare_us": 17.25,
+        "output_sha256_us": 1734.25,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.832999999999998,
+        "request_json_encode_us": 6.75,
+        "result_control_json_decode_us": 3.042,
+        "submit_to_receipt_us": 1514.041,
+        "submit_us": 4.625
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-12",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.9590000000000001,
+        "execution_us": 1051.333,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 52.958,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.0410000000000001,
+        "queue_us": 8.5,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85116.334,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0527920000000002,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 113.417,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.0,
+        "input_file_read_us": 22.25,
+        "module_file_read_us": 117.54100000000001,
+        "module_static_validation_us": 81467.417,
+        "output_full_byte_compare_us": 48.416,
+        "output_sha256_us": 1737.5,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 18.083,
+        "request_json_encode_us": 6.625,
+        "result_control_json_decode_us": 4.3340000000000005,
+        "submit_to_receipt_us": 1516.459,
+        "submit_us": 4.3340000000000005
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-13",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.792,
+        "execution_us": 1052.7920000000001,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 50.458,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.9169999999999999,
+        "queue_us": 6.5409999999999995,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 84472.458,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.039875,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 58.458,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 13.292000000000002,
+        "input_file_read_us": 20.541,
+        "module_file_read_us": 110.75,
+        "module_static_validation_us": 80853.58300000001,
+        "output_full_byte_compare_us": 18.916,
+        "output_sha256_us": 1815.208,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.916,
+        "request_json_encode_us": 6.458,
+        "result_control_json_decode_us": 3.458,
+        "submit_to_receipt_us": 1511.75,
+        "submit_us": 4.082999999999999
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-14",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.75,
+        "execution_us": 1039.875,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 43.667,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.9169999999999999,
+        "queue_us": 6.2090000000000005,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86418.084,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.083875,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 81.375,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 37.708,
+        "input_file_read_us": 45.083,
+        "module_file_read_us": 96.75,
+        "module_static_validation_us": 82717.208,
+        "output_full_byte_compare_us": 19.25,
+        "output_sha256_us": 1818.292,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.083,
+        "request_json_encode_us": 8.041,
+        "result_control_json_decode_us": 4.25,
+        "submit_to_receipt_us": 1519.625,
+        "submit_us": 9.833
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-15",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.125,
+        "execution_us": 1083.875,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 71.0,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.292,
+        "queue_us": 9.125,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86978.833,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0973330000000001,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 91.875,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 34.708,
+        "input_file_read_us": 62.5,
+        "module_file_read_us": 134.875,
+        "module_static_validation_us": 83191.708,
+        "output_full_byte_compare_us": 19.042,
+        "output_sha256_us": 1830.667,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.875,
+        "request_json_encode_us": 9.415999999999999,
+        "result_control_json_decode_us": 5.458,
+        "submit_to_receipt_us": 1522.0839999999998,
+        "submit_us": 12.042
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-16",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.917,
+        "execution_us": 1097.333,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 77.833,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.2079999999999997,
+        "queue_us": 12.166,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86065.958,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.059375,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 83.833,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 26.75,
+        "input_file_read_us": 30.666,
+        "module_file_read_us": 150.583,
+        "module_static_validation_us": 82332.917,
+        "output_full_byte_compare_us": 18.916999999999998,
+        "output_sha256_us": 1814.7910000000002,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.75,
+        "request_json_encode_us": 7.875,
+        "result_control_json_decode_us": 4.0,
+        "submit_to_receipt_us": 1520.583,
+        "submit_us": 12.667
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-17",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.0839999999999999,
+        "execution_us": 1059.375,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 73.417,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.333,
+        "queue_us": 12.333,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85414.792,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.118916,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 69.375,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 22.458000000000002,
+        "input_file_read_us": 25.667,
+        "module_file_read_us": 139.917,
+        "module_static_validation_us": 81753.416,
+        "output_full_byte_compare_us": 18.916999999999998,
+        "output_sha256_us": 1795.375,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.917,
+        "request_json_encode_us": 6.5409999999999995,
+        "result_control_json_decode_us": 3.625,
+        "submit_to_receipt_us": 1513.791,
+        "submit_us": 4.833
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-18",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.166,
+        "execution_us": 1118.916,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 54.875,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.25,
+        "queue_us": 6.292,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85557.916,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.024292,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 60.708000000000006,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 16.541999999999998,
+        "input_file_read_us": 18.791,
+        "module_file_read_us": 110.0,
+        "module_static_validation_us": 82074.29199999999,
+        "output_full_byte_compare_us": 17.083,
+        "output_sha256_us": 1677.583,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.0,
+        "request_json_encode_us": 5.959,
+        "result_control_json_decode_us": 3.833,
+        "submit_to_receipt_us": 1513.417,
+        "submit_us": 3.958
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-19",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.625,
+        "execution_us": 1024.292,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 43.667,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.833,
+        "queue_us": 5.792,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85348.75,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.031292,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 61.583999999999996,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 13.25,
+        "input_file_read_us": 22.75,
+        "module_file_read_us": 97.625,
+        "module_static_validation_us": 81820.916,
+        "output_full_byte_compare_us": 19.375,
+        "output_sha256_us": 1722.167,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 19.458,
+        "request_json_encode_us": 6.334,
+        "result_control_json_decode_us": 3.458,
+        "submit_to_receipt_us": 1510.75,
+        "submit_us": 3.875
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-20",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.7080000000000001,
+        "execution_us": 1031.2920000000001,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 53.75,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.875,
+        "queue_us": 6.0,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86848.042,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.082417,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 82.41600000000001,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 29.459,
+        "input_file_read_us": 49.917,
+        "module_file_read_us": 102.417,
+        "module_static_validation_us": 83133.375,
+        "output_full_byte_compare_us": 19.083,
+        "output_sha256_us": 1826.666,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.75,
+        "request_json_encode_us": 8.25,
+        "result_control_json_decode_us": 4.209,
+        "submit_to_receipt_us": 1522.0,
+        "submit_us": 14.083
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-21",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.458,
+        "execution_us": 1082.417,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 73.625,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.542,
+        "queue_us": 8.5,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87295.291,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0884589999999998,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 86.792,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 28.416999999999998,
+        "input_file_read_us": 39.25,
+        "module_file_read_us": 143.416,
+        "module_static_validation_us": 83464.0,
+        "output_full_byte_compare_us": 19.084,
+        "output_sha256_us": 1913.791,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.75,
+        "request_json_encode_us": 8.292,
+        "result_control_json_decode_us": 4.292,
+        "submit_to_receipt_us": 1517.291,
+        "submit_us": 8.708
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-22",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.583,
+        "execution_us": 1088.459,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 79.333,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.709,
+        "queue_us": 9.208,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85650.75,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.069459,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 70.25,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 18.167,
+        "input_file_read_us": 21.583,
+        "module_file_read_us": 147.125,
+        "module_static_validation_us": 82081.208,
+        "output_full_byte_compare_us": 18.791999999999998,
+        "output_sha256_us": 1697.0,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.916000000000002,
+        "request_json_encode_us": 6.667,
+        "result_control_json_decode_us": 4.5,
+        "submit_to_receipt_us": 1519.375,
+        "submit_us": 6.125
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-23",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.208,
+        "execution_us": 1069.459,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 62.833,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.458,
+        "queue_us": 6.7909999999999995,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85359.70800000001,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.020167,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 64.125,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 11.875,
+        "input_file_read_us": 18.833000000000002,
+        "module_file_read_us": 125.79099999999998,
+        "module_static_validation_us": 81773.583,
+        "output_full_byte_compare_us": 18.75,
+        "output_sha256_us": 1763.167,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.5,
+        "request_json_encode_us": 6.207999999999999,
+        "result_control_json_decode_us": 3.4589999999999996,
+        "submit_to_receipt_us": 1514.667,
+        "submit_us": 6.542
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-24",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.7080000000000001,
+        "execution_us": 1020.167,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 40.875,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.834,
+        "queue_us": 10.665999999999999,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85159.292,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.030125,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 62.834,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 10.375,
+        "input_file_read_us": 16.833,
+        "module_file_read_us": 104.25,
+        "module_static_validation_us": 81529.375,
+        "output_full_byte_compare_us": 18.833000000000002,
+        "output_sha256_us": 1807.959,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 17.75,
+        "request_json_encode_us": 5.625,
+        "result_control_json_decode_us": 14.125,
+        "submit_to_receipt_us": 1520.834,
+        "submit_us": 3.084
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-25",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.583,
+        "execution_us": 1030.125,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 39.541,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.7080000000000001,
+        "queue_us": 5.542,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 95246.417,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.2660410000000002,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 127.74999999999999,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 43.5,
+        "input_file_read_us": 35.792,
+        "module_file_read_us": 96.417,
+        "module_static_validation_us": 88812.541,
+        "output_full_byte_compare_us": 22.208000000000002,
+        "output_sha256_us": 2939.083,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 18.417,
+        "request_json_encode_us": 10.625,
+        "result_control_json_decode_us": 11.542,
+        "submit_to_receipt_us": 3036.1670000000004,
+        "submit_us": 12.875
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-26",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.916,
+        "execution_us": 1266.0410000000002,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 88.04100000000001,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.834,
+        "queue_us": 13.208,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 89319.041,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.166667,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 105.833,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 42.958,
+        "input_file_read_us": 64.54100000000001,
+        "module_file_read_us": 187.875,
+        "module_static_validation_us": 85415.79100000001,
+        "output_full_byte_compare_us": 19.583,
+        "output_sha256_us": 1854.25,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.583,
+        "request_json_encode_us": 9.583,
+        "result_control_json_decode_us": 5.417,
+        "submit_to_receipt_us": 1521.0829999999999,
+        "submit_us": 14.833
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-27",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.875,
+        "execution_us": 1166.667,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 94.33399999999999,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.9580000000000002,
+        "queue_us": 12.334000000000001,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 88865.833,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.101667,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 89.125,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 39.416,
+        "input_file_read_us": 51.916999999999994,
+        "module_file_read_us": 162.416,
+        "module_static_validation_us": 85088.417,
+        "output_full_byte_compare_us": 18.916,
+        "output_sha256_us": 1797.334,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.041,
+        "request_json_encode_us": 10.166,
+        "result_control_json_decode_us": 4.208,
+        "submit_to_receipt_us": 1524.166,
+        "submit_us": 13.791
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-28",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.875,
+        "execution_us": 1101.667,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 88.958,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.0,
+        "queue_us": 11.5,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85978.0,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0575,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 84.917,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.583000000000002,
+        "input_file_read_us": 27.792,
+        "module_file_read_us": 155.125,
+        "module_static_validation_us": 82237.25,
+        "output_full_byte_compare_us": 17.166,
+        "output_sha256_us": 1845.542,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.75,
+        "request_json_encode_us": 6.958,
+        "result_control_json_decode_us": 4.0,
+        "submit_to_receipt_us": 1517.0,
+        "submit_us": 4.75
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-29",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.958,
+        "execution_us": 1057.5,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 55.708999999999996,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.083,
+        "queue_us": 7.083,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85437.542,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.068959,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 70.208,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 16.334,
+        "input_file_read_us": 31.0,
+        "module_file_read_us": 119.709,
+        "module_static_validation_us": 81777.084,
+        "output_full_byte_compare_us": 18.875,
+        "output_sha256_us": 1809.4160000000002,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.709000000000001,
+        "request_json_encode_us": 6.5,
+        "result_control_json_decode_us": 4.25,
+        "submit_to_receipt_us": 1514.7089999999998,
+        "submit_us": 4.792
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-30",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.916,
+        "execution_us": 1068.959,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 58.458,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.042,
+        "queue_us": 8.125,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85509.083,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0549579999999998,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 68.334,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.291,
+        "input_file_read_us": 29.541,
+        "module_file_read_us": 104.25,
+        "module_static_validation_us": 81933.083,
+        "output_full_byte_compare_us": 19.084,
+        "output_sha256_us": 1743.709,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 18.083,
+        "request_json_encode_us": 7.083,
+        "result_control_json_decode_us": 3.541,
+        "submit_to_receipt_us": 1512.4170000000001,
+        "submit_us": 5.084
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-31",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.958,
+        "execution_us": 1054.9579999999999,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 55.541999999999994,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.042,
+        "queue_us": 6.917,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 89408.417,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.226292,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 88.917,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 41.625,
+        "input_file_read_us": 34.875,
+        "module_file_read_us": 110.5,
+        "module_static_validation_us": 84582.875,
+        "output_full_byte_compare_us": 18.959,
+        "output_sha256_us": 1834.1670000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.834000000000001,
+        "request_json_encode_us": 10.291,
+        "result_control_json_decode_us": 4.541,
+        "submit_to_receipt_us": 2601.958,
+        "submit_us": 12.541
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-32",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.833,
+        "execution_us": 1226.292,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 83.70800000000001,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.292,
+        "queue_us": 10.583,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87334.084,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.102209,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 89.125,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 34.833999999999996,
+        "input_file_read_us": 42.416999999999994,
+        "module_file_read_us": 145.75,
+        "module_static_validation_us": 83569.5,
+        "output_full_byte_compare_us": 19.0,
+        "output_sha256_us": 1825.2089999999998,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.917,
+        "request_json_encode_us": 8.958,
+        "result_control_json_decode_us": 4.292,
+        "submit_to_receipt_us": 1520.584,
+        "submit_us": 13.792
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-33",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.9589999999999999,
+        "execution_us": 1102.209,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 79.541,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.125,
+        "queue_us": 14.290999999999999,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86305.041,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.091,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 82.833,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 31.708999999999996,
+        "input_file_read_us": 35.5,
+        "module_file_read_us": 148.208,
+        "module_static_validation_us": 82615.5,
+        "output_full_byte_compare_us": 18.834,
+        "output_sha256_us": 1770.834,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.875,
+        "request_json_encode_us": 8.542,
+        "result_control_json_decode_us": 4.082999999999999,
+        "submit_to_receipt_us": 1516.166,
+        "submit_us": 9.583
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-34",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.417,
+        "execution_us": 1091.0,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 79.917,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.5,
+        "queue_us": 9.5,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85907.333,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.062542,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 60.791999999999994,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 15.832999999999998,
+        "input_file_read_us": 23.458000000000002,
+        "module_file_read_us": 135.458,
+        "module_static_validation_us": 82283.334,
+        "output_full_byte_compare_us": 17.25,
+        "output_sha256_us": 1780.25,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.667000000000002,
+        "request_json_encode_us": 7.209,
+        "result_control_json_decode_us": 3.958,
+        "submit_to_receipt_us": 1517.6670000000001,
+        "submit_us": 5.084
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-35",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.0410000000000001,
+        "execution_us": 1062.5420000000001,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 55.417,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.167,
+        "queue_us": 7.208,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85320.208,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.1022079999999999,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 62.167,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 15.792,
+        "input_file_read_us": 19.5,
+        "module_file_read_us": 107.584,
+        "module_static_validation_us": 81732.875,
+        "output_full_byte_compare_us": 18.791,
+        "output_sha256_us": 1780.583,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.167,
+        "request_json_encode_us": 6.375,
+        "result_control_json_decode_us": 3.5,
+        "submit_to_receipt_us": 1511.5420000000001,
+        "submit_us": 3.917
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-36",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.791,
+        "execution_us": 1102.2079999999999,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 45.209,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.875,
+        "queue_us": 5.875,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86144.375,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0920420000000002,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 74.584,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 26.416,
+        "input_file_read_us": 43.875,
+        "module_file_read_us": 97.70899999999999,
+        "module_static_validation_us": 82460.166,
+        "output_full_byte_compare_us": 19.0,
+        "output_sha256_us": 1822.875,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.0,
+        "request_json_encode_us": 7.5,
+        "result_control_json_decode_us": 4.3340000000000005,
+        "submit_to_receipt_us": 1517.834,
+        "submit_us": 8.542
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-37",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.375,
+        "execution_us": 1092.0420000000001,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 77.792,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.666,
+        "queue_us": 9.208,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87834.125,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.10075,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 90.79100000000001,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 37.708,
+        "input_file_read_us": 48.291999999999994,
+        "module_file_read_us": 125.83399999999999,
+        "module_static_validation_us": 84080.5,
+        "output_full_byte_compare_us": 19.0,
+        "output_sha256_us": 1824.25,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.083,
+        "request_json_encode_us": 9.042000000000002,
+        "result_control_json_decode_us": 4.25,
+        "submit_to_receipt_us": 1518.791,
+        "submit_us": 11.625
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-38",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.667,
+        "execution_us": 1100.75,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 81.625,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.875,
+        "queue_us": 9.958,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86976.875,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.15825,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 92.333,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 39.625,
+        "input_file_read_us": 42.625,
+        "module_file_read_us": 154.583,
+        "module_static_validation_us": 83266.417,
+        "output_full_byte_compare_us": 19.042,
+        "output_sha256_us": 1754.542,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.208,
+        "request_json_encode_us": 9.042000000000002,
+        "result_control_json_decode_us": 3.917,
+        "submit_to_receipt_us": 1517.917,
+        "submit_us": 11.458
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-39",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.541,
+        "execution_us": 1158.25,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 82.459,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.667,
+        "queue_us": 7.7090000000000005,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85887.292,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0615830000000002,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 59.75,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 14.958,
+        "input_file_read_us": 23.208,
+        "module_file_read_us": 162.833,
+        "module_static_validation_us": 82251.084,
+        "output_full_byte_compare_us": 18.708000000000002,
+        "output_sha256_us": 1770.0420000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.583999999999998,
+        "request_json_encode_us": 7.25,
+        "result_control_json_decode_us": 3.209,
+        "submit_to_receipt_us": 1515.3339999999998,
+        "submit_us": 7.417000000000001
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-40",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.0839999999999999,
+        "execution_us": 1061.583,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 59.75,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.333,
+        "queue_us": 10.917,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85456.458,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.051333,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 74.0,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 17.291,
+        "input_file_read_us": 31.291999999999998,
+        "module_file_read_us": 107.833,
+        "module_static_validation_us": 81816.334,
+        "output_full_byte_compare_us": 19.292,
+        "output_sha256_us": 1801.209,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.375000000000002,
+        "request_json_encode_us": 6.832999999999999,
+        "result_control_json_decode_us": 3.875,
+        "submit_to_receipt_us": 1512.875,
+        "submit_us": 5.084
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-41",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.167,
+        "execution_us": 1051.333,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 53.5,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.292,
+        "queue_us": 7.583,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85645.5,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.044667,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 81.75,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 14.25,
+        "input_file_read_us": 27.667,
+        "module_file_read_us": 112.625,
+        "module_static_validation_us": 81919.125,
+        "output_full_byte_compare_us": 19.75,
+        "output_sha256_us": 1882.2920000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.208,
+        "request_json_encode_us": 6.416,
+        "result_control_json_decode_us": 3.667,
+        "submit_to_receipt_us": 1513.2920000000001,
+        "submit_us": 4.542
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-42",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.7080000000000001,
+        "execution_us": 1044.667,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 49.042,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.875,
+        "queue_us": 6.625,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85770.417,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.177125,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 77.58300000000001,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 23.875,
+        "input_file_read_us": 43.458000000000006,
+        "module_file_read_us": 144.375,
+        "module_static_validation_us": 82040.375,
+        "output_full_byte_compare_us": 19.125,
+        "output_sha256_us": 1822.375,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.708,
+        "request_json_encode_us": 7.333,
+        "result_control_json_decode_us": 4.583,
+        "submit_to_receipt_us": 1521.0,
+        "submit_us": 9.375
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-43",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.125,
+        "execution_us": 1177.125,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 65.33300000000001,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.333,
+        "queue_us": 9.082999999999998,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87371.25,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.098208,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 89.75,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 37.583000000000006,
+        "input_file_read_us": 42.25,
+        "module_file_read_us": 130.0,
+        "module_static_validation_us": 83612.25,
+        "output_full_byte_compare_us": 19.709,
+        "output_sha256_us": 1825.5420000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.0,
+        "request_json_encode_us": 9.625,
+        "result_control_json_decode_us": 5.083,
+        "submit_to_receipt_us": 1518.8339999999998,
+        "submit_us": 12.084
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-44",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.417,
+        "execution_us": 1098.208,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 71.583,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.9589999999999999,
+        "queue_us": 9.916,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 87275.0,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.102834,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 92.459,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 35.709,
+        "input_file_read_us": 41.291999999999994,
+        "module_file_read_us": 153.958,
+        "module_static_validation_us": 83501.29100000001,
+        "output_full_byte_compare_us": 19.334000000000003,
+        "output_sha256_us": 1822.167,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.5,
+        "request_json_encode_us": 9.375,
+        "result_control_json_decode_us": 4.5,
+        "submit_to_receipt_us": 1517.792,
+        "submit_us": 10.75
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-45",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.792,
+        "execution_us": 1102.834,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 79.20899999999999,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 2.125,
+        "queue_us": 9.291,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85474.08300000001,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.071917,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 73.917,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 21.0,
+        "input_file_read_us": 29.458000000000002,
+        "module_file_read_us": 150.291,
+        "module_static_validation_us": 81812.792,
+        "output_full_byte_compare_us": 18.916,
+        "output_sha256_us": 1780.166,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.708,
+        "request_json_encode_us": 7.0840000000000005,
+        "result_control_json_decode_us": 3.584,
+        "submit_to_receipt_us": 1512.833,
+        "submit_us": 6.625
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-46",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.125,
+        "execution_us": 1071.917,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 68.917,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.209,
+        "queue_us": 7.083,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85228.25,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.0545419999999999,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 68.0,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 15.875,
+        "input_file_read_us": 28.291,
+        "module_file_read_us": 136.75,
+        "module_static_validation_us": 81569.75,
+        "output_full_byte_compare_us": 17.416999999999998,
+        "output_sha256_us": 1809.333,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 15.25,
+        "request_json_encode_us": 7.083,
+        "result_control_json_decode_us": 3.4170000000000003,
+        "submit_to_receipt_us": 1512.5,
+        "submit_us": 4.875
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-47",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.791,
+        "execution_us": 1054.542,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 48.584,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 0.9169999999999999,
+        "queue_us": 7.0,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 85260.125,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.062875,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 58.958,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 13.417,
+        "input_file_read_us": 21.792,
+        "module_file_read_us": 113.584,
+        "module_static_validation_us": 81659.958,
+        "output_full_byte_compare_us": 19.0,
+        "output_sha256_us": 1792.7920000000001,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.625,
+        "request_json_encode_us": 6.416,
+        "result_control_json_decode_us": 3.4589999999999996,
+        "submit_to_receipt_us": 1509.5410000000002,
+        "submit_us": 3.9160000000000004
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-48",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 0.875,
+        "execution_us": 1062.875,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 50.667,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.0,
+        "queue_us": 6.292,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    },
+    {
+      "case_total_us": 86237.29199999999,
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "control_bytes": 137,
+      "execution_ms": 1.096625,
+      "fuel_consumed": 16945615,
+      "function_id": "gunzip",
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "host_measurements": {
+        "expected_output_file_read_us": 81.625,
+        "host_call_from_wire_scope": "JSON decode/schema validation plus control/spec copies; input Vec payloads move, not clone",
+        "host_call_from_wire_us": 31.166,
+        "input_file_read_us": 43.375,
+        "module_file_read_us": 98.83399999999999,
+        "module_static_validation_us": 82540.41600000001,
+        "output_full_byte_compare_us": 19.083,
+        "output_sha256_us": 1824.125,
+        "owned_output_clone_bytes": 1048576,
+        "owned_output_clone_calls": 1,
+        "owned_output_clone_us": 14.708,
+        "request_json_encode_us": 7.958000000000001,
+        "result_control_json_decode_us": 4.25,
+        "submit_to_receipt_us": 1515.7079999999999,
+        "submit_us": 11.0
+      },
+      "input_bytes": 1052,
+      "input_capacity_bytes": 1052,
+      "matches_reference": true,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repeated-1048576-sample-49",
+      "native_timings": {
+        "cache_hit": true,
+        "compilation_or_lookup_us": 1.375,
+        "execution_us": 1096.625,
+        "fuel_consumed": 16945615,
+        "instantiation_us": 85.625,
+        "native_validation_field_us": 0.0,
+        "preparation_queue_us": 0.0,
+        "preparation_us": 1.625,
+        "queue_us": 10.5,
+        "validation_partitioned": false,
+        "validation_us": null
+      },
+      "observation_only": true,
+      "outcome": "success",
+      "output_bytes": 1048576,
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "processed_bytes": 1049847,
+      "raw_module_bytes": 2211402,
+      "sample_role": "hot",
+      "transport_after_drop": {
+        "input_bytes": 0,
+        "output_bytes": 0
+      }
+    }
+  ],
+  "engine_version": "49.0.2",
+  "failed": 0,
+  "final_transport": {
+    "input_bytes": 0,
+    "output_bytes": 0
+  },
+  "host_debug_assertions": true,
+  "limits": {
+    "block_bytes": 8388608,
+    "buffer_fuel": 200000000,
+    "guest_deadline_ms": 2000,
+    "guest_memory_bytes": 33554432
+  },
+  "measurement_notes": [
+    "No phase sum: preparation already includes its preparation queue and compilation/lookup.",
+    "execution is a mixed guest ABI interval: guest JSON, algorithm, imported host copies and complete validation are not separately timed.",
+    "Buffer NativeTimings.validation defaults to zero because validation occurs inside invoke; validation_us null means unpartitioned, not free.",
+    "host_call_from_wire moves input Vec payloads and copies control/spec; its duration is not a large input-copy measurement.",
+    "Optional owned_output_clone is extra harness allocation after validation, not a production copy; OS RSS includes it.",
+    "submit_to_receipt includes a 1 ms polling observer; use backend phases for submillisecond work.",
+    "guest_memory_bytes is linear-memory extent; transport/capacity counters are not process RSS.",
+    "observation_only cases do not contribute to passed/failed; a limit rejection is not algorithm success."
+  ],
+  "observed": 51,
+  "passed": 0,
+  "schema_version": 1,
+  "source": {
+    "module_contract": {
+      "id": "org.cell.buffer",
+      "namespace": "d82fd7a6-1929-4f25-b385-80a8a40a9f16",
+      "version": "1.0.0"
+    },
+    "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+    "module_source_path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+    "producer_source_head": "not inferred from WASM; supply original build receipt separately",
+    "random": "xorshift32 reset to 0x93d571ab for each size; low byte after shifts13/17/5",
+    "reference": "independent flate2 1.1.10 rust_backend GzBuilder mtime=0 OS=255 level=6; no guest executed",
+    "reference_generator_build_debug_assertions": true
+  }
+}

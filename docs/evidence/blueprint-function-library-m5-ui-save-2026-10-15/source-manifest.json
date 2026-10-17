@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "status": "draft",
+  "phase_commit": null,
+  "observed_head": "054a5c511a0a64316e246d6e7a363bc82100b33a",
+  "head_verified": false,
+  "source_identity_note": "Four owned files match the prior execution receipt. The fifth is Root minimal hook captured after green runs; its three-line diff was compiled in those runs. These hashes identify selected dirty-worktree files, not a whole-tree tested commit.",
+  "files": [
+    {
+      "path": "app/cell_editor/src/project_controller/ui_author.rs",
+      "source_sha256": "6834314b1c582e18b1063c6c36b886aa39abaa5fd80d36409dfa34bfc0df253a",
+      "snapshot": "source/final-ui_author.rs.txt",
+      "matches_execution_receipt_sha256": true,
+      "scope": "UI Save owned source"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/production_authoring.rs",
+      "source_sha256": "a0631a9e1fbad9ac64c242d5cab8f8b67b44b35a2f5f47a6651cef954295a9f2",
+      "snapshot": "source/final-production_authoring.rs.txt",
+      "matches_execution_receipt_sha256": true,
+      "scope": "UI Save owned source"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/ui_publication_handoff_tests.rs",
+      "source_sha256": "8fc60c5993c188341bb61b48b485ce5e334d1d34e5dcb503e37041bd12bc4229",
+      "snapshot": "source/final-ui_publication_handoff_tests.rs.txt",
+      "matches_execution_receipt_sha256": true,
+      "scope": "UI Save owned source"
+    },
+    {
+      "path": "app/cell_editor/src/ui/titlebar_tests.rs",
+      "source_sha256": "8451321ef0d7e3608df57a61da5e1d4877e758cfa468e318645e4860d67a5a64",
+      "snapshot": "source/final-titlebar_tests.rs.txt",
+      "matches_execution_receipt_sha256": true,
+      "scope": "UI Save owned source"
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "source_sha256": "d66db98cee7137d61adac2f708bf81a6c5f56756eefdcbdaa479886e79d73b3c",
+      "snapshot": "source/final-blueprint_author.rs.txt",
+      "matches_execution_receipt_sha256": null,
+      "scope": "Root-owned current Validated + empty publication branch minimal 3-line hook"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "status": "final UI-only Native and Web actual complete",
+  "scope": "only initialization/no-active-author Output stable selection Copy plus one mount0; full mode/backend receipts remain original r06Native/r11-v1Web scopes",
+  "Native": {
+    "product_handoff": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/handoff.json",
+    "executable_sha256": "d58f3e23ffa7e5ff304670d4be3379a6c00f72ef64d10c01936532638e01c6e1",
+    "instance": "e0686146-84e3-4e76-874e-83fe6b538223",
+    "pid": 85776,
+    "qa_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11-v2/native/qa/E4SavedButtonQA.cell",
+    "qa_files": 61,
+    "qa_provenance": "complete saved P8/D17 Button copy, not handoff official37; byte-equal copy-receipt",
+    "normal_noProject_launch_and_formal_Open_exact_grant": true,
+    "run": "bprun:01a149f7-3fdf-7623-baff-4356e406af99",
+    "owner_display": "be1c96032e6d/1",
+    "mount_console": "0",
+    "normal_stop": true,
+    "no_active_author_page": true,
+    "Activity_project_initial_view": "ProjectBrowser/Assets; empty SceneHierarchy",
+    "View_Output_then_real_LogView_click_SelectAll_Copy_stays_Output": true,
+    "Copy_button_enabled": true,
+    "OS_clipboard_original_raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11-v2/native/mount0-output-raw.txt",
+    "audio_warnings": 6,
+    "audio_warning_scope": "INFO Audio Xrun; not function fault",
+    "screenshot_visible0": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11-v2/native/noauthor-output-stable-selected0.png",
+    "journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-ui-r11-v2/journal.json",
+    "budget_policy_ms": 2
+  },
+  "Web": {
+    "product_delivery": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/delivery.json",
+    "loaded_module": "cell_editor-4f65ded1d99c205_bg.wasm",
+    "URL": "http://127.0.0.1:18210/?sync_reuse=qualified-one-slot",
+    "same_saved61_project_formal_Open_exact_grant": true,
+    "run_display": "4a4db8603f6c",
+    "owner_display": "1173c0a150cf/1",
+    "mount_console": "0",
+    "normal_stop": true,
+    "no_active_author_page": true,
+    "View_Output_then_real_MouseMove_LogView_SelectAll_Copy_stays_Output": true,
+    "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11-v2/web/mount0-stable-copy-raw.txt",
+    "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11-v2/web/noauthor-output-stable-copy0.png",
+    "budget_policy_ms": 4
+  },
+  "runtime_and_author_limits": [
+    "No new6event/backend matrix in final UI-only products.",
+    "Web machine BehaviorInstance/full author history Query unavailable; inherited original scoped evidence stays separate.",
+    "Old65507 Quit CUA call timed out; not reissued/not killed/not lock deleted; prior saved/stopped state and unknown dispatch scope retained.",
+    "Browser clipboard stale Web text did not assess OS Native clipboard; Native formal Copy then conditional OS pbpaste matched exactrun."
+  ],
+  "full_mode_receipts": {
+    "Native_r06": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/native-receipt.json",
+    "Web_r11_v1": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r11/web/final-receipt.json",
+    "old_Web2ms_red": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r10/web/partial-receipt.json"
+  },
+  "files_sha256": {
+    "native/noauthor-output-stable-selected0.png": "d3609dbbdeaff71e51c6111b93f0c813bdf90801b4d5f348e4c072fecc352f85",
+    "native/noauthor-output-stable-selected.png": "0e8d5a329f07526a0a3d6b7865aaa719ab39436ab55f5c83f93dbd761b340b2e",
+    "native/root-new-startup-sample.txt": "84f19bd0c804d100453144747c1bfe98bccc54dfd4e9aedee543e51914bcaf89",
+    "native/mount0-output-raw.txt": "7d94c2e5d3aa1a9e2f8d5c7ecc9883b7cf6877c0d4b93739a91e03be643a240c",
+    "web/noauthor-output-stable-copy0.png": "82fd70babe682c9458dff303476b61acd179edf04d40bcbdd1dbbbac173b6391",
+    "web/mount0-stable-copy-raw.txt": "1c9836cfa08e6532d4d1acfc046b33792b9fe1bb79a4b02bbad8ed173147e1d2"
+  }
+}

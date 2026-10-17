@@ -1,0 +1,5501 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "scope": "read-only static runtime closure and local server delivery; no Cargo/UI/project writes/guest execution",
+  "baseline": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "dist": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist",
+  "file_count": 11,
+  "total_bytes": 230326384,
+  "files": [
+    {
+      "path": "app-icons/apple-touch-icon.png",
+      "bytes": 37195,
+      "sha256": "sha256:ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "symlink": false
+    },
+    {
+      "path": "app-icons/favicon.png",
+      "bytes": 1442,
+      "sha256": "sha256:fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "symlink": false
+    },
+    {
+      "path": "app-icons/favicon.svg",
+      "bytes": 715,
+      "sha256": "sha256:924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "symlink": false
+    },
+    {
+      "path": "cell-function-wasm/runner.js",
+      "bytes": 57373,
+      "sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "symlink": false
+    },
+    {
+      "path": "cell-function-wasm/worker.js",
+      "bytes": 16035,
+      "sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "symlink": false
+    },
+    {
+      "path": "cell_editor-aa1dc87845f3f2b1.js",
+      "bytes": 216385,
+      "sha256": "sha256:82e320b7cacd3d20ba42bb554599cc3601c2bbf5fad36bc7be6fa088aa4259cf",
+      "symlink": false
+    },
+    {
+      "path": "cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "bytes": 227890742,
+      "sha256": "sha256:3ddb61491c7643504792510b4d1265d0cc41e63872be65a18248b4663ef0b40b",
+      "symlink": false
+    },
+    {
+      "path": "index.html",
+      "bytes": 13000,
+      "sha256": "sha256:81fa1b41aa7a7c566bee2c1e0edf501e9dcdd51aed7f7266dad66ef11bef6d4f",
+      "symlink": false
+    },
+    {
+      "path": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "bytes": 557,
+      "sha256": "sha256:e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "symlink": false
+    },
+    {
+      "path": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "bytes": 15853,
+      "sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+      "symlink": false
+    },
+    {
+      "path": "web-splash-cosmic-ark-v7.png",
+      "bytes": 2077087,
+      "sha256": "sha256:2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "symlink": false
+    }
+  ],
+  "references": [
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "app-icons/favicon.png",
+      "resolved": "app-icons/favicon.png"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "app-icons/favicon.svg",
+      "resolved": "app-icons/favicon.svg"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "app-icons/apple-touch-icon.png",
+      "resolved": "app-icons/apple-touch-icon.png"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "/cell_editor-aa1dc87845f3f2b1.js",
+      "integrity": "sha384-4JnllojLpLCrh3LykomtQ/5iJZXYbi106rjRhBYgB+3cYfQUl15VKbXEVQ1eXBq9",
+      "resolved": "cell_editor-aa1dc87845f3f2b1.js"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "integrity": "sha384-V/0tpT3MwpTIbJY+dArOk0tt2fyqUErXtxtVrh3EOkRS5BIjbftrQjOfypZDyUTo",
+      "resolved": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "integrity": "sha384-uI8LFSEnK72PkehtxesZm6jgBoRANExnpsAu23EdQryP5qBemnurFYmsDGb/XRiY",
+      "resolved": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js"
+    },
+    {
+      "source": "index.html",
+      "kind": "link/href",
+      "url": "/cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "integrity": "sha384-+sdI7J+63k1E46t62yyO/SbGVBO42ppmo7FghxKpExnIQeogufbBFQt3lkbddWb4",
+      "resolved": "cell_editor-aa1dc87845f3f2b1_bg.wasm"
+    },
+    {
+      "source": "index.html",
+      "kind": "module/wasm/css",
+      "url": "/cell_editor-aa1dc87845f3f2b1.js",
+      "resolved": "cell_editor-aa1dc87845f3f2b1.js"
+    },
+    {
+      "source": "index.html",
+      "kind": "module/wasm/css",
+      "url": "/cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "resolved": "cell_editor-aa1dc87845f3f2b1_bg.wasm"
+    },
+    {
+      "source": "index.html",
+      "kind": "module/wasm/css",
+      "url": "web-splash-cosmic-ark-v7.png",
+      "resolved": "web-splash-cosmic-ark-v7.png"
+    },
+    {
+      "source": "cell_editor-aa1dc87845f3f2b1.js",
+      "kind": "static-import",
+      "url": "./snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "resolved": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js"
+    },
+    {
+      "source": "cell_editor-aa1dc87845f3f2b1.js",
+      "kind": "static-import",
+      "url": "./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "resolved": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js"
+    },
+    {
+      "source": "cell_editor-aa1dc87845f3f2b1.js",
+      "kind": "static-import",
+      "url": "./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "resolved": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js"
+    },
+    {
+      "source": "cell_editor-aa1dc87845f3f2b1.js",
+      "kind": "static-import",
+      "url": "./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "resolved": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js"
+    }
+  ],
+  "source_comparison": [
+    {
+      "source": "blueprint_function_wasm/web/runner.js",
+      "static": "cell-function-wasm/runner.js",
+      "source_sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "static_sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "equal": true
+    },
+    {
+      "source": "blueprint_function_wasm/web/worker.js",
+      "static": "cell-function-wasm/worker.js",
+      "source_sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "static_sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "equal": true
+    },
+    {
+      "source": "app/cell_editor/web/function-tasks.js",
+      "static": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "source_sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+      "static_sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+      "equal": true
+    },
+    {
+      "source": "app/cell_editor/index.html",
+      "source_sha256": "sha256:15d8fb1ff4d9c3a0987f32136da6f97d109b491b15288c5b440357c8fef477ad",
+      "role": "build/composition source; not asserted byte-equal to generated output"
+    },
+    {
+      "source": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "source_sha256": "sha256:9803a9be14400ff4f8927851d6e47df306b4815025bdd015059760f2d440f1ab",
+      "role": "build/composition source; not asserted byte-equal to generated output"
+    },
+    {
+      "source": "blueprint_function_wasm/src/web.rs",
+      "source_sha256": "sha256:acd31107fd25fed584f6c6f14794015776b487dd357949011990539db83f866c",
+      "role": "build/composition source; not asserted byte-equal to generated output"
+    }
+  ],
+  "dynamic_routes": [
+    {
+      "source": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "url": "/cell-function-wasm/runner.js",
+      "mode": "dynamic import; current HTTP(S) origin only; document.baseURI; requires serving dist at origin root"
+    },
+    {
+      "source": "cell-function-wasm/runner.js",
+      "url": "/cell-function-wasm/worker.js",
+      "mode": "new Worker(type=module), runner import.meta.url relative; same-origin guarded"
+    },
+    {
+      "source": "cell-function-wasm/runner.js",
+      "url": "./pkg/cell_blueprint_function_wasm.js",
+      "mode": "optional standalone WasmTaskExecutor.create/probe API only; absent by design in App distribution; App constructor injects linked Rust validator"
+    },
+    {
+      "source": "cell_editor-aa1dc87845f3f2b1.js",
+      "url": "cell_editor_bg.wasm",
+      "mode": "generated init() no-argument fallback only; absent unhashed name is not used: index.html supplies exact existing hashed WASM explicitly"
+    }
+  ],
+  "wasm_imports": [
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferFunctionResultView_b166ec444e1beced",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_takeTypedFunctionTask_bf1e642ed2ab9670",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disposeBufferFunctionResult_371c4a8e7670d8a5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_takeBufferFunctionTask_91d1637092ada87e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_typedFunctionResultMetadata_0906c3c29a05a96c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferFunctionResultMetadata_6dea3c6104c3dd1a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_submitTypedFunctionTask_a2e89a77a181e53a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disposeTypedFunctionResult_301f454bb0641c52",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_submitBufferFunctionTask_a0413bcf052634ac",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_discardBufferSubmission_39ac64478ec05a44",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_takeFunctionTask_ecb1357baffcddfa",
+      "kind": 0
+    },
+    {
+      "module": "./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "name": "closeFunctionTasks",
+      "kind": 0
+    },
+    {
+      "module": "./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "name": "cancelFunctionTask",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createFunctionTasks_3ba61be172baeb1a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_submitFunctionTask_78b77a59c1f14993",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_8f72ed7c652bf5a2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bind_e0ce24d39d63824d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_error_757e9472f8410341",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_227d7c05414eb861",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stack_3b0d974bbf31e44f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_then_7a850dae4493f353",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_push_bfdf956ba476f65b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_call_6bcf8d3e20937e46",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_Promise_f6320f682f582ddf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_webvalidatedmodule_new",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_keys_6efc298980178da1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_unchecked_363572bdd397d473",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_length_4e1adc0d42e23620",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_actualUnsharedExtent_3217fb243af778fd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_call_c1ad1cb1b78e8130",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_error_8c8dff942c7c4f11",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_70a09ee68d6b1b26",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_17b4858e1eef23dd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_beginning_of_pass_write_index_fa9ae10d5d2804ce",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_end_of_pass_write_index_b54a8e3802b9ae0d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_query_set_f9a94586851fdba2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_timestamp_writes_5f240bbaad97fcaf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_x_58965df5af1ad27d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_y_b79cba22b145de99",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_entry_point_71cef95c137b5774",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_module_392eeaa269f203b0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_buffers_5d0e0c50791f710e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_or_array_layers_e2f074a0284e4806",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_height_f6619158e5735877",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_width_b20525f5f4df4eb8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_configure_1e2c1c9edad07d26",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getCurrentTexture_9f3b84d0eaa6cd95",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_unconfigure_835307f58dc68d80",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_binding_b6cee57f35ac5190",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_resource_8fd8658b30d86ecf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_resource_gpu_texture_view_4cffe7bc7c8e5cbe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_resource_gpu_buffer_binding_33099b25da65b610",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_dst_factor_865ba9aaf187890c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_operation_00a77386523b88f9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_src_factor_6f2c9ec8e4d3d979",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_cull_mode_85d2b4ab0ce3a564",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_front_face_d3f8a2e07e7b25dd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_strip_index_format_70313df755145d5e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_topology_b92cfe523bd9653b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_unclipped_depth_32b7caf29fa5633d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mode_7edfbc344ef9c650",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_beginning_of_pass_write_index_e552c5e8b8bbf52f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_end_of_pass_write_index_8f164f9e60d4ad16",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_query_set_f030702f1b69199f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_bias_95abf479cae3f3cd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_bias_clamp_ba3d0b8348151350",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_bias_slope_scale_6b2584d93f5b9cd2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_compare_a90de4e3714397ab",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_write_enabled_31a821ee1fb3b0b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_23f7f32549751d43",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_back_c54d0443b8b6a957",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_front_3ff3f8385852efff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_read_mask_021ef4271b24352c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_write_mask_ec1c12237e094bdd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_bytes_per_row_1e824a5502b54b3d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_offset_f64_d1d115dd438165b5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_rows_per_image_deb456502f23c260",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_buffer_910a40a90f97cfca",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_binding_81b3fac7f7acaf8d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_buffer_8d0ac64ad20dfc84",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_external_texture_7f966c604c4f8098",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_sampler_89cb4a7efcfc6005",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_storage_texture_786aea7c5773b6c1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_texture_a33be3fe02ac6264",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_visibility_d8a6821789538c25",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_power_preference_b42d00a8facfbade",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_c7987704d29f284b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_code_5d5b0b9e2fd0dca7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_clear_value_gpu_color_dict_a9f763e8372ac1de",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_load_op_c56b1269acc2d51f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_resolve_target_gpu_texture_view_e4c1e3bbb8c27d87",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_store_op_678f33376d741711",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_gpu_texture_view_35f4655788535c4d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_writeTexture_30e592e8c061c3d9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_writeBuffer_f4bb3f54adfe1330",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_flip_y_5a9a7c3fd5a2314e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_origin_gpu_origin_2d_dict_8156da81552cd590",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_211aa06496d82b73",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_image_data_c80600573a809775",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_html_image_element_23fa06e99ca07cc0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_html_video_element_e57b5cacb7b02736",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_video_frame_e4faebda27c393e4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_html_canvas_element_5577621adc0f8ff6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_source_offscreen_canvas_7d49271754887b4e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyExternalImageToTexture_116560f3be856776",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_onSubmittedWorkDone_1190213cee1ecf7e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_submit_077c85cc28e36892",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_b1f0ab13c737f856",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_next_f31ecb8646d2c605",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_done_cffed884d87aa22e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_value_c227f843d21da141",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_typed_7d4574ab4b8446c8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_valueOf_24fc886d85bf55b5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_then_8ebf7f4d2b402f98",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_aspect_b1a9909bf315433f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mip_level_f3745730372683d5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_origin_gpu_origin_3d_dict_0619d4860adb4eb6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_texture_95f2bfdf7767e76f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_bytes_per_row_c28583f0063160f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_offset_f64_a903425d5a8e5815",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_rows_per_image_c6d50d227e634379",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_e02179cf97e95763",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_layout_75dc1ca3f2421cff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_layout_gpu_auto_layout_mode_06a2b95af1043098",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_stencil_b7cffc59ad4da529",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_fragment_d2b0ec97d7cf8d47",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_multisample_ff72a7a5456cbeb7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_primitive_e796cf76f0ff89f3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_vertex_77ed7a1229239b5a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_a_82818effc94f6256",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_b_a3297ee7e7cac3a8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_g_b527ee8a9bed553d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_r_6ece4d74af63364f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_compare_080c9e492ff36990",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_fail_op_b5c64541d1b6b482",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_fail_op_d59d0187e4111dfe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_pass_op_3cf10feb3d76ab97",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_blend_1a801617945f7945",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_7f2bdbfb101b1ae1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_write_mask_42d89f182ade6b2d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_6f69e25822616a1b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_count_d9dc88156fd05bc7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_type_7f7e54057b801caa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_keys_54a4ebbf5c25691a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_ee172cd5f6a96961",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_09e2da5f8522dbe8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_layout_4b5d5b12fbb72a76",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_layout_gpu_auto_layout_mode_ee432e515c357fa8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_compute_bc754d9e37f6e4c9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_message_2aad50368e15e8f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_17202740051e9722",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_entries_6f866302103b81e9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_type_43e0092f16775979",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_entry_point_ac8db535971761fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_module_c9946af218d23b53",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_has_dynamic_offset_0c72ffa900c5a269",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_min_binding_size_f64_897e3cd4496ddec9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_type_79cec55caf4cdb6d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_92cd3811e96b487c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_required_features_bbab71414c45e621",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_required_limits_837f62d865e7cfac",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_GpuValidationError_7659e07b12d4e184",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_GpuOutOfMemoryError_5c3b8a2499f59adb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_entry_point_b70f98f5025a114d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_module_715d37652c4998ec",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_targets_674b33931e512fb1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_a0b034da32cc8a96",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_color_formats_09c913b40390ec8b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_stencil_format_7fdbf2eb56b8265d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_sample_count_4f58e866b57077cc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_read_only_4930681225f8fc3b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_read_only_4a9ed1a220f46a89",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_5080a858117ad2c1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_offset_f64_457756429ede426d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_shader_location_3fb9f6a012eba494",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_access_a099cfbbeec9b96f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_92732ea75d3b79f5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_dimension_f2c5fe4bf927c3fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_Window_a2a6c4d665047b14",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_WorkerGlobalScope_2664448a7c667d67",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_has_eafa12e457ea88fb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_features_dec7bd2fd3d91bd6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_limits_601ad2e086ef8141",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_info_971d8b9db3dae69f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestDevice_5cb8a582e55d08cb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyBufferToBuffer_9c174b96fb08d551",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyBufferToTexture_ff632a21ab3fe3a7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyTextureToBuffer_1234b3210431ad05",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyTextureToTexture_d2e6a1eb3254b828",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_finish_09ec094c10f41e7b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_finish_ec1c191f66a895b1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_resolveQuerySet_770f23fabac49845",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_insertDebugMarker_1b83135bb1c34c13",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_popDebugGroup_fc6cf5f2069b07ea",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pushDebugGroup_356e96c0f79bab32",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_label_7add8cb37a6ef98f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_beginComputePass_b9a325184985e6ff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_beginRenderPass_3c53642423af50dc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearBuffer_82ba999c294f42fb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearBuffer_3d5a3057c3c8a9bf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyBufferToBuffer_01766818654a9868",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_wgslLanguageFeatures_7fc49d2febd57ad1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getPreferredCanvasFormat_0ef5034c8902201b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestAdapter_a539af006419f2e9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_aspect_9de5253d4c460895",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mip_level_03ed7bbd0ded367f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_origin_gpu_origin_3d_dict_abd0dec737979786",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_texture_4e0ee4c98ac25b81",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_premultiplied_alpha_6d23532454ce9a12",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_size_00652f74c831ee7c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_usage_eb336a28af1c9fcf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_destroy_637537007d9eaa44",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getMappedRange_fb54c6327b2d8d20",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_mapAsync_b0597127f5037286",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_unmap_6a96b14c9ef5f7f5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_c3eaf136aa464cba",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_dimension_3da9d03131a9f446",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_283dca56552f07a3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mip_level_count_44bc46a1ae6f6daa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_sample_count_481c255a12054e1d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_size_gpu_extent_3d_dict_adf57388ab1d4f18",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_usage_d53ee6f0c7aedbfa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_formats_427069064d8b7139",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_9c2a186152427ee0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_color_attachments_622fe2d5997fda7a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_stencil_attachment_54a8922f5fbe08bf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_timestamp_writes_de6a09f299b71b76",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_x_f470b03dd54724cd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_y_4c44eb40ebca5bfc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_z_2e6820ef0f5821ed",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawIndexedIndirect_d01f2181b905a0b5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawIndirect_269c8a4880a070c8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setIndexBuffer_01327df91742b73e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setIndexBuffer_241097e303986c14",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setPipeline_b6f981027e02cd16",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setVertexBuffer_6db3b60e99280744",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setVertexBuffer_cbf4ca1627c02f4c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_insertDebugMarker_9ab854feedaf4b8d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_popDebugGroup_87cc10f02f9baa29",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pushDebugGroup_20949a2b29d3bd19",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_draw_086a9578fc9898c2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawIndexed_638959aae942557c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_beginOcclusionQuery_f86da62bc2698f21",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_end_b57473834b877409",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_endOcclusionQuery_357622c54ce0b5bb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_executeBundles_3fdfe6a4384e53a3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setBlendConstant_c6cbc557f3f85fa7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setScissorRect_889235eeb784732b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setStencilReference_48705a9a2cceae02",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setViewport_c0be08dcc8965ccf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setBindGroup_418c3e0eb6943ce0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setBindGroup_11bdbb60cc8b54b9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_multisampled_039f032dc4b67367",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_sample_type_ebc5fcd029513bda",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_dimension_893e2d16561e56e8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_array_stride_f64_6816040e5e7598c3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_attributes_9e38cb1dde387a5b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_step_mode_3cbbdeba1e5dfd62",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_gpu_afdd4387c7afe5f9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_612add98a4398f92",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_bind_group_layouts_458c44ba55100b82",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_alpha_106f21a936a85eba",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_color_8ecace4011f47d2e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxVertexAttributes_5cf6392c4e9033fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxVertexBufferArrayStride_548baa887375d865",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxInterStageShaderVariables_8c4a1d727e2aa35a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxColorAttachments_d924670762b9e250",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxColorAttachmentBytesPerSample_c4cd9126f6d287c6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeWorkgroupStorageSize_57b297355cfb6204",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeInvocationsPerWorkgroup_707a3868f7cebb59",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeWorkgroupSizeX_0a4d99463cbd6e5e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeWorkgroupSizeY_85123ea0587f7558",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeWorkgroupSizeZ_a3186b4c5267d44f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxComputeWorkgroupsPerDimension_4158f95e673d54c4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxTextureDimension1D_aabf6add54decfe2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxTextureDimension2D_dd598b27e9c0c1c4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxTextureDimension3D_f944266c65dfd1a9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxTextureArrayLayers_0e699147ad00502d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxBindGroups_4e424afe6ce86ca2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxBindGroupsPlusVertexBuffers_52369f089736ef9d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxBindingsPerBindGroup_7d035da36821c44f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxDynamicUniformBuffersPerPipelineLayout_0e835fda711fc7e6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxDynamicStorageBuffersPerPipelineLayout_226b0b70910aa16c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxSampledTexturesPerShaderStage_6675f5e91d9a728a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxSamplersPerShaderStage_1910fa38a6ed1e1f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxStorageBuffersPerShaderStage_a285f3ebca51ca0d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxStorageTexturesPerShaderStage_7aa946f0fc322a2b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxUniformBuffersPerShaderStage_bee5f00a4d706c7f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxUniformBufferBindingSize_59fa6be7cfbeeb53",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxStorageBufferBindingSize_2e244bded070b18d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_minUniformBufferOffsetAlignment_ab7d52a5293b22bd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_minStorageBufferOffsetAlignment_5ba9b77792bdadb3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxVertexBuffers_75d881156591f5da",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxBufferSize_423f4a084e32a195",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createSampler_9bd91d7e928c0060",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createShaderModule_cefa51336cb288ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createTexture_ed7e9fc04dd54d84",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_destroy_275564a0a8b8d071",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_popErrorScope_182b8e03671d81ef",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pushErrorScope_fa7df784c43bdb51",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_features_5cac120c28ba0475",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_limits_06bcb36c8409843b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_adapterInfo_f9744bfff61e772c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_queue_7b62c28143d44293",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_lost_bb454eb62101af1a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onuncapturederror_bb813f1102da2296",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBindGroup_f539b26ca341308f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBindGroupLayout_b1bd63b4e88459d8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBuffer_d800e9b1d41b2ee5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createCommandEncoder_3352d1ffc36c6fc0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createComputePipeline_224fa2618d9948a0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createPipelineLayout_6eab52c327118937",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createQuerySet_2dc8cde53df9849d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createRenderBundleEncoder_b043a947140f8b17",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createRenderPipeline_0ebb7ebc653e9207",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_3cb2322e6f6db14c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_address_mode_u_a68737cf5d288f95",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_address_mode_v_b1c3c45933f540d1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_address_mode_w_889c31cf7022c764",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_compare_817cf3695599eaa6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_lod_max_clamp_db24179f67f3aa31",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_lod_min_clamp_2bbce566e9fefa04",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mag_filter_db8e6b42d4f8846d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_max_anisotropy_84749fdcec362dc4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_min_filter_d435bbfc5a637757",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mipmap_filter_62fb49a84b0747ff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_buffer_1548ae88a9188037",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_offset_f64_127e8a0aa5c5485a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_size_f64_2f591b0654540477",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_description_83b8a393160021b9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_subgroupMinSize_03feb6ee0cda6775",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_subgroupMaxSize_b43be0aa16182403",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_isFallbackAdapter_4c8cc3b18677460a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_cfe64bca8945ee30",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_entries_f26b77ab9548e906",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_layout_454e3a091b390cd4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_alpha_mode_5544568dbac50280",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_device_210484a77b675c9c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_f009e603f7d4c28e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_tone_mapping_320c1aad31db2e7f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_usage_2365e2704b1fdb10",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_formats_9c2f01a6f3b365c7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_3f2ccaafef5ff7c9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_array_layer_count_22afa0a979e4ad55",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_aspect_a48d046965270281",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_base_array_layer_2435ba92c80346ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_base_mip_level_8b6093e875e7c65d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_dimension_56332450afa3e0c0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_format_66735b94bd868ba2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mip_level_count_047936c630acee7b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_usage_1ee33d98267e787d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createView_da41c2d2cb212715",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_destroy_249478e98a7943d5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_clear_value_e30a4c754c6b3b26",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_load_op_932888016d762d3e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_read_only_be790175a1c2db9a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_depth_store_op_9054814f164ab55d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_clear_value_a321b0e045bfd8c2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_load_op_37d20deccb26a0f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_read_only_75fe66a2356d6e92",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_stencil_store_op_501f91638dd386e6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_view_gpu_texture_view_a532c825c52042c0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_reason_b4fa3af867fc4430",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_message_ab4cad9eeb386607",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_alpha_to_coverage_enabled_3372ce329447b8f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_count_8ff0c9474e39a849",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mask_c1079e551ec360dc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_label_2fefb39c0e0dbbe8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_mapped_at_creation_3f320fef6761b02c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_size_f64_e844c985b8f95261",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_usage_f3e34822998d2147",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_includes_c0f578d8314b8dbf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_scheduler_b35fe73ba70e89cc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestIdleCallback_3689e3e38f6cfc02",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_scheduler_a17d41c9c822fc26",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_postTask_e2439afddcdfbb55",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getOwnPropertyDescriptor_4a4c6c46eaaf8da4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestFullscreen_b977a3a0697e883c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_webkitFullscreenElement_4055d847f8ff064e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_webkitExitFullscreen_f487871f11a8185e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_prototype_0d5bb2023db3bcfc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestFullscreen_3f16e43f398ce624",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_webkitRequestFullscreen_c4ec4df7be373ffd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_catch_e2134ef6dcdb69ed",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_animate_8f41e2f47c7d04ab",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_cancel_65f38182e2eeac5c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_play_3997a1be51d27925",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_Window_c7f91e3f80ae0a0e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_userAgentData_31b8f893e8977e94",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_brands_b7dcf262485c3e7c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_brand_3bc196a43eceb8af",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getCoalescedEvents_3e003f63d9ebbc05",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_offsetX_a9bf2ea7f0575ac9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_offsetY_10e5433a1bbd4c01",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getRandomValues_a608c4436c19407a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_performance_3fcf6e32a7e1ed0a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_now_e7c6795a7f81e10f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearBufferiv_a6017e170f127402",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearBufferuiv_a7ff44fb5a19e886",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compressedTexSubImage2D_fd0d06f029b00475",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compressedTexSubImage2D_26483f478d06e5b6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compressedTexSubImage3D_ca08254972ab7956",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compressedTexSubImage3D_916c6fa47a2c6ca4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyBufferSubData_4649cb7afad601b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clientWaitSync_1e222800321920a4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyTexSubImage3D_a6674efc4225de77",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createQuery_731629e292b35522",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createSampler_ebfb34feb26878f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getIndexedParameter_d4437eb4ad4a0bfa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getQueryParameter_145128cfab5de56d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getSyncParameter_f4eeca8570f06af5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getUniformBlockIndex_db57fe2d6ed6af2a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_invalidateFramebuffer_4538559f02a556ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createVertexArray_9411e94d2ee6864e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteQuery_670219eac170c9fb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteSampler_a7f5bf9c8096d80a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteSync_5f19ce0564df8ade",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteVertexArray_a810728c9f325e4c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawArraysInstanced_0ef1fbcdba111c38",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawBuffers_9b22ea9d8f6a15f0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawElementsInstanced_ea7d6b71beea79a4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_endQuery_4eea0267f103b625",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_fenceSync_13999b65854e9b9b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferTextureLayer_7c877ec2a0f9220b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getBufferSubData_2c901ce3bd14301e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_readBuffer_1679a4b6dcd78e30",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_readPixels_5d75a0ec1e2aab33",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_readPixels_c60bfe6126f65619",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texImage3D_3977c422ce82cf99",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texImage3D_2bba05e03e9def07",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texStorage2D_eb27b3383d99c349",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texStorage3D_cb53309842f2c8eb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_6218009ef1e27c0e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_renderbufferStorageMultisample_5d9012ce50f133e3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_samplerParameterf_34605394359af7ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_samplerParameteri_ff1f558c8f43a220",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texImage2D_8c5d6403fa51874d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texImage2D_6fca8c58ea7e4c8e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_0542ae723245dd04",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_0721d9d910ecf097",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_79b4ac26a5580960",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_892cfa51f196ee93",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform1ui_58cbbe1a93e44a02",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform2fv_6a494ce09154afdb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_21b4316b692aa7bc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_11c39463147c9d38",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_6458575ddb6df6b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_c65a616189ed3b19",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_ad76ff2925daf174",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_f99458987d5b061a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_805532d56bdd814d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_747bc81ed2ed4116",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage3D_7a674dd9403f8be3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform2iv_5c591a2edfd26c45",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform3uiv_c972de1ee5eb2b48",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4fv_95b1afba56301916",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform2uiv_aaa076c2f50b5c86",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform3fv_2e139d144894f1ec",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform3iv_f32512d7179442f8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4iv_1269cd3a3f01909d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix2x4fv_2b66cdeb52233873",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix3fv_303d7eef53df7ed2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix3x2fv_67c65614f0e122e8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4uiv_13ca9c250b538d85",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformBlockBinding_d97dbfc1886608c9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix2fv_4a95dd9315ceafce",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix2x3fv_18f2ff07b55f7458",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix3x4fv_e3bd46b1bf5227ed",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_vertexAttribDivisor_e2a9ba8c397af61b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_vertexAttribIPointer_660e209bed7575ab",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_activeTexture_79f1f4662ee9ed93",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_attachShader_74ecf95efc73ee58",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindAttribLocation_601c8f14be6021f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindBuffer_f1f33e087b91687c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindFramebuffer_6c6a9caf742c2cdb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindRenderbuffer_a5af5373faa4fb14",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindTexture_e8a625bf5d240b0f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendColor_7b3873c65a61b8a7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendEquation_9a5ca6936a9438b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix4fv_e411faf4de6021c5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix4x2fv_c59133281828fe8e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix4x3fv_dc85828b88505234",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendEquationSeparate_a63d5c1a833c1137",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendFunc_ad7d043180d4f86a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendFuncSeparate_1afc51f9c96486b2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clear_55f5d5ab26fe80b4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearDepth_a4e9a96e0b87fadb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearStencil_bd3508b2e4a055c8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_colorMask_dc6ca7d28d90ca79",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compileShader_cabeb4aa8cb42914",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_finish_646a6b6ddc91f563",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_flush_824eea12383b8cca",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferRenderbuffer_aa5275e6a52dc6bd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferTexture2D_ee6a0d85fd7083aa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_frontFace_b3888c65efdb32fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getExtension_112db5d69fdfc10f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getParameter_7f269432cd46eb73",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getProgramInfoLog_0e335b65673afba8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getProgramParameter_2a5860ab824690ec",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getShaderInfoLog_e66ab6619bcd208d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getShaderParameter_d542b1412563ae42",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getSupportedExtensions_67cde11dd49cad1a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getUniformLocation_03b9677a8f868582",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyTexSubImage2D_f1d2043ea68078f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBuffer_77a9a8580e5123cc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createFramebuffer_ac4ca0fc2cfc1bd1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createProgram_89a2bb21dab7e222",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createRenderbuffer_3605e09d07f5a422",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createShader_70a84327b207bda4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createTexture_a409a8c7972e99b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_cullFace_3e14866a0c370004",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteBuffer_54e287dbecb17d6e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteFramebuffer_6c3b62109b65e8de",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteProgram_c990794adb74a326",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteRenderbuffer_be22a49b59807a79",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteShader_9b34ccd212c66de7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteTexture_4cc3a009d8de3629",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthFunc_fc1a3d2fde41ec92",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthMask_e85b064c1ee5147d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthRange_2b6920405cfb1e3d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disable_6907c683adc38e04",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disableVertexAttribArray_b985896436c82562",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawArrays_983f352c9e94d800",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_enable_9fb8e4de75a17155",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_enableVertexAttribArray_ad4d8ff487ea8fe1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_vertexAttribPointer_b6db7a62b9bda090",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_viewport_704a6159fb0395cb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_linkProgram_e408ee5f93686f1f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pixelStorei_1bc7980b82e1ba4b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_polygonOffset_a97069c9fe385bff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_renderbufferStorage_2b50da85624a8b73",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_scissor_d896348c98d0c9ac",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_shaderSource_108c27c8694ef4c0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilFuncSeparate_fd17ac8961fd8359",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilMask_cb69051e26a265bb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilMaskSeparate_d0910e6d55b4605a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilOpSeparate_cb0bb47587f022de",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texParameteri_e127aa385b821d68",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform1f_6067a9c69ed38c8b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform1i_89c631d199860f60",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4f_b9880b3e743b1cf3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_useProgram_fcab4319331e0094",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferSubData_bb3556faa77ce63a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearBufferfv_5c3233abb46232dd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_beginQuery_8c123fa7e7aec2a4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindBufferRange_34928ebaef37fa71",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindSampler_06a184f24b4f473a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindVertexArray_4687bb1e8b327fc9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blitFramebuffer_beb217dd67c23446",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferData_5d0d376bd14d58f3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferData_c074912da5a8e8c2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_WebGl2RenderingContext_015d221b904a3c7b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getComputedStyle_89f9e5c4de4b7edf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_matchMedia_0e1d9f8bfb0f1f46",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestIdleCallback_a3ab6672665bc9a2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_indexedDB_2d959d90beb14c29",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_performance_d96ad0b441f4510a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_cancelIdleCallback_0c22b316f4fd67e5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_cancelAnimationFrame_4fc0f227c45abccf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_requestAnimationFrame_4988887658fcee2e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_queueMicrotask_f173251ad502837f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearTimeout_dc6554a9312cb919",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setTimeout_f511da46f7279b2b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setTimeout_7b1dfbeaccbf9bb6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_innerWidth_1553ed0783afe5b4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_innerHeight_f0945dfd6f2d3a87",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_devicePixelRatio_da557bfb3b99fb02",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_document_c7f486c52d63d24e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_location_382075cf6a393ad4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_navigator_d217ca64c4bbff48",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_Window_a3b8566f0a9c5d1a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_activeElement_a40cd04e4e5cfaff",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_fullscreenElement_ed7ec71fb58bcc4f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createElement_b9024dc5ba95ac27",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_exitFullscreen_68433121607a460e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getElementById_ccc92d66acf76819",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_querySelector_5b1d9ebad373dc9d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_querySelectorAll_fdbf93e11103921d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_body_7d83a19bffb260db",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_visibilityState_772c1fee874f04fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform2fv_f85b3b2779a6c2b9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform2iv_63a2ba7206eaf2b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform3fv_dfaba6b65cfc2c2b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindTexture_7858cc136e95ec24",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendColor_25f3208af2a1a86f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendEquation_1636f14afa7d37d0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendEquationSeparate_7255a352fb614ccb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendFunc_041c4d7dc50ac8c9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blendFuncSeparate_222d39ec0d6bb147",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clear_faad852996d5b5ca",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearDepth_ea9081c357d405be",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clearStencil_8c03daa5a936cf97",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_colorMask_ee5503a19adab893",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compileShader_dada15a718167c7f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyTexSubImage2D_b5dc78e744bb31d3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBuffer_b4dd77c6c40a2e87",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createFramebuffer_aa440c781a6c7da2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createProgram_e43ace4085d1086d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createRenderbuffer_42eeb481e4c92ff2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createShader_4d944e14daceede8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createTexture_ecccbb9df64e8c81",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_cullFace_b64f84debd112644",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteBuffer_c9dc22cdbb93ffbc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteFramebuffer_977fae88c7df1c6f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteProgram_16fe8b000141443c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteRenderbuffer_1066bd086097d9c0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform3iv_700228c611ca323d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4fv_0763a5cfb3d561c9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4iv_84dc6c0b2ea09256",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix2fv_554c771038fd18e7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix3fv_a9db97f34b3706b3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniformMatrix4fv_db6f9ad4f00e3b76",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_activeTexture_e6dac82eb23d9409",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_attachShader_bfb57af27e3c4a25",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindAttribLocation_f97028966e63a9a0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindBuffer_24fab2b14c509d6f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindFramebuffer_dc00cdd13fca80a8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindRenderbuffer_27f21bc7608d07e3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteShader_7169f1760153b284",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteTexture_5f176c5fb10209e7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthFunc_e3cb63d0ea760f4f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthMask_77fed42fc2117471",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_depthRange_6e341dd878a6597d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disable_71ea0d3d0529f100",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disableVertexAttribArray_45e2fd394cde8686",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawArrays_bc085b67da45ec03",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getUniformLocation_20bad5ce4a0aaae4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_linkProgram_794fd290a759542a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pixelStorei_d540c25aafa93789",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_polygonOffset_f99887a0cc3d7df4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_renderbufferStorage_2eb3d4343d1a1c6e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_scissor_c53448a6fa939bfb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_shaderSource_82a2cbfe223a86e0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilFuncSeparate_d7b5956ce3fe1272",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilMask_4a8c4bda850006f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilMaskSeparate_5f3823dfe31289be",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_enable_9fca6962aca10f48",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_enableVertexAttribArray_db5eef27f6b32c4a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_finish_0ce019eb398085de",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_flush_c4a6f752e79bfc53",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferRenderbuffer_f5e60406b8ee912e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferTexture2D_7a85448ff0ab4b2c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_frontFace_77f09a7664c8cd54",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getParameter_031885c3618c2d0c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getProgramInfoLog_82aa11c9d7e8d96e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getProgramParameter_1a93fd2f4dcc0622",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getShaderInfoLog_416aea280f6fdf84",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getShaderParameter_b19fb6adcff77066",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stencilOpSeparate_3fe9feaf978f0a17",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texParameteri_1fea50207adbfd68",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform1f_d08261cd87e412e0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform1i_25a3df9f69c2f765",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_uniform4f_b5ea01e0388c425e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_useProgram_7019ac9ef4bdbe96",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_vertexAttribPointer_ed019b681b1aaacf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_viewport_f9d3214251b38c39",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_readPixels_dcde619ca94b6296",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texImage2D_1b8d273f15622f0e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_texSubImage2D_339324fe86d9879e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferData_9ce5cb209386d279",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferData_b58d3ee720ef8b13",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bufferSubData_1210904a130da787",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_compressedTexSubImage2D_08a73ef1b07eadd4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_querySelector_e621a716a5ee2aa9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeAttribute_8ce0ab2fa42b383d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_remove_2d9ed324f8c6126a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setAttribute_8c84e9351986b1f6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setPointerCapture_b8446eaac3edc11e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clientWidth_669677d957e958c7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clientHeight_8669994caeda015c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_innerHTML_ffa3d7ec0128d447",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getAttribute_b12f8535a2cb5368",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_id_dc5bd387fca63e7d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_className_f682baa8f21f2696",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getCoalescedEvents_52c8badb417d6e40",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_showModal_a3340672ac2e89cb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_href_b71c45f5af21e641",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_framebufferTextureMultiviewOVR_64b070ac25c07833",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_box_334f2086d2b008d0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_close_5a622b4cb725a7ba",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_9293d61efea033e6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_persisted_d62432fd840e3288",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_width_f52a20e39808b138",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_f186a04cfefb51d0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_height_1202ad0eab43cbe0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getData_b19c87e3887bc0cb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_12e5d807044fbfe3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getContext_5ff6bd600503b094",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getContext_db25e9527f2ccc08",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_search_685c8e05aa5dd9ba",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setData_f099ea2a3a271149",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pointerId_b8c496f0172b1473",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deltaX_948c3a4bd666561a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deltaY_635e57899c7ee3a1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pressure_1021f185ca9ffe6b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deltaMode_1f7b0a593ff1ea16",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_pointerType_753a9c4f0e3018cc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_download_d283890e2bcca821",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_close_615066aa2ea26775",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlAnchorElement_282a8e09d28260d3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlDialogElement_30e88f69fb346308",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getContext_2c75bba1a1c9739b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_length_c0ad739f2efc455b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_addEventListener_9534e2dc12044ee4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_66aa90c49c0d309f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_addEventListener_4967264d5d055e3f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_create_389985224a53c83d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_userActivation_5c8e3165fca29a4a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_result_1ee542654b519ece",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeEventListener_4c9706814dcfaf79",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_data_aa7ba49b34c0d883",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_name_9240af9c79ef35aa",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeEventListener_ce112b80f91bac74",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_sample_rate_bf2c85a135102443",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_userAgent_8f029431f94bc023",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onsuccess_4e8073573d1f2b4e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onerror_1938848fb2ee8cc8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_storage_e5a80a8d06ffee62",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_b5e609025d3f7451",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_width_4c3a2252e0dea033",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_c15ee46a1345e9af",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_height_698fb3b255bc1348",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getContext_e0c05ffee530bdcf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlCanvasElement_4d7e131643d814c1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_File_388508da6a606d0d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_contains_322c48b603c87d38",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeChild_2d5088cc0caca88a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_size_338f1717fbf84c4e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_contentRect_d4183dcae16ce988",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_devicePixelContentBoxSize_b18683fceddaada3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_isIntersecting_4b154fb6df9d9a6d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_with_u8_array_sequence_d189f1c530aae28a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createWritable_48e9fe4d9f57480d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_objectStoreNames_0d5b2223ea497c57",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getFile_7642c5fff507ba3c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_copyToChannel_d44519dff4232caf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_with_u8_array_sequence_and_options_19dab14721682b5e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_a313bf260f9bdcc3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_with_str_sequence_and_options_01ed9e0eee2dee62",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_postMessage_141ac2f98c91b91b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_arrayBuffer_432de2b072afe7fb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createObjectStore_615d9f80ee29af47",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_textContent_729c78ca859aa5a5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_appendChild_0a61ee9a9da4556f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_transaction_a42a399637cea7ea",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_IdbDatabase_ae33ffa3aa7692d2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_FileSystemFileHandle_aba527fd4c84a882",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_buttons_fc06c2cbd043b4af",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_movementX_62898caae699dffe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_movementY_b1dec3289b6b61b0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_videoWidth_a40ca72a78a0e959",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_videoHeight_ac16fdd7a5b16a1b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_port1_b0733193296d7a5e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_d0cecdd4b12bd7a1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_port2_67ad56c6c0fbc6e0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disconnect_cef5c809f09463bb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_d29385e3b529c998",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_observe_232627fdd95d3d31",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_observe_756a715b58148858",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_displayWidth_3edf5aa37d80fea7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_unobserve_a811aa8fa2d41747",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_displayHeight_2b21a5005d134a33",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_maxChannelCount_1dbf8bbeb9133e43",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_write_cf0a33f74a3ab40b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_ctrlKey_ba07ac4b2ea90600",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_shiftKey_9dd20e0fb9da6eb5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_now_0b7736bc17fd7719",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_altKey_c75bf4903a5db4c2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_metaKey_feb71e77f26b1a4c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_button_f6aa74c65b739064",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlButtonElement_5a447ec65f8a3786",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_FileSystemWritableFileStream_11d6da1185f258b6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_put_7d52c69d9da5ab22",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_ed00ff58203694ce",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_b037e7cb74548d4c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_contains_6f0186c842f4c23e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawBuffersWEBGL_6cfb1b5e064e9ed2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawArraysInstancedANGLE_1161faf698564d6d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_66ae60ec9345f56c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_drawElementsInstancedANGLE_da080f7c11a85ead",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_open_56eb9bc2b4228b89",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_d011730144e088ea",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_c4580c9df5672fa0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_vertexAttribDivisorANGLE_5bebd4490e25d0f4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_disconnect_8a5b253407e50a15",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_observe_bc1f04a1edf992f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bound_b651b81f2b3f6e0d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_lowerBound_7292b806b9603651",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onabort_1d0052c8998c83c3",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_delete_c66e14397c562c32",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_oncomplete_18b4816241642ed1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_a1a386ee18563120",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onerror_eddf5d542c5b47d7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_objectStore_54d81e3f83434edc",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getAllKeys_f4d9d1ce57225018",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getAllKeys_e61e47dd10d3aee4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_style_b79c69cee0c004b9",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_oncancel_6306e477a9ae97b1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onchange_1eb7fb56e3a466df",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onclick_dfc030b9ed74c27e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_click_842edec52299234d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_focus_c1b2d4962209010b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_innerText_fc1e11259abea237",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_hidden_7eef60d46b7aff74",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlElement_bd89ce6abf9dad44",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_navigator_d25c0f071226f233",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_multiple_77c8717590dc16ea",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_type_5904600aed60e21e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_value_23f51d0287ae7cb7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_start_7345f3778f797a7c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_files_054ebec12ea09826",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_inlineSize_199278605b83587a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getDirectory_31689baa30c0e94c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_blockSize_726f0afadf8c1f3f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_create_8c556c6febf6436c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getPropertyValue_778f881c5d299730",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeProperty_25befad3d8dc7839",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getDirectoryHandle_df6fb6f1fc6240ed",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_setProperty_6139dd07828b5817",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getFileHandle_fbeae17e3423535f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_channelCount_845d3104f7b43b09",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeEntry_c72a6de718a4679d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_connect_e023f719883a661b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_buffer_2e6219933b86cba7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_accept_104718df60c7865c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_HtmlInputElement_086894dc9c868a64",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_FileSystemDirectoryHandle_a5c1bdaafba684ca",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_isActive_bdbf773ac8fc89c8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_bindVertexArrayOES_c947f00135eda668",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createVertexArrayOES_083ec6fc6262613d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_deleteVertexArrayOES_8ddbff0c3c4bd01b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_media_3c7312769177acdf",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onmessage_1feaa3e121748d93",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_matches_0c791086704a6cb5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_queryCounterEXT_c9fb8ad39c35fdf6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_close_36187477a6c49330",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_addListener_d7f516abc7fe0d86",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_isTrusted_6465adebe024c9dd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_postMessage_dda77c4ed589be84",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_removeListener_5a1b70f595f5cba6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_start_a5f7d46ef74dd76f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_altKey_fa381deee4b395cd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_ctrlKey_785e802b8798af13",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_shiftKey_2b651c3e5a9c07f5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_metaKey_3f9183dfd5e1b726",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_location_4cfd4b7727d1ad11",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_repeat_01e85ccb1bcef326",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_preventDefault_4235a4ccf8540533",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stopImmediatePropagation_971bf87268c4a697",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_key_d29d670923b81510",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_stopPropagation_39aa52c205e873cd",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_code_de6c620a1a241f59",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_resume_336e7e7c46f8a5d2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_revokeObjectURL_a970dba2663e007c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_02c0367ff32493ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_width_d08fb86ea0ec530f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_391858e9c0c3083a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_height_fe165159c57dfd3e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_95e4d462165c92ae",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_type_69954a3c7c11a724",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onmessage_bec373724a5e6da4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_destination_72de671caa9ee77c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_4971674b3561f783",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_close_4332c4b8dd0a0236",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_currentTime_74eeeaa9d161e8e2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_postMessage_e79e7f7ed7cacd02",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_state_e5d9e45e5c424e2a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_onupgradeneeded_49d6dd635034b91f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_with_context_options_5758a8c3514075b6",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_close_645ed9c0a6a8c44f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBuffer_5d3f272956b1af2e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createBufferSource_03975fad77966b56",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_createObjectURL_7dadebfd232e594a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_signal_45367c6c2255877a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_baa0a0207935dd43",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getSupportedProfiles_abd53cd63178e1e0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_abort_76dea11221098ae5",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_clipboardData_21dbd4d02fe62f91",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_log_363d83b9114c8831",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_info_f25c01bee103395d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_warn_d3544c7814fab534",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_debug_eb092a10b3338acb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_error_756c5934221e6fee",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_error_b7e73e671a58a488",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getRandomValues_26c0cdf963e46393",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_now_171d95861c69ab70",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_then_b830475380919203",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_resolve_35ec7e0c6af4c82c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_ffa92086ea89f79c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_of_1a3f47170341cefe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_of_1c173c2ad96e2f7e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_from_a39669ce566077da",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_call_269c5566fbede3eb",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getTime_65922ba0b59d55a7",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_getTimezoneOffset_6e4850ad528ac37d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_180f1022bb6ee517",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_0_35540e542ba689d2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_now_d1fb6650485d7f3e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_bebc3f4757acf305",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_is_61443cc073056436",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_1da3429bc3c4541c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_from_slice_4ee02165f9de919e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_new_with_byte_offset_and_length_492c969e8b5da8a4",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_buffer_4a989bded7035f57",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_length_31bdaf014f5fbde2",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_9cfc0f17d60ff0af",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_prototypesetcall_ae9f5e7459250748",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_static_accessor_GLOBAL_THIS_1e7044f654e934db",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_static_accessor_SELF_d8b50611246a6d92",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_static_accessor_GLOBAL_8eb4cd83130a11a0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_static_accessor_WINDOW_fd0bc376bf0f8b42",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_instanceof_Uint8Array_598adc0fef426aa8",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_run_f19543b086e90d43",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_queueMicrotask_85c90f6987555d65",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_get_989d0a1309644f2b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_has_464f8b9416279d65",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_set_a377297433dfea63",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_queueMicrotask_f6a1fa10b81d1fc0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg_static_accessor_CREATE_TASK_04be768c473932c0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_throw_5d9e815e6fdf150f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_is_null_5160b3e381865372",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_rethrow_dba7bb2caa14ba21",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_is_falsy_4502df4d571fca70",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_is_string_c4f7cb494a2a21f1",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_number_get_1dc732b810cb937c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_string_get_92ab86bb19cbc12f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_boolean_get_7a12af2b3f899c5a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_is_function_fcda5e3902d732fe",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_debug_string_0e68cf47c9cbd9b0",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg___wbindgen_is_undefined_8c687d0b90d5b524",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbg__wbg_cb_unref_997e73d32238e655",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_init_externref_table",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000001",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000002",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000003",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000004",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000005",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000006",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000007",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000008",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000009",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000000f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000010",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000011",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000012",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000013",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000014",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000015",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000016",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000017",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000018",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000019",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001a",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001b",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001c",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001d",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001e",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_000000000000001f",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000020",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000021",
+      "kind": 0
+    },
+    {
+      "module": "./cell_editor_bg.js",
+      "name": "__wbindgen_generic_0000000000000022",
+      "kind": 0
+    }
+  ],
+  "remote_runtime_endpoints": [],
+  "wasm_embedded_url_host_occurrences": {
+    "github.com": 5,
+    "www.w3.org": 371,
+    "ns.adobe.com": 2
+  },
+  "wasm_url_interpretation": "www.w3.org and ns.adobe.com are embedded SVG/XMP namespaces; github.com diagnostic references. These strings are not fetch sites. HTML/JS closure has no remote URL, linked WASM import table has no network API imports. Not a general theorem about all future user-authored data.",
+  "requires": [
+    "Python 3 standard library for included launcher; keep process running",
+    "browser that supports the App WASM/WebGPU and module Worker APIs",
+    "HTTP loopback same origin with COOP same-origin and COEP require-corp",
+    "project/resource package inputs plus local browser project storage; .cellpack does not carry grants",
+    "external Internet may be disconnected while loopback HTTP is reachable"
+  ],
+  "not_supported": [
+    "file:// startup",
+    "CDP Network.emulateNetworkConditions offline=true as offline acceptance: it blocks loopback Worker script fetch too",
+    "Service Worker/PWA installation or cache-only launch without local HTTP; no service worker supplied",
+    "whole project/OS/browser/graphics-driver portability or guest execution proved by static inventory"
+  ],
+  "reported_negative_evidence": {
+    "source": "root actual browser run; preserved artifacts independently read/hashed here",
+    "screenshot": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-network-offline-first.jpg",
+      "sha256": "sha256:1ec9e90428de11fb95a16b016b9cba87ae3aa5c4d14520250cabd0eb79c45d07"
+    },
+    "events": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-network-offline-first-events.json",
+      "sha256": "sha256:a8c31c0326573075dc515dacb5fae42ce042bbf96e10d3f4a9bb6f8f89c24dc1"
+    },
+    "observed_event": "GET http://127.0.0.1:18125/cell-function-wasm/worker.js followed by Network.loadingFailed canceled=true errorText=net::ERR_ABORTED",
+    "interpretation": "expected limit of browser forced-offline mode; screenshot/events are retained, not rewritten into successful offline evidence"
+  },
+  "commands": {
+    "inventory": "python3 /Volumes/App/codex/cell/blueprint-function-library/m5/build-web-static-constructor-final-inventory.py",
+    "serve": "python3 /Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/start-offline.py --port 18125",
+    "open": "http://127.0.0.1:18125/"
+  },
+  "checks": [
+    {
+      "name": "local reference index.html → app-icons/favicon.png",
+      "passed": true
+    },
+    {
+      "name": "reference exists app-icons/favicon.png",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → app-icons/favicon.svg",
+      "passed": true
+    },
+    {
+      "name": "reference exists app-icons/favicon.svg",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → app-icons/apple-touch-icon.png",
+      "passed": true
+    },
+    {
+      "name": "reference exists app-icons/apple-touch-icon.png",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /cell_editor-aa1dc87845f3f2b1.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists /cell_editor-aa1dc87845f3f2b1.js",
+      "passed": true
+    },
+    {
+      "name": "SRI /cell_editor-aa1dc87845f3f2b1.js",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists /snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "SRI /snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists /snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "SRI /snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "reference exists /cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "SRI /cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /cell_editor-aa1dc87845f3f2b1.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists /cell_editor-aa1dc87845f3f2b1.js",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → /cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "reference exists /cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "local reference index.html → web-splash-cosmic-ark-v7.png",
+      "passed": true
+    },
+    {
+      "name": "reference exists web-splash-cosmic-ark-v7.png",
+      "passed": true
+    },
+    {
+      "name": "local reference cell_editor-aa1dc87845f3f2b1.js → ./snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists ./snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "local reference cell_editor-aa1dc87845f3f2b1.js → ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "local reference cell_editor-aa1dc87845f3f2b1.js → ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "local reference cell_editor-aa1dc87845f3f2b1.js → ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "reference exists ./snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "source/static exact blueprint_function_wasm/web/runner.js",
+      "passed": true
+    },
+    {
+      "name": "source/static exact blueprint_function_wasm/web/worker.js",
+      "passed": true
+    },
+    {
+      "name": "source/static exact app/cell_editor/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "App dynamic runner same HTTP(S) origin enforced",
+      "passed": true
+    },
+    {
+      "name": "runner Worker and optional validator URLs same-origin guarded",
+      "passed": true
+    },
+    {
+      "name": "App injects linked Rust validator; no standalone pkg required",
+      "passed": true
+    },
+    {
+      "name": "Worker has no import/fetch/external endpoint",
+      "passed": true
+    },
+    {
+      "name": "no remote URLs in executable HTML/JS",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "name": "11 complete runtime static files",
+      "passed": true
+    },
+    {
+      "name": "no static symlinks",
+      "passed": true
+    },
+    {
+      "name": "main Core WASM1",
+      "passed": true
+    },
+    {
+      "name": "bounded full WASM import section",
+      "passed": true
+    },
+    {
+      "name": "linked WASM has no remote network API import",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "name": "prior evidence unchanged web-static-inventory.json",
+      "passed": true
+    },
+    {
+      "name": "prior evidence unchanged web-static-inventory.md",
+      "passed": true
+    },
+    {
+      "name": "prior evidence unchanged web-static-server-smoke.json",
+      "passed": true
+    },
+    {
+      "name": "prior evidence unchanged web-static-server-smoke.log",
+      "passed": true
+    },
+    {
+      "name": "prior evidence unchanged build-web-static-inventory.py",
+      "passed": true
+    },
+    {
+      "name": "prior evidence unchanged check-web-static-server.py",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact app-icons/apple-touch-icon.png",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact app-icons/favicon.png",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact app-icons/favicon.svg",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact cell-function-wasm/runner.js",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact cell-function-wasm/worker.js",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact cell_editor-6fc394980251e70.js",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact cell_editor-6fc394980251e70_bg.wasm",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact index.html",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    },
+    {
+      "name": "archived previous static exact web-splash-cosmic-ark-v7.png",
+      "passed": true
+    },
+    {
+      "name": "runtime transport unchanged from previous cell-function-wasm/runner.js",
+      "passed": true
+    },
+    {
+      "name": "runtime transport unchanged from previous cell-function-wasm/worker.js",
+      "passed": true
+    },
+    {
+      "name": "runtime transport unchanged from previous snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "passed": true
+    }
+  ],
+  "generated_helpers": {
+    "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/start-offline.py": {
+      "bytes": 2350,
+      "sha256": "sha256:ff9650cf5986284cf94a7069d89274730985db73513a8d7fd7ee78bb532476c7"
+    },
+    "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/OFFLINE-README.md": {
+      "bytes": 5965,
+      "sha256": "sha256:57e7f0a462c4a5694d0a205273b03c25f35bec11f0bf9e8e51f7f6afc94f7359"
+    },
+    "/Volumes/App/codex/cell/blueprint-function-library/m5/build-web-static-constructor-final-inventory.py": {
+      "bytes": 11688,
+      "sha256": "sha256:2428c436a129e17f1ea177ac789655d1366479a89088a6f6c54eef097fb9317a"
+    },
+    "/Volumes/App/codex/cell/blueprint-function-library/m5/check-web-static-constructor-final-server.py": {
+      "bytes": 2457,
+      "sha256": "sha256:a1fb4401c7908756199b576b0a8d6338ae5babef2c024f5dddbb5cee19f6164f"
+    }
+  },
+  "actual_http_smoke": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-constructor-final-smoke.json",
+    "sha256": "sha256:e5fe69998f3bbf1bd8523b3c91df75b6fa39b30b5bc68244a4bc3fe6656a93ca",
+    "status": "passed",
+    "scope": "launcher on ephemeral loopback; all11 actual GET responses match fileSHA + MIME + COOP/COEP/CORP, process terminated afterward"
+  },
+  "product_identity": "final App constructor UI-contract rebuild; root supplied build context, independently measured static bytes (not rebuilt in this audit)",
+  "prior_evidence": {
+    "original_inventory": "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-inventory.json",
+    "original_smoke": "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-server-smoke.json",
+    "sha256": {
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-inventory.json": "4b89756737cf56699dbb2418a36c042f0184c1e0e39d9e8e3db887bfe40ae280",
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-inventory.md": "6c74cb37bf6da264bb17bcd975018b20cc79144feb0f088140e4f77fb13fc531",
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-server-smoke.json": "84baf8b3031d82102e52072e9564af34e1a7e28c1d18216fa2fcecd0eaf645f9",
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/web-static-server-smoke.log": "08817b7c98771e0f6ab4a0f68256d35b2f8da7e4e33929ed6548c572be292bc5",
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/build-web-static-inventory.py": "657306b410e971f712f8384e96362501683de8d03d3c30eabd47caa4140fa4c4",
+      "/Volumes/App/codex/cell/blueprint-function-library/m5/check-web-static-server.py": "cd342d1bedf0075ffb3d7dba657348ddbf4ffc2b91b0721eaed19a9c4949e7d1"
+    },
+    "archived_dist": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed",
+    "archived_files_exact": [
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/app-icons/apple-touch-icon.png",
+        "sha256": "sha256:ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+        "bytes": 37195
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/app-icons/favicon.png",
+        "sha256": "sha256:fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+        "bytes": 1442
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/app-icons/favicon.svg",
+        "sha256": "sha256:924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+        "bytes": 715
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/cell-function-wasm/runner.js",
+        "sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+        "bytes": 57373
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/cell-function-wasm/worker.js",
+        "sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+        "bytes": 16035
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/cell_editor-6fc394980251e70.js",
+        "sha256": "sha256:744616234b012570e6ad3c3541b9f9328e0337eaaf984d16963e84960d7459b5",
+        "bytes": 216385
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/cell_editor-6fc394980251e70_bg.wasm",
+        "sha256": "sha256:99dff9ce50cc242b711b5686ee30ffd64754b97a71fa8800a600d476ee8d8a4b",
+        "bytes": 227885295
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/index.html",
+        "sha256": "sha256:cad3537b1b3c68a54f3e33ce8a270d17f70ee081ba3f1e6ed4768212c74c25b2",
+        "bytes": 12996
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+        "sha256": "sha256:e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+        "bytes": 557
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+        "sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+        "bytes": 15853
+      },
+      {
+        "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-query-fixed/web-splash-cosmic-ark-v7.png",
+        "sha256": "sha256:2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+        "bytes": 2077087
+      }
+    ],
+    "prior_total_bytes": 230320933
+  },
+  "unchanged_runtime_transport": [
+    {
+      "path": "cell-function-wasm/runner.js",
+      "sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "prior_and_final_equal": true
+    },
+    {
+      "path": "cell-function-wasm/worker.js",
+      "sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "prior_and_final_equal": true
+    },
+    {
+      "path": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+      "prior_and_final_equal": true
+    }
+  ],
+  "bundle_changes": {
+    "prior_main_wasm": {
+      "path": "cell_editor-6fc394980251e70_bg.wasm",
+      "bytes": 227885295,
+      "sha256": "sha256:99dff9ce50cc242b711b5686ee30ffd64754b97a71fa8800a600d476ee8d8a4b",
+      "symlink": false
+    },
+    "final_main_wasm": {
+      "path": "cell_editor-aa1dc87845f3f2b1_bg.wasm",
+      "bytes": 227890742,
+      "sha256": "sha256:3ddb61491c7643504792510b4d1265d0cc41e63872be65a18248b4663ef0b40b",
+      "symlink": false
+    },
+    "final_main_js": {
+      "path": "cell_editor-aa1dc87845f3f2b1.js",
+      "bytes": 216385,
+      "sha256": "sha256:82e320b7cacd3d20ba42bb554599cc3601c2bbf5fad36bc7be6fa088aa4259cf",
+      "symlink": false
+    },
+    "final_index": {
+      "path": "index.html",
+      "bytes": 13000,
+      "sha256": "sha256:81fa1b41aa7a7c566bee2c1e0edf501e9dcdd51aed7f7266dad66ef11bef6d4f",
+      "symlink": false
+    },
+    "total_bytes_delta": 5451
+  }
+}

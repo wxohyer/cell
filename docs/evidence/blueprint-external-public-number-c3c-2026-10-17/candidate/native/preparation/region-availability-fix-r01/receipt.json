@@ -1,0 +1,60 @@
+{
+  "scope": "generated acceptance driver only; no Bridge/UI/Cargo/source/QA/journal writes",
+  "root_cause": "region.available denotes vacant; script required true for an occupied UI region",
+  "actual_run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc",
+  "original_stage": "running",
+  "start_operation_state": "completed",
+  "actual_main": {
+    "available": false,
+    "generation": 3,
+    "name": "main",
+    "occupant": {
+      "generation": 1,
+      "owner": "bpowner:01a147c8-9b3e-7e80-8b18-99b7d4bef37b",
+      "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+    },
+    "reserved": null,
+    "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc",
+    "size": {
+      "height": 581.0,
+      "width": 1440.0
+    }
+  },
+  "actual_ui": [
+    {
+      "asset": "asset:01a146cf-0d0c-78a3-af39-7df4e364acd4",
+      "mount_generation": 3,
+      "owner": {
+        "generation": 1,
+        "owner": "bpowner:01a147c8-9b3e-7e80-8b18-99b7d4bef37b",
+        "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+      },
+      "region": "main",
+      "root": "uinode:c4035bd6-2019-5858-b753-444f8b7e7dee"
+    }
+  ],
+  "actual_owner_states": [
+    [
+      "application",
+      "ready"
+    ],
+    [
+      "ui",
+      "ready"
+    ]
+  ],
+  "before_script_sha256": "98095e8ccc7bbf35bd84ee166c904867fd5e445012808ca501b72dcd62478741",
+  "after_script_sha256": "663ad9f8f044bd2d48dc3f457893384a10499f953d22fa6f0f174055b65d86ca",
+  "patch_sha256": "4f3a33b3567f69aee5ce4695fb9e9247519111626ec7f17247c170a2874345e2",
+  "recipe_sha256": "2f9c31a8ed3d050a6fb11096d8cea73b00f02c28f6c28c3239c2ca08dbe3c106",
+  "offline_tests_sha256": "3606dd6f0416602acdfd06b1a2978ceb87b51061961dd0141e7f4ad25e3f556b",
+  "offline_tests_passed": 11,
+  "earlier_author_projection_offline_tests": "root actual1/model child1/negative15 still pass",
+  "journal_before_sha256": "93da589c50eeb7d439afb46a58564b522e77fc1f00e54a9ac319456aec52b357",
+  "journal_current_sha256": "93da589c50eeb7d439afb46a58564b522e77fc1f00e54a9ac319456aec52b357",
+  "journal_unchanged": true,
+  "actual_original_observation_sha256": "0660521de3afcbbaace111d9f3f42fd6d07c48d607fef55477adec67a8ee8941",
+  "proof_source": "app/cell_editor/src/ui/automation_runtime.rs:114-164 mounted.available=false; vacant.available=true with null occupant/reserved",
+  "next": "bind-owner original native-r02, then click once; never start again",
+  "actual_reexecution": "not performed by sub-agent"
+}

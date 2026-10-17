@@ -303,12 +303,21 @@ fn settle_with_completions(
     loop {
         if let Some(outcome) = controller.poll_async() {
             assert!(
-                outcome.error_code.is_none(),
+                outcome.error_code.is_none()
+                    || (outcome.error_code
+                        == Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy
+                        ))
+                        && controller.authoring_activation_retry_scheduled()),
                 "{outcome:?}; recovery={:?}",
                 controller.session_recovery.drain_observations_for_test()
             );
         }
-        if !controller.has_pending_operation()
+        // Drain the original bounded, readonly activation continuation. A Busy
+        // capability probe does not replay creation or accept any author edit.
+        if !controller.authoring_activation_retry_scheduled()
+            && !controller.authoring_activation_retry_pending()
+            && !controller.has_pending_operation()
             && !controller.blueprint_refresh_needed()
             && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
             && completions.is_none_or(|(count, expected)| count.load(Ordering::SeqCst) >= expected)
@@ -348,6 +357,29 @@ impl Fixture {
         ));
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         settle(&mut controller);
+        // Observe the original authority before any Accepted edit. Wrapping an
+        // already dirty Session would split its recovery work across two Arcs.
+        let original = controller.session.as_ref().unwrap().clone();
+        let initial = original.edit_cursor().unwrap();
+        assert_eq!(initial.seq, 0);
+        assert!(
+            original
+                .session_is_fully_published(original.manifest().project_id, initial)
+                .unwrap()
+        );
+        assert!(
+            controller
+                .session_recovery
+                .drain_observations_for_test()
+                .is_empty()
+        );
+        controller.session_recovery.retire(&original);
+        assert!(!controller.session_recovery.owns_source_for_test(&original));
+        let port = Arc::new(ReadPort::new(original));
+        let session: ProjectSessionHandle = port.clone();
+        controller.session = Some(session.clone());
+        controller.activate_production_authoring().unwrap();
+        controller.enable_blueprint_session_edits_for_test();
         let outcome = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         settle(&mut controller);
@@ -358,17 +390,6 @@ impl Fixture {
             .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
             .unwrap()
             .0;
-        if explicit_publication {
-            // The transport wrapper has a different source identity. Drain the
-            // original source before a second Host can observe the same edit session.
-            settle_recovery_work(&mut controller);
-        }
-        let port = Arc::new(ReadPort::new(controller.session.as_ref().unwrap().clone()));
-        let session: ProjectSessionHandle = port.clone();
-        controller.session = Some(session.clone());
-        // The isolated base predates automatic production author activation.
-        // Enable the existing session path, then acquire its real source lease.
-        controller.enable_blueprint_session_edits_for_test();
         let outcome = controller.open_document(controller.current_project_id().unwrap(), asset);
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         settle(&mut controller);
@@ -401,7 +422,21 @@ impl Fixture {
     }
 
     fn cursor(&self) -> ProjectEditCursor {
-        self.session.author_cursor().unwrap().unwrap()
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.session.author_cursor() {
+                Ok(cursor) => return cursor.expect("fixture exposes a real author cursor"),
+                Err(error)
+                    if error.code() == ProjectSessionErrorCode::Busy
+                        && Instant::now() < deadline =>
+                {
+                    // Recovery may briefly hold this same authority's mutex.
+                    // Retry only this read; never replay an edit or change source.
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("fixture author cursor read failed: {error}"),
+            }
+        }
     }
 
     fn frozen_read(&self) -> (ReadKey, ProjectEditCursor, Arc<BlueprintAuthorSnapshot>) {

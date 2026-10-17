@@ -23,6 +23,21 @@ pub enum BlueprintEditKind {
         template: NodeTemplate,
         position: Vec2,
     },
+    CreateLibraryCall {
+        entry: crate::LibraryCatalogEntry,
+        position: Vec2,
+    },
+    RebindLibraryCall {
+        node: NodeId,
+        expected_reference: crate::function_library::ExactCallableRef,
+        expected_source: Option<blueprint_definition::LibraryPackageSource>,
+        source: blueprint_definition::LibraryPackageSource,
+        mode: crate::function_library::LibraryRebindMode,
+    },
+    SetLibraryErrorMode {
+        node: NodeId,
+        mode: crate::LibraryErrorMode,
+    },
     Move {
         node: NodeId,
         position: Vec2,
@@ -146,6 +161,111 @@ impl BlueprintAuthorPlan {
                 arguments.insert(name("behavior.task"), SemanticValue::Bool(task));
                 arguments.insert(name("behavior.pure"), SemanticValue::Bool(pure));
                 (graph_ref(), "behavior.function_extract", "提取蓝图函数")
+            }
+            BlueprintEditKind::RebindLibraryCall {
+                node,
+                expected_reference,
+                expected_source,
+                source,
+                mode,
+            } => {
+                if !document
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == node && n.template == NodeTemplate::LibraryCall)
+                {
+                    return Err(invalid("重绑定目标必须是现有函数库节点"));
+                }
+                let reference = serde_json::to_string(&expected_reference)
+                    .map_err(|_| invalid("旧函数引用无法编码"))?;
+                if reference.len() > 4096 {
+                    return Err(invalid("旧函数引用超过预算"));
+                }
+                arguments.insert(
+                    name("blueprint.previous_callable_ref"),
+                    SemanticValue::Text(reference),
+                );
+                arguments.insert(
+                    name("blueprint.previous_package_source"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&expected_source)
+                            .map_err(|_| invalid("旧函数来源无法编码"))?,
+                    ),
+                );
+                arguments.insert(
+                    name("blueprint.package_source"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&source)
+                            .map_err(|_| invalid("目标函数来源无法编码"))?,
+                    ),
+                );
+                arguments.insert(
+                    name("blueprint.rebind_mode"),
+                    SemanticValue::Text(mode.as_str().into()),
+                );
+                (
+                    node_ref(node),
+                    "blueprint.library_call_rebind",
+                    "重绑定精确函数包来源",
+                )
+            }
+            BlueprintEditKind::SetLibraryErrorMode { node, mode } => {
+                if !document.nodes.iter().any(|candidate| {
+                    candidate.id == node && candidate.template == NodeTemplate::LibraryCall
+                }) {
+                    return Err(invalid("错误模式目标必须是现有函数库节点"));
+                }
+                arguments.insert(
+                    name("blueprint.error_mode"),
+                    SemanticValue::Text(
+                        crate::library_error_authoring::error_mode_name(mode).into(),
+                    ),
+                );
+                (
+                    node_ref(node),
+                    "blueprint.library_error_mode",
+                    "设置函数库业务错误模式",
+                )
+            }
+            BlueprintEditKind::CreateLibraryCall { entry, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                entry.validate().map_err(|_| invalid("函数库契约无效"))?;
+                let library = serde_json::to_string(entry.library.as_ref())
+                    .map_err(|_| invalid("函数库描述无法编码"))?;
+                let reference = serde_json::to_string(&entry.reference)
+                    .map_err(|_| invalid("函数引用无法编码"))?;
+                if library.len() > 1024 * 1024 || reference.len() > 4096 {
+                    return Err(invalid("函数库描述超过预算"));
+                }
+                if let Some(source) = entry.package_source {
+                    arguments.insert(
+                        name("blueprint.package_source"),
+                        SemanticValue::Text(
+                            serde_json::to_string(&source)
+                                .map_err(|_| invalid("函数包来源无法编码"))?,
+                        ),
+                    );
+                }
+                arguments.insert(name("blueprint.library_spec"), SemanticValue::Text(library));
+                arguments.insert(
+                    name("blueprint.callable_ref"),
+                    SemanticValue::Text(reference),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (
+                    graph_ref(),
+                    "blueprint.library_call_create",
+                    "创建函数库节点",
+                )
             }
             BlueprintEditKind::Create { template, position } => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {

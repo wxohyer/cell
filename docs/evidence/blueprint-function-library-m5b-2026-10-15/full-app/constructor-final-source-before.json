@@ -1,0 +1,39 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_editor",
+    "--lib",
+    "--",
+    "--nocapture"
+  ],
+  "started": "2026-10-15T11:24:39.591286",
+  "head": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "source_sha256": {
+    "app/cell_editor/README.md": "531a31b91b4321ccb9f3500eb8f0519910ed07090fa8b9b2a9981ba304d977e5",
+    "app/cell_editor/src/application_runtime_host.rs": "52dbd43d9110a87ae6d280caa845e32a0e7e30d4bc7b3275672e245e69bc07fc",
+    "app/cell_editor/src/application_runtime_host/function_tasks.rs": "cbaf7689adf3e6695616ab4658afb79f55605028d54c65475f47616661a2699a",
+    "app/cell_editor/src/command.rs": "24ef86931b9f99039d71999b5a3690726463737eb791f7f6b83855b0f4d2242c",
+    "app/cell_editor/src/lib.rs": "44f1051b94954852e5825546817a8e48b4971fb00d7c6a3ef30f622499b2c386",
+    "app/cell_editor/src/project_controller.rs": "f45fd96f4ff5fecb456682bd1d437ef09f50c462ba1a8ee35b627aa02cd620ea",
+    "app/cell_editor/src/project_controller/tests/mod.rs": "d2a314a77f36d0ff8f5bee310b42d888727ca930211b36c9b45212d67e407dc3",
+    "app/cell_editor/src/ui.rs": "93fdbf5caba3e87c55c270449a6edbbaf1767785ce0d052234718f5f813589bc",
+    "app/cell_editor/src/ui/application_run_tests.rs": "d47dd0c60fe5dadcb86966ee5871b42d9726fffd92dcd4f5a5158da3f9fb7399",
+    "app/cell_editor/src/ui/inspector_submission_tests.rs": "a5eeb829c24693d857551aa3f35202892811ac42214aeb75fcf18037d68c0964",
+    "app/cell_editor/src/ui/scene_drop_tests.rs": "fae90dd34df5dda7df6b5d548f54cdb20f3dfb56e6b6cfde45a1feb20c5cea31",
+    "app/cell_editor/src/ui/tests.rs": "81a17f9472846b084eb352f76d28f92718d21755ec3794046ffbd5d946d690c7",
+    "app/cell_editor/src/ui/ui_resource_author.rs": "9fca1359d97d7c1ee5a726927b1f55fb4402eae4c0b4f22f6b11785ec8a2ad11",
+    "app/cell_editor/ui/cell_editor.eui.xml": "7b80a25398f8d113eb3231fc08b9186a19a692f32513b1aea84ba928d588f3c9",
+    "docs/architecture/format-baseline-registry.json": "5b7727b77b3daa2c2b62a9adbf6794fdd4ee2a0d3fa5dc2423cd626961222e57",
+    "docs/development/blueprint-function-library-milestones.md": "f05aa0581c0f680d78670948b790c14e3a1df4f74d2e74cc41217606fe0b1851",
+    "docs/development/blueprint-function-library-progress.md": "f0ba133ae3a119696088ee550211bf8a348aee49bcbc259aabaa38b0e7b8425d",
+    "docs/evidence/blueprint-function-library-m4d4b-2026-10-15/README.md": "b8fcd9236d2c352b5eeb9f4e098028e632754a96ca4b34ebb1f3956c38a584db",
+    "docs/evidence/blueprint-function-library-m4d4b-2026-10-15/manifest.json": "0235a192dfae27983113742f4a5c7d705cc66a24cfe084b325018a02cd60d797",
+    "docs/evidence/blueprint-function-library-m4d4b-2026-10-15/receipt.json": "73a93f61a034ffa2da03092714fadf2e36038a0816424e6c61cf494af3a9f746",
+    "editor/ui/README.md": "edb82dc21e86631985e73c08344201f308b64c18a31832c81b4c7b2bdeedbb69",
+    "editor/ui/src/project_adapter.rs": "1fdd38e649ee765e0769d777c1712e1b50d2317fd7224dd8b69359cf1d16144b"
+  }
+}

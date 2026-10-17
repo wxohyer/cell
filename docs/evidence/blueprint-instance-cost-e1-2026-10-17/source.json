@@ -1,0 +1,24 @@
+{
+  "Main_base": "057acbdc",
+  "stage": "E1only",
+  "apply": {
+    "utc": "2026-10-17T04:49:11.509942+00:00",
+    "Main_base": "057acbdc",
+    "phase": "E1 only9files",
+    "original_patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-version-integration/versions-current/e1.patch",
+    "original_patch_sha256": "86423dbf7d3f90245267c3c4b7d817ac4e4c5358de2c568a772967e74c5af3da",
+    "original_check_exit": 1,
+    "only_doc_context_resolution": "blueprint_function_wasm/README.md",
+    "existing_Main_D2_C4_docs_preserved": true,
+    "source_from_original_patch": true,
+    "staged_or_committed": false
+  },
+  "Main_tool_source_exact_original_component_files": {
+    "blueprint_function_wasm/examples/native_instance_baseline.rs": "d7be0a7572a58e8ce2b043142c962344abd756252e5668085c466114a82ed60d",
+    "blueprint_function_wasm/examples/instance_baseline_fixtures.rs": "59a685d66557bec9e20d646bff85ccdd6eb871a60faa43722503cf1af4fcbc6d",
+    "blueprint_function_wasm/examples/run_instance_baseline.py": "c2d029345b9a7a717afb9bf1b61368de1f551f4f0d30b895ebea25222ed5b526"
+  },
+  "positive_source_preserved": "19ae original archive/tool/release receipt scope, not Mainperf",
+  "post_build_changes": "statusdocs/progress/evidence only",
+  "noE2orlater_source": true
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "check": "fmt",
+    "argv": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--",
+      "--check"
+    ],
+    "exit": 0
+  },
+  {
+    "check": "docs",
+    "argv": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit": 0
+  },
+  {
+    "check": "diff",
+    "argv": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit": 0
+  }
+]

@@ -797,8 +797,11 @@ pub fn pin_color(data_type: PinType) -> Color32 {
         PinType::Any => Color32::from_rgb(82, 176, 230),
         PinType::Handle => Color32::from_rgb(166, 120, 226),
         PinType::Resource => Color32::from_rgb(220, 172, 87),
-        PinType::NamedType(_) => Color32::from_rgb(56, 184, 166),
-        PinType::ImportedType { .. } => Color32::from_rgb(111, 197, 185),
+        PinType::Bytes => Color32::from_rgb(103, 197, 196),
+        PinType::NamedType(_) | PinType::LibraryType { .. } => Color32::from_rgb(56, 184, 166),
+        PinType::ImportedType { .. } | PinType::ImportedLibraryType { .. } => {
+            Color32::from_rgb(111, 197, 185)
+        }
     }
 }
 
@@ -848,9 +851,10 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
             Color32::from_rgb(53, 103, 138)
         }
-        NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::PublicCall => {
-            Color32::from_rgb(98, 61, 124)
-        }
+        NodeTemplate::LibraryCall
+        | NodeTemplate::CallFunction
+        | NodeTemplate::CallTask
+        | NodeTemplate::PublicCall => Color32::from_rgb(98, 61, 124),
         NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
             Color32::from_rgb(74, 100, 65)
         }

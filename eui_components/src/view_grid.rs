@@ -473,6 +473,23 @@ impl Widget for WorkbenchSplitView {
         self.secondary.mark_clean();
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(2)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        match index {
+            0 => Some(self.primary.as_ref()),
+            1 => Some(self.secondary.as_ref()),
+            _ => None,
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        match index {
+            0 => Some(self.primary.as_mut()),
+            1 => Some(self.secondary.as_mut()),
+            _ => None,
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.children(visitor);
     }
@@ -2110,6 +2127,23 @@ impl Widget for WorkbenchViewGrid {
         }
     }
 
+    // Raw group slots avoid a filtering allocation or an unbounded pre-scan.
+    // Inactive groups are holes; the caller reserves every slot before lookup.
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.groups.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.groups
+            .get(index)
+            .filter(|group| group.bounds.width() > 0. && group.bounds.height() > 0.)
+            .map(|group| &group.tabs as &dyn Widget)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.groups
+            .get_mut(index)
+            .filter(|group| group.bounds.width() > 0. && group.bounds.height() > 0.)
+            .map(|group| &mut group.tabs as &mut dyn Widget)
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.children(visitor);
     }

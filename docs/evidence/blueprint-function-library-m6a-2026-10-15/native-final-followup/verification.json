@@ -1,0 +1,202 @@
+{
+  "status": "actual_Native_cold_and_noop_passed_Run_stall_open",
+  "phase_commit": null,
+  "observed_at_UTC": "2026-10-15T08:44:01.595728+00:00",
+  "instance": {
+    "build": "cell_editor 0.1.0:359849136:1792051003035757105",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/native-app-final/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "37532152-ce07-4dff-a505-c357c088ef6d",
+    "pid": 11545,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/37532152-ce07-4dff-a505-c357c088ef6d.sock",
+    "started_unix_ms": 1792051100635
+  },
+  "session": {
+    "before_open": 0,
+    "after_open": 1,
+    "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "catalog_revision": 15
+  },
+  "cold_reopen": {
+    "full_result_equal_to_before_restart": true,
+    "comparison_scope": "Entire receipt.result including schema/snapshot/PR/document/dirty, not only snapshot. Actual product via Bridge; no GUI/visual claim."
+  },
+  "actual_same_mode": {
+    "review_changes": [],
+    "apply_status": "accepted_in_session",
+    "from": {
+      "seq": 0,
+      "session": "projectedit:01a13ea6-d827-77c1-8850-556b0bc9e129"
+    },
+    "to": {
+      "seq": 0,
+      "session": "projectedit:01a13ea6-d827-77c1-8850-556b0bc9e129"
+    },
+    "changes": [],
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "after_full_result_equal": true,
+    "command_id_matches_prepare": true
+  },
+  "grant": {
+    "receipt": "native-final-package-grant-wait.json",
+    "package_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+    "action": "grant"
+  },
+  "run": {
+    "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+    "two_Runtime_result_objects_equal": true,
+    "first_Runtime_result": {
+      "active_seconds": 0.30590713,
+      "audio": {
+        "device": "Running",
+        "listener_available": true,
+        "sources": []
+      },
+      "author_history_changed": false,
+      "diagnostics": [],
+      "faulted_instances": 0,
+      "instances": [
+        {
+          "faulted": false,
+          "handle": {
+            "generation": 1,
+            "instance": "bpinstance:01a13eae-8fe9-79e1-9ce4-a0622390ffda",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+              "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+            }
+          },
+          "owner_state": "ready",
+          "queued_events": 0,
+          "source": {
+            "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+            "definition": "bpdefinition:537bdb82-2c22-5c4f-886c-ab0503671fac",
+            "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5"
+          },
+          "tasks": 1,
+          "waiting": 1
+        }
+      ],
+      "owners": [
+        {
+          "handle": {
+            "generation": 1,
+            "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+            "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+          },
+          "instances": [
+            {
+              "generation": 1,
+              "instance": "bpinstance:01a13eae-8fe9-79e1-9ce4-a0622390ffda",
+              "owner": {
+                "generation": 1,
+                "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+                "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+              }
+            }
+          ],
+          "kind": "application",
+          "parent": null,
+          "state": "ready"
+        }
+      ],
+      "queued_events": 0,
+      "regions": [
+        {
+          "available": true,
+          "generation": 2,
+          "name": "left",
+          "occupant": null,
+          "reserved": null,
+          "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+          "size": {
+            "height": 865.0,
+            "width": 720.0
+          }
+        },
+        {
+          "available": true,
+          "generation": 1,
+          "name": "main",
+          "occupant": null,
+          "reserved": null,
+          "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+          "size": {
+            "height": 865.0,
+            "width": 1440.0
+          }
+        },
+        {
+          "available": true,
+          "generation": 2,
+          "name": "right",
+          "occupant": null,
+          "reserved": null,
+          "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+          "size": {
+            "height": 865.0,
+            "width": 720.0
+          }
+        }
+      ],
+      "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+      "service_waits": 0,
+      "source_stale": false,
+      "state": "running",
+      "tasks": 1,
+      "ui": [],
+      "waiting": 1
+    },
+    "completed": false,
+    "note": "Outer operation receipt.state=completed only means observe request completed. Inner Runtime state remains running/tasks1/waiting1, so not final Run pass. No evidence here proves backend thread physical exit or counters released."
+  },
+  "timing_correction": {
+    "initial_Root_statement": "Two observes were134.78s apart.",
+    "corrected_Root_statement": "134.778s was time.time() minus native-final-capture-run-wait.json mtime at Root tool sampling, not observe-to-observe interval.",
+    "reported_start_reply_to_later_tool_sample_seconds": 134.778,
+    "source_of_value_and_code": "Root coordination correction in this task; original terminal code/output referenced by Root, not protocol timestamps. No historical clock data backfilled.",
+    "original_file_mtimes_ns_at_assembly": {
+      "native-final-capture-observe-after-gates-wait.json": 1792053124762871158,
+      "native-final-capture-run-wait.json": 1792052989984608697,
+      "native-final-capture-settled-wait.json": 1792053067114838268
+    },
+    "observe_file_mtime_delta_seconds": 57.64803289,
+    "limit": "FS mtimes are file write observations, not protocol clocks or a proven request interval. The raw replies themselves contain no timestamps."
+  },
+  "explicit_Stop_after_stall": {
+    "receipt": "native-final-locked-run-stop-wait.json",
+    "result": {
+      "author_history_changed": false,
+      "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+      "state": "stopped"
+    },
+    "after_stop_full_author_result_equal": true,
+    "counts_as_natural_run_completion": false
+  },
+  "permission_negative_boundary": {
+    "receipt": "native-final-run-without-grant-wait.json",
+    "observed_error": {
+      "code": "runtime_rejected",
+      "message": "runtime operation rejected; inspect editor diagnostics"
+    },
+    "counts_as_package_grant_denial": false,
+    "reason": "Immediate generic admission runtime_rejected contains no explicit package permission cause. Earlier Native candidate output and Web new-session warning separately carry real exact-package denial."
+  },
+  "source_diagnosis_reported_by_Root_and_owner": {
+    "observation": "service_host_work pumps Project/runtime preparation, does not consume library result or advance Runtime; Native backend lacks completion HostWaker and depends on visible frames.",
+    "status": "Narrow completion-wake plus suspended-safe zero-simulation-delta work is being designed/implemented; no green or updated-product claim here.",
+    "not_independently_code_audited_by_assembly": true
+  },
+  "pending": [
+    "Real completion wake and suspended safe-point repair/regressions preserving Pause/FIFO/source fences",
+    "New product and natural Native capture completion/visible output plus final integrated gates",
+    "Phase source/commit confirmation"
+  ]
+}

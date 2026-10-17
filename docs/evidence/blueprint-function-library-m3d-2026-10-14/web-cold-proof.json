@@ -1,0 +1,20 @@
+{
+  "oldTab": "1849944367",
+  "newTab": "1849944371",
+  "origin": "http://127.0.0.1:18089",
+  "project": "project:01a139a5-dac9-7852-964f-0dc9a6b661e3",
+  "closure": "explicit tab.close followed by tabs.new; browser process was retained",
+  "verification": "visible GUI only, no complete Web author JSON comparison",
+  "same_project_id_observed": true,
+  "restored_nodes": 6,
+  "restored_wires": 9,
+  "restored_text": "Cell Bytes：你好，世界！1234567890",
+  "same_package_short_digest": "2ebba84761ef",
+  "grant_not_persisted": true,
+  "grant_reissued": true,
+  "first_run_short_id": "9a32ca61f533",
+  "reopened_run_short_id": "32918f35072",
+  "asset_short_id": "b5d6b6535ed6",
+  "first_and_reopened_output": "Cell Bytes：你好，世界！1234567890",
+  "browser_process_restarted": false
+}

@@ -486,6 +486,8 @@ pub struct Workbench {
     chrome: WorkbenchChrome,
     layout_state: WorkbenchLayoutState,
     activity_bar: Option<WidgetRef>,
+    // Last synchronized activity choice, not an authority over independent panel tabs.
+    activity_selection: Option<(Option<String>, ActivityTarget, bool)>,
     primary_side_bar: WidgetRef,
     editor: WidgetRef,
     secondary_side_bar: WidgetRef,
@@ -584,6 +586,7 @@ impl Workbench {
             chrome: WorkbenchChrome::default(),
             layout_state: WorkbenchLayoutState::default(),
             activity_bar: None,
+            activity_selection: None,
             primary_side_bar,
             editor,
             secondary_side_bar,
@@ -1273,6 +1276,53 @@ impl Workbench {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BoundedWorkbenchChild {
+    Title,
+    Exclusive,
+    Auxiliary(WorkbenchRegion),
+    Activity,
+    Primary,
+    Editor,
+    Secondary,
+    Panel,
+    Bottom,
+    Overlay,
+    Modal,
+}
+impl Workbench {
+    fn bounded_child_slot(&self, index: usize) -> Option<BoundedWorkbenchChild> {
+        use BoundedWorkbenchChild::*;
+        let mut slots = [None; 10];
+        if self.exclusive_body.is_some() {
+            slots[0] = Some(Title);
+            slots[1] = Some(Exclusive);
+            slots[2] = self
+                .visible_exclusive_auxiliary()
+                .filter(|region| {
+                    let bounds = self.region_bounds(*region);
+                    bounds.width() > 0. && bounds.height() > 0.
+                })
+                .map(Auxiliary);
+        } else if self.editor_maximized {
+            slots[0] = Some(Title);
+            slots[1] = Some(Editor);
+            slots[2] = self.overlay.is_some().then_some(Overlay);
+            slots[3] = self.modal.is_some().then_some(Modal);
+        } else {
+            slots[0] = self.activity_bar.is_some().then_some(Activity);
+            slots[1] = Some(Primary);
+            slots[2] = Some(Editor);
+            slots[3] = Some(Secondary);
+            slots[4] = Some(Panel);
+            slots[5] = Some(Title);
+            slots[6] = Some(Bottom);
+            slots[7] = self.overlay.is_some().then_some(Overlay);
+            slots[8] = self.modal.is_some().then_some(Modal);
+        }
+        slots.into_iter().flatten().nth(index)
+    }
+}
 impl Widget for Workbench {
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         if let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
@@ -1582,6 +1632,9 @@ impl Widget for Workbench {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Capture {
+            self.prepare_activity_event(ctx.target());
+        }
         if self.exclusive_body.is_some() {
             return;
         }
@@ -1795,7 +1848,7 @@ impl Widget for Workbench {
                 ctx.apply_widget_update(self.update_splitters(interaction));
             }
         }
-        if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
+        if ctx.phase() == UiEventPhase::Bubble && self.sync_changed_activity_selection() {
             ctx.request_layout();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
@@ -1864,6 +1917,45 @@ impl Widget for Workbench {
         self.children_mut(&mut |child| child.mark_clean());
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(
+            (0..10)
+                .take_while(|index| self.bounded_child_slot(*index).is_some())
+                .count(),
+        )
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        use BoundedWorkbenchChild::*;
+        Some(match self.bounded_child_slot(index)? {
+            Title => &self.title_bar,
+            Exclusive => self.exclusive_body.as_deref()?,
+            Auxiliary(region) => self.exclusive_auxiliary_widget(region),
+            Activity => self.activity_bar.as_deref()?,
+            Primary => self.primary_side_bar.as_ref(),
+            Editor => self.editor.as_ref(),
+            Secondary => self.secondary_side_bar.as_ref(),
+            Panel => self.panel.as_ref(),
+            Bottom => &self.bottom_bar,
+            Overlay => self.overlay.as_deref()?,
+            Modal => self.modal.as_deref()?,
+        })
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        use BoundedWorkbenchChild::*;
+        Some(match self.bounded_child_slot(index)? {
+            Title => &mut self.title_bar,
+            Exclusive => self.exclusive_body.as_mut()?.as_mut(),
+            Auxiliary(region) => self.exclusive_auxiliary_widget_mut(region),
+            Activity => self.activity_bar.as_mut()?.as_mut(),
+            Primary => self.primary_side_bar.as_mut(),
+            Editor => self.editor.as_mut(),
+            Secondary => self.secondary_side_bar.as_mut(),
+            Panel => self.panel.as_mut(),
+            Bottom => &mut self.bottom_bar,
+            Overlay => self.overlay.as_mut()?.as_mut(),
+            Modal => self.modal.as_mut()?.as_mut(),
+        })
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.children(visitor);
     }

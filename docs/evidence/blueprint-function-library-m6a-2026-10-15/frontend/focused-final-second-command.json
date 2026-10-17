@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "blueprint_editor_frontend",
+    "--lib",
+    "inspector_rows::library_error_mode_tests",
+    "--",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "environment": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/frontend/tmp",
+    "RUST_BACKTRACE": "1",
+    "CARGO_BUILD_JOBS": "4",
+    "RUSTUP_AUTO_INSTALL": "0"
+  },
+  "started": 1792044565.647874,
+  "source_sha256": {
+    "frontend/blueprint/src/inspector_rows.rs": "446917ac1f9361b528bee658ea7bc0ae66ee3b3a7dfc870c8c0e4edfc8f5b687",
+    "frontend/blueprint/src/inspector_library_error_mode.rs": "b24e328f5be7d5c888fb5c2b750391ddb9d0be5a5cf775886c3b9d257df26559",
+    "frontend/blueprint/src/inspector_library_error_mode_tests.rs": "d96a38fe3432570a1195bbea70afcc968c7580fa50c6794da908b798a2ed17cc",
+    "frontend/blueprint/ui/inspector_library_error_mode_row.eui.xml": "49830131a52a6f77f26e2b526ae5a978fac533adc7e64c974147c2191f6768ea"
+  },
+  "exit_code": 0,
+  "finished": 1792044607.6090848
+}

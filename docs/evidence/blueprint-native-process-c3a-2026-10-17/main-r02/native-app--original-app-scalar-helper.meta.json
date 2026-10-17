@@ -1,0 +1,55 @@
+{
+  "stage": "native-app",
+  "step": {
+    "name": "original-app-scalar-helper",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "application_runtime_host::function_tasks::tests::",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "expected_passed": 12,
+    "expected_ignored": 0,
+    "env": {
+      "CELL_FUNCTION_HELPER_SHA256": "@signed-helper-sha256"
+    },
+    "stdout": null,
+    "outputs": []
+  },
+  "source_head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "started_utc": "2026-10-16T17:41:42.141515+00:00",
+  "passed": false,
+  "effective_env_overrides": {
+    "CELL_FUNCTION_HELPER_SHA256": "2a6298354fa9f2aed812d339fca667f64d071478e26b0077559e3b3da512a729"
+  },
+  "exit": 101,
+  "log_sha256": "3d80ebd8a997095d3235ce0fe6ac84e36ab95328d0400b29279ae811cc948d84",
+  "error": "command failed; raw log: /Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/logs/native-app--original-app-scalar-helper.log",
+  "source_equal": true,
+  "elapsed_seconds": 357.3747952079939,
+  "original_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/logs/native-app--original-app-scalar-helper.json",
+  "original_receipt_sha256": "374382a9b36dbc5815e813ee7e69d95260a4a30a1bea7dac1ac6ea7ca9e05f07",
+  "log_evidence": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/logs/native-app--original-app-scalar-helper.log",
+    "raw_sha256": "3d80ebd8a997095d3235ce0fe6ac84e36ab95328d0400b29279ae811cc948d84",
+    "gzip": "main-r02/native-app--original-app-scalar-helper.log.gz",
+    "gzip_sha256": "8c455f26307dfdf6b023775f006e8e141a5947b8479bbc6c8fb747f636750d7a"
+  },
+  "observed_log_test_summaries": [
+    {
+      "passed": 10,
+      "failed": 2,
+      "ignored": 0
+    }
+  ]
+}

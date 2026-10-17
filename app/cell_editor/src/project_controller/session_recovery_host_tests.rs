@@ -230,6 +230,7 @@ impl Fixture {
                 retired: false,
                 retirement_retry: false,
             }],
+            ..SessionRecoveryHost::default()
         };
         Self {
             host,

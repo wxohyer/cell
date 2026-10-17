@@ -1,0 +1,34 @@
+[
+  {
+    "name": "native-package-constructor-fixed",
+    "argv": [
+      "python3",
+      "scripts/package_macos_app.py",
+      "cell_editor",
+      "--offline",
+      "--output",
+      "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-app",
+      "--bundle-id",
+      "dev.cell.blueprint.typed.d4c",
+      "--theme",
+      "dark"
+    ],
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "exit": 0,
+    "at": "2026-10-15T11:20:42.586870"
+  },
+  {
+    "name": "web-build-constructor-fixed",
+    "argv": [
+      "/Users/wcr/.cargo/bin/trunk",
+      "build",
+      "--offline",
+      "--locked",
+      "--dist",
+      "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist-constructor"
+    ],
+    "cwd": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+    "exit": 0,
+    "at": "2026-10-15T11:21:58.019687"
+  }
+]

@@ -1,0 +1,44 @@
+{
+  "status": "passed",
+  "cargo_run": false,
+  "source_modified_by_evidence_editor": false,
+  "GUI_operated": false,
+  "commit_created": false,
+  "markdown_files": 7,
+  "copy_SHA_entries": 83,
+  "original_sources_unchanged": 80,
+  "historical_snapshot_exceptions": [
+    "live log appended; captured prefix verified",
+    "old Native bundle relocated; archived metadata SHA verified",
+    "old OFFLINE-README snapshot retained; newer recipe separate"
+  ],
+  "Root_selected_M5_source_SHA": {
+    "count": 20,
+    "all_current_match": true,
+    "UI_budget_fix_included": false
+  },
+  "web_new_actual_dist_files_matched": 11,
+  "web_old_archived_dist_files_matched": 11,
+  "static_checks": 65,
+  "actual_HTTP_prior_result": {
+    "requests": 11,
+    "passed": true,
+    "scope": "Web owner original launcher smoke; no new HTTP/browser run in this documentation check"
+  },
+  "latest_App": {
+    "passed": 1159,
+    "failed": 0,
+    "ignored": 50,
+    "seconds": 367.14,
+    "exit_code": 0
+  },
+  "pending": [
+    "Root constructor wasm final collection",
+    "D4F GUI owner evidence",
+    "compatible upgrade lifecycle owner evidence",
+    "Root M4 aggregate conclusion"
+  ],
+  "all_json": "parsed",
+  "all_evidence_whitespace": "passed",
+  "full_check_docs_rerun": false
+}

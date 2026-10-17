@@ -1,0 +1,322 @@
+{
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "features": "default; no feature override supplied",
+  "records": [
+    {
+      "label": "red-compile-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original machine record: original-records/red-command.json; this is the E0282 compile attempt, not the later runtime red. Initial runner also set RUSTUP_AUTO_INSTALL=0, omitted by its JSON allowlist.",
+      "stdout": null,
+      "stderr": "logs/red-compile-first.stderr.txt",
+      "exit_code": 101
+    },
+    {
+      "label": "red",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Exact argv and explicit environment transcribed from the executed runtime retry command; no separate original timestamped JSON retained. Logs are original runtime output.",
+      "stdout": "logs/red.stdout.txt",
+      "stderr": "logs/red.stderr.txt",
+      "exit_code": 101
+    },
+    {
+      "label": "green-handoff-first",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::ui_author::publication_handoff_tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Exact argv and explicit environment transcribed from executed commands; no separate original timestamped JSON retained.",
+      "stdout": "logs/green-handoff-first.stdout.txt",
+      "stderr": "logs/green-handoff-first.stderr.txt",
+      "exit_code": 101
+    },
+    {
+      "label": "green-handoff",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::ui_author::publication_handoff_tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Exact argv and explicit environment transcribed from executed commands; no separate original timestamped JSON retained.",
+      "stdout": "logs/green-handoff.stdout.txt",
+      "stderr": "logs/green-handoff.stderr.txt",
+      "exit_code": 101
+    },
+    {
+      "label": "green-handoff-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::ui_author::publication_handoff_tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Exact argv and explicit environment transcribed from executed commands; no separate original timestamped JSON retained.",
+      "stdout": "logs/green-handoff-final.stdout.txt",
+      "stderr": "logs/green-handoff-final.stderr.txt",
+      "exit_code": 0
+    },
+    {
+      "label": "logic",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::titlebar_tests::titlebar_ui_logic_save_and_history_keep_the_ui_asset_owner",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/logic.stdout.txt",
+      "stderr": "logs/logic.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026331.478741,
+      "finished": 1792026343.281378
+    },
+    {
+      "label": "switch-reopen",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::titlebar_tests::titlebar_ui_save_uses_existing_command_and_survives_reopen",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/switch-reopen.stdout.txt",
+      "stderr": "logs/switch-reopen.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026343.2824461,
+      "finished": 1792026355.0250041
+    },
+    {
+      "label": "accepted-field",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "ui::titlebar_tests::titlebar_ui_surface_switch_preserves_a_dispatched_field_write",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/accepted-field.stdout.txt",
+      "stderr": "logs/accepted-field.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026355.025541,
+      "finished": 1792026366.056277
+    },
+    {
+      "label": "save-all",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::tests::save_all_tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/save-all.stdout.txt",
+      "stderr": "logs/save-all.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026366.0566652,
+      "finished": 1792026368.5781891
+    },
+    {
+      "label": "scoped-ui",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::tests::scoped_save_tests::ui_document_save_keeps_other_dirty_then_project_save_reopens_both",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/scoped-ui.stdout.txt",
+      "stderr": "logs/scoped-ui.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026368.5784938,
+      "finished": 1792026369.391715
+    },
+    {
+      "label": "scoped-embedded",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "project_controller::tests::scoped_save_tests::embedded_ui_blueprint_save_publishes_host_and_keeps_other_dirty",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "environment": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save/tmp",
+        "RUST_BACKTRACE": "1",
+        "CARGO_BUILD_JOBS": "4"
+      },
+      "provenance": "Original argv/times/exit record: original-records/related-commands.json; common explicit runner environment transcribed from execution.",
+      "stdout": "logs/scoped-embedded.stdout.txt",
+      "stderr": "logs/scoped-embedded.stderr.txt",
+      "exit_code": 0,
+      "started": 1792026369.391988,
+      "finished": 1792026370.375545
+    }
+  ]
+}

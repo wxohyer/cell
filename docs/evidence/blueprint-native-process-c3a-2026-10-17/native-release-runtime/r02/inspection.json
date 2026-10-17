@@ -1,0 +1,63 @@
+{
+  "mode": "read-only inspect",
+  "instance": {
+    "build": "cell_editor 0.1.0:342719872:1792176272209721903",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "3fa76e71-73e6-4021-8d1c-1ed7db32f0ca",
+    "pid": 85011,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/3fa76e71-73e6-4021-8d1c-1ed7db32f0ca.sock",
+    "started_unix_ms": 1792200770355
+  },
+  "exact_executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "state": {
+    "schema_id": "cell.automation_cli_reply",
+    "schema_version": 1,
+    "value": {
+      "active_view": null,
+      "author_state_source": "document.query",
+      "observation_kind": "workbench_view_state",
+      "pending": false,
+      "personal_breakpoint_write_enabled": true,
+      "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+      "session_generation": 1,
+      "write_enabled": true
+    }
+  },
+  "ready": true,
+  "write_actions": 0,
+  "attach_is_host_grant_not_author_edit": true,
+  "console_machine_read_supported": false,
+  "history_read_endpoint": "not present in reviewed protocol; supply actual ProjectCommandResult.history from known terminal save/command receipt",
+  "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+  "session_generation": 1,
+  "project_revision": 23,
+  "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+  "entrypoint": {
+    "entry": {
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+      "display_name": "New Blueprint.bp",
+      "kind": "blueprint",
+      "relative_path": "New Blueprint.bp",
+      "saved_revision": "revision:01a142ed-d97f-7f22-ae06-0eb06d33e31d"
+    },
+    "policy": {
+      "allowed_kinds": [
+        "blueprint",
+        "scene",
+        {
+          "custom": "ui"
+        }
+      ],
+      "role": "main"
+    },
+    "policy_generation": 1,
+    "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "project_revision": 23,
+    "role": "main"
+  },
+  "package_count": 1,
+  "document_revision": 17,
+  "full_query_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b"
+}

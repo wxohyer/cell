@@ -1,0 +1,59 @@
+{
+  "status": "draft-native-publisher-verified-integration-pending",
+  "date": "2026-10-15",
+  "source_base_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "source_changes_uncommitted_at_run": true,
+  "scope": "App static SavedPublished publisher; not GUI, Web-process execution, guest execution or offline acceptance",
+  "native_tests": {
+    "passed": 7,
+    "failed": 0,
+    "ignored": 0,
+    "filtered": 1197,
+    "log": "publisher-native-final.txt",
+    "web_target_checked_inside_native_process": true,
+    "actual_web_process_run": false
+  },
+  "archive": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn",
+    "bytes": 206036,
+    "physical_sha256": "220576c36b8e721eb477934bf2dad1832b1a757306f7d254f21c0f950639fff7",
+    "canonical_package_digest": "sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f",
+    "module_path": "code/typed.wasm",
+    "module_digest": "sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+    "module_bytes": 704190
+  },
+  "preserved_failures": [
+    {
+      "log": "publisher-initial-fixture-failures.txt",
+      "passed": 2,
+      "failed": 5,
+      "cause": "3 explicit artifact tests lacked environment; 2 ordinary fixtures lacked the new real authorize_asset_views delegation."
+    },
+    {
+      "log": "publisher-final-first-fixture-magic.txt",
+      "passed": 6,
+      "failed": 1,
+      "cause": "Test incorrectly expected inner CELLPKB1 magic at the start of the compressed file; formal codec validation already passed."
+    }
+  ],
+  "new_controller_tests": {
+    "path": "app/cell_editor/src/project_controller/tests/run_release_export_tests.rs",
+    "count": 3,
+    "state": "written-and-formatted-only-not-compiled-or-run",
+    "sha256": "beec9d1d4085bbf96bad85f1d06e2309f729db46f4879326bad958d31043145d"
+  },
+  "pending": [
+    "Root App UI routing and handoff validation",
+    "Root wasm target build",
+    "Root actual Native GUI publication",
+    "Root actual Chrome GUI publication",
+    "offline executable acceptance if claimed"
+  ],
+  "limitations": [
+    "No guest, Worker or Wasmtime was prepared or executed by these publisher tests.",
+    "No execution approval was created.",
+    "Source metadata path/display/tags reflect captured current catalog metadata; exact saved documents/references/blobs remain separate revisions.",
+    "Native tests are intentionally excluded from wasm32 builds."
+  ],
+  "draft_document_check": "scripts/check_docs.py passed; docs-check.txt"
+}

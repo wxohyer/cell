@@ -815,6 +815,8 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         let expected_actions = [
             ("blueprint.node_create", "blueprint.graph"),
+            ("blueprint.library_call_create", "blueprint.graph"),
+            ("blueprint.library_call_rebind", "blueprint.node"),
             ("blueprint.nodes_move", "blueprint.graph"),
             ("blueprint.nodes_delete", "blueprint.graph"),
             ("blueprint.nodes_duplicate", "blueprint.graph"),
@@ -884,6 +886,27 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         }
         for (operation, expected_parameters) in [
             (
+                "blueprint.library_call_rebind",
+                vec![
+                    (
+                        "blueprint.previous_callable_ref",
+                        cell_semantics::SemanticValueKind::Text,
+                    ),
+                    (
+                        "blueprint.previous_package_source",
+                        cell_semantics::SemanticValueKind::Text,
+                    ),
+                    (
+                        "blueprint.package_source",
+                        cell_semantics::SemanticValueKind::Text,
+                    ),
+                    (
+                        "blueprint.rebind_mode",
+                        cell_semantics::SemanticValueKind::Text,
+                    ),
+                ],
+            ),
+            (
                 "blueprint.organize",
                 vec![(
                     "blueprint.organization",
@@ -932,6 +955,53 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
                 "typed required parameters for {operation}"
             );
         }
+        // Discovery must expose the formal rebind contract, not an unchecked
+        // operation name: no missing old/target baseline and no latest fallback.
+        let mut malformed_rebind = SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: reference(
+                f.asset,
+                "blueprint.node",
+                &format!(
+                    "{}/nodes/{}",
+                    fixture_graph().graph_path(),
+                    f.ids.generate::<blueprint_editor::NodeId>()
+                ),
+            ),
+            operation: name("blueprint.library_call_rebind"),
+            arguments: BTreeMap::from([
+                (
+                    name("blueprint.previous_callable_ref"),
+                    SemanticValue::Text("{}".into()),
+                ),
+                (
+                    name("blueprint.previous_package_source"),
+                    SemanticValue::Text("null".into()),
+                ),
+                (
+                    name("blueprint.package_source"),
+                    SemanticValue::Text("{}".into()),
+                ),
+                (
+                    name("blueprint.rebind_mode"),
+                    SemanticValue::Text("silent_latest".into()),
+                ),
+            ]),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        assert!(cell_project::validate_domain_request(&before.schema, &malformed_rebind).is_err());
+        malformed_rebind.arguments.insert(
+            name("blueprint.rebind_mode"),
+            SemanticValue::Text("restore_exact".into()),
+        );
+        // The schema checks types/required fields; authorized descriptor parsing
+        // and exact old identity are checked by the actual dispatch regression.
+        cell_project::validate_domain_request(&before.schema, &malformed_rebind).unwrap();
+        malformed_rebind
+            .arguments
+            .remove(&name("blueprint.package_source"));
+        assert!(cell_project::validate_domain_request(&before.schema, &malformed_rebind).is_err());
         assert!(
             before
                 .schema
@@ -1480,6 +1550,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
             graph,
             definition: Arc::new(def.behavior.definition),
             host_specs: blueprint::builtin_operation_specs(),
+            library_bindings: None,
         };
         let choice = inspector_schema::choices(node, inspector_schema::Field::Symbol, &ctx)
             .pop()

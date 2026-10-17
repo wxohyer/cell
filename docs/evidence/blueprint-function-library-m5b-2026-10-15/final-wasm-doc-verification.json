@@ -1,0 +1,30 @@
+{
+  "status": "passed",
+  "scope": "final wasm terminal evidence and selected M5 source manifests only; no source edits, Cargo, GUI or commits",
+  "copied_original_hash_entries": 85,
+  "historical_snapshot_exceptions": [
+    "live log captured prefix matches",
+    "old Native bundle retained at archive path",
+    "old recipe retained, new recipe copied separately"
+  ],
+  "selected_M5_source_files": 21,
+  "source_manifest_copies_match": true,
+  "source_is_complete_build_inventory": false,
+  "wasm": {
+    "exit_code": 0,
+    "seconds": 12.73,
+    "exit_evidence": "Root collected session2167",
+    "original_exact_argv_or_standalone_result_json_provided": false,
+    "warnings_retained": true
+  },
+  "App": {
+    "passed": 1159,
+    "failed": 0,
+    "ignored": 50,
+    "seconds": 367.14,
+    "exit_code": 0
+  },
+  "Markdown_files": 7,
+  "JSON_and_whitespace": "passed",
+  "missing_restore_evidence": "not yet collected; no all-M5-Done claim"
+}

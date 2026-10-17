@@ -1,0 +1,27 @@
+# M5 macOS 菜单测试精确修复
+
+基线 `6a176cdc10e558e04b018aacc23a8a84ebd76c47`，共享工作树含其他任务修改。本任务仅拥有 `app/cell_editor/src/ui/tests.rs`，本轮实际只改 `macos_uses_native_file_edit_and_help_menus`，不改生产、不提交。
+
+原 full App 日志 `../full-app/default-final-first.log` 第1419–1423行：该测试在tests.rs:795断言失败，实际27、旧预期25。原全量结果第1514行：1155 passed、2 failed、50 ignored，330.70s。另一项hierarchy失败归其他owner处理；本focused修复不能将该全量结果改称通过。
+
+正式 `command.rs::FILE_COMMANDS` 有28项，包括新 `ExportSavedNativeRun` 和 `ExportSavedWebRun`；`ui.rs::native_menu_groups` 只过滤 `ImportProject`，因此macOS文件菜单应准确27项。Windows/Web XML用“导出已保存运行包”子菜单短标题，Native menu则使用同registry叶命令的完整标题，不能把子菜单容器再算一个命令。
+
+修复保留精确27门，并新增两个export各出现一次、准确command ID/完整标题、无项目初始disabled/无accelerator及位于Save后、ProjectSettings前的顺序断言。保留原其他组计数、旧import/checkpoint/执行授权项、ImportProject排除、Save/Undo禁用与快捷键、原生macOS菜单替代窗口菜单等所有断言。没有从registry动态派生期望数量或删除边界断言。
+
+在core_closeout明确释放窗口后，已执行原失败测试的Native exact focused门：**1通过、0失败、0ignored、1206filtered**，7.56s，编译15.19s，原始日志 `focused-first.log`。首轮即通过，没有改生产。owned文件rustfmt及diff --check通过，源码diff只有该函数36行新增/1行替换。Cargo窗口已释放，不再跑其它组。
+
+这是生产EUI Host render与native menu projection回归，没有实际OS菜单点击、Web执行或完整App复跑。原full结果仍是1155通过/2失败/50ignored；两个独立focused修复不能冒充全量通过。另一项hierarchy fixture由其owner负责，最终组合后的full rerun归Root。
+
+已执行命令：
+
+```bash
+env CARGO_HOME=/Volumes/App/codex/cell/blueprint-function-library/cargo-home CARGO_TARGET_DIR=/Volumes/App/codex/cell/blueprint-function-library/build TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp cargo test --locked --offline -p cell_editor --lib ui::tests::macos_uses_native_file_edit_and_help_menus -- --exact
+```
+
+## 最终哈希
+
+- `app/cell_editor/src/ui/tests.rs`：`81a17f9472846b084eb352f76d28f92718d21755ec3794046ffbd5d946d690c7`。
+- `app/cell_editor/src/command.rs`：`24ef86931b9f99039d71999b5a3690726463737eb791f7f6b83855b0f4d2242c`。
+- `app/cell_editor/src/ui.rs`：`93fdbf5caba3e87c55c270449a6edbbaf1767785ce0d052234718f5f813589bc`。
+- `app/cell_editor/ui/cell_editor.eui.xml`：`7b80a25398f8d113eb3231fc08b9186a19a692f32513b1aea84ba928d588f3c9`。
+- `focused-first.log`：`57333243ab1eb79b0c1fc5c11a898284c6748c3aef1d6644b7ce1bc0844afca1`。

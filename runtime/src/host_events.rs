@@ -99,6 +99,7 @@ impl RunSession {
                 "owner is not mounted",
             ));
         }
+        let values = self.admit_named_values(instance, values)?;
         let handlers = self.host_handlers(instance, host_event, target)?;
         let record = self.instance(instance)?;
         let mut groups: Vec<(EventId, Vec<(usize, EntryKey)>)> = Vec::new();
@@ -160,9 +161,7 @@ impl RunSession {
             })?;
             envelopes.push((event, filter, payload));
         }
-        for value in values.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.owner, values.values())?;
         if self
             .events
             .events
@@ -211,11 +210,11 @@ impl RunSession {
     }
     /// A copied Host semantic/state change invalidates derived queries, even without a handler.
     pub fn invalidate_host_state(&mut self, instance: InstanceHandle) -> RuntimeResult<()> {
-        self.instance(instance)?;
-        let record = self.instances.get_mut(&instance.instance).unwrap();
-        record.state_epoch = record.state_epoch.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "Host state epoch exhausted")
-        })?;
+        let epoch = self.next_host_epoch(instance)?;
+        self.instances
+            .get_mut(&instance.instance)
+            .unwrap()
+            .state_epoch = epoch;
         Ok(())
     }
     pub fn observe_instance(&self, handle: InstanceHandle) -> RuntimeResult<InstanceObservation> {

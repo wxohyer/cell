@@ -1,0 +1,23 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.86s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_definition-73de807f4d46a82c)
+
+running 16 tests
+test function_library::author_value_codec_tests::author_value_codec_color_vector_width_and_f32_range_are_checked ... ok
+test function_library::author_value_codec_tests::author_value_codec_duplicate_override_and_nested_field_keys_are_rejected ... ok
+test function_library::author_value_codec_tests::author_value_codec_binding_and_none_are_rejected_in_both_directions ... ok
+test function_library::author_value_codec_tests::author_value_codec_nominal_addresses_require_exact_object_shapes ... ok
+test function_library::author_value_codec_tests::author_value_codec_nested_identity_and_decimal_leaves_round_trip ... ok
+test function_library::author_value_codec_tests::author_value_codec_primitive_bytes_match_scalar_golden_values ... ok
+test function_library::author_value_codec_tests::author_value_codec_ordinary_author_integers_stay_json_numbers ... ok
+test function_library::author_value_codec_tests::author_value_codec_actual_defaults_and_override_maps_share_the_codec ... ok
+test function_library::author_value_codec_tests::author_value_codec_unknown_and_sequence_shapes_are_rejected_recursively ... ok
+test function_library::author_value_codec_tests::author_value_codec_invalid_decimal_is_rejected_at_every_integer_depth ... ok
+test function_library::author_value_codec_tests::author_value_codec_depth_budget_is_owned_by_the_codec ... ok
+test function_library::author_value_codec_tests::author_value_codec_record_field_limit_accepts_256_and_rejects_257 ... ok
+test function_library::author_value_codec_tests::author_value_codec_string_byte_limit_accepts_64k_and_rejects_one_more ... ok
+test function_library::author_value_codec_tests::author_value_codec_override_map_limit_accepts_256_and_rejects_257 ... ok
+test function_library::author_value_codec_tests::author_value_codec_many_empty_collections_are_bounded_before_kind ... ok
+test function_library::author_value_codec_tests::author_value_codec_list_syntax_limit_accepts_4096_and_rejects_4097 ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 0.04s

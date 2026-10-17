@@ -1,0 +1,55 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: unused import: `IdGenerator`
+   --> app/cell_editor/src/ui/function_library_background_tests.rs:308:19
+    |
+308 |     use cell_id::{IdGenerator, SystemIdGenerator};
+    |                   ^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0599]: no method named `generate` found for struct `cell_id::SystemIdGenerator` in the current scope
+   --> app/cell_editor/src/ui/function_library_background_tests.rs:319:28
+    |
+319 |         let graph_id = ids.generate();
+    |                            ^^^^^^^^ method not found in `cell_id::SystemIdGenerator`
+    |
+   ::: id/src/generator.rs:10:8
+    |
+ 10 |     fn generate<T: TypedCellId>(&mut self) -> T {
+    |        -------- the method is available for `cell_id::SystemIdGenerator` here
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: trait `IdGeneratorExt` which provides `generate` is implemented but not in scope; perhaps you want to import it
+    |
+  2 + use cell_id::IdGeneratorExt;
+    |
+
+error[E0599]: no method named `generate` found for struct `cell_id::SystemIdGenerator` in the current scope
+   --> app/cell_editor/src/ui/function_library_background_tests.rs:320:53
+    |
+320 |         let entry = ::blueprint::EntryKey::Task(ids.generate());
+    |                                                     ^^^^^^^^ method not found in `cell_id::SystemIdGenerator`
+    |
+   ::: id/src/generator.rs:10:8
+    |
+ 10 |     fn generate<T: TypedCellId>(&mut self) -> T {
+    |        -------- the method is available for `cell_id::SystemIdGenerator` here
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: trait `IdGeneratorExt` which provides `generate` is implemented but not in scope; perhaps you want to import it
+    |
+  2 + use cell_id::IdGeneratorExt;
+    |
+
+For more information about this error, try `rustc --explain E0599`.
+warning: `cell_editor` (lib test) generated 1 warning
+error: could not compile `cell_editor` (lib test) due to 2 previous errors; 1 warning emitted

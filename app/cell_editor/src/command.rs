@@ -25,6 +25,8 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    ExportSavedNativeRun,
+    ExportSavedWebRun,
     ProjectSettings,
     PreviewCurrentResource,
     TestCurrentUi,
@@ -51,6 +53,7 @@ pub enum CellEditorCommand {
     ReopenHdrReadOnly,
     RecoverHdrPublicationResetHistory,
     ImportAudio,
+    ImportFunctionPackage,
     ImportGaussian,
     Undo,
     Redo,
@@ -66,6 +69,7 @@ pub enum CellEditorCommand {
     BlueprintHierarchy,
     BlueprintVariables,
     BlueprintFunctions,
+    ManageFunctionLibraries,
     BlueprintMaximize,
     OutputConsole,
     Documentation,
@@ -80,6 +84,8 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::ExportSavedNativeRun => "file.export-saved-native-run",
+            Self::ExportSavedWebRun => "file.export-saved-web-run",
             Self::ProjectSettings => "file.project-settings",
             Self::PreviewCurrentResource => "run.preview-resource",
             Self::TestCurrentUi => "run.test-ui",
@@ -106,6 +112,7 @@ impl CellEditorCommand {
             Self::ReopenHdrReadOnly => "file.reopen-hdr-readonly",
             Self::RecoverHdrPublicationResetHistory => "file.recover-hdr-publication-reset-history",
             Self::ImportAudio => "file.import-audio",
+            Self::ImportFunctionPackage => "file.import-function-package",
             Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
@@ -121,6 +128,7 @@ impl CellEditorCommand {
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
             Self::BlueprintVariables => "view.blueprint-variables",
             Self::BlueprintFunctions => "view.blueprint-functions",
+            Self::ManageFunctionLibraries => "run.function-library-authorization",
             Self::BlueprintMaximize => "view.blueprint-maximize",
             Self::OutputConsole => "view.output-console",
             Self::Documentation => "help.documentation",
@@ -135,6 +143,8 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::ExportSavedNativeRun => "导出已保存运行包（Native）…",
+            Self::ExportSavedWebRun => "导出已保存运行包（Web）…",
             Self::ProjectSettings => "项目设置…",
             Self::PreviewCurrentResource => "预览当前资源",
             Self::TestCurrentUi => "测试当前界面",
@@ -161,6 +171,7 @@ impl CellEditorCommand {
             Self::ReopenHdrReadOnly => "只读重开 HDR 导入项目…",
             Self::RecoverHdrPublicationResetHistory => "恢复 HDR 发布（重置撤销历史）",
             Self::ImportAudio => "导入声音…",
+            Self::ImportFunctionPackage => "导入函数包…",
             Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
@@ -176,6 +187,7 @@ impl CellEditorCommand {
             Self::BlueprintHierarchy => "蓝图层级",
             Self::BlueprintVariables => "当前蓝图变量",
             Self::BlueprintFunctions => "当前蓝图函数",
+            Self::ManageFunctionLibraries => "函数包执行授权…",
             Self::BlueprintMaximize => "蓝图全屏 / 恢复",
             Self::OutputConsole => "输出控制台",
             Self::Documentation => "Cell 文档",
@@ -220,6 +232,9 @@ impl CellEditorCommand {
             | Self::ReopenHdrReadOnly
             | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
+            | Self::ImportFunctionPackage
+            | Self::ExportSavedNativeRun
+            | Self::ExportSavedWebRun
             | Self::ImportGaussian
             | Self::NewPrefab
             | Self::NewRenderRecipe
@@ -232,6 +247,7 @@ impl CellEditorCommand {
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
             | Self::BlueprintFunctions
+            | Self::ManageFunctionLibraries
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -270,6 +286,9 @@ impl CellEditorCommand {
             | Self::ReopenHdrReadOnly
             | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
+            | Self::ImportFunctionPackage
+            | Self::ExportSavedNativeRun
+            | Self::ExportSavedWebRun
             | Self::NewPrefab
             | Self::NewRenderRecipe
             | Self::VerifyRenderRecipeWrite
@@ -287,6 +306,7 @@ impl CellEditorCommand {
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
             | Self::BlueprintFunctions
+            | Self::ManageFunctionLibraries
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -300,6 +320,8 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportProject,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
+    CellEditorCommand::ExportSavedNativeRun,
+    CellEditorCommand::ExportSavedWebRun,
     CellEditorCommand::ProjectSettings,
     CellEditorCommand::CreateCheckpoint,
     CellEditorCommand::SetMainEntrypoint,
@@ -319,6 +341,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ReopenHdrReadOnly,
     CellEditorCommand::RecoverHdrPublicationResetHistory,
     CellEditorCommand::ImportAudio,
+    CellEditorCommand::ImportFunctionPackage,
     CellEditorCommand::ImportGaussian,
 ];
 
@@ -335,6 +358,7 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
 ];
 
 pub const RUN_COMMANDS: &[CellEditorCommand] = &[
+    CellEditorCommand::ManageFunctionLibraries,
     CellEditorCommand::RunProject,
     CellEditorCommand::PreviewCurrentResource,
     CellEditorCommand::TestCurrentUi,
@@ -405,6 +429,8 @@ pub enum CellEditorCommandExecution {
     NeedsImageSelection,
     NeedsHdrTextureSelection,
     NeedsAudioSelection,
+    NeedsFunctionPackageSelection,
+    OpenFunctionLibraries,
     NeedsGaussianSelection,
     NeedsProjectImport,
     NeedsProjectSettings,
@@ -491,6 +517,12 @@ impl CellEditorCommandRegistry {
     ) -> bool {
         match command {
             CellEditorCommand::BlueprintMaximize => project.blueprint_snapshot().is_some(),
+            CellEditorCommand::ManageFunctionLibraries => project.has_open_project(),
+            CellEditorCommand::ExportSavedNativeRun | CellEditorCommand::ExportSavedWebRun => {
+                project.has_open_project()
+                    && !project.has_pending_operation()
+                    && !project.has_pending_publication()
+            }
             CellEditorCommand::ProjectSettings => {
                 project.has_open_project() && !project.has_pending_operation()
             }
@@ -552,6 +584,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewRenderRecipe
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportAudio
+            | CellEditorCommand::ImportFunctionPackage
             | CellEditorCommand::ImportGaussian => project.can_modify_project(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.can_set_main_entrypoint(&context.selected_entries)
@@ -610,6 +643,12 @@ impl CellEditorCommandRegistry {
                 project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::ExportSavedNativeRun => {
+                project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Native)
+            }
+            CellEditorCommand::ExportSavedWebRun => {
+                project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Web)
+            }
             CellEditorCommand::CreateCheckpoint => project.create_checkpoint(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.set_selected_main_entrypoint(&context.selected_entries)
@@ -639,6 +678,12 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::ImportAudio => {
                 return CellEditorCommandExecution::NeedsAudioSelection;
+            }
+            CellEditorCommand::ImportFunctionPackage => {
+                return CellEditorCommandExecution::NeedsFunctionPackageSelection;
+            }
+            CellEditorCommand::ManageFunctionLibraries => {
+                return CellEditorCommandExecution::OpenFunctionLibraries;
             }
             CellEditorCommand::ImportGaussian => {
                 return CellEditorCommandExecution::NeedsGaussianSelection;

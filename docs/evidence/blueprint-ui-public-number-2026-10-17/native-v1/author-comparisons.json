@@ -1,0 +1,149 @@
+{
+  "queries": [
+    {
+      "before": "before-noop-wait.json",
+      "after": "after-noop-wait.json",
+      "full_result_equal": true,
+      "before_nodes": 69,
+      "after_nodes": 69,
+      "next_cursor_before": null,
+      "next_cursor_after": null
+    },
+    {
+      "before": "before-run-root-wait.json",
+      "after": "positive-author-unchanged-root-wait.json",
+      "full_result_equal": true,
+      "before_nodes": 69,
+      "after_nodes": 69,
+      "next_cursor_before": null,
+      "next_cursor_after": null
+    },
+    {
+      "before": "before-run-child-wait.json",
+      "after": "positive-author-unchanged-child-wait.json",
+      "full_result_equal": true,
+      "before_nodes": 15,
+      "after_nodes": 15,
+      "next_cursor_before": null,
+      "next_cursor_after": null
+    },
+    {
+      "before": "before-run-root-wait.json",
+      "after": "all-runtime-source-unchanged-root-wait.json",
+      "full_result_equal": true,
+      "before_nodes": 69,
+      "after_nodes": 69,
+      "next_cursor_before": null,
+      "next_cursor_after": null
+    },
+    {
+      "before": "before-run-child-wait.json",
+      "after": "all-runtime-source-unchanged-child-wait.json",
+      "full_result_equal": true,
+      "before_nodes": 15,
+      "after_nodes": 15,
+      "next_cursor_before": null,
+      "next_cursor_after": null
+    },
+    {
+      "before": "before-noop-wait.json",
+      "after": "after-save-restored-wait.json",
+      "full_result_equal": false,
+      "all_nodes_equal": true,
+      "before_project_revision": 3,
+      "after_project_revision": 4,
+      "document_revision": 43,
+      "nodes": 69,
+      "dirty": false
+    }
+  ],
+  "public_interfaces": {
+    "positive-interface": {
+      "values": [
+        42.5,
+        0.0
+      ],
+      "owners": [
+        "bpowner:01a1458b-7c0c-79c0-aff1-674a7a216a01",
+        "bpowner:01a1458b-7c17-7f32-8d17-37354cdf7b56"
+      ],
+      "different_owners": true
+    },
+    "write-denied-public": {
+      "values": [
+        0.0,
+        0.0
+      ],
+      "owners": [
+        "bpowner:01a1458c-4b63-7970-bf7f-ad2da2102030",
+        "bpowner:01a1458c-4b6c-72b0-87d5-8237e499ae04"
+      ],
+      "different_owners": true
+    },
+    "read-negative-public": {
+      "values": [
+        42.5,
+        0.0
+      ],
+      "owners": [
+        "bpowner:01a1458f-ab32-7072-9297-788c07103129",
+        "bpowner:01a1458f-ab3e-7a32-8136-f6407c922ea2"
+      ],
+      "different_owners": true
+    }
+  },
+  "cold_and_fresh_cancel": [
+    {
+      "before": "native-v1/pre-cold-root-wait.json",
+      "after": "native-v1/cold/root-wait.json",
+      "full_result_equal": true,
+      "project_revision": 4,
+      "document_revision": 43,
+      "nodes": 69,
+      "next_cursor": null
+    },
+    {
+      "before": "native-v1/all-runtime-source-unchanged-child-wait.json",
+      "after": "native-v1/cold/child-wait.json",
+      "full_result_equal": true,
+      "project_revision": 4,
+      "document_revision": 4,
+      "nodes": 15,
+      "next_cursor": null
+    },
+    {
+      "before": "native-v1/cold/cancel-before-current-wait.json",
+      "after": "native-v1/cold/cancel-after-current-wait.json",
+      "full_result_equal": true,
+      "project_revision": 5,
+      "document_revision": 44,
+      "nodes": 69,
+      "next_cursor": null
+    },
+    {
+      "before": "cold/cancel-before-history-wait.json",
+      "after": "cold/cancel-after-history-wait.json",
+      "history_equal": true,
+      "cursor_equal": true,
+      "history": {
+        "can_redo": false,
+        "can_undo": true,
+        "redo_len": 0,
+        "undo_len": 1
+      },
+      "saved_through": {
+        "seq": 1,
+        "session": "projectedit:01a14592-aa90-7341-9c5b-2cbca96398d8"
+      }
+    }
+  ],
+  "unknown_author_transaction": {
+    "before_project": 4,
+    "after_project": 5,
+    "before_document": 43,
+    "after_document": 44,
+    "all_69_nodes_equal": true,
+    "causal_attribution": "unproven; do not attribute to popup/Selector/user/zoom and do not Undo",
+    "publication_body_audit": "Root/Child exact bodies unchanged across four archived blobs; awaiting independent read-only audit report path for copy plan"
+  }
+}

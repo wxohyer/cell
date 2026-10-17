@@ -137,11 +137,15 @@ fn probe_instance(
             "replace",
             NodeKind::HostTask {
                 operation: HostOperation::SceneReplace,
-                inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty.clone()))
+                    .collect(),
                 outputs: spec
                     .outputs
                     .iter()
-                    .map(|p| (p.name.clone(), p.ty))
+                    .map(|p| (p.name.clone(), p.ty.clone()))
                     .collect(),
             },
         ));

@@ -32,7 +32,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|editor-ui-observe|editor-ui-perform|editor-ui-select-node|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-diagnostics-revoke|run-ui-value-revoke|run-scene-animator-revoke|run-public-number-revoke|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }
@@ -61,8 +61,11 @@ fn run() -> Result<(), BridgeError> {
             if bytes.len() > automation::protocol::MAX_MESSAGE_BYTES {
                 return Err(BridgeError::new("budget_exceeded", "CLI input too large"));
             }
-            let mut value: Value = serde_json::from_slice(&bytes)
-                .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
+            let mut value: Value = if command.starts_with("editor-ui-") {
+                automation::editor_ui_protocol::strict_json_value(&bytes)?
+            } else {
+                automation::editor_ui_protocol::transport_json_value(&bytes)?
+            };
             if command == "wait" {
                 let operation = value["operation"]
                     .as_str()
@@ -76,7 +79,40 @@ fn run() -> Result<(), BridgeError> {
                 return exit_if_failed(&result);
             }
             if command != "request" {
-                if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
+                if command.starts_with("editor-ui-") {
+                    let name = match command.as_str() {
+                        "editor-ui-observe" => "editor.ui.observe",
+                        "editor-ui-perform" => "editor.ui.perform",
+                        "editor-ui-select-node" => "editor.ui.select_node",
+                        _ => return Err(BridgeError::unsupported("unknown editor UI command")),
+                    };
+                    value = serde_json::to_value(automation::editor_ui_protocol::tool_request(
+                        name, value,
+                    )?)
+                    .map_err(|_| {
+                        BridgeError::new("invalid_request", "invalid editor UI request")
+                    })?;
+                } else if command.starts_with("function-package-") {
+                    let name = match command.as_str() {
+                        "function-package-prepare" => "resource.function_package.prepare",
+                        "function-package-cancel" => "resource.function_package.cancel",
+                        "function-package-catalog" => "function_package.catalog",
+                        "function-package-grant" => "function_package.execution.grant",
+                        "function-package-revoke" => "function_package.execution.revoke",
+                        _ => {
+                            return Err(BridgeError::new(
+                                "invalid_request",
+                                "unknown function-package command",
+                            ));
+                        }
+                    };
+                    value = serde_json::to_value(automation::import_protocol::tool_request(
+                        name, value,
+                    )?)
+                    .map_err(|_| {
+                        BridgeError::new("invalid_request", "function package serialization failed")
+                    })?;
+                } else if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
                     value = serde_json::to_value(automation::import_protocol::tool_request(
                         &format!("resource.{}", command.replace('-', ".")),
                         value,

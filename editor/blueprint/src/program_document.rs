@@ -80,3 +80,18 @@ pub fn encode_program(document: &BlueprintProgramDocument) -> Result<Vec<u8>, Pr
     }
     Ok(bytes)
 }
+
+/// Read-only context declaration metadata; the caller preserves the original owner lease.
+pub fn library_binding_context(
+    document: &BlueprintProgramDocument,
+) -> crate::inspector_schema::LibraryBindingContext {
+    let public_ui_imports = document.attachment.inline_definition().map(|definition|
+        definition.imports.iter().filter(|import| document.attachment.slot.resources.get(&import.binding)
+            .is_some_and(|resource| matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui")))
+            .map(|import| import.id).collect()).unwrap_or_default();
+    crate::inspector_schema::LibraryBindingContext {
+        host_kind: LibraryHostKind::Blueprint,
+        bindings: Default::default(),
+        public_ui_imports,
+    }
+}

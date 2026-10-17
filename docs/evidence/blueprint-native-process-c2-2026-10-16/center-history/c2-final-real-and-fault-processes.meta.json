@@ -1,0 +1,66 @@
+{
+  "label": "c2-final-real-and-fault-processes",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c2-real-profiles/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_blueprint_function_wasm",
+    "--no-default-features",
+    "--features",
+    "native-process-profiles,process-fault-peer",
+    "--test",
+    "native_process",
+    "--test",
+    "real_process_profiles",
+    "--",
+    "--test-threads=1"
+  ],
+  "start_utc": "2026-10-16T15:17:45.254770+00:00",
+  "elapsed_seconds": 172.86896445800085,
+  "exit": 0,
+  "head": "814090996ffb64ce43d741ec2a264fe6e5d81c88",
+  "source_equal": true,
+  "log_sha256": "f70835f7d1b972463127fe64f8f26d33d278ad5b017425b1f5a9f45c96a9dd30",
+  "metadata_kind": "extracted summary; full original source maps preserved at original_receipt_path",
+  "original_receipt_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c2-final-real-and-fault-processes.json",
+  "original_receipt_sha256": "544ce2c06a821f1f6d0e5b78a4f66b4b07b31820964383501530cabaa3663626",
+  "source_maps": {
+    "before": {
+      "files": 8612,
+      "canonical_manifest_sha256": "92621749dabce96d5d5af200348c873c99191ae64ab895a901bfa6f7a1e7ad9e"
+    },
+    "after": {
+      "files": 8612,
+      "canonical_manifest_sha256": "92621749dabce96d5d5af200348c873c99191ae64ab895a901bfa6f7a1e7ad9e"
+    }
+  },
+  "test_counts": [
+    [
+      6,
+      0,
+      0
+    ],
+    [
+      8,
+      0,
+      0
+    ]
+  ],
+  "binary_counts": {
+    "native_process": [
+      6,
+      0,
+      0
+    ],
+    "real_process_profiles": [
+      8,
+      0,
+      0
+    ]
+  },
+  "raw_log_gzip_sha256": "401a636dc1d561b656e4df0e5ff76820a9a5f835e5576acc9154e40c10e3fd08",
+  "raw_log_gzip_bytes": 1080
+}

@@ -1,0 +1,11 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "2a29401a-7632-4ceb-832a-ff22bc60076b",
+    "receipt": {
+      "state": "pending"
+    },
+    "session_generation": 1
+  }
+}

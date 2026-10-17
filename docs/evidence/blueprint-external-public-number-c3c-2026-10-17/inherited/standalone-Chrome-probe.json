@@ -1,0 +1,59 @@
+{
+  "scope": "actual Chrome page/Worker platform reference hosts only; not App endpoint/FIFO/grant or Editor GUI acceptance",
+  "operator": "Root CUA tabs1849945049/1849945052, actual DOM read+screenshot+submit; App agent only verified saved files",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/run-r01/source.json",
+  "source_sha256": "648ed91b5dded875562306d87f950e6c07b0591e0161274f2fdcdcf5ed0b2f7d",
+  "server_exit": 0,
+  "server_summary": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/run-r01/chrome/summary.json",
+  "server_summary_sha256": "e512284063c2b7cebf1ddeb2b7aa247c0675dadd4f3e23c91b74e6abeeb77b62",
+  "profiles": [
+    {
+      "profile": "host-task",
+      "server_report": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/run-r01/chrome/host-task-report.json",
+      "server_report_sha256": "34481a26f6c3ccad01c3738b374bb06117ff00f8bf796987a8e0cb6dda10cef6",
+      "Root_original_DOM": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-chrome-r01/host-report.json",
+      "Root_original_DOM_sha256": "6645c13b02b34d92c9536cf00c14300629c6963cf040af199a9ddd7f98dba05d",
+      "parsed_original_DOM_equals_server_JSON": true,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-chrome-r01/host.jpeg",
+      "screenshot_sha256": "bd4c9578bf3f08d7498ccc351455a39cefbc297d4a62ddc3d94306786f16a0b0",
+      "module_digest": "sha256:671609027ec5a969117bfe846477404a6adf0ed958d6dea4b0425daca3a2ffa8",
+      "same_original_native_SDK_module": true,
+      "success": 6,
+      "fault_control_rows": 6
+    },
+    {
+      "profile": "public-number",
+      "server_report": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/run-r01/chrome/public-number-report.json",
+      "server_report_sha256": "7c1d069844953ad9e98fff9bf58317090cbaed04198b886f57e2c18dbfcb93bb",
+      "Root_original_DOM": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-chrome-r01/number-report.json",
+      "Root_original_DOM_sha256": "2e45453398b5ae8b584e7491d5ad50520ec704334e728c17a54220bb6b4438bd",
+      "parsed_original_DOM_equals_server_JSON": true,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-chrome-r01/number.jpeg",
+      "screenshot_sha256": "b1b6da23815b9680eb7dd64fbcbf473ccc161b4273af404f7e88f44fc4ae153b",
+      "module_digest": "sha256:3a4f8c0909886917f8e0bc5c3686a4e95eee9522d0016f3d4a126d4b76387380",
+      "same_original_native_SDK_module": true,
+      "success": 3,
+      "fault_control_rows": 10
+    }
+  ],
+  "Host_expected_sums": [
+    1,
+    3,
+    496,
+    528,
+    5050,
+    8390656
+  ],
+  "Host_actual_request_counts": [
+    2,
+    3,
+    32,
+    32,
+    32,
+    32
+  ],
+  "Number_reference_values": "read42.25 -> write0.75 real ACK -> read0.75;3actual calls",
+  "Number_fault_scope": "10 rows =2valid controls+8rejects; repeat/trap_after_ack retain one prior legal write, never claim all zero writes",
+  "Native_Web_Editor_GUI": "pending system unlock, not covered",
+  "timestamp_utc": "2026-10-16T22:38:23.419053+00:00"
+}

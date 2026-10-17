@@ -1,0 +1,78 @@
+{
+  "label": "c2-closeout-legacy-native-main",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_blueprint_function_wasm",
+    "--no-default-features",
+    "--features",
+    "native-backend",
+    "--test",
+    "native_backend",
+    "--test",
+    "native_typed",
+    "--test",
+    "native_buffer",
+    "--",
+    "--test-threads=1"
+  ],
+  "start_utc": "2026-10-16T17:20:57.980616+00:00",
+  "elapsed_seconds": 192.01042195800255,
+  "exit": 0,
+  "head": "a4f13357cdeb1ebbff1b515600d2a15694670977",
+  "source_equal": true,
+  "log_sha256": "e895e8a9d68c7519e5121f4ff7a82ba765feaa260f316c039d20974945d2c4eb",
+  "metadata_kind": "extracted summary; full original source maps preserved at original_receipt_path",
+  "original_receipt_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c2-closeout-legacy-native-main.json",
+  "original_receipt_sha256": "6d375f79c2f112ee2c99c5283838a1c823fc46a37c1b7922bb19e87dd7add4a1",
+  "source_maps": {
+    "before": {
+      "files": 8974,
+      "canonical_manifest_sha256": "01c804d391627c5fc971b7400cfd3f7b964e38be76240f1ca7d856e6dab1676a"
+    },
+    "after": {
+      "files": 8974,
+      "canonical_manifest_sha256": "01c804d391627c5fc971b7400cfd3f7b964e38be76240f1ca7d856e6dab1676a"
+    }
+  },
+  "test_counts": [
+    [
+      8,
+      0,
+      0
+    ],
+    [
+      6,
+      0,
+      0
+    ],
+    [
+      4,
+      0,
+      0
+    ]
+  ],
+  "binary_counts": {
+    "native_backend": [
+      8,
+      0,
+      0
+    ],
+    "native_buffer": [
+      6,
+      0,
+      0
+    ],
+    "native_typed": [
+      4,
+      0,
+      0
+    ]
+  },
+  "raw_log_gzip_sha256": "dfe59429d2359ad16d3a68fdcbdaea3446fcb3ae0a8d7ae0a0df2eaff644d943",
+  "raw_log_gzip_bytes": 1532
+}

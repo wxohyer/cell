@@ -1,0 +1,32 @@
+{
+  "status": "passed",
+  "scope": "fresh Trunk App dist/production executor/source checks; CUA external Task Run+cold still required",
+  "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1",
+  "build_gate": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3a-web-v1-build.json",
+    "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+    "source_equal": true,
+    "argv": [
+      "env",
+      "PATH=/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/wcr/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Users/wcr/.codex/tmp/arg0-macos/codex-arg0AxurUd:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/Users/wcr/.local/bin:/Users/wcr/.unity/bin:/Users/wcr/.cargo/bin:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+      "NO_COLOR=true",
+      "python3",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/trunk_from_workspace.py",
+      "build",
+      "--offline",
+      "--locked",
+      "--dist",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1"
+    ]
+  },
+  "compiled_wasm_files": 1,
+  "compiled_js_files": 1,
+  "files_sha256": {
+    "cell-function-wasm/runner.js": "70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+    "cell-function-wasm/worker.js": "f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+    "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+    "index.html": "ef8fed01c59e7d8d917255e7236f0277cbc5f0de8c81789c4201e6928a82984b",
+    "cell_editor-1b8f15222385f2d5_bg.wasm": "d0049da0b05cab43617ff706263252bd926d1c9308c7fdbe8bdcad8ce910e370",
+    "cell_editor-1b8f15222385f2d5.js": "6a58875b38d36964c91d77e680226608a199a7ff61f3a820467a6d7ebc735736"
+  }
+}

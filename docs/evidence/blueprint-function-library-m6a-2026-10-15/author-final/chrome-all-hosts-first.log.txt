@@ -1,0 +1,69 @@
+   Compiling bytemuck v1.25.2
+   Compiling db v0.1.0 (/Volumes/App/worktrees/09ff/Cell/db)
+   Compiling half v2.7.1
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling ahash v0.8.12
+   Compiling hashbrown v0.14.5
+   Compiling num-complex v0.4.6
+   Compiling tiny-skia-path v0.11.4
+   Compiling rgb v0.8.53
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d)
+   Compiling fontdue v0.8.0
+   Compiling pulp v0.22.3
+   Compiling tiny-skia v0.11.4
+   Compiling usvg v0.45.1
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling editor_resources v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/resources)
+   Compiling exr v1.74.2
+   Compiling resvg v0.45.1
+   Compiling cell_graphics v0.1.0 (/Volumes/App/worktrees/09ff/Cell/graphics)
+   Compiling image v0.25.10
+   Compiling cell_icons v0.1.0 (/Volumes/App/worktrees/09ff/Cell/icons)
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d_tools)
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 37s
+     Running tests/library_error_mode_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_error_mode_authoring-622c9dbadc1d245a.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:53456/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 6 tests
+test same_mode_command_has_no_author_or_history_change ... ok
+test mode_plan_query_noop_and_invalid_targets_keep_the_original_authority ... ok
+test every_connected_capture_output_refuses_disable_without_losing_a_wire_or_value ... ok
+test captured_fragment_and_whole_document_copy_keep_reserved_port_contracts ... ok
+test capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images ... ok
+test actual_session_capture_connect_then_disable_never_reads_stale_base_topology ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 filtered out; finished in 2.56s
+
+     Running tests/library_error_mode_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_error_mode_authoring-b3d403762c25032a.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:53594/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 2 tests
+test real_scene_library_error_mode_mutation_and_verified_noop ... ok
+test real_prefab_library_error_mode_mutation_and_verified_noop ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.50s
+
+     Running tests/library_error_mode_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_error_mode_authoring-0312e0e468c6f787.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:53665/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 1 test
+test real_ui_library_error_mode_mutation_and_verified_noop ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.54s

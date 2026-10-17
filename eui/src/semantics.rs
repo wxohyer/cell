@@ -1,5 +1,7 @@
 //! Executable accessibility requests independent of a platform accessibility API.
 use crate::WidgetId;
+mod bounded;
+pub use bounded::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticsActionKind {
@@ -54,4 +56,29 @@ pub struct SemanticsActionRequest {
 /// Stable identity for a keyed virtual child; it is scoped to its owning widget.
 pub fn virtual_semantics_id(owner: WidgetId, key: &str) -> WidgetId {
     uuid::Uuid::new_v5(&owner, key.as_bytes())
+}
+
+pub(crate) struct QueuedSemanticsAction {
+    pub request: SemanticsActionRequest,
+    pub guarded: Option<(GuardedSemanticsAction, SemanticsDispatchTicket)>,
+}
+impl QueuedSemanticsAction {
+    pub fn plain(request: SemanticsActionRequest) -> Self {
+        Self {
+            request,
+            guarded: None,
+        }
+    }
+    pub fn reject(&self, reason: SemanticsRejection) {
+        if let Some((_, ticket)) = &self.guarded {
+            ticket.finish(SemanticsDispatchStatus::Rejected(reason));
+        }
+    }
+}
+impl Drop for QueuedSemanticsAction {
+    fn drop(&mut self) {
+        if let Some((_, ticket)) = &self.guarded {
+            ticket.cancel();
+        }
+    }
 }

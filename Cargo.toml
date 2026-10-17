@@ -15,6 +15,9 @@ members = [
     "render",
     "blueprint",
     "blueprint_definition",
+    "blueprint_function",
+    "blueprint_function_macros",
+    "blueprint_function_wasm",
     "runtime",
     "editor/blueprint",
     "editor/ui",
@@ -46,6 +49,10 @@ members = [
     "arena/console",
     "arena/cell_eui_console",
     "examples/animation",
+    "examples/blueprint/wasm_functions",
+    "examples/blueprint/numeric_functions",
+    "examples/blueprint/typed_functions",
+    "examples/blueprint/buffer_functions",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
     "examples/eui/workbench",
@@ -63,6 +70,18 @@ libloading = "=0.8.9"
 blueprint = { path = "blueprint" }
 cell_runtime = { path = "runtime" }
 blueprint_definition = { path = "blueprint_definition" }
+cell_blueprint_function = { path = "blueprint_function" }
+cell_blueprint_function_macros = { path = "blueprint_function_macros" }
+cell_blueprint_function_wasm = { path = "blueprint_function_wasm", default-features = false }
+wasmtime = { version = "=49.0.2", default-features = false, features = ["std", "runtime", "cranelift", "gc"] }
+wasmparser = { version = "=0.258.3", default-features = false, features = ["std", "validate", "features", "simd"] }
+wasm-encoder = { version = "=0.258.3", default-features = false, features = ["std"] }
+zip = { version = "=9.0.2", default-features = false, features = ["deflate-flate2"] }
+proc-macro2 = "=1.0.107"
+quote = "=1.0.47"
+syn = { version = "=2.0.119", features = ["full"] }
+proc-macro-crate = "=3.5.0"
+serde_json_canonicalizer = "=0.3.2"
 blueprint_editor = { path = "editor/blueprint" }
 cell_3d = { path = "three_d" }
 cell_3d_tools = { path = "three_d_tools" }
@@ -73,7 +92,7 @@ cell_icons = { path = "icons" }
 resvg = { version = "=0.45.1", default-features = false }
 svgtypes = "0.15.3"
 eui_project = { path = "eui_project" }
-cell_id = { path = "id" }
+cell_id = { path = "id", default-features = false }
 cell_semantics = { path = "semantics" }
 cell_project = { path = "project" }
 cell_permission = { path = "permission" }
@@ -170,6 +189,20 @@ inherits = "release"
 debug = 2
 strip = "none"
 
+# Web development optimizes the editor while retaining development safety checks.
+# Native dev package settings and the original call budgets remain unchanged.
+[profile.web-dev]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.web-dev.package.cell_blueprint_function_wasm]
+opt-level = 3
+
+[profile.web-dev.package.blueprint]
+opt-level = 3
+
 # Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
 [profile.dev.package.gaussian_splatting]
 opt-level = 3
@@ -188,6 +221,23 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.math]
+opt-level = 3
+
+# External Rust guests are compiled under a bounded preparation deadline even in
+# editor development runs. Optimize the compiler itself so cold preparation does
+# not spend the guest's budget interpreting unoptimized compiler internals.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+# Keep Native synchronous execution host setup responsive in development builds.
+# The original 2ms invocation budget remains unchanged.
+[profile.dev.package.wasmtime]
 opt-level = 3
 
 # Same locked wgpu version, with a formal WebGPU async compute-pipeline constructor.

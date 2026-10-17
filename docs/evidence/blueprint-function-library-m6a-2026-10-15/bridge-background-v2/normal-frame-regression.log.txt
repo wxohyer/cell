@@ -1,0 +1,8 @@
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_winit)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.78s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/eui_winit-355d97127f4cc429)
+
+running 1 test
+test tests::completion_notification_retires_owner_work_once_without_continuous_redraw ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 54 filtered out; finished in 0.00s

@@ -13,6 +13,294 @@ use ui_editor::author_commands::UiPropertyEdit;
 use ui_editor_frontend::author_view::UiAuthorMode;
 
 const PREVIEW_SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+fn wait_author_source(app: &mut CellEditor) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.service_host_work();
+        match app.project_controller.application_run_install_source() {
+            Ok((session, ..))
+                if !app.project_controller.background_read_in_flight_for_test()
+                    && !app.project_controller.has_pending_publication() =>
+            {
+                match session.author_cursor() {
+                    Ok(_) => return,
+                    Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {}
+                    Err(error) => panic!("author cursor unavailable: {error}"),
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {}
+            Err(error) => panic!("author source unavailable: {error}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "author source stayed busy: {}",
+            app.project_controller.source_busy_observation_for_test()
+        );
+        next_gui_frame(app);
+        std::thread::yield_now();
+    }
+}
+
+fn prepare_real_logic(app: &mut CellEditor, asset: db::AssetId, template: ProjectAssetTemplate) {
+    if template == ProjectAssetTemplate::Ui {
+        let outcome = app.project_controller.ui_create_widget("Button", None);
+        settle(app, Some(outcome));
+        super::ui_behavior_tests::ensure_event(app, asset, "Button", "ui.activate");
+        app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Layout)
+            .unwrap();
+    } else {
+        app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+            .unwrap();
+        settle(app, None);
+        let outcome = app.project_controller.ensure_spatial_ready_handler();
+        settle(app, Some(outcome));
+        app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Layout)
+            .unwrap();
+    }
+    settle(app, None);
+    wait_author_source(app);
+}
+
+#[test]
+fn bridge_logic_mode_fit_and_zoom_follow_exact_ui_scene_prefab_author_surface() {
+    use crate::automation::{EditorMode, ViewIntent};
+    let (_directory, mut app, _) = fixture();
+    app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
+    for template in [
+        ProjectAssetTemplate::Ui,
+        ProjectAssetTemplate::Scene,
+        ProjectAssetTemplate::Prefab,
+    ] {
+        let asset = create_asset(&mut app, template);
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::ActivateDocument { asset },
+            },
+        )
+        .unwrap();
+        settle(&mut app, None);
+        let expected_kind = match template {
+            ProjectAssetTemplate::Ui => EditorKind::Ui,
+            ProjectAssetTemplate::Scene => EditorKind::Scene,
+            ProjectAssetTemplate::Prefab => EditorKind::Prefab,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            app.project_controller.active_document(),
+            Some((asset, expected_kind))
+        );
+        prepare_real_logic(&mut app, asset, template);
+        let session = app.project_controller.automation_session().unwrap();
+        let before = super::ui_behavior_tests::author(&app, asset);
+        let history = session.history_state().unwrap();
+        let cursor = session.author_cursor().unwrap();
+        eprintln!(
+            "Bridge Logic fixture template={template:?} intended_asset={asset} active={:?} graph_target={:?} edit_context={:?} nodes={:?}",
+            app.project_controller.active_document(),
+            app.project_controller.blueprint_graph_target(),
+            app.project_controller.blueprint_edit_context(),
+            app.project_controller
+                .blueprint_snapshot()
+                .map(|snapshot| snapshot.document.nodes.len())
+        );
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::SetMode {
+                    asset,
+                    mode: EditorMode::Logic,
+                },
+            },
+        )
+        .unwrap();
+        settle(&mut app, None);
+        assert!(app.author_surface_is_blueprint());
+        assert_eq!(
+            exchange(&mut app, Request::State).unwrap()["active_view"]["surface"],
+            "Logic"
+        );
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::SetZoom {
+                    asset,
+                    factor: 1.75,
+                },
+            },
+        )
+        .unwrap();
+        next_gui_frame(&mut app);
+        assert!(
+            (app.blueprint_views.zoom_factor() - 1.75).abs() < 0.001,
+            "template={template:?} asset={asset} zoom={} requested={:?} geometry={:?} graph_target={:?} edit_context={:?} graph_nodes={:?} pending={}",
+            app.blueprint_views.zoom_factor(),
+            app.blueprint_views.requested_zoom_factor(),
+            app.blueprint_views.canvas_geometry(),
+            app.project_controller.blueprint_graph_target(),
+            app.project_controller.blueprint_edit_context(),
+            app.project_controller
+                .blueprint_snapshot()
+                .map(|snapshot| snapshot.document.nodes.len()),
+            app.project_controller.source_busy_observation_for_test()
+        );
+        assert_eq!(
+            exchange(&mut app, Request::State).unwrap()["active_view"]["zoom_factor"],
+            1.75
+        );
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::Fit { asset },
+            },
+        )
+        .unwrap();
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::SetMode {
+                    asset,
+                    mode: EditorMode::Design,
+                },
+            },
+        )
+        .unwrap();
+        settle(&mut app, None);
+        assert!(!app.author_surface_is_blueprint());
+        assert_eq!(
+            exchange(&mut app, Request::State).unwrap()["active_view"]["surface"],
+            "Layout"
+        );
+        if template != ProjectAssetTemplate::Ui {
+            assert_eq!(
+                run(
+                    &mut app,
+                    Request::View {
+                        intent: ViewIntent::Fit { asset }
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "unsupported"
+            );
+            assert_eq!(
+                run(
+                    &mut app,
+                    Request::View {
+                        intent: ViewIntent::SetZoom { asset, factor: 2. }
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "unsupported"
+            );
+            assert_eq!(
+                run(
+                    &mut app,
+                    Request::View {
+                        intent: ViewIntent::SetMode {
+                            asset,
+                            mode: EditorMode::Preview
+                        }
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "unsupported"
+            );
+        }
+        assert_eq!(super::ui_behavior_tests::author(&app, asset), before);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(session.author_cursor().unwrap(), cursor);
+    }
+    let foreign = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    let blueprint = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    run(
+        &mut app,
+        Request::View {
+            intent: ViewIntent::ActivateDocument { asset: blueprint },
+        },
+    )
+    .unwrap();
+    settle(&mut app, None);
+    for asset in [foreign, blueprint] {
+        assert_eq!(
+            run(
+                &mut app,
+                Request::View {
+                    intent: ViewIntent::SetMode {
+                        asset,
+                        mode: EditorMode::Logic
+                    }
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unsupported"
+        );
+        assert_eq!(
+            app.project_controller.active_document(),
+            Some((blueprint, EditorKind::Blueprint))
+        );
+    }
+}
+
+#[test]
+fn bridge_logic_navigation_preserves_live_ui_run_and_preview_uses_original_run_gate() {
+    use crate::automation::{EditorMode, ViewIntent};
+    let (_directory, mut app, _) = fixture();
+    app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
+    let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    run(
+        &mut app,
+        Request::View {
+            intent: ViewIntent::ActivateDocument { asset },
+        },
+    )
+    .unwrap();
+    settle(&mut app, None);
+    prepare_real_logic(&mut app, asset, ProjectAssetTemplate::Ui);
+    wait_author_source(&mut app);
+    super::ui_behavior_tests::start_current_ui(&mut app);
+    wait_author_source(&mut app);
+    let identity = super::ui_behavior_tests::identity(&app);
+    let before = super::ui_behavior_tests::author(&app, asset);
+    let session = app.project_controller.automation_session().unwrap();
+    let history = session.history_state().unwrap();
+    for mode in [EditorMode::Logic, EditorMode::Design] {
+        run(
+            &mut app,
+            Request::View {
+                intent: ViewIntent::SetMode { asset, mode },
+            },
+        )
+        .unwrap();
+        settle(&mut app, None);
+        assert_eq!(super::ui_behavior_tests::identity(&app), identity);
+    }
+    let rejected = run(
+        &mut app,
+        Request::View {
+            intent: ViewIntent::SetMode {
+                asset,
+                mode: EditorMode::Preview,
+            },
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        rejected.code,
+        "view_blocked",
+        "{rejected:?}; {}",
+        app.project_controller.source_busy_observation_for_test()
+    );
+    assert_eq!(super::ui_behavior_tests::identity(&app), identity);
+    assert_eq!(super::ui_behavior_tests::author(&app, asset), before);
+    assert_eq!(session.history_state().unwrap(), history);
+    app.stop_application_run();
+}
 fn preview_fixture(
     password: bool,
 ) -> (
@@ -85,25 +373,54 @@ fn exchange(app: &mut CellEditor, request: Request) -> Reply {
     }
 }
 fn run(app: &mut CellEditor, request: Request) -> Reply {
-    let started = exchange(app, request)?;
+    let diagnostic = match &request {
+        Request::View { intent } => Some(format!("{intent:?}")),
+        _ => None,
+    };
+    if matches!(request, Request::View { .. }) {
+        wait_author_source(app);
+    }
+    let started = exchange(app, request).map_err(|error| {
+        eprintln!(
+            "Bridge admission rejected intent={diagnostic:?} error={error:?}; {}",
+            app.project_controller.source_busy_observation_for_test()
+        );
+        error
+    })?;
     let Some(operation) = started["operation"].as_str() else {
         return Ok(started);
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let receipt = exchange(
+        let receipt = match exchange(
             app,
             Request::Operation {
                 operation: operation.into(),
             },
-        )?;
+        ) {
+            Ok(receipt) => receipt,
+            Err(error) if error.code == "busy" => {
+                assert!(
+                    Instant::now() < deadline,
+                    "original view operation {operation} receipt stayed busy: {error:?}"
+                );
+                std::thread::yield_now();
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         match receipt["receipt"]["state"].as_str().unwrap() {
             "completed" => return Ok(receipt["receipt"]["result"].clone()),
             "failed" => {
-                return Err(serde_json::from_value::<BridgeError>(
-                    receipt["receipt"]["error"].clone(),
-                )
-                .unwrap());
+                let error =
+                    serde_json::from_value::<BridgeError>(receipt["receipt"]["error"].clone())
+                        .unwrap();
+                eprintln!(
+                    "Bridge original operation={operation} terminal rejected intent={diagnostic:?} error={error:?}; active={:?}; {}",
+                    app.project_controller.active_document(),
+                    app.project_controller.source_busy_observation_for_test()
+                );
+                return Err(error);
             }
             "pending" => {}
             state => panic!("unexpected receipt {state}: {receipt}"),

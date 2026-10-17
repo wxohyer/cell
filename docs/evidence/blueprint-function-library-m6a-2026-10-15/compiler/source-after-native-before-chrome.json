@@ -1,0 +1,14 @@
+{
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "source_files": {
+    "editor/blueprint/src/program_compiler.rs": "76c3868752bd3301aaa496212cd0f7cf9c6ff69439af1d36cd6eeeb2ef2f56ce",
+    "editor/blueprint/src/program_compiler/library_error_tests.rs": "a4928a772d74553a05bd46df79cabc8cf19327cdd2335ef288c16ce13fb674d7",
+    "editor/blueprint/src/function_library.rs": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+    "blueprint/src/program.rs": "f26fc4e9c1f5cb6b02fc8bb7906646dcd24e00dbe6c5e4fbcf3eb81c7b225a51",
+    "blueprint/src/library.rs": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+    "blueprint/src/graph.rs": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+    "blueprint_definition/src/library_call.rs": "2b33d82ec0fc2a16bfc43151fd3cb331bd343934cef3886fadf0fcf66f3f050d",
+    "blueprint_definition/src/signature.rs": "e615e42dd2b98a649c5b03f298abacc3c1bfb273fde1659b573781ae4848d281"
+  },
+  "note": "Selected-source read immediately after Native10 exit0 and before final Chrome10 command; not a whole-build freeze."
+}

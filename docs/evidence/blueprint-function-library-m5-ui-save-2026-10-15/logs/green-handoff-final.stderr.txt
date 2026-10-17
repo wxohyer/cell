@@ -1,0 +1,17 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: function `supports_function_release_profile` is never used
+  --> app/cell_editor/src/application_runtime_host.rs:26:15
+   |
+26 | pub(crate) fn supports_function_release_profile(
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.05s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+real UI save=Saved { asset: AssetId("asset:01a13d17-5a29-7f63-a316-b03c4ed57e6f"), id: ProjectCommandId("projectcmd:01a13d17-5a3f-7cf3-add9-8177bd20c669"), revision: ProjectRevision(2), cursor: ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13d17-59aa-70f1-b7bd-9a4c1fa40be8"), seq: 2 }, status: Applied }; exact-callpoint-reads=1; injected=1; projection-dirty=true

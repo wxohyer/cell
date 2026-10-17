@@ -56,9 +56,10 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `entrypoint` | `project.entrypoint` | `query: { project, expected_revision, role }`，当前状态与授权类型政策 |
 | `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision`，单文档另带 `asset` |
 | `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision`，完整项目写 grant |
-| `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
+| `view` | `editor.view_intent` | 明确 asset 的激活、Layout/Logic 导航、UI 布局预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
+| `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
 
 旧格式迁移工具 `domain.migration.prepare` / `domain.migration.apply` 已移除，不在 capabilities
 或 MCP 工具目录中发布；`request` 的 `migration_prepare` / `migration_apply` 方法也严格拒绝。
@@ -105,6 +106,34 @@ affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `
 与确切项目版本，回到 GUI 安全点复核实例/项目 generation、Busy、版本和目标后才调用意图钩子；
 不会以内部 Catalog 或缓存 Snapshot 代替权限。预览观察还固定原活动 asset，切页后的旧观察拒绝。
 
+`view` 的 `set_mode` 接受 `design | preview | logic`，要求 `asset` 就是当前活动文档；
+不自动打开资源或切换文档。UI、Scene、Prefab 的 `logic` 使用工具栏同一作者表面切换入口，
+仅导航，不创建 attachment、事件或图；需要创建逻辑时另走已发现的正式 Command。
+`design` 在 Logic 中对应原工具栏“布局／场景／预览”按钮，返回 Layout；UI 保留进入 Logic
+前的布局 Design/Preview 状态。在 UI Layout 中 `design` 切换为 Design。`preview` 只适用于
+UI，复用“布局预览”的运行／草稿／未决回执门禁；Scene/Prefab 的运行预演仍使用独立运行入口。
+UI 测试中的 Layout/Logic 导航保留原 Run/Owner，不停止或重启运行，外部弹层仍阻止切换。
+
+CLI `cell_editor_bridge --instance <startup-id> view` 的 stdin 示例：
+
+```json
+{"intent":{"intent":"set_mode","asset":"<当前 AssetId>","mode":"logic"}}
+```
+
+随后可用 `{"intent":{"intent":"fit","asset":"<当前 AssetId>"}}` 或
+`{"intent":{"intent":"set_zoom","asset":"<当前 AssetId>","factor":1.5}}` 调整当前画布。
+Blueprint 及 UI/Scene/Prefab Logic 共用真实蓝图画布；UI Layout 使用原布局画布。
+Scene/Prefab Layout 不接收这两个蓝图画布意图，错误 asset、其它文档种类或越界倍率明确拒绝。
+严格 schema 在 `schemas.view_intent` 与 MCP `editor.view_intent.inputSchema` 同源发布；
+模式、倍率必填且不能附带其它 variant 字段。成功仍须消费原 operation 的终态回执。
+`editor.state.active_view.surface` 返回 `Layout | Logic`；UI 原 `mode` 继续表示布局
+`Design | Preview`，`zoom_factor` 指向当前实际画布。导航不改变作者正文、Revision、历史或游标。
+
+Scene Logic Inspector 的有界遍历沿实际 owning 文档、表面和固定容器子节点索引访问画布，
+不会退回全树搜索或放宽预算。`editor.ui.select_node` 仍只接受当前完整函数库节点引用；
+来源或节点无效返回 `invalid_target`，合法来源仍有未完成操作、Draft 或浮层时返回 `busy`。
+回执只公开固定错误类别，不携带作者内容、草稿值或未授权身份。
+
 每条作者操作的顺序为：查询 → prepare → wait → 审阅完整 Diff → apply → wait → 根据实际结果
 读取新基线。Prepared 是实例和会话内不可编辑的原始对象；网络 JSON 只返回 review material。
 保存命令也先 prepare，在 Host 复核完整要求后 apply；不会把逐文档保存伪装成原子 SaveAll。
@@ -134,6 +163,89 @@ CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非�
 中带不确定写结果的回执不可 ack/过期。tombstone 按原终态时间保留 600 秒，ack 不延长。
 同 startup 的旧 ID 在保留期内仍不能重提交，跨 generation 不披露原 payload。
 期满后的 Unknown 不表示之前未执行，不能据此重放。
+
+## Blueprint Inspector 的正式输入
+
+`editor.ui.observe`、`editor.ui.perform` 与 `editor.ui.select_node` 是独立的编辑器输入通道。
+首个范围仅为当前已加载、同图的独立 Blueprint 中 LibraryCall 节点的实际 Inspector；
+不打开资产、不切换图、不定位未加载文档，也不借 `editor.view_intent`、预览或 Run 权限写入。
+普通 view 通道不接受这些内部 Host 意图。
+
+| CLI | MCP | 必需输入 |
+| --- | --- | --- |
+| `editor-ui-observe` | `editor.ui.observe` | `context`；可选原 `expected_generation` |
+| `editor-ui-perform` | `editor.ui.perform` | `context, expected_generation, target, action` |
+| `editor-ui-select-node` | `editor.ui.select_node` | `context, target`，其中 target 是完整 Node SemanticRef |
+
+`context` 完整携带 `project, asset, graph, project_revision, document_revision`。
+`graph` 使用正式 `{"Definition":{"definition":"<DefinitionId>","graph":"<GraphId>"}}` 编码。
+Node 目标取自 `document.query` 的完整引用，保留 asset 所有者、Definition、graph、node 身份；
+不能用 `nodes/<id>`、裸 UUID 或名称代替。精确 schema 由 `capabilities.schemas.editor_ui`
+和 MCP 工具目录共用发布。
+
+先选择当前同图的实际节点，再 observe，使用返回的 opaque generation 与实际 widget target。
+控件动作仅 `{"action":"focus"}`、`{"action":"activate"}`、
+`{"action":"set_value","value":"<实际控件选项 key 或文本>"}`。
+Select 的 key 来自真实 options；Select 打开时 option target 才存在，不猜 UIAction、标签、
+领域参数或 Command 名称。关闭 Select 可直接使用实际 key 的 SetValue。
+SetValue 最多 4096 UTF-8 字节，值不回显。敏感控件的值与选项都省略。
+
+observe 的请求可等待正常帧完成有界语义采集；等待期限从 Engine 接收起最多 30 秒。
+新观察入队会请求一次正常 Host 帧，不能仅依赖窗口之后的系统重绘。
+Host 通过已有帧需求进入正常 EUI 输入／布局帧，RPC 和后台通知不直接调用
+`update` 或 `advance_frame`；该正常帧仍遵守原应用的时钟与运行规则。观察不派发控件输入。
+成功采集后 Host 观察租约从采集时起最多 30 秒，
+每个 perform 消费原观察一次。新 perform 另取当前写授权，
+不刷新旧来源、作者游标、Inspector 范围或树；同源比较允许观察与执行的权限种类不同。
+输入提交到真正控件消费的期限为 5 秒，包含异步授权时间。消费前再次验证实际 Session、
+完整来源、作者游标、当前选择/视图、原语义树、正式 asset.view 和写权限。
+执行需要 Host write grant、可写项目以及原 Project Command 的最终授权。
+来源、授权、视图、控件状态变化或真实设备/其它输入冲突均拒绝，不自动重新观察、重排或重放。
+同帧已有设备、命令或辅助技术输入时，Host 立即结束原请求并保留原输入批次；
+不会持续请求重绘来等待手动输入消失。调用者须在之后取得新观察，再明确发起新操作。
+Pending 的读取仅在当前来源、版本及正式 `asset.view` 授权下交付最小状态，
+不另起持有 Session 资源锁的 metadata I/O，以免轮询阻挡原输入消费。
+观察内容和其它终态仍执行完整的私有回执交付检查。读取 Busy 只影响这次读取，
+应继续读取原 operation；不能将它当作原输入未执行而重新提交。
+
+每次输入先返回 operation ID；`pending` 只说明排队，不能声称已派发。
+只有原 EUI 控件在正常帧中消费后，operation 才可返回：
+
+```json
+{"status":"ui_consumed","dispatched":true,"author_acceptance":"not_reported","retry_safe":false}
+```
+
+该回执只证明输入路由，不等于作品接受、保存或业务成功。SetValue 仍更新 retained Draft，
+必须经实际确认控件才进入原 Project Command；取消走实际取消控件。
+确认后重新 Query 检查正文、Revision、Diff 与错误状态。确认推进作者游标不会抹掉已消费事实；
+读取终态仍需当前原 Session 的授权。失去权限时保留 operation 身份但不交付私有 payload。
+权限拒绝不证明输入没有执行；错误保留原 operation，并明确只重读原回执、不重放。
+节点选择经原 Controller 更新视图后，在同一个正常 `process_frame` 的既有渲染完成处
+复核原来源、完整上下文及实际 Inspector，再完成选择回执，不依赖第二次系统重绘。
+渲染期间来源退休、超过输入期限或 Inspector 切换仍拒绝交付成功；已发生的视图选择
+不会被补偿或重放。短暂资源锁竞争保留 `busy`，不误报为权限撤销，也不改写原终态回执。
+Observe receipt 的 ACK 仅释放响应正文，不撤销 Host 尚持有的观察租约。
+输入 lane 与作者 Busy 锁分离，原 Command 仍正常复核。取消已排队输入后，必须等实际队列
+消费或丢弃该票据才能释放单输入 lane；窗口无帧时不反复取消重排。Unknown 始终禁止重放。
+
+观察整体预算为 256 nodes、32 depth、64 options、单串 4096 字节、总串 32768 字节、
+1024 个扫描 child slots；整个序列化结果最多 256 KiB。超额整体拒绝，不给部分 generation。
+新 wire 解码还在构造自有 JSON 树前验证 16 depth、256 nodes、每集合 32、key 64 字节、
+单串 4096 字节与总串 16 KiB，拒重复/unknown 字段。外层 transport 仍限制 4 MiB，
+serde 的转义 scratch 在此上界内；该门不宣称精确预扣解析器全部分配。
+Native Host 为同平台轮安全点之后到达的后台通知保留下一轮唤醒，空闲 `Wait` 不覆盖
+尚未消费的待办；不以强制重绘、递归服务或增加模拟步推动 RPC。
+可选 `RUST_LOG=cell_editor_bridge=debug` 记录窄输入拒绝的类别与租约检查布尔结果，
+不记录观察正文或输入值。实际产品、后台回执与 Native/Web 窗口证据见
+[Inspector Bridge 验收](../../../docs/evidence/blueprint-inspector-bridge-2026-10-16/README.md)。
+
+## 外部函数包
+
+Native `.cellfn` 使用 `function-package-prepare` / `function-package-cancel`，
+函数目录及本地执行权限分别使用 `function-package-catalog`、
+`function-package-grant` / `function-package-revoke`。这些接口与 GUI 共用正式包导入和
+精确来源验证，导入不隐含执行权限；输入字段、预算、准备与 Unknown 边界见
+[项目函数库](function-libraries.md#gui-与-native-无窗口入口)。
 
 ## 内嵌行为的资产与版本边界
 
@@ -176,6 +288,7 @@ AuthorValue 参数是 namespaced SemanticValue，而不是内部持久 DTO：
 | `behavior.binding_create/remove` | Definition / Binding | kind=resource/local_target；创建稳定声明后再赋对应 Slot。 |
 | `behavior.resource_bind` / `local_bind` | Binding | `behavior.resource` namespacedObject，或 `behavior.target` 完整宿主局部Reference。 |
 | 既有 `blueprint.*` 图操作 | 内嵌 Graph / Node / Pin | 资产仍是原 UI/Scene/Prefab，模板允许值与字段约束从正式 schema 读取。 |
+| `blueprint.library_error_mode` | 完整 LibraryCall Node Reference | `blueprint.error_mode: Text` 为 `propagate` / `capture_business`；仅声明业务错误的 compute Task 可设置。确认一次修改模式及稳定端口，关闭捕获前必须断开新增失败/错误线；同模式零修改。 |
 
 Host 事件目录来源于正式 Adapter：UI 对象/owner 的 `ui.behavior_events`，Scene/Prefab
 owner 的 `behavior.host_events`；不要从展示文字或源码猜 `onClick` 字符串权限。
@@ -343,6 +456,12 @@ Name choices 猜测。尺寸、挂载、预留或退休后应重新观察；整�
 成功结果包含确切 RunId；取消、代际退休和安装失败返回确定错误。Ready 之后的业务故障在
 `run.observe` 中观察，不把“已入准备队列”当作安装完成。读取确定终态后 ack；Pending 和
 Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航服务不受 receipt ack 影响。
+
+外部函数 Task 的提交、完成通知和原 Runtime 接续由窗口所属的 Host 安全点消费，
+不要求鼠标操作或可见绘制才能取得结果。运行准备仍只安装并排队，首次普通 tick 前的
+旧通知不能提前启动新 Run。通知只推进原运行的零时间片；它不会增加
+`active_seconds`，也不会代替 Delay、动画或场景采样所需的正常时钟。暂停只允许有界
+结果进入原 FIFO，恢复后才继续 VM；停止后的迟到通知不能恢复旧 Run。
 
 推荐的无源码操作流程：
 
@@ -591,3 +710,18 @@ message / fault_message 只返回 `{redacted:true}`，不通过 Debug 或错误 
 本切片包含严格字段、预算、Frame/history lease、版本、当前项目身份、grant 目录与输出
 脱敏回归用例。按本次分工未运行构建、测试、格式化、Native GUI 验收或 Git 提交；这些由主代理
 整合后执行，不能将新增用例或桥接实现视为已通过运行验收。
+
+
+## 当前运行的 UI 数值函数授权
+
+`run.ui_value.revoke` 要求原 `run` 和正整数 `expected_grant_generation`，与输出面板的
+“撤销对象函数权限”共用 Runtime control。`run.observe.ui_value_access` 为当前使用该能力
+运行的只读 `{run, grant_generation, enabled}` 投影；无此功能时为 null。旧 Run、旧代次、
+已结束运行拒绝，不能转向后继 Run。该操作只减少当次可信内置 UI 数值函数的读写权限，
+不保存权限、不修改作者文档，也不对已发生的 Runtime 模型写入作补偿或重放。
+
+LibraryCall 的正式对象作者配置沿 `blueprint.property_set`，属性名 `blueprint.library_context`，
+值为 Null 或精确 `{library.binding: BindingId文本}`。绑定须来自同一拥有者定义的授权查询。
+上下文不接受 Runtime handle、WidgetId、自报Owner或名字；未配置节点可保存，编译明确失败。
+Inspector Bridge 继续操作真实 retained 控件，同一当前 UI Logic 表面的 LibraryCall 也使用
+owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退休旧观察及输入。

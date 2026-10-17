@@ -443,3 +443,6 @@ fn cold_history_body_preserves_validation_and_failed_delta_state() {
     f.assert_failed_unchanged(ProjectCommand::Undo);
     assert_eq!(f.checks.opens.load(Ordering::Relaxed), opens);
 }
+
+#[path = "session_noop_tests.rs"]
+mod noop_tests;

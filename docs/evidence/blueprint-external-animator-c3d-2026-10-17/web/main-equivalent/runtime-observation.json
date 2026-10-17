@@ -1,0 +1,87 @@
+{
+  "recorded_at": "2026-10-17T04:22:56.918800+00:00",
+  "observer": "Root actual Chrome UI via CUA",
+  "url": "http://127.0.0.1:18135/",
+  "tab_id": "1849945114",
+  "project_id": "project:01a1472d-3b72-7a52-8548-e59f831bf47c",
+  "main_asset_id": "asset:01a1472d-3eff-7b93-bdc8-2fc4916a2a36",
+  "package_sha256": "7cb1f10e2a7bcec3ce1227b6e81291b1fc987feebb55f423a7c418b422ca35c3",
+  "main_source_sha256": "3eb917c20d7d7e63f88076df9a011d8c4af95cb505ea7d86269bfa91c1a67269",
+  "web_effective_inputs": 9059,
+  "web_effective_sha256": "ed09f8cbe755611b3525fc0b85be3d7bfaf60904e111788755e99adb1b4e8a0d",
+  "product_receipt_sha256": "d52a1b420cba8230876efb62e58ac2d0e8ca4b0063809e79c37d2e451e323b8e",
+  "scope": "fixed product with verified Main C3d Web effective input equivalence; not newly built Main product nor Native C4 equivalence",
+  "first": {
+    "run_short": "79bd5a5cbd4b",
+    "owner_short": "3eebc6158872/1",
+    "console": [
+      0,
+      0.25,
+      0,
+      2.468784984201193,
+      2.4369099866598845
+    ],
+    "unauthorized_refused": true,
+    "exact_package_granted": true,
+    "two_models_visible": true,
+    "stopped": true,
+    "save_feedback": "no changes to save"
+  },
+  "cold": {
+    "reload": true,
+    "formal_open_exact_project": true,
+    "run_short": "0873d266f5dc",
+    "owner_short": "089fff9f04f7/1",
+    "console": [
+      0,
+      0.25,
+      0,
+      2.4555199975147843,
+      2.4173549925908446
+    ],
+    "unauthorized_refused": true,
+    "exact_package_regranted": true,
+    "two_models_visible": true,
+    "stopped": true,
+    "save_feedback": "no changes to save"
+  },
+  "limitations": [
+    "GUI short Run/Owner IDs only; no private state inspected",
+    "Console values are runtime observations, not author values or exact delay requirements",
+    "one frozen runtime frame per new Run, no temporal motion proof asserted",
+    "Web full author Query/history not exposed here"
+  ],
+  "tab_closed": true,
+  "screenshots": [
+    {
+      "path": "cold-runtime.jpeg",
+      "bytes": 82615,
+      "sha256": "45539481be51f7c45289856b47410b1b7fcdbda20336762fa57625a406d14c4c"
+    },
+    {
+      "path": "cold-stopped-saved.jpeg",
+      "bytes": 54484,
+      "sha256": "d24c83baa61d08ca0685eddaea1aed233fafbdac9a43cc4fcf4472be98922361"
+    },
+    {
+      "path": "cold-ungranted-refusal.jpeg",
+      "bytes": 58575,
+      "sha256": "89030fe86751945393a5980c847ad4c63b47dbbf71c4499c192bc3afb5727d7c"
+    },
+    {
+      "path": "first-runtime.jpeg",
+      "bytes": 81710,
+      "sha256": "3d7e5224aa7107aca2b3b58c49f81cd17b40bda9bff1b52bdf06cf913cfa921e"
+    },
+    {
+      "path": "first-stopped-saved.jpeg",
+      "bytes": 54484,
+      "sha256": "d24c83baa61d08ca0685eddaea1aed233fafbdac9a43cc4fcf4472be98922361"
+    },
+    {
+      "path": "ungranted-refusal.jpeg",
+      "bytes": 58575,
+      "sha256": "89030fe86751945393a5980c847ad4c63b47dbbf71c4499c192bc3afb5727d7c"
+    }
+  ]
+}

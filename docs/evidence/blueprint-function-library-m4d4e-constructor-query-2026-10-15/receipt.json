@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "stage": "M4D4E UI constructor operational contract query and consumer guard",
+  "status": "focused_tests_and_product_rebuild_passed_root_review_gui_and_full_app_pending",
+  "baseline": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "observed_head": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "phase_commit": null,
+  "source_snapshot": "source-sha256.json",
+  "source_aggregate_sha256": "218fb553f4bfd3c4f7f42dff63bef91aa2d20e9c6bd916af3d601f5f41ac46af",
+  "validation": [
+    {
+      "name": "UI Native regression and contract budget",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "evidence": [
+        "constructor-contract-ui-native-final.log.txt",
+        "constructor-contract-budget-native.log.txt"
+      ]
+    },
+    {
+      "name": "UI actual Chrome regression and contract budget",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "evidence": [
+        "constructor-contract-ui-chrome-final.log.txt",
+        "constructor-contract-budget-actual-chrome.log.txt"
+      ]
+    },
+    {
+      "name": "App focused ui_resource_author Native",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1204,
+      "evidence": [
+        "constructor-contract-app-native-final.log.txt"
+      ]
+    },
+    {
+      "name": "Original check_docs",
+      "status": "passed at implementation snapshot",
+      "markdown_files": 694,
+      "evidence": "check-docs-final.log.txt"
+    },
+    {
+      "name": "Root Native/Web constructor fixed bundle builds",
+      "status": "passed",
+      "evidence": "constructor-rebuild-commands.json"
+    }
+  ],
+  "pending": [
+    "Web UI constructor product GUI remains unverified; scoped Native GUI including cold reopen and fresh run is documented in D4F.",
+    "Full App first run failed1158/1/50; second constructor-final-second.log running, not counted as passed.",
+    "Final source review/commit and post-commit source verification."
+  ],
+  "failure_history": [
+    "Original formal scoped operation contract omitted at 62679 bytes under old 16KiB projection.",
+    "Real Prepare review revision_conflict; Apply original author lease changed; Samples review busy.",
+    "Initial Native query fixture compile failures E0308/E0769.",
+    "Initial App compile failed missing direct blueprint_definition import; fixture switched to existing public reexport.",
+    "Wrong App filter ran zero tests; not counted as validation.",
+    "Initial budget wasm run had no browser configuration; only final actual-Chrome log counted as browser execution."
+  ],
+  "scope_limits": [
+    "Formal preparation and MemoryStorage ProjectSession fixtures do not prove product GUI, guest execution or VM constructor consumption.",
+    "Upstream implementation report still says bundles not rebuilt; Root subsequent successful build commands recorded here supersede that time-specific statement."
+  ],
+  "gui_followup": "../blueprint-function-library-m4d4f-constructor-gui-2026-10-15/receipt.json"
+}

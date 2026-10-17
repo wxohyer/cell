@@ -223,6 +223,10 @@ impl RunSession {
             self.services.records.remove(&ticket);
             return Ok(ServiceCompletion::Detached);
         }
+        result = match result {
+            Ok(values) => Ok(self.admit_host_values(observation.origin.instance, values)?),
+            Err(error) => Err(error),
+        };
         let bytes = payload_bytes(&result);
         if bytes > self.limits.event_bytes
             || self
@@ -266,9 +270,10 @@ impl RunSession {
         }
         let mut result = record.reply.take().expect("flush only accepted replies");
         if let Ok(values) = &result
-            && values
-                .values()
-                .any(|value| self.validate_value_references(value).is_err())
+            && values.values().any(|value| {
+                self.validate_value_for_instance(record.origin.instance, value)
+                    .is_err()
+            })
         {
             result = Err("service result contains a retired or unfrozen reference".into());
         }

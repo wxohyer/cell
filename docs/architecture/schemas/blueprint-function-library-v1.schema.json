@@ -1,0 +1,1196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cell:blueprint-function-library:1",
+  "title": "Cell function library contract",
+  "description": "Structural exchange schema including runtime-only Bytes input/output fields without author defaults or parameters. Rust LibrarySpec::validate remains authoritative for identity, types, finite numbers, i64 range, role rules, aggregate budgets and callable semantics.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_id": {
+      "const": "cell.blueprint_function_library"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"
+    },
+    "namespace": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 1048576
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1048576
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/callable"
+      },
+      "maxItems": 256
+    },
+    "types": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/library-type-declaration"
+      }
+    }
+  },
+  "required": [
+    "schema_id",
+    "schema_version",
+    "id",
+    "namespace",
+    "version",
+    "name",
+    "description",
+    "functions"
+  ],
+  "$defs": {
+    "scalar": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "boolean"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "integer"
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^(0|-?[1-9][0-9]*)$"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "number"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "string"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 65536
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        }
+      ]
+    },
+    "constraints": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "none"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "integer"
+            },
+            "min": {
+              "type": "string",
+              "pattern": "^(0|-?[1-9][0-9]*)$"
+            },
+            "max": {
+              "type": "string",
+              "pattern": "^(0|-?[1-9][0-9]*)$"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "string"
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "kind",
+            "max_bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bytes"
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8388608
+            }
+          },
+          "required": [
+            "kind",
+            "max_bytes"
+          ]
+        }
+      ]
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "value_type": {
+          "oneOf": [
+            {
+              "enum": [
+                "boolean",
+                "integer",
+                "number",
+                "number32",
+                "string",
+                "bytes",
+                "color",
+                "vector"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "named"
+                },
+                "type_id": {
+                  "type": "string",
+                  "pattern": "^bptype:[0-9a-f-]{36}$"
+                }
+              },
+              "required": [
+                "kind",
+                "type_id"
+              ]
+            }
+          ]
+        },
+        "default": {
+          "$ref": "#/$defs/scalar"
+        },
+        "constraints": {
+          "$ref": "#/$defs/constraints"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "value_type",
+        "constraints"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "value_type": {
+                "const": "bytes"
+              }
+            },
+            "required": [
+              "value_type"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "default"
+              ]
+            },
+            "properties": {
+              "constraints": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "bytes"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "constraints": {
+                "not": {
+                  "properties": {
+                    "kind": {
+                      "const": "bytes"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "value_type": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "named"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            },
+            "required": [
+              "value_type"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "default"
+              ]
+            },
+            "properties": {
+              "constraints": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "none"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "retryable": {
+          "const": false
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "description",
+        "retryable"
+      ]
+    },
+    "callable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "effect": {
+          "enum": [
+            "compute",
+            "query",
+            "write"
+          ]
+        },
+        "call_kind": {
+          "enum": [
+            "function",
+            "task"
+          ]
+        },
+        "determinism": {
+          "enum": [
+            "input_deterministic",
+            "unspecified"
+          ]
+        },
+        "query_epoch": {
+          "enum": [
+            "none",
+            "host_epoch"
+          ]
+        },
+        "state_model": {
+          "const": "invocation"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          },
+          "maxItems": 256
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          },
+          "maxItems": 256
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/output"
+          },
+          "maxItems": 256
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 64
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          },
+          "maxItems": 64
+        },
+        "host_context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/host_context"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Scoped declaration only; Runtime resolves an explicit author BindingId and the trusted Host separately grants access. None is omitted from canonical contracts."
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "name",
+        "category",
+        "description",
+        "effect",
+        "call_kind",
+        "determinism",
+        "query_epoch",
+        "state_model",
+        "inputs",
+        "parameters",
+        "outputs",
+        "capabilities",
+        "errors"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "host_context"
+            ],
+            "properties": {
+              "host_context": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "bound_object"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "effect": {
+                    "enum": [
+                      "query",
+                      "write"
+                    ]
+                  },
+                  "call_kind": {
+                    "const": "function"
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  },
+                  "state_model": {
+                    "const": "invocation"
+                  },
+                  "inputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "parameters": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "outputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "capabilities": {
+                    "minItems": 1
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "effect": {
+                          "const": "query"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "query_epoch": {
+                          "const": "host_epoch"
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "query_epoch": {
+                          "const": "none"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "host_context": {
+                    "properties": {
+                      "object_kind": {
+                        "const": "animator"
+                      }
+                    }
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "effect": {
+                    "const": "write"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  },
+                  "state_model": {
+                    "const": "invocation"
+                  },
+                  "parameters": {
+                    "maxItems": 0
+                  },
+                  "errors": {
+                    "maxItems": 0
+                  },
+                  "inputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "outputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  }
+                },
+                "oneOf": [
+                  {
+                    "properties": {
+                      "inputs": {
+                        "maxItems": 0
+                      },
+                      "outputs": {
+                        "minItems": 1,
+                        "maxItems": 1
+                      },
+                      "capabilities": {
+                        "const": [
+                          "animator.get_phase"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "inputs": {
+                        "minItems": 1,
+                        "maxItems": 1
+                      },
+                      "outputs": {
+                        "maxItems": 0
+                      },
+                      "capabilities": {
+                        "const": [
+                          "animator.seek"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "host_context"
+            ],
+            "properties": {
+              "host_context": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "ui_public_property_number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameters": {
+                "maxItems": 0
+              },
+              "errors": {
+                "maxItems": 0
+              },
+              "state_model": {
+                "const": "invocation"
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "effect": {
+                    "const": "query"
+                  },
+                  "call_kind": {
+                    "const": "function"
+                  },
+                  "query_epoch": {
+                    "const": "host_epoch"
+                  },
+                  "inputs": {
+                    "maxItems": 0
+                  },
+                  "outputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.read"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "effect": {
+                    "const": "write"
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "inputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "outputs": {
+                    "maxItems": 0
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.write"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "effect": {
+                    "const": "write"
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "inputs": {
+                    "maxItems": 0
+                  },
+                  "outputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.read"
+                    ]
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "parameter": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/field"
+        },
+        {
+          "properties": {
+            "value_type": {
+              "not": {
+                "anyOf": [
+                  {
+                    "const": "bytes"
+                  },
+                  {
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "output": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/field"
+        },
+        {
+          "not": {
+            "required": [
+              "default"
+            ]
+          }
+        }
+      ]
+    },
+    "library-type-pin": {
+      "oneOf": [
+        {
+          "enum": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "text",
+            "name",
+            "color",
+            "vector"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "named_type": {
+              "type": "string",
+              "pattern": "^bptype:[0-9a-f-]{36}$"
+            }
+          },
+          "required": [
+            "named_type"
+          ]
+        }
+      ]
+    },
+    "library-type-field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bpfield:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "data_type": {
+          "$ref": "#/$defs/library-type-pin"
+        },
+        "numeric": {
+          "$ref": "#/$defs/numeric-contract"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "data_type"
+      ]
+    },
+    "library-type-variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bpvariant:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "library-type-declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bptype:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "body": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "array"
+                },
+                "element": {
+                  "$ref": "#/$defs/library-type-pin"
+                },
+                "max_items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                },
+                "element_numeric": {
+                  "$ref": "#/$defs/numeric-contract"
+                }
+              },
+              "required": [
+                "kind",
+                "element",
+                "max_items"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "struct"
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 256,
+                  "items": {
+                    "$ref": "#/$defs/library-type-field"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "fields"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "enum"
+                },
+                "variants": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "items": {
+                    "$ref": "#/$defs/library-type-variant"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "variants"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "body"
+      ]
+    },
+    "numeric-contract": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value_type": {
+              "const": "integer"
+            },
+            "constraints": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "integer"
+                    },
+                    "min": {
+                      "type": "string",
+                      "pattern": "^(0|-?[1-9][0-9]*)$"
+                    },
+                    "max": {
+                      "type": "string",
+                      "pattern": "^(0|-?[1-9][0-9]*)$"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "value_type",
+            "constraints"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value_type": {
+              "enum": [
+                "number",
+                "number32"
+              ]
+            },
+            "constraints": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "number"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "value_type",
+            "constraints"
+          ]
+        }
+      ]
+    },
+    "host_context": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bound_object"
+            },
+            "object_kind": {
+              "enum": [
+                "ui_widget",
+                "animator"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "object_kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "ui_public_property_number"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    }
+  }
+}

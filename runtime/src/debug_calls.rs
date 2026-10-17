@@ -216,7 +216,9 @@ impl RunSession {
     }
 
     pub(crate) fn consume_sync_receipt(&mut self, scope: InvocationScope, payload: &ResumePayload) {
-        if let ResumePayload::HostTask { ticket, .. } = payload {
+        if let ResumePayload::HostTask { ticket, .. } | ResumePayload::LibraryTask { ticket, .. } =
+            payload
+        {
             self.consume_public_receipt(scope, *ticket);
         }
     }

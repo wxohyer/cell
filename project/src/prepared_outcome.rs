@@ -6,6 +6,13 @@ use std::sync::Weak;
 
 const MAX_RECEIPTS: usize = 32;
 const MAX_METADATA_BYTES: usize = 64 * 1024;
+const MAX_NOOP_RECEIPTS: usize = 256;
+
+struct NoopReceipt {
+    request: ProjectCommandRequest,
+    result: ProjectCommandResult,
+    cursor: ProjectEditCursor,
+}
 
 #[derive(Debug)]
 struct PreparationIdentity {
@@ -71,16 +78,63 @@ struct Receipt {
 pub(super) struct PreparedOutcomes {
     owner: Arc<()>,
     receipts: VecDeque<Receipt>,
+    // Same receipt/tombstone policy as accepted Session commands, separate from
+    // publication-attempt tickets. No author/recovery/publication state lives here.
+    noops: VecDeque<NoopReceipt>,
+    noop_ids: std::collections::BTreeSet<crate::ProjectCommandId>,
 }
 impl Default for PreparedOutcomes {
     fn default() -> Self {
         Self {
             owner: Arc::new(()),
             receipts: VecDeque::with_capacity(MAX_RECEIPTS),
+            noops: VecDeque::new(),
+            noop_ids: Default::default(),
         }
     }
 }
 impl PreparedOutcomes {
+    pub(super) fn noop_result(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Option<Result<(ProjectCommandResult, ProjectEditCursor), ProjectCommandError>> {
+        if let Some(previous) = self
+            .noops
+            .iter()
+            .find(|r| r.request.command_id == request.command_id)
+        {
+            return Some(if previous.request == *request {
+                Ok((previous.result.clone(), previous.cursor))
+            } else {
+                Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "command ID was already used with different no-op input",
+                ))
+            });
+        }
+        self.noop_ids.contains(&request.command_id).then(|| {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "command ID belongs to an older accepted no-op",
+            ))
+        })
+    }
+    pub(super) fn remember_noop(
+        &mut self,
+        request: &ProjectCommandRequest,
+        result: &ProjectCommandResult,
+        cursor: ProjectEditCursor,
+    ) {
+        self.noop_ids.insert(request.command_id);
+        self.noops.push_back(NoopReceipt {
+            request: request.clone(),
+            result: result.clone(),
+            cursor,
+        });
+        while self.noops.len() > MAX_NOOP_RECEIPTS {
+            self.noops.pop_front();
+        }
+    }
     pub(super) fn ticket(
         &self,
         project: db::ProjectId,

@@ -1,0 +1,88 @@
+{
+  "stage": "contracts",
+  "source_head": "022ffc81e05b4d6e8338e6397e0a371de84c8647",
+  "source_equal": true,
+  "steps": [
+    {
+      "stage": "contracts",
+      "step": {
+        "name": "core-library-projection",
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "blueprint",
+          "--lib",
+          "library_projection_tests",
+          "--",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "expected_passed": 11,
+        "expected_ignored": 0,
+        "env": {},
+        "stdout": null,
+        "outputs": []
+      },
+      "source_head": "022ffc81e05b4d6e8338e6397e0a371de84c8647",
+      "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+      "started_utc": "2026-10-16T22:17:47.132217+00:00",
+      "passed": true,
+      "effective_env_overrides": {},
+      "exit": 0,
+      "log_sha256": "01271154e340e2d1b0f9671e153dcb2adf3f220a58f48ed0d30b38af93f23d0e",
+      "test_counts": {
+        "passed": 11,
+        "failed": 0,
+        "ignored": 0
+      },
+      "outputs": {},
+      "source_equal": true,
+      "elapsed_seconds": 44.64136187500844
+    },
+    {
+      "stage": "contracts",
+      "step": {
+        "name": "compiler-library-context",
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "blueprint_editor",
+          "--features",
+          "memory-first-authoring",
+          "--lib",
+          "library_context_tests",
+          "--",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "expected_passed": 14,
+        "expected_ignored": 0,
+        "env": {},
+        "stdout": null,
+        "outputs": []
+      },
+      "source_head": "022ffc81e05b4d6e8338e6397e0a371de84c8647",
+      "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+      "started_utc": "2026-10-16T22:18:31.774656+00:00",
+      "passed": true,
+      "effective_env_overrides": {},
+      "exit": 0,
+      "log_sha256": "c7d3844e9d9f02098c795386874a8273f1aa1359253c04a16bb81150ecd32724",
+      "test_counts": {
+        "passed": 14,
+        "failed": 0,
+        "ignored": 0
+      },
+      "outputs": {},
+      "source_equal": true,
+      "elapsed_seconds": 54.135264124997775
+    }
+  ],
+  "expected_ignored_scope": "Host1/Number2 normal skips; actual SDK stage1+2 uses original sealed artifacts; no coverage claimed from skips"
+}

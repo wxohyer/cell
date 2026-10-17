@@ -19,6 +19,29 @@ use std::{
 };
 #[path = "application_runtime_host/blueprint.rs"]
 mod blueprint_children;
+mod function_tasks;
+mod library_diagnostics_host;
+mod library_object_access;
+mod library_public_number;
+mod library_scene_animator;
+mod library_sync_number;
+mod library_ui_value;
+mod sync_instance_factory;
+pub(crate) use library_object_access::{
+    PublicNumberAccessSnapshot, SceneAnimatorAccess, SceneAnimatorAccessSnapshot,
+    UiValueAccessSnapshot,
+};
+pub(crate) use library_public_number::PublicNumberAccess;
+
+/// Product dispatch registration used by static release checks as well as runs.
+/// This describes the shipped Native/Web adapters, without granting execution.
+pub(crate) fn supports_function_release_profile(
+    target: cell_blueprint_function::LibraryTarget,
+    profile: &str,
+) -> bool {
+    cell_blueprint_function_wasm::section::is_sync_number_profile(profile)
+        || function_tasks::supports_release_profile(target, profile)
+}
 use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};
 
 /// Host identity is captured while the owner is alive; `message.source` remains
@@ -37,6 +60,11 @@ impl Deref for RuntimeOutput {
 
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
+    function_tasks: function_tasks::FunctionTaskHost,
+    sync_number: library_sync_number::SyncNumberHost,
+    diagnostics: crate::library_diagnostics::DiagnosticState,
+    object_access: library_object_access::ObjectLibraryAccess,
+    builtin_advance: crate::library_diagnostics::BuiltinAdvanceBudget,
     pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
@@ -67,6 +95,11 @@ impl ApplicationRuntimeHost {
         }
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
+            function_tasks: function_tasks::FunctionTaskHost::new(input.function_libraries.clone()),
+            sync_number: library_sync_number::SyncNumberHost::new(&input)?,
+            diagnostics: Default::default(),
+            object_access: library_object_access::ObjectLibraryAccess::for_input(&input),
+            builtin_advance: Default::default(),
             input,
             scene_preview: false,
             ui,
@@ -79,7 +112,24 @@ impl ApplicationRuntimeHost {
         })
     }
     pub(crate) fn pending_len(&self) -> usize {
-        self.ui.pending_len() + self.scene_host.pending_len() + self.blueprint_pending.len()
+        self.ui.pending_len()
+            + self.scene_host.pending_len()
+            + self.blueprint_pending.len()
+            + self.function_tasks.len()
+    }
+    pub(crate) fn set_runtime_progress_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.function_tasks.set_completion_waker(wake);
+    }
+    #[cfg(test)]
+    pub(crate) fn library_receipt_ready_for_test(&self) -> bool {
+        self.function_tasks.scalar_receipt_ready_for_test()
+    }
+    #[cfg(test)]
+    pub(crate) fn pending_library_tasks(&self) -> usize {
+        self.function_tasks.len()
+    }
+    pub(crate) fn pending_external_library_tasks(&self) -> usize {
+        self.function_tasks.pending_external_len()
     }
     pub(crate) fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;
@@ -130,10 +180,27 @@ impl ApplicationRuntimeHost {
                 .into(),
         })
     }
+    pub(crate) fn retire_revoked_sync_instances(&mut self) {
+        self.sync_number.retire_revoked();
+    }
+    #[cfg(test)]
+    pub(crate) fn sync_instance_statistics(
+        &self,
+    ) -> cell_blueprint_function_wasm::sync_execution::Statistics {
+        self.sync_number.statistics()
+    }
+    #[cfg(test)]
+    pub(crate) fn sync_last_metrics(
+        &self,
+    ) -> Option<&cell_blueprint_function_wasm::sync_execution::CallMetrics> {
+        self.sync_number.last_metrics()
+    }
     pub(crate) fn synchronize_gate(
         &mut self,
         state: RunState,
     ) -> Result<(), crate::runtime_ui_host::RuntimeUiHostError> {
+        self.function_tasks.synchronize_gate(state);
+        self.sync_number.synchronize_gate(state);
         self.ui.synchronize_gate(state)?;
         self.scene_host.synchronize_gate(state);
         Ok(())
@@ -151,6 +218,9 @@ impl ApplicationRuntimeHost {
             })
             .collect::<Vec<_>>();
         for owner in closed {
+            self.function_tasks.retire_owner(owner);
+            self.sync_number.retire_owner(owner);
+            self.diagnostics.retire_owner(owner);
             self.scene_host.retire_owner(owner);
             self.owners.remove(&owner);
         }
@@ -207,6 +277,24 @@ impl ApplicationRuntimeHost {
             }
         }
         result
+    }
+    /// Accept async algorithm receipts even while Paused; never advances the VM.
+    pub(crate) fn drain_library_completions(
+        &mut self,
+        session: &mut RunSession,
+    ) -> Result<(), String> {
+        self.function_tasks
+            .synchronize_gate(session.observe().state);
+        self.drain_builtin_diagnostics(session)?;
+        self.drain_public_number_tasks(session)?;
+        self.drain_external_progress(session)?;
+        self.drain_external_number(session)?;
+        self.drain_external_animator(session)?;
+        self.function_tasks.drain(session)?;
+        for (scope, call, failure) in self.function_tasks.take_progress_finished() {
+            self.diagnostics.finish(scope, &call, failure);
+        }
+        Ok(())
     }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
         self.synchronize_gate(session.observe().state)
@@ -463,7 +551,7 @@ fn constructor_overrides(
         {
             return Err("构造属性的冻结公开签名或可写能力不匹配".into());
         }
-        let expected = program
+        let expected = &program
             .variables
             .get(&variable)
             .ok_or("构造属性变量不存在")?
@@ -661,15 +749,241 @@ impl ApplicationHost for ApplicationRuntimeHost {
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
+    fn authorize_library_type_closure(
+        &self,
+        _run: blueprint::RunId,
+        candidate: &cell_runtime::LibraryTypeClosureCandidate,
+    ) -> Result<(), blueprint::LibraryCallError> {
+        crate::frozen_library_types::authorize(&self.input, candidate)
+    }
+    fn authorize_library_call(
+        &self,
+        scope: &InvocationScope,
+        binding: &blueprint::CompiledLibraryCall,
+    ) -> std::result::Result<(), blueprint::LibraryCallError> {
+        scope.validate().map_err(|m| {
+            blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                m,
+            )
+        })?;
+        if !self.owners.contains_key(&scope.owner) {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Permission,
+                "cell.library.scope",
+                "library caller is not live",
+            ));
+        }
+        match binding.reference().implementation {
+            cell_blueprint_function::ImplementationRef::Builtin { .. } => {
+                if binding.spec().host_context.is_some() {
+                    match binding.spec().host_context {
+                        Some(cell_blueprint_function::HostContextSpec::BoundObject {
+                            object_kind: cell_blueprint_function::HostContextObjectKind::UiWidget,
+                        }) => self.authorize_ui_value(scope, binding),
+                        Some(cell_blueprint_function::HostContextSpec::BoundObject {
+                            object_kind: cell_blueprint_function::HostContextObjectKind::Animator,
+                        }) => self.authorize_scene_animator(scope, binding),
+                        Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber) => {
+                            self.authorize_public_number(scope, binding)
+                        }
+                        None => unreachable!(),
+                    }
+                } else {
+                    crate::builtin_function_libraries::authorize(
+                        &self.input.library_catalog,
+                        binding,
+                    )
+                }
+            }
+            cell_blueprint_function::ImplementationRef::Wasm { .. } => {
+                if binding.is_sync_number_wasm() {
+                    return self.sync_number.authorize(scope, binding);
+                }
+                self.function_tasks.authorize(binding)?;
+                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+                {
+                    self.authorize_external_animator(scope, binding)?;
+                }
+                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+                {
+                    self.authorize_external_public_number(scope, binding)?;
+                }
+                Ok(())
+            }
+        }
+    }
+    fn library_sync_number(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        input: f64,
+        meter: LibrarySyncMeter,
+    ) -> Result<f64, LibraryCallError> {
+        if let Err(error) = self.authorize_library_call(scope, binding) {
+            self.sync_number.retire_instances();
+            return Err(error);
+        }
+        let Some(deadline) = self.builtin_advance.work_deadline() else {
+            self.sync_number.retire_instances();
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Timeout,
+                "cell.sync.advance_expired",
+                "original application advance has no remaining work admission",
+            ));
+        };
+        self.sync_number
+            .invoke(scope, call, binding, input, meter, deadline)
+    }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &blueprint::CompiledLibraryCall,
+        arguments: blueprint::NamedValues,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> std::result::Result<blueprint::NamedValues, blueprint::LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if call.invocation != scope.invocation {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                "library effect identity differs from caller",
+            ));
+        }
+        if matches!(
+            binding.reference().implementation,
+            cell_blueprint_function::ImplementationRef::Wasm { .. }
+        ) {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.call_kind",
+                "external WASM requires Task dispatch",
+            ));
+        }
+        if binding.spec().host_context.is_some() {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Permission,
+                "cell.library.ui_proof",
+                "bound object function requires a Runtime object context",
+            ));
+        }
+        crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
+    fn library_bound_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+        context: &cell_runtime::LibraryObjectContext<'_>,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> Result<NamedValues, LibraryCallError> {
+        match binding.spec().host_context {
+            Some(cell_blueprint_function::HostContextSpec::BoundObject {
+                object_kind: cell_blueprint_function::HostContextObjectKind::UiWidget,
+            }) => self.invoke_ui_value(scope, call, binding, arguments, context),
+            Some(cell_blueprint_function::HostContextSpec::BoundObject {
+                object_kind: cell_blueprint_function::HostContextObjectKind::Animator,
+            }) => self.invoke_scene_animator(scope, call, binding, arguments, context),
+            Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber) | None => {
+                Err(LibraryCallError::new(
+                    LibraryCallErrorKind::Permission,
+                    "cell.library.object_context",
+                    "function declares no bound object context",
+                ))
+            }
+        }
+    }
+
+    fn library_animator_task_operation(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        operation: cell_runtime::LibraryAnimatorTaskOperation,
+        context: &cell_runtime::LibraryObjectContext<'_>,
+    ) -> Result<f64, LibraryCallError> {
+        self.invoke_external_animator(scope, call, binding, operation, context)
+    }
+
+    fn library_public_number_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+        context: &cell_runtime::LibraryPublicNumberContext<'_>,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.invoke_public_number(scope, call, binding, arguments, context)
+    }
+
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if matches!(
+            binding.reference().implementation,
+            cell_blueprint_function::ImplementationRef::Builtin { .. }
+        ) {
+            if binding.spec().host_context
+                == Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber)
+            {
+                return self
+                    .function_tasks
+                    .begin_public_number(scope, call, binding, arguments);
+            }
+            self.authorize_library_observations(scope, call, binding)?;
+            return self
+                .function_tasks
+                .begin_builtin(scope, call, binding, arguments);
+        }
+        if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+        {
+            self.authorize_library_observations(scope, call, binding)?;
+        }
+        self.function_tasks.begin(scope, call, binding, arguments)
+    }
+
+    fn authorize_library_observations(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        self.authorize_builtin_diagnostics(scope, call, binding)
+    }
+
+    fn publish_library_observation(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        source: &SourceLocation,
+        observation: cell_runtime::LibraryObservation,
+    ) -> Result<(), LibraryCallError> {
+        self.publish_builtin_diagnostic(scope, call, source, observation)
+    }
+
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> Result<(), String> {
         self.ui.debug_step_enter(scope)?;
         if let Err(error) = self.scene_host.debug_step_enter(scope) {
             self.ui.debug_step_leave(scope);
             return Err(error);
         }
+        self.function_tasks.debug_enter(*scope);
+        self.sync_number.debug_enter(*scope);
         Ok(())
     }
     fn debug_step_leave(&mut self, scope: &InvocationScope) {
+        self.function_tasks.debug_leave(*scope);
+        self.sync_number.debug_leave(*scope);
         self.ui.debug_step_leave(scope);
         self.scene_host.debug_step_leave(scope);
     }
@@ -697,40 +1011,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         call: &EffectCallId,
         messages: Vec<RuntimeMessage>,
     ) -> Result<(), String> {
-        if messages.is_empty() {
-            return Ok(());
-        }
-        let origin = self.output_source(scope.owner)?;
-        let bytes = messages
-            .iter()
-            .try_fold(0usize, |n, m| {
-                n.checked_add(m.byte_len())?
-                    .checked_add(std::mem::size_of::<RuntimeOutput>())?
-                    .checked_add(origin.display_name.len())
-            })
-            .ok_or("运行消息容量溢出")?;
-        if self
-            .messages
-            .len()
-            .checked_add(messages.len())
-            .is_none_or(|n| n > 256)
-            || self
-                .message_bytes
-                .checked_add(bytes)
-                .is_none_or(|n| n > 1024 * 1024)
-            || messages
-                .iter()
-                .any(|m| &m.scope != scope || &m.call != call || m.validate().is_err())
-        {
-            return Err("运行消息超出显示预算或来源不匹配".into());
-        }
-        self.message_bytes += bytes;
-        self.messages
-            .extend(messages.into_iter().map(|message| RuntimeOutput {
-                message,
-                origin: origin.clone(),
-            }));
-        Ok(())
+        self.publish_bounded_runtime_messages(scope, call, messages)
+            .map_err(|error| error.message)
     }
     fn task_lifetime(
         &self,
@@ -745,6 +1027,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         ticket: HostTaskHandle,
         disposition: cell_runtime::CancelDisposition,
     ) {
+        self.cancel_function_task(scope, ticket, disposition);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui
@@ -775,6 +1058,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         if self.owners.contains_key(&owner) {
             return Err("运行 Owner 已注册".into());
         }
+        self.object_access.bind_run(owner.run)?;
         self.ui.prepare_owner(owner, kind, parent)?;
         self.scene_host.prepare_owner(owner, kind, parent)?;
         self.owners.insert(owner, (kind, parent));
@@ -788,6 +1072,9 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.diagnostics.retire_owner(owner);
+        self.function_tasks.retire_owner(owner);
+        self.sync_number.retire_owner(owner);
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);
@@ -851,6 +1138,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.cancel_function_task(scope, ticket, cell_runtime::CancelDisposition::CancelWork);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui.cancel_task(scope, ticket);

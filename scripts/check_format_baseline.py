@@ -340,6 +340,12 @@ def explicit_wire_field(body, name, wire_type):
     )
     return field is not None and re.search(r'\bdefault\b', field[1]) is None
 
+def constant_version_matches(source, name, version, constant_type='u32'):
+    """Match the actual constant; only explicit binary roles may select u16."""
+    return (constant_type in ('u32', 'u16') and re.search(
+        r'\bconst\s+' + re.escape(name) + r'\s*:\s*' + constant_type
+        + r'\s*=\s*' + re.escape(str(version)) + r'\s*;', source) is not None)
+
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
@@ -382,7 +388,13 @@ def check(root=ROOT, registry_path=REGISTRY):
         const = row.get('version_constant')
         if const:
             const_source = (root / row.get('constant_source', row['owner'])).read_text()
-            require(re.search(r'\bconst\s+'+const+r'\s*:\s*u32\s*=\s*'+re.escape(str(version))+r'\s*;', const_source) is not None, f'{key}: actual version constant {const} drift')
+            constant_type = row.get('version_constant_type', 'u32')
+            require(constant_type == 'u32' or (constant_type == 'u16' and typ is None
+                    and row.get('identity_mode') == 'fixed_role'
+                    and row.get('wire_encoding') == 'binary_little_endian'),
+                    f'{key}: unsupported version constant type/role')
+            require(constant_version_matches(const_source, const, version, constant_type),
+                    f'{key}: actual version constant {const} drift')
         else:
             require(row.get('version_literal') == version, f'{key}: missing version source')
             require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')

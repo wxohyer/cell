@@ -29,6 +29,88 @@ fn exec() -> PinDefinition {
 fn then(key: &str) -> PinDefinition {
     pin(key, "继续", PinType::Flow, PinDirection::Output, None)
 }
+fn library_public_target_pin(
+    callable_pins: &[PinDefinition],
+) -> Result<PinDefinition, DefinitionError> {
+    if callable_pins
+        .iter()
+        .any(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+    {
+        return Err(DefinitionError::InvalidDeclaration(
+            "reserved public library receiver role collides with a callable pin".into(),
+        ));
+    }
+    Ok(pin(
+        LIBRARY_PUBLIC_TARGET_PIN,
+        "公开属性目标",
+        PinType::Handle,
+        PinDirection::Input,
+        None,
+    ))
+}
+fn library_error_pins(
+    callable_pins: &[PinDefinition],
+) -> Result<Vec<PinDefinition>, DefinitionError> {
+    let mut result = Vec::with_capacity(3);
+    for (key, label) in [
+        ("code", "错误代码"),
+        ("message", "错误消息"),
+        ("field", "错误字段"),
+    ] {
+        let id = library_error_port_id(key)?;
+        if callable_pins.iter().any(|pin| pin.port == Some(id)) {
+            return Err(DefinitionError::InvalidDeclaration(
+                "reserved library error output identity collides with a callable data port".into(),
+            ));
+        }
+        result.push(pin(
+            id.to_string(),
+            label,
+            PinType::String,
+            PinDirection::Output,
+            Some(id),
+        ));
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod library_error_identity_tests {
+    use super::*;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn reserved_error_outputs_reject_colliding_callable_port_identity() {
+        let id = library_error_port_id("message").unwrap();
+        let success = pin(
+            id.to_string(),
+            "real callable output",
+            PinType::String,
+            PinDirection::Output,
+            Some(id),
+        );
+        assert!(library_error_pins(&[success]).is_err());
+        assert_eq!(library_error_pins(&[]).unwrap().len(), 3);
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn reserved_public_receiver_rejects_even_a_port_backed_collision() {
+        let receiver = library_public_target_pin(&[]).unwrap();
+        assert_eq!(receiver.port, None);
+        assert_eq!(receiver.data_type, PinType::Handle);
+        assert_eq!(receiver.direction, PinDirection::Input);
+        let fake = pin(
+            LIBRARY_PUBLIC_TARGET_PIN,
+            "Business",
+            PinType::Number,
+            PinDirection::Input,
+            Some(library_error_port_id("code").unwrap()),
+        );
+        assert!(library_public_target_pin(&[fake]).is_err());
+    }
+}
 fn ports(values: &[PortDeclaration], direction: PinDirection) -> Vec<PinDefinition> {
     values
         .iter()
@@ -113,24 +195,100 @@ pub fn node_signature(
     }
     let mut result = Vec::new();
     match &node.property {
+        NodeProperty::LibraryCall(property) => {
+            property.validate_local()?;
+            if property.is_unselected() {
+                return Ok(Vec::new());
+            }
+            let (import, spec, reference) = definition.library_callable(property)?;
+            property.validate_error_mode(spec, reference)?;
+            let has_flow = spec.effect == function_library::CallableEffect::Write
+                || spec.call_kind == function_library::CallableKind::Task
+                || property.error_mode == LibraryErrorMode::CaptureBusiness;
+            if has_flow {
+                result.push(exec());
+            }
+            for input in &spec.inputs {
+                let id = function_library::derive_port_id(
+                    import.library.namespace,
+                    &spec.id,
+                    function_library::CallablePortRole::Input,
+                    &input.key,
+                )
+                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
+                result.push(pin(
+                    id.to_string(),
+                    input.name.clone(),
+                    library_field_pin_type(import.id, input.value_type),
+                    PinDirection::Input,
+                    Some(id),
+                ));
+            }
+            if has_flow {
+                result.push(then(
+                    if spec.call_kind == function_library::CallableKind::Task {
+                        "completed"
+                    } else {
+                        "then"
+                    },
+                ));
+            }
+            for output in &spec.outputs {
+                let id = function_library::derive_port_id(
+                    import.library.namespace,
+                    &spec.id,
+                    function_library::CallablePortRole::Output,
+                    &output.key,
+                )
+                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
+                result.push(pin(
+                    id.to_string(),
+                    output.name.clone(),
+                    library_field_pin_type(import.id, output.value_type),
+                    PinDirection::Output,
+                    Some(id),
+                ));
+            }
+            if property.error_mode == LibraryErrorMode::CaptureBusiness {
+                let error_pins = library_error_pins(&result)?;
+                result.push(pin(
+                    "failed",
+                    "业务失败",
+                    PinType::Flow,
+                    PinDirection::Output,
+                    None,
+                ));
+                result.extend(error_pins);
+            }
+            if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+                let receiver = library_public_target_pin(&result)?;
+                result.insert(usize::from(has_flow), receiver);
+            }
+        }
         NodeProperty::Collection(p) => {
             let Some(ty) = p.ty else {
                 return Ok(result);
             };
-            if !matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+            if !matches!(
+                ty,
+                PinType::NamedType(_)
+                    | PinType::ImportedType { .. }
+                    | PinType::LibraryType { .. }
+                    | PinType::ImportedLibraryType { .. }
+            ) {
                 return Err(missing());
             }
             let declaration = definition.type_declaration(ty)?;
-            let qualify = |child| match (ty, child) {
-                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
-                    PinType::ImportedType { import, type_id }
-                }
-                _ => child,
-            };
+            let qualify = |child| crate::qualify_child(child, ty);
             let input = |id: &str, t| pin(id, id, t, PinDirection::Input, None);
             let output = |id: String, t| pin(id.clone(), id, t, PinDirection::Output, None);
             match (&node.template, &declaration.body) {
-                (NodeTemplate::ArrayMake, TypeDeclarationKind::Array { element, max_items }) => {
+                (
+                    NodeTemplate::ArrayMake,
+                    TypeDeclarationKind::Array {
+                        element, max_items, ..
+                    },
+                ) => {
                     if p.count > 256 || p.count > *max_items {
                         return Err(DefinitionError::Budget);
                     }
@@ -411,6 +569,17 @@ pub fn node_signature(
                             type_id,
                         }
                     }
+                    PinType::LibraryType {
+                        import: library,
+                        type_id,
+                    }
+                    | PinType::ImportedLibraryType {
+                        library, type_id, ..
+                    } => PinType::ImportedLibraryType {
+                        import: id,
+                        library,
+                        type_id,
+                    },
                     _ => ty,
                 };
                 signature.validate()?;
@@ -579,7 +748,15 @@ pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
     }) {
         return true;
     }
-    let nominal = |ty| matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. });
+    let nominal = |ty| {
+        matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        )
+    };
     !definition.types.is_empty()
         || definition.variables.iter().any(|v| {
             nominal(v.data_type)

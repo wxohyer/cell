@@ -1,0 +1,29 @@
+{
+  "namespace": "8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",
+  "cases": [
+    {
+      "function": "lerp",
+      "role": "input",
+      "key": "a",
+      "expected": "bpport:405cb5de-709f-535b-8c17-199c3bfc6068"
+    },
+    {
+      "function": "lerp",
+      "role": "input",
+      "key": "b",
+      "expected": "bpport:1c781f50-f628-5346-9fca-fba4c9f96a0c"
+    },
+    {
+      "function": "lerp",
+      "role": "output",
+      "key": "result",
+      "expected": "bpport:0d1f58dd-bd83-5703-89e4-ae75e6252cd2"
+    },
+    {
+      "function": "compress",
+      "role": "parameter",
+      "key": "level",
+      "expected": "bpfield:b31daf7a-7e87-5605-b816-01d27733c13f"
+    }
+  ]
+}

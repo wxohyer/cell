@@ -326,9 +326,9 @@ impl CompiledProgram {
             DebugSourceKind::Authored => {}
         }
         if let Some(ty) = node.input_types.get(&key.2) {
-            Some((true, *ty))
+            Some((true, ty.clone()))
         } else {
-            node.output_types.get(&key.2).map(|ty| (false, *ty))
+            node.output_types.get(&key.2).map(|ty| (false, ty.clone()))
         }
     }
 }

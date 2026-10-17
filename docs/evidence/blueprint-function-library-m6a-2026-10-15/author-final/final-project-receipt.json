@@ -1,0 +1,58 @@
+{
+  "status": "final-project-author-gates-pass",
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "source_changes_by_this_rerun": false,
+  "source_count": 33,
+  "all_three_before_and_after_equal": true,
+  "project_final_nine_before_after_equal": true,
+  "owner24_original_freeze_equal": true,
+  "results": [
+    {
+      "configuration": "default",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 0,
+      "meta": "final-project-default.json",
+      "log": "final-project-default.log",
+      "source_equal": true,
+      "project_final_nine_equal": true,
+      "actual_chrome_harnesses": 0,
+      "elapsed_seconds": 70.73613841699989
+    },
+    {
+      "configuration": "memory",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 0,
+      "meta": "final-project-memory.json",
+      "log": "final-project-memory.log",
+      "source_equal": true,
+      "project_final_nine_equal": true,
+      "actual_chrome_harnesses": 0,
+      "elapsed_seconds": 90.20318766700075
+    },
+    {
+      "configuration": "chrome",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 0,
+      "meta": "final-project-chrome.json",
+      "log": "final-project-chrome.log",
+      "source_equal": true,
+      "project_final_nine_equal": true,
+      "actual_chrome_harnesses": 3,
+      "elapsed_seconds": 111.66195633399911
+    }
+  ],
+  "blockers_in_author_scope": 0,
+  "scope_limitations": [
+    "No new App GUI or guest execution acceptance by this rerun",
+    "Saved-only no-WorkingCopy case is independently covered by Project owner; these author fixtures start from WorkingCopy",
+    "Old candidate artifacts are preserved unchanged"
+  ],
+  "project_dependency": "Root finalized Project source; this rerun matches all nine hashes in project-noop/source-final.json before and after each configuration",
+  "created_utc": "2026-10-15T06:57:17.005105+00:00"
+}

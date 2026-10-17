@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "baseline": "d5d42afd03b013364614c153cf96de14aa63f6fd",
+  "scope": "M4B pure Definition/schema, named library contracts and qualified public/copy/connection rules",
+  "status": "passed",
+  "validation": {
+    "native": {
+      "log": "tests-final-source-address.log",
+      "passed": 70,
+      "failed": 0,
+      "ignored": 0
+    },
+    "chrome": {
+      "log": "chrome-final-source-address.log",
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0,
+      "actual_runner": "wasm-bindgen-test-runner 0.2.128 with headless Chrome; one shared library_types test body"
+    },
+    "wasm32_all_targets": {
+      "log": "wasm-all-targets-check.log",
+      "status": "passed before browser dev-dependency added; latest tests compiled and executed actual wasm32 Chrome"
+    },
+    "format": "owned source rustfmt and diff --check passed"
+  },
+  "api": {
+    "field": "ScalarType::Named(TypeId), strict kind/type_id object; existing primitive strings unchanged",
+    "types": "one LibrarySpec.types, default empty and skip serialization when empty",
+    "public": "PublicTypeAddress Definition source+id / Library import+id; PublicTypeContract borrowed existing model",
+    "copy_owner": "LibraryImport.reference_owner Option<DeclarationSource>, readonly projection only, not Runtime TypeSource/digest",
+    "source_projection": "public_interface_signature_with_source requires actual code source; Shared endpoint not substituted",
+    "defaults": "Named parameter/default/ScalarValue and old scalar/buffer WASM reject; M4D deferred",
+    "connection": "BlueprintDefinition.pin_types_compatible plus GraphData owner validation; full readonly publication/identity/declarations not shape/Any",
+    "string_borrow_gate": "ScalarConstraints.validate_string_value performs existing policy before clone"
+  },
+  "tests": [
+    "strict Named serde and primitive unchanged bytes",
+    "pure closure/recursive/missing/runtime-ref leaf/budgets",
+    "Named defaults/parameters/constraints/oldprofiles rejection",
+    "exact Library public lookup vs Definition-only ambiguity",
+    "Shared actual owner and forwarded unchanged origin",
+    "author value save/reopen/copy external type/member identity",
+    "public/local library alias graph connection and declaration order",
+    "borrowed Unicode string bound and array cap"
+  ],
+  "source_sha256": {
+    "blueprint_definition/Cargo.toml": "0a5623e15e9292352a08aacb660e488a2abc6bd5b1625879ff87e376961944c7",
+    "blueprint_definition/README.md": "a41a4f247ef33b1435b86bed414ba76234f6b3a72d41e74c34d256c250f3a44a",
+    "blueprint_definition/src/behavior.rs": "2dc25f69579ff3157a8404919e5f91ea938fa66b6932c1b09caabc9aea407f0f",
+    "blueprint_definition/src/controlled_types.rs": "7aeb056cfb50019bd8064b0de229c10c722242fc6d141ef8ccb8939bc79ab778",
+    "blueprint_definition/src/data.rs": "e0c52aa4c060472ca5aa361fe0cc9c4c99f2b2f308ec603136b857f19b1594d1",
+    "blueprint_definition/src/function_library.rs": "c200a75411e9cf2f3b4447605402c810283df626387c91f5e80128c830fbfdfa",
+    "blueprint_definition/src/function_library/strict_serde.rs": "87876abd26c1b4cfc09f90366a2bfcef497ea65ae672c3fcde23f9ae6081637c",
+    "blueprint_definition/src/function_library/validation.rs": "75f14764e244a7a3a7646803088091c99b2cbdabda4d3a2980a5c5f8545ad303",
+    "blueprint_definition/src/library_call.rs": "170aed001010cd166b250bb5eac20a71efb1225c7cddae4ed70b0681c6fe069f",
+    "blueprint_definition/src/library_call/tests.rs": "48babce4d61f2c1fb6283a271a092c9e0ff70c408bf146da0ea26d4d9cc5db1f",
+    "blueprint_definition/src/public_interface.rs": "afae771f75d16ebb3c402bab988fd2b6b2e7e1fbdeb53f3acb80b8cf2ba981e5",
+    "blueprint_definition/src/remap.rs": "deee7c685d456a2e5eff74b6f7244e1f2dfa085b7d91f16820641975b5caf4bc",
+    "blueprint_definition/src/signature.rs": "ef148a9d3e238bfe55bd8b1db623f0701cc6e383af9e88c44078f7ae5c758c66",
+    "blueprint_definition/src/types.rs": "f96fec76cb33658480cd139fdd90228c1cb1e8ea8f502644d00df6040a005f66",
+    "blueprint_definition/tests/function_bytes_contract.rs": "fb650145c2ba7a05b15d11a68fca981c9d8cd10335b1ecacd7d75abcdab229c4",
+    "blueprint_definition/tests/library_types.rs": "ef73cd298375e1f0ac6d10374ea648c48b5d46ce7893fecb5501a1676352a092",
+    "docs/architecture/schemas/blueprint-function-library-v1.schema.json": "285ff3b24db16a04f6346cdcefcac28e13025976eec9ad2eaa3b3e2551384c37"
+  },
+  "unverified": [
+    "SDK typed guest business calls are M4C, not enabled",
+    "Compound function parameters/defaults/override are M4D, not enabled",
+    "GUI/headless Command parity and real project cold reopen belong to root/editor phase integration"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "helper_sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+  "mode": 33261,
+  "helper_signature": {
+    "argv": [
+      "/usr/bin/codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "bundle_signature": {
+    "argv": [
+      "/usr/bin/codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "app_pid": 63745,
+  "armed_journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing/journal.json",
+  "command": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/fault_cases.py",
+    "--session",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing",
+    "start"
+  ]
+}

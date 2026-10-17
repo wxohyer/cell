@@ -1,0 +1,53 @@
+{
+  "phase": "D5",
+  "platform": "Native r3",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/handoff.json",
+  "actual": [
+    {
+      "debug_run": "01a148da-6620-7f21-b784-559531d4f3d7",
+      "error": "Deadline invocation expired during instance setup",
+      "first_attempt_preserved": true
+    },
+    {
+      "debug_run": "01a148e9-bead-7bc1-bb17-1de8e078c040",
+      "single_authorized_control": true,
+      "fresh_full_lease": true,
+      "same_run_owner_instance_source": true,
+      "gui_step_into_count": 4,
+      "output7_count": 1,
+      "continue_then_stop": true
+    },
+    {
+      "cold_normal_run_short": "006fa508ce0e",
+      "input": 3,
+      "output": 7,
+      "normal_first_quit_exit": 0
+    }
+  ],
+  "paused_clock_samples": [
+    0.0,
+    0.0
+  ],
+  "full_author_history_cursor_baseline_unchanged": true,
+  "stale_original_debug_lease_terminal_rejected": true,
+  "screenshots": {
+    "cold3-output7.png": "266aa26b2be00cf55f453aa83b6f409c511df5f821f9ceae59a530997501211a",
+    "debug-third-step-deadline.png": "683c7431a18660aaa1657055fc67545ea31c9b626a39f941c07ff9edd5283b10",
+    "control-debug-output7.png": "ef43c2c05a17ebbcc236b3ebca155014f7018a80c0e137764e17521230e5cae5"
+  },
+  "journals": {
+    "d5-r3-native-first": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-first/journal.json",
+      "sha256": "5514b083c7c64cad9a47ebb7aa56bd04a00837e40b155b12ca4a2d921a773fb2"
+    },
+    "d5-r3-native-cold": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-cold/journal.json",
+      "sha256": "b7ae35e10a076ee8d7512aeaefb3aa15ee8b3b0aaa85a4ceaa94c0a863882f45"
+    }
+  },
+  "limits": [
+    "WebD5 not yet accepted",
+    "2ms8192 quantitative gate belongs formal tests not visual step timing",
+    "one initial Deadline preserved; no claim all faults eliminated"
+  ]
+}

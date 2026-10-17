@@ -1,0 +1,153 @@
+{
+  "passed": true,
+  "checked": 24,
+  "algorithm_successes": 17,
+  "fuel_refusals": 6,
+  "request_bound_refusals": 1,
+  "checks": [
+    {
+      "name": "gzip-repeated-65536",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-repeated-65536",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-65536",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-random-65536",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-repeated-262144",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-repeated-262144",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-262144",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-random-262144",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-repeated-1048576",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-repeated-1048576",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-1048576",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-1048576",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-repeated-2097152",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gunzip-repeated-2097152",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-2097152",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-2097152",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-repeated-4194304",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-repeated-4194304",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-4194304",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-4194304",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-repeated-8388608",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-repeated-8388608",
+      "passed": true,
+      "outcome": "success",
+      "kind": null
+    },
+    {
+      "name": "gzip-random-8388608",
+      "passed": true,
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-8388608",
+      "passed": true,
+      "outcome": "rejected_before_queue",
+      "kind": "InvalidInput"
+    }
+  ]
+}

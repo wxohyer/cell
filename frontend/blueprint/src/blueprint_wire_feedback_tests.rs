@@ -2,6 +2,133 @@ use super::*;
 use eui::PointerEventKind;
 
 const SIZE: Vec2 = Vec2::new(800., 600.);
+
+#[test]
+fn library_wire_draft_and_drag_preview_share_definition_source_compatibility() {
+    use crate::library_type_test_support::LibraryTypes;
+    use blueprint_editor::{GraphData, GraphDefinition, PinType};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let metadata = LibraryTypes::new(83_000_000);
+    let mut ids = SequenceIdGenerator::new(83_001_000);
+    let outer = ids.generate();
+    let mut definition = metadata.receiver(outer, metadata.signature(83_002_000), 83_003_000);
+    definition.library_imports.push(metadata.library.clone());
+    let graph_id = ids.generate();
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "preview".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    definition.validate(Default::default()).unwrap();
+    let mut graph = BlueprintEditor::new();
+    let from = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(30., 40.));
+    let to = graph.add_node(
+        blueprint_editor::NodeTemplate::PrintString,
+        Vec2::new(360., 40.),
+    );
+    graph.node_mut(from).unwrap().dynamic_pins = graph.node(from).unwrap().template.pins().to_vec();
+    graph.node_mut(from).unwrap().dynamic_pins[0].data_type = metadata.direct(metadata.root);
+    graph.node_mut(to).unwrap().dynamic_pins = graph.node(to).unwrap().template.pins().to_vec();
+    graph.node_mut(to).unwrap().dynamic_pins[1].data_type = metadata.imported(outer, metadata.root);
+    let intent = BlueprintEditKind::Connect {
+        from_node: from,
+        from_pin: graph.node(from).unwrap().pin_id(0).unwrap(),
+        to_node: to,
+        to_pin: graph.node(to).unwrap().pin_id(1).unwrap(),
+    };
+    let before = graph.connections.clone();
+    assert!(WirePreview::resolve(&graph, &intent, None).is_none());
+    assert!(WirePreview::resolve(&graph, &intent, Some(&definition)).is_some());
+    let views = BlueprintViews::new();
+    let context = BlueprintEditContext {
+        project: ids.generate(),
+        asset: ids.generate(),
+        graph: blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph: graph_id,
+        },
+        project_revision: cell_project::ProjectRevision::new(0),
+        document_revision: 0,
+    };
+    views.sync_author_snapshot(
+        Arc::new(graph.clone()),
+        context,
+        Some(from),
+        "source-preview".into(),
+    );
+    views.set_edit_context(Some(context), false, false);
+    views
+        .set_author_metadata(Some(
+            crate::inspector_metadata::BlueprintInspectorMetadata::new(
+                context,
+                Arc::new(definition.clone()),
+                vec![],
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    let mut view = View::new(Kind::Canvas, views.state.clone());
+    view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000., 800.)));
+    let origin = Vec2::new(80., 80.);
+    let point = view.pin_position(graph.node(to).unwrap(), 1, origin, 1.);
+    assert!(
+        view.wire_candidate(&graph, from, 0, point, origin, 1.)
+            .unwrap()
+            .compatible
+    );
+    views.state.borrow_mut().stage_wire(context, &intent);
+    assert!(views.state.borrow().pending_wire.is_some());
+    assert_eq!(
+        graph.connections, before,
+        "preview is not a second connection authority"
+    );
+    // Shape and TypeId remain the same; a different immutable publication must not fit.
+    for reference in &mut definition.library_imports[0].callables {
+        let blueprint_editor::function_library_contract::ImplementationRef::Builtin {
+            implementation_release,
+            ..
+        } = &mut reference.implementation
+        else {
+            panic!()
+        };
+        *implementation_release = "different-publication".into();
+    }
+    assert!(!definition.pin_types_compatible(
+        metadata.imported(outer, metadata.root),
+        metadata.direct(metadata.root)
+    ));
+    assert!(WirePreview::resolve(&graph, &intent, Some(&definition)).is_none());
+    views
+        .set_author_metadata(Some(
+            crate::inspector_metadata::BlueprintInspectorMetadata::new(
+                context,
+                Arc::new(definition),
+                vec![],
+            )
+            .unwrap(),
+        ))
+        .unwrap();
+    assert!(
+        !view
+            .wire_candidate(&graph, from, 0, point, origin, 1.)
+            .unwrap()
+            .compatible
+    );
+    views.set_author_metadata(None).unwrap();
+    assert!(
+        !view
+            .wire_candidate(&graph, from, 0, point, origin, 1.)
+            .unwrap()
+            .compatible
+    );
+    assert!(!pin_types_compatible(
+        None,
+        PinType::Any,
+        metadata.direct(metadata.root)
+    ));
+    assert_eq!(graph.connections, before);
+}
 struct Fixture {
     views: BlueprintViews,
     scene: eui::UiScene,
@@ -346,7 +473,8 @@ fn connect_replacement_and_output_disconnect_preserve_exact_topology() {
         to_node: f.to,
         to_pin: graph.node(f.to).unwrap().pin_id(0).unwrap(),
     };
-    let edges = presented_edges(&graph, WirePreview::resolve(&graph, &kind)).collect::<Vec<_>>();
+    let edges =
+        presented_edges(&graph, WirePreview::resolve(&graph, &kind, None)).collect::<Vec<_>>();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|e| e.from_node == third && e.to_pin == 0));
     assert!(edges.iter().any(|e| e.from_node == f.from && e.to_pin == 1));
@@ -355,7 +483,7 @@ fn connect_replacement_and_output_disconnect_preserve_exact_topology() {
         pin: graph.node(f.from).unwrap().pin_id(0).unwrap(),
     };
     assert_eq!(
-        presented_edges(&graph, WirePreview::resolve(&graph, &kind)).count(),
+        presented_edges(&graph, WirePreview::resolve(&graph, &kind, None)).count(),
         0
     );
     assert_eq!(graph.connections.len(), 2);
@@ -517,11 +645,11 @@ fn pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output() 
         to_node: target,
         to_pin: graph.node(target).unwrap().pin_id(0).unwrap(),
     };
-    let preview = WirePreview::resolve(&graph, &intent(b, merge)).unwrap();
+    let preview = WirePreview::resolve(&graph, &intent(b, merge), None).unwrap();
     let edges: Vec<_> = presented_edges(&graph, Some(preview)).collect();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().all(|e| e.to_node == merge));
-    let redirected = WirePreview::resolve(&graph, &intent(a, other)).unwrap();
+    let redirected = WirePreview::resolve(&graph, &intent(a, other), None).unwrap();
     let edges: Vec<_> = presented_edges(&graph, Some(redirected)).collect();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].to_node, other);

@@ -1,0 +1,73 @@
+# M6A Editor 错误模式作者验证
+
+作者自有范围已冻结，当前作者 blocker 0；Project依赖仍有下述saved-only闭合项，没有提交。基线/当前 HEAD 均为 `784f2da83e0f7ed6e845f8b82021f088ea1ff118`。最终 Native 默认 9/9、Native memory-first 9/9、实际 Chrome memory-first 9/9，全部 0 fail / 0 ignored / 0 filtered。本报告不替代 App GUI、真实 guest 执行、Root workspace/all-targets 或整阶段验收。
+
+## 正式入口与行为
+
+正式命令为 `blueprint.library_error_mode`，target 为完整 Node SemanticRef，唯一参数 `blueprint.error_mode` 接受 Text `propagate` / `capture_business`。typed intent 为 `BlueprintEditKind::SetLibraryErrorMode { node, mode }`。NodeIntent 保持原 Transform 分类。
+
+同一个实际定义 reducer 服务 Inspector typed preflight、完整 Adapter 与增量 Delta。实际 callable 必须为 Compute Task 且声明业务错误；旧 Function/noerrors 的默认 Propagate 作者文件仍合法，但该模式操作拒绝无效目标，即便请求同模式。默认传播省略持久字段；技术、权限、预算、取消、来源和未声明错误不由作者捕获策略改写。
+
+启用捕获保留所有原 PinId，增加 `failed` 与稳定 reserved String `code`/`message`/`field` 输出。新 PinId 只在准备好的可逆 Delta 中保存，Undo/Redo 重用同一组 ID。关闭前若任何新增口有连线，则返回正式 NeedsRebind 并保持正文/连线/已确认值。增量 Apply 核对完整旧 Node/布局，重新运行实际签名转换，防止伪 Delta 改 callable、覆盖值或旧 Pin；还对全部当前 overlay 的 Pin 唯一性及总端口预算重核。
+
+## 同模式零变化与内嵌宿主
+
+首次真实 Session 暴露领域 bytes/Diff 已为空，但 Project undo_len 仍 1→2。保留原严格断言，由 Project owner 增加默认 false 的 Adapter opt-in 和 Working 严格证明接口，Editor 仅正式 mode op opt-in。默认 durable 成功为 `Validated`，memory-first 成功为同游标 `AcceptedInSession`；其他真实修改仍严格要求 `Applied`/`AcceptedInSession`，没有混用成功状态放宽原测试。
+
+Editor 同模式分支先借用当前完整 target、实际 callable、当前 mode 与精确签名，生成包含 asset/revision/request_id/target/mode 的小型私有 proof；hook 重新核验并精确重算相同 proof 才承认。空正反 Diff 单独不能建立 no-op。proof 不能 transition 或恢复回放，不是持久 Delta 新格式。大节点同模式不需要编码/复制整节点，实际模式改变仍保留 16KiB selected-node / 64KiB reversible Delta 的完整字节 fallback。
+
+实际 Session 严格回归覆盖 Propagate/Capture × 小节点/正式 SetProperty 建立的约85KiB title 节点四种组合，均保持 bytes、document revision、ProjectRevision、history、cursor 完全不变；并证明大节点真实切换仍请求完整 fallback。还覆盖错 request ID、伪空 Diff 隐藏真实签名变更、错 request/delta 和不具资格目标不能借 proof 绕门。
+
+UI、Scene、Prefab Adapter 同样仅正式 mode op opt-in。通用 EmbeddedWorking 先验证 asset、冻结附件位置与完整 NodeRef，再委派内层同一 Working hook。另发现原 UI/Scene Guard.delta 白名单会阻止新的真实 mode Delta，最窄允许此 variant，继续由共同 scope 检查与实际 mode reducer 证明 callable、引用、覆盖与旧 Pin 不变。三宿主真实 Session 均执行 Propagate-noop→Capture→Capture-noop→Propagate→Propagate-noop，检查真实修改一次历史、no-op 零变化、宿主其它正文完整保留、旧 Pin 身份保留和 wrong-owner proof 拒绝。
+
+内嵌 fixture 使用已冻结 9155 `author_demo` 完整 LibrarySpec 与 ExactCallableRef，来自现有 operational constructor query 回归；Editor 组用 SDK 当前 `contract_digest` 重算核对一致。它是 `package_source=None` 的合法未绑定作者声明，没有构造假 provider/执行 grant。所有请求通过真实 ProjectSession、来源/关系与权限门；不将此当已授权 guest 的执行验收。
+
+## 原始日志与修复历史
+
+| 日志 | 结果与含义 |
+| --- | --- |
+| `native-first.log` | 新测试 fixture 缺 CommitWorkingCopy.message；编译失败原件保留。 |
+| `native-second.log` | 测试 message:None 与实际 String API 不符；修正为真实说明文本。 |
+| `native-third.log` | 初版4/5通过；同模式真实 history1→2失败。严格断言保留并独立为第6组。 |
+| `session-overlay-first.log` | 默认真实连续 Session 拓扑1/1通过，5 filtered；不是全组通过。 |
+| `session-overlay-memory-first.log` | memory-first 同序列1/1通过，5 filtered。 |
+| `chrome-first.log` | 首轮实际 Chrome5/5，strictsameMode 暂过滤1；不是最终6通过。 |
+| `native-final-first.log` | Editor5/6通过，default durable 核心尚未接完整 no-op；不是最终组。 |
+| `native-all-hosts-first.log` | 新共享测试 foreign-owner fixture 错用 `generate<CellId>`，TypedCellId 编译失败；改真正 AssetId.into_raw。 |
+| `native-all-hosts-second.log` | 最终 Native默认：Editor6 + Scene/Prefab2 + UI1，9/9通过，0fail/ignored/filtered。 |
+| `native-memory-all-hosts-first.log` | 最终 Native memory-first：同组9/9，0fail/ignored/filtered。 |
+| `chrome-all-hosts-first.log` | 最终 actual Chrome memory-first：Editor6（2.56s）+ Scene/Prefab2（.50s）+ UI1（.54s），9/9且0fail/ignored/filtered。三个 harness 均实际 run_in_browser，wasm编译2m37s不冒充浏览器运行时间。 |
+| `environment-check.log` | 环境/LFS检查 exit0。 |
+| `fmt-check.log` / `diff-check.log` | owned非共享Rust文件 rustfmt-check 与 editor diff-check 均exit0；共享 function_library 整文件由Root整合格式化，作者仅编辑prefix。 |
+
+六组 Editor 回归还覆盖完整计划/Query/身份/过时 Revision，模式切换取消准备不改 authority，稀疏 Delta encoded-size bound、精确 Undo/Redo、full/sparse 关闭同图 bytes 一致，四个新增口各自连线的关闭拒绝，片段与整文档复制的 reserved ABI 身份保留，以及真实连续 Session Capture→Connect failed/code→Disable拒→UndoRedo→Disconnect→Disable→SaveAll→cold reopen。
+
+最后的 Session 拓扑序列专门验证 Root 提醒的 base/overlay 风险：连接作为完整 fallback 后，新 mode 命令看到当前新线，拒绝不会静默删除。默认、memory-first 和 Chrome 的正式序列均已实跑。
+
+## 命令、SHA 与范围
+
+所有 Cargo 均显式指定：
+
+```
+CARGO_HOME=/Volumes/App/codex/cell/blueprint-function-library/cargo-home
+CARGO_TARGET_DIR=/Volumes/App/codex/cell/blueprint-function-library/build
+TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp
+```
+
+最终公共 target：
+
+```
+cargo test --locked --offline -p blueprint_editor -p ui_editor -p scene_editor --test library_error_mode_authoring
+cargo test --locked --offline -p blueprint_editor -p ui_editor -p scene_editor --features blueprint_editor/memory-first-authoring,ui_editor/memory-first-authoring,scene_editor/memory-first-authoring --test library_error_mode_authoring
+cargo test --locked --offline -p blueprint_editor -p ui_editor -p scene_editor --features blueprint_editor/memory-first-authoring,ui_editor/memory-first-authoring,scene_editor/memory-first-authoring --target wasm32-unknown-unknown --test library_error_mode_authoring -- --include-ignored
+```
+
+Chrome runner 使用既有 wasm-bindgen-test-runner、chromedriver、`WASM_BINDGEN_USE_CHROME=1 WASM_BINDGEN_TEST_TIMEOUT=120`。实际浏览器仅执行明确启用三个 host memory-first feature 的配置，没有执行 default Chrome。
+
+`source-audit.json` 记录24个本 owner 源码/测试/fixture/README SHA，最终复核 drift=[]；同时单列 `function_library` 作者prefix SHA。完整该文件 hash 也包含 compiler owner 的 resolve_call 尾段，不能把整文件编辑归属本 owner。`receipt.json` 记录各最终结果及所有关键历史/最终日志 SHA。新代码没有修改 Definition/Core/Runtime/frontend/App/Project 生产；Project no-op 由独立 owner 实现，Root维护program_compiler和resolve_call整合。
+
+当前作者子任务 blocker0，所有已知失败保持原件并有后续闭合证据；实际 App GUI、真实受授权包执行、完整工作区门禁与阶段提交由Root另行验收。
+
+## 最终依赖阶段界限补记
+
+Root在本9×3配置完成后发现Project独立review的另一路径：合法saved-only资产没有WorkingCopy时，incremental返回None后fallback可能丢失no_op分类，从而推进seq/history。Project owner正在补实现及新回归；本作者测试初始均有真实WorkingCopy，不能据这27个配置断言saved-only路径已通过。作者24文件保持冻结，以上日志对应当次已测候选。Root将在Project修复后进行实际App与最终全门，并视源码变化安排必要的作者Chrome复跑；本owner没有自行重复运行。

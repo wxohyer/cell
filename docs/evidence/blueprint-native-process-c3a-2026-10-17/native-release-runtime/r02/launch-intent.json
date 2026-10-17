@@ -1,0 +1,63 @@
+{
+  "exe": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "exe_sha256": "71811e80fed841173b6717401673a7930a1d02c502ab1c98aed85012a6f3b32f",
+  "helper_sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+  "identity_journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/driver-runs/scalar/journal.json",
+  "identity_journal_sha256": "68c29466aa6687ee922042a680372aaab0c3364fd0c716ee0ecce627f293712f",
+  "original_signatures": {
+    "helper": {
+      "argv": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "bundle": {
+      "argv": [
+        "/usr/bin/codesign",
+        "--verify",
+        "--deep",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "command": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+  ],
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-launch-r02/empty-working-directory",
+  "env": {
+    "HOME": "/Users/wcr",
+    "USER": "wcr",
+    "LOGNAME": "wcr",
+    "LANG": "C.UTF-8",
+    "PATH": "/usr/bin:/bin",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-launch-r02/task-temp/",
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/qa-copies/ScalarCaptureQA.cell"
+  },
+  "sandbox": {
+    "profile": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+    "sha256": "38cef1fc8365aabdd1df12bd9aa0a47d9c48d831f3fee6ab8ab3a3f1ecc7284a",
+    "denied_file_read_subpaths": [
+      "/Volumes/App/Cell",
+      "/Volumes/App/worktrees"
+    ],
+    "other_operations": "allow default",
+    "known_roots_only": true,
+    "physical_checkout_absence_claimed": false
+  },
+  "close_fds": true
+}

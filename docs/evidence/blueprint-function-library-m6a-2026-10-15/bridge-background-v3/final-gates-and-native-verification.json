@@ -1,0 +1,65 @@
+{
+  "status": "M6A_final_v3_gates_Native_and_Web_accepted",
+  "phase_commit": null,
+  "recorded_at_UTC": "2026-10-15T10:54:29.716137+00:00",
+  "approval_source": "Root explicitly confirmed this M6A stage may pass/complete after final Web v3 evidence; not whole M6 completion.",
+  "full_gates": {
+    "App": {
+      "passed": 1172,
+      "failed": 0,
+      "ignored": 52,
+      "test_body_seconds": 353.27
+    },
+    "Host": {
+      "passed": 50,
+      "failed": 0,
+      "ignored": 5,
+      "test_body_seconds": 6.72
+    },
+    "child_test_result": {
+      "passed": 1,
+      "counted_as_extra_total": false
+    },
+    "process_seconds": 376.32728845799284,
+    "source_equal": true
+  },
+  "Native": {
+    "instance": "9d3a9689-7a76-4ec3-a867-ac5c603c1258",
+    "run": "bprun:01a13f21-4a77-7a80-975b-c87e3e29c29c",
+    "natural_terminal": {
+      "state": "completed",
+      "active_seconds": 0.79719951,
+      "tasks": 0,
+      "waiting": 0,
+      "faulted_instances": 0,
+      "diagnostics": [],
+      "author_history_changed": false
+    },
+    "cold_completion_stop_full_author_result_equal": true,
+    "final_ui_draft_guard_cancel_full_author_result_equal": true,
+    "project_revision": 15,
+    "document_revision": 9,
+    "visual_and_AX": "Six PNGs independently viewed. Same selected Task/three nodes/three wires retained; propagate Draft/Escape returns capture; AX Confirm shows NeedsRebind, AX Cancel returns capture with disabled buttons. Output shows Native M6A: 声明业务错误已捕获 and Run suffix c87e3e29c29c.",
+    "AX_limits": "baseline.ax.txt only states no change, not a full baseline tree; output.ax.txt lists4rows without row正文. Full NeedsRebind string is in ax-confirm-guard.ax.txt; output caption/Run verified from PNG.",
+    "long_error": "Visually clipped, AX full string preserved.",
+    "audio_vs_library": "One Audio Xrun warning visible in output; actual library Runtime diagnostics=[] and fault0, separately stated.",
+    "final_confirm_scope": "Guarded rejection only, not a newly successful legal mode-changing confirm. Earlier Native successful confirm/UndoRedo and final8Native/8Chrome EUI activated regressions are separate sources."
+  },
+  "Web_final_v3": {
+    "images": "../web-background-final-v3/",
+    "cold_open_and_new_session_grant_state_sequence": true,
+    "visible_run": "d792d4254d26",
+    "visible_owner": "a52d0ea36d32/1",
+    "caption": "Web M6A: 声明业务错误已捕获",
+    "explicit_stop": true,
+    "natural_terminal_or_full_author_Query_inferred": false
+  },
+  "not_implemented": [
+    "Bridge Inspector new capability exists only as a Q readonly proposal, excluded from implementation source lists.",
+    "M6B–M6E remain unimplemented; no overall M6 completion claim."
+  ],
+  "remaining_bookkeeping": [
+    "Await Root whole-source final manifest before whole_current_source_frozen=true",
+    "phase_commit remains null until actual Git commit record; no SHA invented"
+  ]
+}

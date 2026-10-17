@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "status": "draft",
+  "phase_commit": null,
+  "cargo_invoked": false,
+  "source_edited": false,
+  "commit_created": false,
+  "checks": {
+    "markdown_link_location_mermaid_subset": "passed for README.md and source-report.md using existing check_docs functions; Cargo metadata and generated-design sync not invoked",
+    "json_parse": "passed",
+    "copy_manifest_original_and_normalized_sha256": "34 entries passed",
+    "selected_owned_source_matches_original_execution_receipt": "4/4 passed",
+    "text_EOF_normalization": "passed",
+    "line_suffixed_markdown_links": "none",
+    "all_new_files_git_diff_no_index_check": "passed against /dev/null, including untracked files"
+  },
+  "limits": [
+    "This is evidence drafting verification only; no new test execution.",
+    "Full check_docs intentionally not run because it invokes Cargo metadata, outside this no-Cargo task."
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "argv": [
+    "python3",
+    "scripts/check_docs.py"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "exit": 0,
+  "stdout": "Documentation checks passed (761 Markdown files).\n",
+  "stderr": "",
+  "utc": "2026-10-17T11:58:49.867589+00:00",
+  "scope": "finalonecheck_docs;lockedofflinemetadataonly,no build/test"
+}

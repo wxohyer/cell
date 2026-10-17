@@ -2499,6 +2499,7 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         f.app.editor_documents.scene_visual_transform(),
         Some(displayed)
     );
+    release_writer.send(()).unwrap();
     // Applied and the following snapshot query are separate asynchronous completions.
     release_writer.send(()).unwrap();
     let applied = f

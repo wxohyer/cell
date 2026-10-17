@@ -1,0 +1,17 @@
+{
+  "scope": "inherit actual shared Appprivate policy gate deterministic2ms/4ms test only; not a Webtest run",
+  "native_head": "2bad0033",
+  "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-policy1.json",
+  "meta_sha256": "38e8e850062cd88be170947870906b50bed1a55d101be180558044b277b6c51f",
+  "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-policy1.log",
+  "log_sha256": "973e38f578c0b5ef3532bdf19b7f597198ba5d730903a818b408969debf1b466",
+  "actual": [
+    1,
+    0,
+    0
+  ],
+  "source_equal": true,
+  "App_file_sha256": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+  "exact_native_after_sha256_confirmed_by_owner": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+  "policy": "Native default2/Web4, real shared gate test drivesboth; unchanged8192/256/epoch/no_renewal"
+}

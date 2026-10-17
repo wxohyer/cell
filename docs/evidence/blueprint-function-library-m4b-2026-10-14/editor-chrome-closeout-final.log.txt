@@ -1,0 +1,22 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 35.01s
+     Running tests/library_types_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_types_authoring-543537de1883fd3d.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:52350/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 8 tests
+test session::project_commands_keep_type_only_library_values_through_save_and_cold_reopen ... ok
+test type_only_slots_and_constructor_use_verified_catalog_and_keep_external_symbols_on_copy ... ok
+test retained_types_are_not_authority_and_named_scalar_overrides_are_refused ... ok
+test public_forwarded_library_copy_uses_actual_reference_owner_and_roundtrips_full_contract ... ok
+test oversized_readonly_library_metadata_is_omitted_without_truncating_author_contract ... ok
+test legacy_definition_discovery_propagates_ambiguity_in_literal_and_signature_copy ... ok
+test imported_library_constructor_roots_include_full_contract_types_beyond_public_ports ... ok
+test forwarded_public_property_compiles_nested_literal_only_for_its_actual_inner_import ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 filtered out; finished in 1.06s

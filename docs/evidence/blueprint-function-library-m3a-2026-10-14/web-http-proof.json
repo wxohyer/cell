@@ -1,0 +1,32 @@
+[
+  {
+    "path": "index.html",
+    "bytes": 12792,
+    "sha256": "1a467bbe080ad7d17c5f628d6aeea015bafdbaae472a38bc6ac68dda45597597",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell_editor-8a3dd9ece6e4a6cc.js",
+    "bytes": 208305,
+    "sha256": "d89e422e17c9c8860a58b05c9e3718013321b1f7bea5487d3d0dd7c495ed2885",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell_editor-8a3dd9ece6e4a6cc_bg.wasm",
+    "bytes": 219419490,
+    "sha256": "a15f66227960b093548a511e4ce1d69d3d2c03658cfe37b445cc5e2b424b7e54",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell-function-wasm/runner.js",
+    "bytes": 36225,
+    "sha256": "6b03ddf913e6a1dcaeec30d0577905e6af260116ca84b4c8124af93caab8f934",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell-function-wasm/worker.js",
+    "bytes": 7572,
+    "sha256": "a709238d487c62a016ee38da6f5ecf23c8da81a6fe97e8244f50b31816590cbe",
+    "http_equals_disk": true
+  }
+]

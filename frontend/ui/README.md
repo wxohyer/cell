@@ -147,6 +147,10 @@ Slider/InputNumber/ProgressBar 的真实数值归一化有运行适配；不支�
 模型初始化只从已构建的 UI 配置捕获一次，之后 Host GetText/GetValue 读取模型，
 不读取 Widget。程序 setter 静默投影到 Widget，不产生用户 ValueChanged/Submitted；
 每个数值 setter 使用 EUI 同一 normalize 方法，模型与显示不会各自 clamp。
+数值函数库使用 `get_number`：先借用运行模型检查来源、敏感标记、数值类别及有限性，
+只复制 `f64`，不会先克隆任意 `UiValue` 或文本。布尔、文字与无值控件不自动转换为数值。
+调用方仍须持有 Runtime 当前调用签发的对象上下文并通过宿主授权与挂载/暂停/关闭门禁；
+这个模型 getter 本身不授予任何库能力，也不修改作者状态。
 运行 Visibility 在完成作者 CSS/元数据登记后包裹真实 Widget，能显示原本隐藏的节点，
 不会增加 CSS 标签或改作者树。Theme/DPI 重投影保留运行值、Visible/Enabled 覆盖。
 

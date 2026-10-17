@@ -305,14 +305,14 @@ impl SceneProjectAdapter {
         Ok(scene)
     }
 
-    pub(crate) fn edit_document_for_owner_with_source(
+    pub(crate) fn edit_document_for_owner_with_sources(
         &self,
         asset: AssetId,
         scene: &mut SceneDocument,
         revision: u64,
         request: &SemanticActionRequest,
         is_prefab: bool,
-        resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
+        descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<(), ProjectCommandError> {
         cell_project::validate_domain_request(&self.operation_schema()?, request)?;
         if request.operation.as_str().starts_with("behavior.")
@@ -323,14 +323,16 @@ impl SceneProjectAdapter {
                 scene,
                 is_prefab,
             };
-            let result = blueprint_editor::attachment_authoring::apply_attachment_request(
-                asset.into_raw(),
-                revision,
-                scene.attachment.as_ref(),
-                request,
-                resolved,
-                &host,
-            )?;
+            let result =
+                blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+                    asset.into_raw(),
+                    revision,
+                    scene.attachment.as_ref(),
+                    request,
+                    descriptors,
+                    &host,
+                    crate::behavior::project_reference,
+                )?;
             scene.attachment = result.attachment;
             scene.validate().map_err(adapter_error)?;
             return crate::behavior::validate_host(Some(asset), scene, is_prefab);
@@ -627,6 +629,10 @@ impl SceneProjectAdapter {
 }
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_error_mode"
+            || blueprint_editor::function_library::is_context_request(request)
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::SCENE_EMBEDDED_BLUEPRINT_SCHEMA)
     }
@@ -836,8 +842,13 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 )?;
             scene.attachment = applied.attachment;
         } else {
-            self.edit_document_for_owner_with_source(
-                asset, &mut scene, revision, request, false, resolved,
+            self.edit_document_for_owner_with_sources(
+                asset,
+                &mut scene,
+                revision,
+                request,
+                false,
+                descriptors,
             )?;
         }
         let next_source = crate::attachment::resolved_source(&scene, descriptors)?;

@@ -1,0 +1,16 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.77s
+     Running tests/library_error_capture.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/library_error_capture-453a69c953514d4e)
+
+running 9 tests
+test mode_codec_rejects_unknown_values_shapes_duplicates_and_fields ... ok
+test reserved_error_identity_is_golden_and_accepts_only_three_exact_keys ... ok
+test default_mode_omits_field_and_preserves_ordinary_call_codec ... ok
+test unselected_capture_rejected_locally_by_signature_and_whole_definition ... ok
+test capture_signature_preserves_completed_success_ports_and_authored_pin_ids ... ok
+test actual_success_keys_named_like_errors_use_separate_identities_and_unchanged_contract ... ok
+test only_declared_error_compute_tasks_admit_capture ... ok
+test capture_roundtrip_and_whole_definition_copy_keep_host_ports_and_exact_contract ... ok
+test maximum_capture_signature_allows_only_four_extra_pins_and_keeps_total_budget ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

@@ -1,0 +1,42 @@
+{
+  "status": "requested_authorization_retry_delta_statically_closed_no_new_findings",
+  "baseline": "fd21f14566190c0812e2399b5ca532c7777d92ed",
+  "recorded_utc": "2026-10-16T06:12:59.717175+00:00",
+  "sources_at_report": {
+    "app/cell_editor/src/application_run_authorization_retry.rs": "2d3a053a11cf0eeb22ccdf3999d4a7b767f104a2a3b9e4ec32b87db1e465770b",
+    "app/cell_editor/src/ui/application_run.rs": "f57970992ea32d534450304dc6cdf693ffd6e5ce4ceb950d16b95d22c9dad733",
+    "app/cell_editor/src/application_run_control.rs": "9f55ab09060ee0a4824e23c7b9cd3b445824d4e0c6ac7d864ce4d4dd44db2f18",
+    "app/cell_editor/src/project_controller.rs": "7708c8b4a7e49d44c41ee00ce13f994261747fc3f943f8ad7d1506211937dc2c",
+    "app/cell_editor/src/ui.rs": "3243229eebcbb609c90f0673dea438f082c78cf9232c11fcca389c3bbb1c9ba0",
+    "app/cell_editor/src/application_runtime_host/library_diagnostics_host.rs": "663acd0f6101a52139f628d21cf0157f182eedb4d3f379a6188ce924105ae139",
+    "app/cell_editor/src/application_runtime_host/function_tasks/builtin.rs": "a3a035637a133cb6128e64717152c30c38d9cdb8829ca63f6bd7bd997b533352",
+    "project/src/read_retry.rs": "7bca0b275d898591f9fbcae23939fef45666f7267b1d3830ca379fa23f77f6c2",
+    "project/src/task_host.rs": "c687d54cb70437573bf3a3e47eaf3137b65653916da864a67cfb9f199397dfaa"
+  },
+  "report_sha256": "05c7587d35b769f64ad2f2ea9cb428cb309f9e7549cc4f221ec9e6fca6513114",
+  "actual_pre_fix_red_log_sha256": "a9f5d59658700ca4a17ac9b6c3c688ee2b9ec65e7e2e2cb07f43c64437bb1371",
+  "verified_boundaries": [
+    "one pending worker/result slot with explicit requested key",
+    "at least 16ms worker pacing before any successful availability probe",
+    "worker completion is not authorization",
+    "Stop/success clear token and requested, late receipts cannot invent a new request",
+    "new explicit requested may receive only capless wake from old cancelled completion",
+    "current Run/session generation/Running/builtin rechecked before Host continuation",
+    "typed transient cursor error no longer falsely marks source_stale",
+    "other typed fatal paths stop",
+    "ordinary NoNormalTick without builtin cannot bootstrap",
+    "explicit debug Suspended then Resume permits readonly retry while may_advance still controls VM normal tick",
+    "no FunctionTaskHost slot refund or Runtime ticket consumption by reader lane"
+  ],
+  "root_confirmed_first_frame_policy": "Ordinary NoNormalTick has no builtin and cannot bootstrap; actual debug Suspended plus explicit Resume can retry read-only; Paused never start/poll; test helper must service a legitimately blocked first ordinary frame instead of forcing background bootstrap.",
+  "ran_cargo": false,
+  "mutated_repository": false,
+  "window_actions": false,
+  "executed_green_regression": false,
+  "remaining_actual_gates": [
+    "SDK Busy-after-fix and lifecycle negative regression results",
+    "full App result",
+    "latest Native/Web real acceptance",
+    "OS background/occlusion/resume final projection"
+  ]
+}

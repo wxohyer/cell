@@ -1,0 +1,204 @@
+   Compiling bytemuck_derive v1.12.0
+    Checking objc2-core-foundation v0.3.2
+    Checking indexmap v2.14.2
+    Checking objc2-app-kit v0.2.2
+    Checking half v2.7.1
+    Checking tempfile v3.27.0
+    Checking parking_lot_core v0.9.12
+    Checking icu_normalizer v2.3.0
+    Checking cell_core v0.1.0 (/Volumes/App/worktrees/09ff/Cell/core)
+    Checking ureq v3.4.0
+    Checking db v0.1.0 (/Volumes/App/worktrees/09ff/Cell/db)
+    Checking parking_lot v0.12.5
+    Checking idna_adapter v1.2.2
+    Checking accesskit v0.25.0
+    Checking naga-types v30.0.1
+    Checking zip v9.0.2
+    Checking keyboard-types v0.7.0
+    Checking objc2-foundation v0.3.2
+    Checking bytemuck v1.25.2
+    Checking objc2-core-graphics v0.3.2
+    Checking winit v0.30.13
+    Checking idna v1.1.0
+    Checking naga v30.0.1
+    Checking accesskit_consumer v0.39.0
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d)
+    Checking cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Checking objc2-metal v0.3.2
+    Checking objc2-app-kit v0.3.2
+    Checking url v2.5.8
+    Checking accesskit_macos v0.27.0
+    Checking input v0.1.0 (/Volumes/App/worktrees/09ff/Cell/input)
+    Checking muda v0.19.3
+    Checking arboard v3.6.1
+    Checking objc2-quartz-core v0.3.2
+    Checking cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+    Checking raw-window-metal v1.1.0
+    Checking tiny-skia-path v0.11.4
+    Checking rgb v0.8.53
+    Checking wgpu-types v30.0.1
+    Checking image v0.25.10
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+    Checking blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Checking usvg v0.45.1
+    Checking tiny-skia v0.11.4
+    Checking wgpu-naga-bridge v30.0.1
+    Checking wgpu-hal v30.0.1
+    Checking resvg v0.45.1
+    Checking cell_graphics v0.1.0 (/Volumes/App/worktrees/09ff/Cell/graphics)
+    Checking wgpu-core-deps-apple v30.0.1
+    Checking wgpu-core v30.0.1
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/09ff/Cell/icons)
+    Checking eui v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui)
+    Checking wgpu v30.0.1 (/Volumes/App/worktrees/09ff/Cell/vendor/wgpu)
+    Checking render v0.1.0 (/Volumes/App/worktrees/09ff/Cell/render)
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_components)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/shared)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_winit)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+error[E0004]: non-exhaustive patterns: `FieldEditorKind::AuthorValue` not covered
+    --> frontend/blueprint/src/blueprint_surface.rs:2395:11
+     |
+2395 |     match kind {
+     |           ^^^^ pattern `FieldEditorKind::AuthorValue` not covered
+     |
+note: `FieldEditorKind` defined here
+    --> editor/blueprint/src/inspector_schema.rs:79:1
+     |
+  79 | pub enum FieldEditorKind {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  89 |     AuthorValue,
+     |     ----------- not covered
+     = note: the matched value is of type `FieldEditorKind`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+     |
+2404 ~         FieldEditorKind::ReadOnly => "只读",
+2405 ~         FieldEditorKind::AuthorValue => todo!(),
+     |
+
+error[E0004]: non-exhaustive patterns: `FieldEditorKind::AuthorValue` not covered
+    --> frontend/blueprint/src/blueprint_surface.rs:2409:11
+     |
+2409 |     match kind {
+     |           ^^^^ pattern `FieldEditorKind::AuthorValue` not covered
+     |
+note: `FieldEditorKind` defined here
+    --> editor/blueprint/src/inspector_schema.rs:79:1
+     |
+  79 | pub enum FieldEditorKind {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  89 |     AuthorValue,
+     |     ----------- not covered
+     = note: the matched value is of type `FieldEditorKind`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+     |
+2444 ~             .collect(),
+2445 ~         FieldEditorKind::AuthorValue => todo!(),
+     |
+
+error[E0004]: non-exhaustive patterns: `FieldEditorKind::AuthorValue` not covered
+    --> frontend/blueprint/src/blueprint_surface.rs:3042:31
+     |
+3042 |             let width = match kind {
+     |                               ^^^^ pattern `FieldEditorKind::AuthorValue` not covered
+     |
+note: `FieldEditorKind` defined here
+    --> editor/blueprint/src/inspector_schema.rs:79:1
+     |
+  79 | pub enum FieldEditorKind {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  89 |     AuthorValue,
+     |     ----------- not covered
+     = note: the matched value is of type `FieldEditorKind`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+     |
+3050 ~                 | FieldEditorKind::ReadOnly => 184_f32,
+3051 ~                 FieldEditorKind::AuthorValue => todo!(),
+     |
+
+For more information about this error, try `rustc --explain E0004`.
+error: could not compile `blueprint_editor_frontend` (lib) due to 3 previous errors

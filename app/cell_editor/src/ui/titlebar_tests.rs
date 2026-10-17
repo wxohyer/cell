@@ -958,6 +958,11 @@ fn titlebar_ui_surface_switch_preserves_a_dispatched_field_write() {
         .request_focus(field);
     let frame = app.update(&Default::default(), size);
     app.process_frame(frame, size);
+    assert!(!app.project_controller.has_pending_operation());
+    // process_frame also polls receipts after dispatch. Hold the real writer so
+    // this test exercises a late Applied across the surface switch regardless
+    // of worker speed; merely submitting a field does not guarantee Pending.
+    let release_writer = app.project_controller.pause_writer_for_test();
     let mut frame = eui::UiFrame::default();
     frame
         .actions
@@ -968,7 +973,27 @@ fn titlebar_ui_surface_switch_preserves_a_dispatched_field_write() {
         );
     app.process_frame(frame, size);
     assert!(app.project_controller.has_pending_operation());
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
     app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
+    assert!(
+        app.project_controller.has_pending_operation(),
+        "surface switch must not discard the dispatched request"
+    );
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
+    release_writer.send(()).unwrap();
     settle(&mut app, None);
     let after = app.project_controller.ui_snapshot().unwrap();
     assert_eq!(after.document_revision, before + 1);
@@ -1037,7 +1062,21 @@ fn titlebar_ui_logic_save_and_history_keep_the_ui_asset_owner() {
     );
     let save = action_id(&mut app, PrimaryAction::UiSave);
     assert!(enabled(&app, save));
+    let target = app.project_controller.ui_snapshot().unwrap().clone();
     assert!(activate(&mut app, save));
+    assert!(
+        app.author_views.drain_actions().is_empty(),
+        "Save drains the revision-bound author intent synchronously"
+    );
+    assert!(
+        app.project_controller.has_pending_publication(),
+        "Logic Save must enter the actual publication lane: project={} asset={} revision={} cursor={:?} status={}",
+        target.project,
+        target.asset,
+        target.document_revision,
+        target.edit_cursor,
+        app.project_controller.ui_status()
+    );
     settle(&mut app, None);
     assert_eq!(
         app.project_controller.active_document(),

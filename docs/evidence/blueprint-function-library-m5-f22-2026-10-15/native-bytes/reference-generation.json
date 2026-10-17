@@ -1,0 +1,126 @@
+{
+  "guest_executed": false,
+  "references": [
+    {
+      "gzip_bytes": 97,
+      "gzip_sha256": "sha256:427d99dca8ea35213ccb3afca9ce42212f25a11bf02a6067f9ad4aaf4af4d8db",
+      "input_bytes": 65536,
+      "input_sha256": "sha256:944044fe482bc4e91085c15c5a923a1b9e02eac98d3bce04997d6dbecd2a5b8d",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 805.208
+    },
+    {
+      "gzip_bytes": 65569,
+      "gzip_sha256": "sha256:d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374",
+      "input_bytes": 65536,
+      "input_sha256": "sha256:4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "random",
+      "reference_gzip_us": 6345.5830000000005
+    },
+    {
+      "gzip_bytes": 289,
+      "gzip_sha256": "sha256:dadfb0571390f16c9530463d3bd7f228b349e7cc1287c1c2d626bebb085ee8a2",
+      "input_bytes": 262144,
+      "input_sha256": "sha256:81d0141af58569f91edf2d036b67a6b82c062d1829fd93aec50ed96b4773d225",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 2817.333
+    },
+    {
+      "gzip_bytes": 262207,
+      "gzip_sha256": "sha256:81f22bdd3252302d306cebe9c4a23cf5ae26cdd0cb8907253ca904a2176b6027",
+      "input_bytes": 262144,
+      "input_sha256": "sha256:71a9f2ee0416cad31c5fae9a7c55f429d645ceff1ab5b3064b6aa60bbe63531f",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "random",
+      "reference_gzip_us": 27594.833
+    },
+    {
+      "gzip_bytes": 1052,
+      "gzip_sha256": "sha256:6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c",
+      "input_bytes": 1048576,
+      "input_sha256": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 10895.667
+    },
+    {
+      "gzip_bytes": 1048764,
+      "gzip_sha256": "sha256:f79fea1a11588d2675fb529e9adba40274a8c11d6404aa61b901609eddce48e9",
+      "input_bytes": 1048576,
+      "input_sha256": "sha256:b7a8109e4a128d13b06cb1836bad3bf6af41f3913496109e7998626609564841",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "random",
+      "reference_gzip_us": 115796.625
+    },
+    {
+      "gzip_bytes": 2068,
+      "gzip_sha256": "sha256:d9de2f26770f82b3c58042c37aec0f24a0da7ce215ab6b76a8293b2df8a76862",
+      "input_bytes": 2097152,
+      "input_sha256": "sha256:e609118bb7a5a46616cf9c9e5c32728012b142d413d49bed22363bc4a9dc14dc",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 22569.0
+    },
+    {
+      "gzip_bytes": 2097505,
+      "gzip_sha256": "sha256:aea60c83dfaff90253a4581f9804cea6f273dad150e85675129399b5f683a748",
+      "input_bytes": 2097152,
+      "input_sha256": "sha256:eca999be4472a0c722b6ebe14e96b9225d3c1ba6a8592e8be266a2306ed0bfac",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "random",
+      "reference_gzip_us": 236225.0
+    },
+    {
+      "gzip_bytes": 4099,
+      "gzip_sha256": "sha256:50b1882bc800df035955525f81ada0c1acf2d7fc870b10530a8068e4743c4d62",
+      "input_bytes": 4194304,
+      "input_sha256": "sha256:4656153f1921ea9f09001428d189084d3db94509dd71990a8a971cfa02998087",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 44420.875
+    },
+    {
+      "gzip_bytes": 4194987,
+      "gzip_sha256": "sha256:a115020ead362e268ae88c5f6d893304017b24fbfb79b9a3be84252a9385ba3e",
+      "input_bytes": 4194304,
+      "input_sha256": "sha256:b5189a74ba532fc606d6e716a3933ee57e8f13c8b6f21a629b080f13d2de7bd5",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "random",
+      "reference_gzip_us": 480782.625
+    },
+    {
+      "gzip_bytes": 8175,
+      "gzip_sha256": "sha256:6849f9e3957a49b57665f44e06d2e18b7d7fc7284fd953f98b9008281e242dc2",
+      "input_bytes": 8388608,
+      "input_sha256": "sha256:7014ae0f2fc0fee42a440b97859207efb72ffee09d4864f7433f1bf756a17aca",
+      "output_exceeds_frozen_8mib": false,
+      "pattern": "repeated",
+      "reference_gzip_us": 89845.375
+    },
+    {
+      "gzip_bytes": 8389951,
+      "gzip_sha256": "sha256:87e4ab5626668c5593253fe8aaff05eb0c1263888dd0753f2ae7c6b90b75084c",
+      "input_bytes": 8388608,
+      "input_sha256": "sha256:093c996d5ae6569d5ec47a8aee9a5c24f6d5c4519f0cc361111dd45b289fefbe",
+      "output_exceeds_frozen_8mib": true,
+      "pattern": "random",
+      "reference_gzip_us": 958048.792
+    }
+  ],
+  "source": {
+    "module_contract": {
+      "id": "org.cell.buffer",
+      "namespace": "d82fd7a6-1929-4f25-b385-80a8a40a9f16",
+      "version": "1.0.0"
+    },
+    "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+    "module_source_path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+    "producer_source_head": "not inferred from WASM; supply original build receipt separately",
+    "random": "xorshift32 reset to 0x93d571ab for each size; low byte after shifts13/17/5",
+    "reference": "independent flate2 1.1.10 rust_backend GzBuilder mtime=0 OS=255 level=6; no guest executed",
+    "reference_generator_build_debug_assertions": true
+  }
+}

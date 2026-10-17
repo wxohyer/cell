@@ -231,9 +231,16 @@ impl Widget for Checkbox {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
             role: SemanticsRole::CheckBox,
-            label: Some(self.label.clone()),
+            label: Some(budget.copy_text(&self.label)?),
             actions: vec![crate::SemanticsActionKind::Activate],
             checked: Some(if self.checked {
                 CheckedState::True
@@ -241,7 +248,10 @@ impl Widget for Checkbox {
                 CheckedState::False
             }),
             ..WidgetSemantics::default()
-        }
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

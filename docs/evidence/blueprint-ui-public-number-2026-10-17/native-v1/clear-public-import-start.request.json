@@ -1,0 +1,24 @@
+{
+  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
+  "method": "editor-ui-perform",
+  "body": {
+    "context": {
+      "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+      "document_revision": 43,
+      "graph": {
+        "Definition": {
+          "definition": "bpdefinition:01a1457d-0d46-7083-bf74-e2271798c4ab",
+          "graph": "bpgraph:01a1457d-0d46-7083-bf74-e23ccf9cd709"
+        }
+      },
+      "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e",
+      "project_revision": 3
+    },
+    "expected_generation": "13e67664-76f9-44f6-9f59-1fb69f9b43ea",
+    "target": "10589f89-ea11-455f-b5ee-de7aecc99b6b",
+    "action": {
+      "action": "set_value",
+      "value": "declaration/1/bpnode:01a1457d-2993-7461-877c-2da7e939d085/library.context/0"
+    }
+  }
+}

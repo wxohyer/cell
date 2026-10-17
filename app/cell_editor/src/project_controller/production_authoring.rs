@@ -259,21 +259,51 @@ impl ProjectController {
         asset: AssetId,
         published_revision: cell_project::ProjectRevision,
     ) -> Option<SessionAuthorMetadata> {
-        let session = self.session.as_ref()?;
+        self.checked_session_author_metadata(asset, published_revision)
+            .ok()
+    }
+
+    /// A read proof, not an acknowledgement of a save or inference from its cursor.
+    pub(super) fn checked_session_author_metadata(
+        &self,
+        asset: AssetId,
+        published_revision: cell_project::ProjectRevision,
+    ) -> Result<SessionAuthorMetadata, ProjectSessionPortError> {
+        let session = self.session.as_ref().ok_or_else(|| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::NotFound,
+                "author metadata",
+                "project session is absent",
+            )
+        })?;
         let project = session.manifest().project_id;
-        let cursor = session.edit_cursor().ok()?;
-        let image = session
-            .session_author_image(project, asset, published_revision, cursor, 32 * 1024 * 1024)
-            .ok()?;
+        let cursor = session.edit_cursor()?;
+        let image = session.session_author_image(
+            project,
+            asset,
+            published_revision,
+            cursor,
+            32 * 1024 * 1024,
+        )?;
         if image.project != project
             || image.asset != asset
             || image.published_revision != published_revision
             || image.cursor != cursor
-            || session.edit_cursor().ok()? != cursor
         {
-            return None;
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "author metadata",
+                "author image identity differs from the exact read request",
+            ));
         }
-        Some(SessionAuthorMetadata {
+        if session.edit_cursor()? != cursor {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "author metadata",
+                "author cursor changed during the immutable metadata read",
+            ));
+        }
+        Ok(SessionAuthorMetadata {
             document_revision: image.document.revision,
             dirty: image.document.dirty,
             cursor,

@@ -1,0 +1,23 @@
+warning: unnecessary braces around block return value
+   --> blueprint_function/src/typed/invocation.rs:115:392
+    |
+115 | ...efore clone"));}{#[cfg(test)] DEFAULT_COPIES.with(|count|count.set(count.get()+1));DataValue::String(v.clone())}}})
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^                            ^
+    |
+    = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+    |
+115 -     Ok(match value {ScalarValue::Boolean(v)=>DataValue::Boolean(*v),ScalarValue::Integer(v)=>DataValue::Integer(*v),ScalarValue::Number(v)=>DataValue::Number(*v),ScalarValue::String(v)=> {if v.len()>limits.string_bytes || v.len()+std::mem::size_of::<DataValue>()+128>limits.total_bytes {return Err(NodeError::sdk(NodeErrorKind::BudgetExceeded,"typed default budget exceeded before clone"));}{#[cfg(test)] DEFAULT_COPIES.with(|count|count.set(count.get()+1));DataValue::String(v.clone())}}})
+115 +     Ok(match value {ScalarValue::Boolean(v)=>DataValue::Boolean(*v),ScalarValue::Integer(v)=>DataValue::Integer(*v),ScalarValue::Number(v)=>DataValue::Number(*v),ScalarValue::String(v)=> {if v.len()>limits.string_bytes || v.len()+std::mem::size_of::<DataValue>()+128>limits.total_bytes {return Err(NodeError::sdk(NodeErrorKind::BudgetExceeded,"typed default budget exceeded before clone"));}DataValue::String(v.clone())}})
+    |
+
+warning: `cell_blueprint_function` (lib) generated 1 warning (run `cargo fix --lib -p cell_blueprint_function` to apply 1 suggestion)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.89s
+     Running tests/typed_macro.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/typed_macro-18e4faf155e905b9)
+
+running 2 tests
+test alias_f32_static_and_native_defaults_have_identical_canonical_bits ... ok
+test actual_typed_function_and_explicit_library_macro_execute_nested_data_and_multiple_outputs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

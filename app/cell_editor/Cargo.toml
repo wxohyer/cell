@@ -57,6 +57,7 @@ crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
+cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
@@ -64,7 +65,7 @@ cell_graphics = { workspace = true }
 render = { path = "../../render" }
 wgpu = { workspace = true }
 rfd = { workspace = true, features = ["file-handle-inner"] }
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }
@@ -96,8 +97,10 @@ libc = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
+cell_blueprint_function_wasm = { workspace = true, features = ["native-process-profiles"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, features = ["web-backend"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
@@ -105,6 +108,7 @@ web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement",
 js-sys = { workspace = true }
 
 [dev-dependencies]
+wasm-encoder = { workspace = true }
 asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
 tempfile = { workspace = true }
 winit = { workspace = true }

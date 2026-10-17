@@ -1,0 +1,25 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Diagnostic-module.json",
+    "sha256": "8b5318696b942bac497fff3deacf50f1e778dedab6e99f472c46b3bfd5be4f93",
+    "bytes": 2846692,
+    "role": "r3actual gate compactmeta, source maps remain external"
+  },
+  "fields": {
+    "label": "Diagnostic-module",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell",
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-8798227f02d2860f",
+      "ui::library_diagnostic_tests::",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "cargo_build_jobs": "2",
+    "start_utc": "2026-10-17T06:10:28.162012+00:00",
+    "elapsed_seconds": 48.97417641700304,
+    "exit": 0,
+    "head": "d832c7994912b555a2094971f7c4fa397f0c089b",
+    "source_equal": true,
+    "log_sha256": "6759f2a10bd2808707426c02ce1fdc49d78745b4fce08db8d87278358d41b585"
+  }
+}

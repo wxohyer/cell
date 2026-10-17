@@ -1,0 +1,2 @@
+   Compiling cell_function_typed_fixture v0.1.0 (/Volumes/App/worktrees/09ff/Cell/examples/blueprint/typed_functions)
+    Finished `release` profile [optimized] target(s) in 1.19s

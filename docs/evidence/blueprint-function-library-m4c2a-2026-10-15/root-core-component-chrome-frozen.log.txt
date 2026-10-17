@@ -1,0 +1,17 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.47s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint-f34122337a4aa125.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:52849/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 1 test
+test library::typed_component_tests::color_vector_ports_preserve_width_reject_nonfinite_and_normalize_signed_zero ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 42 filtered out; finished in 0.01s

@@ -1,0 +1,29 @@
+{
+  "scope": "external driver-only explicit diagnostic retirement; no source/Main/QA/Bridge/UI/Cargo/journal execution or writes",
+  "before_script_sha256": "fc7023840d31b50b6ecf6508645d59545469c9264c08f1a7f3e6621eb1e175fc",
+  "after_script_sha256": "f6732e811e4790991395cdf710b08775ea4718e0a1aa463b86cc1e45021f3fcc",
+  "recipe_sha256": "c1edc9ba0b5eec920f3eba6b1bc1036a3a9def9bbaf509958c7202b44059a806",
+  "patch_sha256": "74741fbd4c51342817a1c7180c9b010a85979bf766b61ac91e1217f1bed656eb",
+  "preserved_incomplete_prior_run": "bprun:01a147da-fc48-7fc1-950f-be5b94c981d2",
+  "preserved_incomplete_prior_stage": "stopped_awaiting_root_ui_proof",
+  "prior_original_Start": "completed",
+  "prior_original_Stop": {
+    "author_history_changed": false,
+    "run": "bprun:01a147da-fc48-7fc1-950f-be5b94c981d2",
+    "state": "stopped"
+  },
+  "actual_prior_journal_sha256": "8c55ea885e9fd114e745163a75d6297e0c7d26414fcbd363385258b0f9ed2cab",
+  "original_prior_journal_unchanged": true,
+  "diagnostic_retirement_offline_tests": 8,
+  "diagnostic_retirement_tests_sha256": "9584d174d81b0ea650f62c3f91a75afd881aba2b09431824de5827071a244043",
+  "startup_binding_recheck_tests": 7,
+  "startup_binding_recheck_sha256": "44f44bfc0615a288392805ad739b563fe3b940e69a8c1c4302e1d1dedd80e421",
+  "runtime_guard_recheck_tests": 18,
+  "runtime_guard_recheck_sha256": "8ff44e9c511dbf63d4bb4fe82fd12d12a816829f757eac34035e9f6a4cbd4a4e",
+  "new_diagnostic_env": "cell_host_trace=debug,eui_winit=warn,render=warn",
+  "no_acceptance_claim": "r02 remains awaiting UI proof; r03 new diagnostic Run not cold success; no operation replay",
+  "history_evidence_integrity": {
+    "prior18test_receipt_matches_original_pinned_hash": true,
+    "new_runtime_recheck_writes_separate_file": true
+  }
+}

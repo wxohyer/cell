@@ -443,6 +443,7 @@ fn execute_program(f: &Fixture, doc: &BlueprintProgramDocument) -> Vec<String> {
     };
     let program = Arc::new(
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             definition: body(doc),
             source: fixture_source(owner),

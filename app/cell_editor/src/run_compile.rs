@@ -20,6 +20,9 @@ pub enum RunEntryKind {
     Prefab,
 }
 pub struct PreparedRunInput {
+    pub library_catalog: Arc<Vec<blueprint_editor::LibraryCatalogEntry>>,
+    pub function_libraries: Arc<crate::frozen_function_input::PreparedFunctionLibraries>,
+    pub sync_functions: Arc<crate::frozen_sync_input::PreparedSyncLibraries>,
     pub frozen: Arc<FrozenRunInput>,
     pub entry: RunEntryKind,
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
@@ -96,7 +99,10 @@ pub fn frozen_reference(
 const MAX_RUN_COMPILED_NODES: usize = 65_536;
 /// Bound public declarations resolved from exact authorized frozen bodies before compilation.
 /// Import contracts are resolved by `shared::compile`; no concrete compatibility catalog is built.
-fn validate_public_interface_budget(input: &FrozenRunInput) -> Result<(), String> {
+fn validate_public_interface_budget(
+    input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
+) -> Result<(), String> {
     let mut interfaces = std::collections::BTreeSet::new();
     for (key, asset) in &input.assets {
         let record = shared::read(input, asset)?;
@@ -113,7 +119,7 @@ fn validate_public_interface_budget(input: &FrozenRunInput) -> Result<(), String
                 // Existing local functions may suspend, and incomplete exports
                 // can still be authored. They are not a synchronous public ABI;
                 // an actual import will fail exact catalog validation below.
-                if shared::signature(input, resource, qualified, 0).is_err() {
+                if shared::signature(input, catalog, resource, qualified, 0).is_err() {
                     continue;
                 }
                 if !interfaces.insert((resource, qualified)) {
@@ -255,11 +261,14 @@ fn prepare_run_internal(
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
         _ => return Err("运行入口类型不支持".into()),
     };
+    let mut catalog = crate::builtin_function_libraries::catalog().to_vec();
+    catalog.extend(crate::frozen_function_input::catalog_from_frozen(&input)?);
+    let library_catalog = Arc::new(catalog);
     let mut programs = BTreeMap::new();
     let mut binding_plans = BTreeMap::new();
     let mut code_cache = BTreeMap::new();
     let frozen_types = shared::frozen_types(&input)?;
-    validate_public_interface_budget(&input)?;
+    validate_public_interface_budget(&input, &library_catalog)?;
     let mut compiled_budget = CompiledClosureBudget::default();
     for (key, asset) in &input.assets {
         let trial_entry = trial
@@ -276,6 +285,7 @@ fn prepare_run_internal(
                     shared::AttachmentCompileContext {
                         input: &input,
                         specs,
+                        library_catalog: &library_catalog,
                         table: &frozen_types,
                         cache: &mut code_cache,
                         trial: trial_entry,
@@ -302,6 +312,7 @@ fn prepare_run_internal(
                         shared::AttachmentCompileContext {
                             input: &input,
                             specs,
+                            library_catalog: &library_catalog,
                             table: &frozen_types,
                             cache: &mut code_cache,
                             trial: trial_entry,
@@ -337,6 +348,7 @@ fn prepare_run_internal(
                         shared::AttachmentCompileContext {
                             input: &input,
                             specs,
+                            library_catalog: &library_catalog,
                             table: &frozen_types,
                             cache: &mut code_cache,
                             trial: trial_entry,
@@ -410,9 +422,12 @@ fn prepare_run_internal(
         .map(|(key, _)| frozen_reference(&input, key.asset, key.pinned))
         .collect::<Result<Vec<_>, _>>()?;
     let compiler_fingerprint=db::BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v4","trial":format!("{trial:?}"),"host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
+        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v5","library_refs":library_catalog.iter().map(|entry|&entry.reference).collect::<Vec<_>>(),"trial":format!("{trial:?}"),"host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
+        library_catalog,
+        function_libraries: Arc::default(),
+        sync_functions: Arc::default(),
         frozen: input,
         entry,
         programs,
@@ -502,7 +517,8 @@ mod tests {
             payload_bytes_limit: 1024 * 1024,
             author_cursor: None,
         };
-        validate_public_interface_budget(&input).unwrap();
+        validate_public_interface_budget(&input, crate::builtin_function_libraries::catalog())
+            .unwrap();
     }
     #[test]
     fn cumulative_program_nodes_and_pins_have_a_whole_run_budget() {

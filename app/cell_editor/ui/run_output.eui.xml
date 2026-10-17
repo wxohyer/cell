@@ -1,10 +1,19 @@
 <AnchorPanel class="run-output-panel">
-  <HBox spacing="8" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 6px)" slot-height="28px">
+  <HBox spacing="8" padding="0" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 6px)" slot-height="28px">
     <Label id="run-output-status" class="run-output-status" text="共享控制台" slot-grow="1"/>
     <Button id="run-output-follow" class="run-output-action" text="跟随最新"/>
     <Button id="run-output-copy" class="run-output-action" text="复制原文"/>
     <Button id="run-output-clear" class="run-output-action" text="清空记录"/>
+    <SizeBox id="run-output-revoke-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-ui-access-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-public-read-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-public-write-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-animator-read-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-animator-seek-slot" padding="0" slot-cross-align="stretch"/>
   </HBox>
   <Label id="run-output-count" class="run-output-count" text="打印按一行折叠；原文可选中复制。" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 37px)" slot-height="18px"/>
+  <ScrollView id="run-output-progress" horizontal-scroll="false" padding="0" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 59px)" slot-height="0px">
+    <Label id="run-output-progress-text" class="run-output-progress-text" text=""/>
+  </ScrollView>
   <LogView id="run-output-log" class="run-output-log" follow-tail="true" row-height="24" slot-x="stretch(0, 1, 12px, 12px)" slot-y="stretch(0, 1, 59px, 8px)"/>
 </AnchorPanel>

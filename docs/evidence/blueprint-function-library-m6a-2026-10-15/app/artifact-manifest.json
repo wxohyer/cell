@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "scope": "M6A App integration tests only",
+  "phase_commit": null,
+  "sourceHead": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "recorded_at_utc": "2026-10-15T06:15:37.234584+00:00",
+  "source_provenance": "Current selected source hashes after actual tests. Existing shared tree remains dirty; not a whole-tree compiler attestation. Native final consolidated run invokes exact test binary after targeted rebuild; browser uses recorded debug-stripped App test wasm.",
+  "dirtySelected": [
+    " M app/cell_editor/src/application_runtime_host/function_tasks.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks/buffer_tests.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks/tests.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks/typed_parameter_tests.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks/typed_tests.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs",
+    " M app/cell_editor/src/project_controller/function_library_tests.rs",
+    "?? app/cell_editor/src/application_runtime_host/function_tasks/capture_runtime_tests.rs",
+    "?? app/cell_editor/src/project_controller/function_library_capture_tests.rs"
+  ],
+  "sources": {
+    "app/cell_editor/src/application_runtime_host/function_tasks.rs": "ffb6b8b102fe2aa93ee3253ce3db3a191a4de0b48663284b71ac6a7b863a400f",
+    "app/cell_editor/src/application_runtime_host/function_tasks/buffer_tests.rs": "cd04624f0910263126121f5156cd16a26056175ee6455143fca347a9994be207",
+    "app/cell_editor/src/application_runtime_host/function_tasks/capture_runtime_tests.rs": "20158d673d47e5aee420f85659a862726768681f4dea2c0576c56d2707096f27",
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "24ea32eaff7d1ab0f35d9fe9a44919ea768ac414ac47a42c0d9cfbae3a231526",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed_tests.rs": "e5977e6a7f907c8051ab1233049db40db4e1c7c2b2b7acd3b2f5633d22ad53c1",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed_parameter_tests.rs": "c11783d42f680b661ab6c758f276c97dd56fc2618e872743e83793667a05adf1",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs": "664416a1968ecd4cb58e1a0cc9fdabbf4f7e2a94ae5db1ae7f06670dd8b05aec",
+    "app/cell_editor/src/project_controller/function_library_tests.rs": "45dfd93e89dcb69ce6ebb60880fdfb466c6fa0f8223686b592bc1395086d4428",
+    "app/cell_editor/src/project_controller/function_library_capture_tests.rs": "99efbc34add74062393cc2bae53adf23176c85062d60884fe07fab82a9af88fc"
+  },
+  "native_binary": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56",
+    "bytes": 385868160,
+    "sha256": "c42318d115987063b270cce9fd7b2170cc2e29bc06d3e6889fd4ab36d18fffc3"
+  },
+  "result": {
+    "native_focused": {
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 17.55,
+      "log": "native-frozen-binary.log"
+    },
+    "actual_chrome": {
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 3.8,
+      "log": "chrome/actual-include-ignored.log",
+      "scope": "Real scalar/buffer/typed FunctionTaskHost + RunSession, both success and declared failure, frozen package identity, original ticket/credit backpressure."
+    },
+    "wasm_test_build": "passed",
+    "fmt_selected": "passed",
+    "diff_check": "passed"
+  },
+  "limitations": [
+    "No actual GUI/visual authoring performed by this agent; Root owns that gate.",
+    "Native debug linker warns __eh_frame larger than compact unwind 16MiB.",
+    "App wasm test build emits 55 warnings including unused native-only test helpers and existing Web code; no errors.",
+    "First Chrome --ignored selection produced 0 passed/1 ignored and is not counted. Only --include-ignored actual run is acceptance."
+  ],
+  "raw_artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/actual-validation.txt",
+      "bytes": 4826,
+      "sha256": "0805925c472955374d6b17299b02bc0e6785dff933e836756112bb9e175aa009"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/actual-first.log",
+      "bytes": 602,
+      "sha256": "de1ed1854a745bf708a607355cc103cfc2a2a227a471263be3adcaa8a95b2b83"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/actual-include-ignored.log",
+      "bytes": 1035,
+      "sha256": "4e500d924430170bd3d4ebdc51cce6f4122ed885993914f07f4fa31235247e50"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/app-m6a-tests-stripped.strip-receipt.json",
+      "bytes": 2835,
+      "sha256": "e1e2b12f3debef6ca91eabe65b2dafc50c8da4a913721510f4c577ac4c6da09c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/fixture-package-copies.json",
+      "bytes": 579,
+      "sha256": "b80de5dcb7a01650c72ae4266918c0060e2ffb6244db6d608471bc7a786e14b1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/harness-source.json",
+      "bytes": 385,
+      "sha256": "8642e4ae9739de0a96a4fade4cac48a0ae9618a343876f67fbf02b21fbec48c8"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/strip-first.log",
+      "bytes": 625,
+      "sha256": "9df7cc175e38e8b23ed87cc9f7b4b84131920ee437d7b9a671c7a38f87b303f8"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/tool-versions.json",
+      "bytes": 734,
+      "sha256": "26f8097a4366c44aeb2264cf4690f23831dfec5376c3df714ea48ca8fdc054e1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/commands.txt",
+      "bytes": 3155,
+      "sha256": "debc58b38efcb56d9e1facd298e0d0c63c79cca7fefaf5a916e8594c89edfc93"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/diff-check.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/environment-first.log",
+      "bytes": 86569,
+      "sha256": "05a7aecd584161e01bf8f69b01b8c0c589c8aac0be917e43261cd37a2a9bda13"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/fmt-check.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-final.log",
+      "bytes": 3622,
+      "sha256": "f5716369d1e6d3785d5dede70771d446d2668be309f01ac557a23d4607dcc15a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-first.log",
+      "bytes": 999,
+      "sha256": "cdba112c4b600513d047af9580aac4c230dce91d398ec4e579f3385ecf24240c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-frozen-binary.log",
+      "bytes": 1299,
+      "sha256": "430cd2dcd3050640d13b5d83681f23e091bed42683ce65e78ee64a7338f01eb2"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-negative-after-frontend.log",
+      "bytes": 1638,
+      "sha256": "e9471ad7a56a7ce88092ccb4ef0523172c779ea9e0289f9cc6591cbed6577a8d"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-negative-final.log",
+      "bytes": 1407,
+      "sha256": "5739bd367f4c922a67b88954ce5055bd4efb8e032acf8350261c92df109f4bbc"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-negative-fixture-corrected.log",
+      "bytes": 3110,
+      "sha256": "4dd7ab03d8a4ff14082542662d444642d4e0aa7c65cd8c3214807064a354be4f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-second.log",
+      "bytes": 3533,
+      "sha256": "a9724bb1b94a92889cfe90fdd153bd18d22de52f73ab6252e245c770feb550ab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/native-third.log",
+      "bytes": 4253,
+      "sha256": "a990a502daecf2ddb529dd849d2a7984af33b84cca9b2ac1d26aeb5227549697"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/strip-debug.py",
+      "bytes": 2066,
+      "sha256": "6702e73b2087133a6c090c04d03a6eff5ef1d3c2b11fb21b0fee83d9dfbaae5d"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/wasm-build-first.log",
+      "bytes": 22801,
+      "sha256": "39650029631e38d5cf7c1c199daa4b5004ce682e8d2ba1033273972642279c65"
+    }
+  ]
+}

@@ -55,6 +55,16 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "save_all",
     ]
 }
+/// The same strict view-intent shape is published through capabilities and MCP.
+pub fn view_intent() -> Value {
+    let asset = typed_id::<db::AssetId>();
+    json!({"oneOf":[
+        variant("intent", "activate_document", json!({"asset":asset}), &["asset"]),
+        variant("intent", "set_mode", json!({"asset":asset,"mode":{"enum":["design","preview","logic"]}}), &["asset","mode"]),
+        variant("intent", "fit", json!({"asset":asset}), &["asset"]),
+        variant("intent", "set_zoom", json!({"asset":asset,"factor":{"type":"number","minimum":0.1,"maximum":8}}), &["asset","factor"])
+    ]})
+}
 fn defs() -> Map<String, Value> {
     let mut d = Map::new();
     d.insert("AssetId".into(), typed_id::<db::AssetId>());
@@ -424,7 +434,7 @@ fn program_inventory() -> Value {
     }).collect();
     let parameter = |p: &blueprint::HostParameter| {
         use blueprint::{ObjectKind as K, ValueType as T};
-        let ty = match p.ty {
+        let ty = match &p.ty {
             T::Int => "integer",
             T::Float => "number",
             T::Bool => "boolean",
@@ -436,6 +446,7 @@ fn program_inventory() -> Value {
             T::Object => "object",
             T::Handle => "handle",
             T::Resource => "resource",
+            T::Bytes => "bytes",
             T::None => "none",
             T::Any => "any",
             T::Typed(_) => "nominal",
@@ -450,10 +461,15 @@ fn program_inventory() -> Value {
             K::Animator => "animator",
             K::AudioSource => "audio_source",
         });
-        let nominal = match p.ty {
-            T::Typed(key) => Some(
-                json!({"project":key.source.resource.project,"resource":key.source.resource.resource,"definition":key.source.definition,"type":key.id,"version":format!("{:?}",key.source.resource.version)}),
-            ),
+        let nominal = match &p.ty {
+            T::Typed(key) => Some(match key.source.definition() {
+                Some(source) => {
+                    json!({"project":source.resource.project,"resource":source.resource.resource,"definition":source.definition,"type":key.id,"version":format!("{:?}",source.resource.version)})
+                }
+                None => {
+                    json!({"source":super::debug_output::type_source(&key.source),"type":key.id})
+                }
+            }),
             _ => None,
         };
         json!({"name":p.name,"type":ty,"object_kind":kind,"nominal_type":nominal})
@@ -462,6 +478,8 @@ fn program_inventory() -> Value {
     json!({
         "runtime_id_prefixes":{"run":blueprint::RunId::PREFIX,"owner":blueprint::OwnerId::PREFIX,"instance":blueprint::BehaviorInstanceId::PREFIX,"invocation":blueprint::InvocationId::PREFIX,"task":blueprint::TaskId::PREFIX,"frame":blueprint::FrameId::PREFIX,"host_task":blueprint::HostTaskId::PREFIX},
         "author_templates":templates,
+        "builtin_function_libraries":crate::builtin_function_libraries::catalog().iter().map(|entry|json!({"library":entry.library.as_ref(),"reference":entry.reference})).collect::<Vec<_>>(),
+        "function_library_authoring":{"operation":"blueprint.library_call_create","discovery":"Use exact library/reference from builtin_function_libraries and the current graph SemanticRef; submit through the same command.prepare/apply path as GUI. No direct author JSON writes.","production_effect":"compute_function_trusted_ui_number_function_and_exact_trusted_diagnostic_task"},
         "builtin_host_operation_specs":specs.iter().map(|s|json!({"operation":s.operation.identifier(),"version":s.version,"kind":s.kind,"inputs":s.inputs.iter().map(&parameter).collect::<Vec<_>>(),"outputs":s.outputs.iter().map(&parameter).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "host_author_inventory":blueprint_editor::behavior::host_operation_inventory(&specs).expect("formal built-in Host signatures"),
         "host_support":{"catalog_is_runtime_availability":false,"status":"registered_host_required", "requirement":"M4-M6 UI/Scene/Animator/AudioSource Hosts are installed by the application; compiler/runtime still validate exact operation/version/kind/signature against the selected registered Host. Use current document behavior.host_operations; a static ABI alone does not guarantee availability."},
@@ -475,7 +493,10 @@ fn program_inventory() -> Value {
 pub fn bundle() -> Value {
     let limits = blueprint_editor::DefinitionLimits::default();
     let mut bundle = json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
-    bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
+    bundle["view_intent"] = view_intent();
+    bundle["function_packages"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| !name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
+    bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
+    bundle["editor_ui"] = json!({"tools":super::editor_ui_protocol::inputs().into_iter().map(|(name,description,schema,_)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>(),"limits":super::editor_ui_protocol::limits()});
     bundle["project_lifecycle"] = json!({"tools":super::lifecycle_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["runtime"] = super::runtime_schema::bundle();
     bundle["runtime"]["tools"].as_array_mut().unwrap().extend(

@@ -1,0 +1,75 @@
+[package]
+name = "cell_blueprint_function_wasm"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["native-backend", "web-backend"]
+native-backend = ["dep:wasmtime"]
+web-backend = ["dep:wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
+native-process = ["dep:libc"]
+native-process-profiles = ["native-process", "native-backend"]
+process-fault-peer = ["native-process"]
+
+[dependencies]
+blueprint_definition = { workspace = true }
+cell_blueprint_function = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_canonicalizer = { workspace = true }
+sha2 = { workspace = true }
+wasmparser = { workspace = true }
+wasm-encoder = { workspace = true }
+zip = { workspace = true }
+flate2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmtime = { workspace = true, optional = true }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+libc = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+
+[dev-dependencies]
+cell_id = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+
+[[example]]
+name = "native_probe"
+required-features = ["native-backend"]
+
+[[example]]
+name = "native_vector_probe"
+required-features = ["native-backend"]
+
+[[example]]
+name = "native_buffer_vector_probe"
+required-features = ["native-backend"]
+
+[[example]]
+name = "native_instance_baseline"
+required-features = ["native-process-profiles"]
+
+[[example]]
+name = "sync_instance_compare"
+required-features = ["native-backend"]
+
+[[bin]]
+name = "cell-function-fault-peer"
+path = "src/bin/cell-function-fault-peer.rs"
+required-features = ["process-fault-peer"]
+
+[[bin]]
+name = "cell-function-runner"
+path = "src/bin/cell-function-runner.rs"
+required-features = ["native-process-profiles"]

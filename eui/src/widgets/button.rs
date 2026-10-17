@@ -287,16 +287,22 @@ impl Widget for Button {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
             role: SemanticsRole::Button,
-            label: Some(
-                self.semantics_label
-                    .clone()
-                    .unwrap_or_else(|| self.label.clone()),
-            ),
+            label: Some(budget.copy_text(self.semantics_label.as_deref().unwrap_or(&self.label))?),
             actions: vec![crate::SemanticsActionKind::Activate],
             ..Default::default()
-        }
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

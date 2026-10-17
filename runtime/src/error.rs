@@ -19,6 +19,7 @@ pub struct RuntimeError {
     pub message: String,
     pub scope: Option<Box<InvocationScope>>,
     pub source: Option<Box<SourceLocation>>,
+    pub library_error: Option<Box<blueprint::LibraryCallError>>,
 }
 impl RuntimeError {
     /// Convert an adapter installation failure into diagnostic data; grants no capability.
@@ -31,6 +32,7 @@ impl RuntimeError {
             message: message.into(),
             scope: None,
             source: None,
+            library_error: None,
         }
     }
 }

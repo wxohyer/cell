@@ -1,0 +1,126 @@
+{
+  "schema_version": 3,
+  "phase": "M6A original preparation semantics and background receipt coexistence",
+  "phase_commit": null,
+  "source_frozen": true,
+  "source_head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "recorded_at_utc": "2026-10-15T10:25:16.281106+00:00",
+  "production_sources": {
+    "blueprint_function_wasm/src/native.rs": "9ab1127bb0c47a9e22d04eb1c818e91c44c54c6ee4cf25466e90d1796f9ec8a7",
+    "blueprint_function_wasm/src/native/buffer.rs": "29e61b3239f547e22584778c26920b53d531d6f07a7f5f81c891acaa00706060",
+    "app/cell_editor/src/application_runtime_host.rs": "faa0a87061ad370e2955f557d87ae14562f60e4577fe57fb7d5fd032c2611e6e",
+    "app/cell_editor/src/application_runtime_host/function_tasks.rs": "56796c4a71e0555fcc92ba27c5979c0ec2fb0b7aa14272f7fb13398c1ccd5bb7",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "908cd7a0c6a9f38a94cb1fa5aa7aa76b151ff4f2ce01f507ae1916bdb52ee579",
+    "app/cell_editor/src/application_runtime_host/function_tasks/web.rs": "4d9c8957c5c00fd6101fd6a98726a09b9f580919b71ade66b0ef69b8ad5b3618",
+    "app/cell_editor/src/application_runtime_host/function_tasks/buffer.rs": "8efa96e6d9771059c5fdbd2a3a1c3bd213964e37eb8bbc5303e87ca2b4f61739",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed.rs": "29558830a3f14e4aad5c32012193719aa50fc47aa93d2cd89b2e4cebe04541c1",
+    "app/cell_editor/src/application_run.rs": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0",
+    "app/cell_editor/src/application_run_control.rs": "380171135f7a5f113d104d1960cc36c25b25b47e7feab0a7ccf838e670ddc977",
+    "app/cell_editor/src/ui/application_run.rs": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea",
+    "app/cell_editor/src/ui.rs": "c437010b68c2bd2deec4dd1993524b1f053943b3eb41c73321d19c99d62d80eb",
+    "app/cell_editor/web/function-tasks.js": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+    "eui_winit/src/lib.rs": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b"
+  },
+  "test_sources": {
+    "blueprint_function_wasm/tests/native_typed.rs": "3ecb9657e73fdfbf02a0add1f68ffdca23f041d095f5881e2d1c6d261fa106c9",
+    "blueprint_function_wasm/tests/native_buffer.rs": "ce13d3baafdac4f43472401e159ffc09d437e560dc720719ad197b52e4197ea1",
+    "app/cell_editor/src/ui/function_library_background_tests.rs": "85e55d1c78ac4234ccd63e40f61fa0d289675224ae97eb382e12a7e8bc066633",
+    "app/cell_editor/src/ui/function_library_integration_tests.rs": "57e5ba24ca1a057b666b05cabf6f7305b712baa54db026ec7990447833e6973a",
+    "app/cell_editor/src/application_runtime_host/function_tasks/web_task_tests.rs": "98c15eaf270a449d172608d5542559bd382e585ba433ac6dfb4f3eab7c2c0e40",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs": "4f8d17d7010eb3a0f0f644ef9a1254f79b8df7d5c1efe77c585983ae48fd4453",
+    "app/cell_editor/web/function-tasks.test.mjs": "708c58996278c6a71c6239f667b6201d9ed77117d006ff86c977b9662eae6c58",
+    "eui_winit/src/application_work_tests.rs": "1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec"
+  },
+  "original_six_test_sources": {
+    "app/cell_editor/src/ui/application_run_preparation_tests.rs": "415810ec05007da0b49b7c3a0c1562f7ec5c8900cb5d97ecab306784419f4b29",
+    "app/cell_editor/src/ui/breakpoint_binding_tests.rs": "1adee92b2313613100df411b0d30a23353c189bd697afea0d9e41b04556d4e93",
+    "app/cell_editor/src/ui/debug_execution_p6_tests.rs": "60d4830d11e80e70d732a87ddc822082679a06cba1e0de26c14b53a5083ae1db",
+    "app/cell_editor/src/ui/debug_inspection_tests.rs": "5e13bcf9995c791bf269918bff7abba31c54db01b18e517961fe2fbab5cbe685"
+  },
+  "original_six_sources_match_git": true,
+  "v2_manifest": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/source-manifest.json",
+    "sha256": "ae3ce9e1a2f4803f236ce25163e97ea5845bbe5333ea94bf2f5fdebde916835c"
+  },
+  "changed_from_v2": {
+    "production_sources": [
+      "app/cell_editor/src/application_run.rs",
+      "app/cell_editor/src/ui/application_run.rs"
+    ],
+    "test_sources": [
+      "app/cell_editor/src/ui/function_library_background_tests.rs"
+    ]
+  },
+  "tests": {
+    "v2_original_six_red": {
+      "passed": 0,
+      "failed": 6,
+      "seconds": 20.04,
+      "log": "original-six-red.log"
+    },
+    "final_original_six_and_background_six": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 26.13,
+      "log": "final-six-plus-host-six.log"
+    },
+    "rustfmt": "passed",
+    "git_diff_check": "passed"
+  },
+  "native_app_test_binary": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56",
+    "sha256": "65fbf7e9a33edfeb2824dc44af535a5b6a985b51fc40699ea339073a69662099"
+  },
+  "remaining_gates": [
+    "Root full App suite",
+    "Native/Web products and fresh actual Bridge Run"
+  ],
+  "artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/build-and-preparation-green.log",
+      "bytes": 820,
+      "sha256": "beb6106e0d4571623e0fa89c0341e56da664df16a702484e2e32aa9ed79ce258"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/debug-before-normal-tick-fixed-import.log",
+      "bytes": 1590,
+      "sha256": "3cf1e73453377e0ef18912b9487fc9826375189ae6f506d23b92caa35ed5c043"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/debug-before-normal-tick.log",
+      "bytes": 564,
+      "sha256": "1b2f0886f9d0ed4628e39f1a972d8f76b05d8f7837fe4aaf7e0e5ac4b10da27a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/final-handoff.txt",
+      "bytes": 2351,
+      "sha256": "4e7fec01a42a341f99e5b43f08837f547e82aeae012427b152c8ac42b14a39f7"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/final-six-plus-host-five-green.log",
+      "bytes": 2139,
+      "sha256": "7cd67a75407aad88f9aa0e34809ff636f75bf3c86f6f109ad8e99d127d4812f1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/final-six-plus-host-six.log",
+      "bytes": 2290,
+      "sha256": "cd8923f134b6ccdceea52a2f1a1d9afe26e3dd6416f108030e5d2f25bb99a9af"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/original-six-plus-host-five-green.log",
+      "bytes": 1563,
+      "sha256": "4abd65444bd9c1b51b60b202fd01aee5f02ac3b1595648e739e9bf76879ce959"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/original-six-red.log",
+      "bytes": 5237,
+      "sha256": "8ebf7d440bc3f6bb561e6e7ef19d1f7bf657883f5beb77be970cde8969c6eaab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/preparation-v3/red-binary-receipt.json",
+      "bytes": 285,
+      "sha256": "a1aedb7e63d654da125582ca1d611e76cd8f65154ceff31572c4a01d5a9baafa"
+    }
+  ]
+}

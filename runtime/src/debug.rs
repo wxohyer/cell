@@ -508,7 +508,7 @@ impl RunSession {
             .take_debug_call_work(lease.scope)
             .map(|work| work.resume);
         if let Some(Some(payload)) = &resume
-            && let Err(error) = self.validate_resume_references(payload)
+            && let Err(error) = self.validate_resume_references(lease.scope.instance, payload)
         {
             self.retain_debug_task_failure(id, &error.message);
             self.finish_public_vm(id, Err(error.to_string()));
@@ -524,6 +524,7 @@ impl RunSession {
                 let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
                 error.scope = Some(Box::new(task.scope));
                 error.source = task.vm.source_location().map(Box::new);
+                error.library_error = task.vm.library_error().cloned().map(Box::new);
                 self.diagnose(error.clone());
                 self.scheduler.tasks.insert(id, task);
                 self.retain_debug_task_failure(id, &message);
@@ -672,6 +673,8 @@ impl RunSession {
                 DebugTargetState::Waiting
             }
             InvocationState::Completed(values) => {
+                self.library_observations.retire_task(id);
+                self.library_animator_tasks.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                 self.scheduler.active.remove(&owner);
                 let return_step = self.debug.cross_steps.remove(&id);
@@ -713,6 +716,8 @@ impl RunSession {
                 });
             }
             InvocationState::Cancelled => {
+                self.library_observations.retire_task(id);
+                self.library_animator_tasks.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(id, Err("selected task cancelled".into()));
@@ -725,6 +730,8 @@ impl RunSession {
                 });
             }
             InvocationState::Faulted(message) => {
+                self.library_observations.retire_task(id);
+                self.library_animator_tasks.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(message));
                 self.scheduler.active.remove(&owner);
                 let return_step = self.debug.cross_steps.remove(&id);
@@ -732,6 +739,7 @@ impl RunSession {
                 let mut error = RuntimeError::new(RuntimeErrorKind::Host, message.clone());
                 error.scope = Some(Box::new(task.scope));
                 error.source = task.vm.source_location().map(Box::new);
+                error.library_error = task.vm.library_error().cloned().map(Box::new);
                 self.diagnose(error);
                 {
                     let mut bridge = crate::bridge::RuntimeHost {
@@ -911,7 +919,7 @@ impl RunSession {
             }
             values.push(DebugVariableRow {
                 id: *id,
-                ty: record.program.variables[id].0,
+                ty: record.program.variables[id].0.clone(),
                 value: available.then(|| value.clone()),
                 truncated: !available,
             });

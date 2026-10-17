@@ -1,0 +1,30 @@
+{
+  "label": "UI-direct-bubble-fixed-recompiled",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "cargo_build_jobs": "2",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+  "start_utc": "2026-10-17T12:52:44.673595+00:00",
+  "elapsed_seconds": 34.068798499996774,
+  "exit": 0,
+  "head": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+  "source_equal": true,
+  "log_sha256": "34d22a5737b8ba8842aa78a47212a856946aac3e9273afa6fc21f84225e75a28",
+  "scope": "selected metadata fields only; original full metadata with source guard retained externally",
+  "original_metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/cause-green/logs/UI-direct-bubble-fixed-recompiled.json",
+  "original_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/cause-green/logs/UI-direct-bubble-fixed-recompiled.log",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "eui_components",
+    "--lib",
+    "workbench::tests::independent_output_panel_survives_real_input_and_project_activity_reselects_then_toggles",
+    "--",
+    "--exact",
+    "--test-threads=1",
+    "--nocapture"
+  ]
+}

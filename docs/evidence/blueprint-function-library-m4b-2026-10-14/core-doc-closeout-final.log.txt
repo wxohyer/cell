@@ -1,0 +1,14 @@
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.56s
+   Doc-tests blueprint
+
+running 7 tests
+test blueprint/src/controlled_value/canonicalization.rs - controlled_value::canonicalization::BorrowedCanonicalBatch (line 82) - compile fail ... ok
+test blueprint/src/controlled_value/canonicalization.rs - controlled_value::canonicalization::CanonicalBatch (line 70) - compile fail ... ok
+test blueprint/src/bytes.rs - bytes::BytesLease (line 431) - compile fail ... ok
+test blueprint/src/controlled_value.rs - controlled_value::TypedArrayValue::preflight (line 132) - compile fail ... ok
+test blueprint/src/bytes.rs - bytes::BytesLease (line 435) - compile fail ... ok
+test blueprint/src/controlled_value.rs - controlled_value::TypedStructValue::preflight (line 232) - compile fail ... ok
+test blueprint/src/bytes.rs - bytes::BytesLease (line 439) - compile fail ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s

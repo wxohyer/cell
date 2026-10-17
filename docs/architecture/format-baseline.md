@@ -72,6 +72,47 @@ ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 C
 取消与无变化不增加历史。失败与未知写结果沿现行恢复/回执处理，不能以删除旧格式支持为由
 删除新作品的恢复能力。
 
+## 外部函数包的项目描述与来源
+
+外部 `.cellfn` ZIP 使用既有 `cell.blueprint_function_package` manifest、固定角色的
+`cell.function_package_index` 和 `cell.blueprint_function_library` 节点目录。项目接纳后的
+描述文件另属 `cell.blueprint_function_package_document`，版本为 1，正式 codec 位于
+[function_package_document.rs](../../editor/blueprint/src/function_package_document.rs)。两种包身份不可混用：
+ZIP manifest 描述可分发的包，Project descriptor 描述同一包在资源系统中的确切归档与 blob 布局。
+
+FunctionPackageDocument 必须显式提供 schema_id/schema_version；不含格式代际字段。
+读取先限制描述字节，再以 object-only、拒未知/重复字段的结构解析并验证；写入先验证完整描述，
+编码后再次检查实际字节预算。描述保存库合同、排序的模块/入口列表、package_digest、原始归档
+SHA-256/长度和完整连续分块；归档按至多 4 个、每块至多 4 MiB 的 Project blob 保存，总量最多
+16 MiB。模块条目须覆盖库函数，chunk 的范围和 blob 身份须完整；这些元数据验证不等于执行授权。
+执行准备还通过同一描述重新校验保留归档的长度、SHA、各块以及真实包/模块/合同闭包，不以
+文件名、display name 或单独一个合法摘要字符串代替内容验证。
+
+以下对象属于既有正文或协议内部 DTO，不新增独立文件格式，也不补伪造 schema 头：
+
+| 对象 | 当前归属与含义 |
+| --- | --- |
+| FunctionPackageModule / FunctionPackageChunk | 描述文件内部的模块 ABI/profile、入口与 blob 分区；由完整 descriptor 校验 |
+| LibraryPackageSource | 作者 LibraryImport 中的确切 Project/Asset/AssetRevision 来源；revision 是资源身份，不是文档 schema 版本 |
+| LibraryImportSourceKey / LibraryImplementationPublication | 不序列化的比较键，区分同库不同精确项目来源或实现发布；不授予读取或执行权限 |
+| FunctionPackageExecutionIntent | 现有 Automation Request 或 GUI 意图内的 grant/revoke 请求；携带原 session_generation、ProjectRevision 和确切 package source/digest |
+| VerifiedFunctionPackageExecution | 不可反序列化的本地授权证明，绑定原 Session；发布执行授权前再次验证，不随工程分发 |
+| Worker 完成回执与任务 metadata | 有界平台适配载荷；真实 guest 输入/输出分别由显式 scalar、buffer、typed Wire 合同验证，不是新 Project 资源 |
+| LibraryCallProperty.error_mode | 作者调用点内部字段，默认 propagate 省略；capture_business 显式选择声明业务错误捕获，不改变 CallableSpec、精确实现引用或包摘要 |
+
+M6A 的错误模式沿现有 Blueprint/UI/Scene/Prefab 内嵌作者信封及片段 codec 保存，
+不新增文件格式或格式版本。缺省保持现有普通调用的规范字节；显式值严格验证，
+未知值、错误形状和额外字段拒绝。捕获只允许声明过业务错误的 compute Task。
+其 failed 与三个错误文本口使用宿主保留角色的稳定身份，不加入外部成功输出合同。
+普通调用和其它节点的动态口上限仍为 514，捕获节点为新增四口扩至 518，总领域预算不变。
+相关实现与本阶段验证状态以 [M6 方案](../development/blueprint-function-library-m6-plan.md)
+和[阶段进展](../development/blueprint-function-library-progress.md)为准。
+
+来源声明和重绑定仍经 Project Command：客户端声明与授权读取的确切包描述比较，跨项目片段中的
+不可用来源只能变成保留合同的未解析状态，不能自动选择 latest 或静默授予执行。执行授权意图
+不改变上述资源正文格式。上述新 codec 与具体 Serde 调用登记在同一机器目录；Automation
+继续公开 `format_registry::current_inventory()`，不维护另一份能力端格式清单。
+
 ## 相机组件与预演
 
 同一 Entity 使用 Transform、Camera 和至多一个 Orbit/PlanarMove/Fly 控制器。控制器存储配置，
@@ -106,3 +147,25 @@ ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 C
 当前架构与模块 README 以本基线和源码为准。带日期的历史设计、ADR 与验收日志保持当时的数字、
 版本和结果，不能作为当前支持声明。历史源码路径已删除时以 plain text 和真实基线提交标明；
 不存在的日志明确标记不可用，不补造验收证据。
+
+## Typed 函数客体消息
+
+`cell.typed_wire` 是显式 `cell.typed.v1` Task 的固定角色协议，版本字段为 `wire_version: 1`。
+整数使用规范十进制字符串；Record、List 和无载荷 Enum 携带源内稳定 TypeId、FieldId、VariantId，
+不携带 Runtime TypeSource 或执行授权。完整冻结 LibrarySpec.types 是声明权威，接纳输入和完整
+输出 tuple 时复用 Definition 数值与形状规则。JSON 在原始字节、深度、节点、字符串及树分配
+预算内解析，拒绝重复、未知和缺失字段；编码同样检查这些收紧限制。
+
+编译记录 `cell.blueprint.functions.raw.typed.v1` 使用 `CELLBTF1` magic 与小端 payload 长度。
+它只用于静态封包，const 门检查稳定键、显式闭合无环类型表及预算，动态解码再验证完整
+LibrarySpec；封包比较完整类型表，最终 section 与精确调用引用复用 Definition 的 profile 门。
+标量、buffer 与 typed 的消息和编译记录互不回退解析。项目资源继续使用既有 descriptor 与
+LibraryImport，typed 消息不形成新的作者正文或持久来源。
+
+## Native 进程 C1 临时传输
+
+可选父监督使用 `CELLIPC1` 帧 version1、policy1：32 字节固定头与 143 字节冻结 Job，
+profile/entry/原模块及包摘要/不透明来源逐字节绑定。共享协议不形成项目正文或新的授权权威。
+Control 与候选每帧 64 KiB；typed/buffer 使用显式有界 chunk，稀疏 slot 身份不重编号。
+status1 独立 kind 保留完整原 Wire，Business 仍须由父层按原合同裁决。详情见
+[Native 进程监督 C1](../../blueprint_function_wasm/docs/native-process-c1.md)。协议与故障监督已由中心验证，范围见模块验收记录；不代表 App 产品或 OS 沙箱已验收。

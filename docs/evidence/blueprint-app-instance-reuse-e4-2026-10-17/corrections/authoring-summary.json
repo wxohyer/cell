@@ -1,0 +1,46 @@
+{
+  "scope": "derived navigation only; original saved baseline and RPC are authority",
+  "original_baseline": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-author-r03/button-author-baseline.json",
+  "project": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+  "asset": "asset:01a148a9-822a-7641-b4b1-c6c67a165902",
+  "project_revision": 8,
+  "document_revision": 17,
+  "dirty": false,
+  "history_cursor": {
+    "history": {
+      "can_redo": false,
+      "can_undo": true,
+      "redo_len": 0,
+      "undo_len": 7
+    },
+    "saved_through": {
+      "seq": 7,
+      "session": "projectedit:01a148d1-80fc-7432-97d0-9ed671ce5ab5"
+    }
+  },
+  "saved_stage": "button_authored_saved",
+  "original_failed_print_operation": "fa21e712-1cb9-4254-8a1f-bd9e7506796b",
+  "new_print_step": "create-print-r02",
+  "expected_runtime_sequence": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "runtime_sequence_actual": "NativeFresh/qualified eachseven0 accepted per finalNative receipt; Webstillpending",
+  "GUI_internal_created_reused": "not observed/not claimed",
+  "previous_expected_runtime_sequence": [
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "correction": "connected E4 actual input variable default0 overrides retained call literal3; original author unchanged",
+  "final_native_addendum": "native-final-actual-addendum.json"
+}

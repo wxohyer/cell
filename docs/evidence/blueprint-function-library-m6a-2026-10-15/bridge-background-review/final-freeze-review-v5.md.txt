@@ -1,0 +1,33 @@
+# M6A1 最终只读轻量复核 v5
+
+本次对 v4 已审候选进行最终冻结差异复核，不覆盖 v1/v2/v3/v4 历史。HEAD 仍为 `784f2da83e0f7ed6e845f8b82021f088ea1ff118`。owner 冻结清单为 `../bridge-background-audit/fairness-v2/source-manifest.json`，实算 SHA 与指定值完全一致：`ae3ce9e1a2f4803f236ce25163e97ea5845bbe5333ea94bf2f5fdebde916835c`。
+
+**结论：v2 所发现的具体无限同轮 UserEvent/App 服务链已由最终生产接线关闭；v4 的 wasm 测试 cfg 问题已修正。最终冻结源码未发现新的静态 blocker。** 这不代表完成真实窗口长期 Running 输入公平性或整个 M6 GUI 验收；产品构建、实际 Native/Web Bridge 与 full App 由 Root 继续。
+
+## 冻结一致性与差异
+
+独立实算 owner 清单的 14 个生产文件与 8 个测试文件，共 22 项，全部匹配，无 mismatch。全部列明的日志/交接生成物内容 SHA 也与清单匹配。详情与实算时间见 `final-freeze-receipt-v5.json`。
+
+相对 v4：
+
+- eui_winit/src/lib.rs 由 `738521574d5bd596f36c0fd96ba100f8dc06a896d03679721d0e7389b995c184` 更新为 **`3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b`**。所见唯一逻辑差异是 forget 从 cfg(not(wasm32)) 改为 cfg(any(not(wasm32),test))，使 wasm 测试 module 也可调用，不扩大 Web 生产接口。
+- 新测试 application_work_tests.rs 最终 SHA **`1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec`**。新增 notified_window helper 用明确 match 接 ApplicationWork，并仅 macOS 存在其它枚举分支时返回 None，替代 wasm 下 irrefutable if-let。原 self-wake 四轮、Web prefetch late CF、重复 take、全窗 snapshot、closed/foreign owner 强断言保持。
+- 原 13 个后台桥接生产文件、原 7 个测试、eui_winit README 相对已审来源无改动。三路 mark-only、AboutToWait 预取快照、Native close forget、Web new_events/reset 与 late WaitUntil 的接线均维持 v4 已审结构。
+
+没有修改第三方 winit；v3 使用的冻结 Web prefetch/apply_control_flow 分析继续适用。
+
+## 已读取的最终原始日志
+
+本代理未执行测试；以下均是读取 owner 已执行的原始日志并验证内容 SHA。
+
+- `fairness-v2/native-final.log`：Native 新增公平性两项 **2 passed / 0 failed**，0.00s。
+- `fairness-v2/normal-frame-regression.log`：既有 completion 投影变化/Frame 语义回归 **1 passed / 0 failed**，0.00s。
+- `fairness-v2/wasm-check.log`：eui_winit wasm32 lib+tests check 成功完成，56.00s。它发生在最终测试-only irrefutable match 清理之前，清单已诚实记录此时点；生产代码与 forget cfg 修正已包含在 check 中。不能将这份日志表述成最终测试文件每个字节都经过再一次 wasm check。清理后的 helper 仅 cfg/match 等价替换，本代理已读其完整相关逻辑，没有再要求无由重复 Cargo。
+- `fairness-v2/app-host-final.log`：真实冻结 Wasm 经 Native Backend 的 App Host-only 五项 **5 passed / 0 failed**，17.44s，覆盖完成、cached-result 后撤销 grant、Pause/resume、FIFO=1 与 stop-late。该日志不是实际 Web 窗口公平性证据。
+- owner 保留 pre-fix `native-red.log` 与 `red-regression.rs.txt`，记录旧同步 drain 达到 64 guard 的红证据。本代理没有删除或覆盖。
+
+原 v1 actual Chrome6、Node22、Native buffer6/typed4 证据仍有效于其未变桥接源码，但不是 v2 eui 轮次调度的完整浏览器窗口测试。
+
+## 剩余边界与操作约束
+
+本代理只写本 Q 目录报告/JSON，没有源码编辑、Cargo、UI、实例或构建操作。最终 receipt 不等于 commit，当前仍是共享未提交候选。保留 scalar terminal 与 typed/buffer retirement 的不同保证、原普通 needs_frame 视觉规则、隐藏页浏览器调度/节流限制；不将静态轮次修复扩写成全局硬实时公平性。

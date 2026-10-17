@@ -364,6 +364,13 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         }
         Ok(())
     }
+    fn is_ui_resource_binding(
+        &self,
+        _: blueprint_editor::BindingId,
+        resource: Option<&UiBehaviorResource>,
+    ) -> bool {
+        resource.is_some_and(|resource| matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui"))
+    }
     fn resource_from_value(
         &self,
         value: &SemanticValue,
@@ -476,3 +483,49 @@ pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -
 
 #[cfg(test)]
 mod tests;
+
+/// Exact UI Resource imports for the read-only Blueprint Inspector projection.
+/// The owner must retain the original project/asset/author revision lease.
+pub fn library_binding_context(
+    document: &crate::layout_document::LayoutDocument,
+) -> blueprint_editor::inspector_schema::LibraryBindingContext {
+    let public_ui_imports = document.attachment.as_ref().and_then(|attachment| attachment.inline_definition().map(|definition| (attachment, definition)))
+        .map(|(attachment, definition)| definition.imports.iter().filter(|import|
+            attachment.slot.resources.get(&import.binding).is_some_and(|resource|
+                matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui")))
+            .map(|import| import.id).collect()).unwrap_or_default();
+    let bindings = document
+        .attachment
+        .as_ref()
+        .and_then(|attachment| {
+            attachment
+                .inline_definition()
+                .map(|definition| (attachment, definition))
+        })
+        .map(|(attachment, definition)| {
+            definition
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    binding.kind == blueprint_definition::BindingKind::LocalTarget
+                        && attachment
+                            .slot
+                            .targets
+                            .get(&binding.id)
+                            .map_or(true, |target| {
+                                document
+                                    .nodes
+                                    .get(&target.node())
+                                    .is_some_and(|node| node.resource_instance.is_none())
+                            })
+                })
+                .map(|binding| (binding.id, blueprint_definition::ObjectKind::UiWidget))
+                .collect()
+        })
+        .unwrap_or_default();
+    blueprint_editor::inspector_schema::LibraryBindingContext {
+        host_kind: blueprint_editor::LibraryHostKind::Ui,
+        bindings,
+        public_ui_imports,
+    }
+}

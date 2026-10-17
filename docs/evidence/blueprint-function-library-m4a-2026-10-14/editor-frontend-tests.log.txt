@@ -1,0 +1,758 @@
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+warning: unused import: `db::AssetPath`
+  --> editor/blueprint/tests/function_package_import.rs:16:5
+   |
+16 | use db::AssetPath;
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `sync::Arc`
+  --> editor/blueprint/tests/function_package_import.rs:17:34
+   |
+17 | use std::{collections::BTreeMap, sync::Arc};
+   |                                  ^^^^^^^^^
+
+warning: `blueprint_editor` (test "function_package_import") generated 2 warnings (run `cargo fix --test "function_package_import" -p blueprint_editor` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.44s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_editor-f6b23b6b3280240c)
+
+running 66 tests
+test author_commands::tests::invalid_position_never_produces_a_partial_command ... ok
+test author_commands::tests::property_and_pin_plans_bind_complete_author_identity ... ok
+test fragment::tests::fragment_copy_rejects_missing_empty_and_oversized_content ... ok
+test extraction::library_tests::pure_library_value_is_not_assumed_total_or_safe_to_move_across_call_boundary ... ok
+test function_layout::tests::new_function_has_unique_anchors_and_stable_port_rebinding ... ok
+test behavior::schema_cache_tests::normalization_clones_only_live_actions_and_retains_current_author_state ... ok
+test behavior::schema_cache_tests::static_catalogs_are_borrowed_and_index_every_action ... ok
+test inspector_schema::bytes_field_tests::bytes_input_row_is_read_only_and_cannot_accept_a_persistent_scalar_default ... ok
+test function_layout::tests::many_parameters_fit_the_actual_canvas_pin_spacing ... ok
+test behavior::schema_cache_tests::owned_discovery_changes_cannot_poison_static_descriptors ... ok
+test inspector_schema::tests::boolean_value_uses_checkbox_semantics_and_one_property_command ... ok
+test inspector_schema::tests::format_text_argument_count_has_bounded_integer_semantics ... ok
+test function_layout::tests::old_event_entry_is_rejected_and_not_converted ... ok
+test inspector_schema::tests::all_node_families_have_unique_stable_inspector_row_keys ... ok
+test model::tests::basic_data_nodes_compile_to_their_runtime_values ... ok
+test model::tests::compile_rejects_incomplete_branch_control_flow ... ok
+test function_layout::tests::entry_parameters_compile_to_invocation_inputs ... ok
+test model::tests::connection_rules_reject_incompatible_types ... ok
+test model::tests::data_node_display_preserves_authored_numeric_precision ... ok
+false
+test model::tests::default_graph_contains_typed_connections ... ok
+test fragment::tests::library_fragment_carries_exact_dependencies_and_remaps_only_local_identities ... ok
+test model::tests::branch_condition_selects_only_one_execution_path ... ok
+test model::tests::disconnect_pin_removes_all_links_from_output_pin ... ok
+test model::tests::disconnect_pin_only_removes_selected_input_link ... ok
+test model::tests::zoom_keeps_pointer_anchor_stable ... ok
+3
+test model::tests::format_text_starts_with_one_argument_and_can_add_more ... ok
+test model::tests::print_string_exposes_ue_typed_pins ... ok
+test model::tests::default_editor_graph_compiles_and_executes_current_values ... ok
+test model::tests::select_and_move_node ... ok
+test organization::tests::align_and_distribute_touch_only_geometry_and_keep_endpoints ... ok
+test organization::tests::auto_arrange_is_deterministic_selection_scoped_and_logic_preserving ... ok
+continued
+test organization::tests::comment_member_movement_is_explicit_and_atomic ... ok
+test model::tests::delay_resumes_through_completed_pin_after_elapsed_duration ... ok
+test organization::tests::collapse_expand_preserve_real_nodes_and_nested_group_identity ... ok
+test organization::tests::group_pin_exposure_rejects_foreign_members_and_is_bounded ... ok
+test organization::tests::invalid_selection_and_nonfinite_comment_are_atomic ... ok
+test organization::tests::group_pin_removal_expand_and_retention_clear_only_references ... ok
+test organization::tests::malformed_group_parent_and_partial_peer_overlap_are_atomic ... ok
+test model::tests::format_and_append_compile_their_string_pin_names ... ok
+test organization::tests::member_move_translates_nested_cards_and_keeps_real_connections ... ok
+test organization::tests::owner_wrapper_updates_geometry_only_after_complete_validation ... ok
+test organization::tests::operation_roundtrip_rejects_unknown_fields ... ok
+test organization::tests::routes_require_actual_connections_and_reject_duplicates_atomically ... ok
+test fragment::tests::library_fragment_rejects_incomplete_or_conflicting_dependencies_atomically ... ok
+test program_adapter::incremental::tests::library_uses_same_delta_and_structural_actions_explicitly_fall_back ... ok
+test program_adapter::incremental::tests::node_move_only_edits_presentation_and_inverse_removes_missing_entry ... ok
+test organization::tests::group_pin_exposure_is_atomic_and_does_not_change_logic ... ok
+test program_compiler::library_tests::library_compile_preserves_sources_and_default_override_connection_precedence ... ok
+test program_adapter::incremental::library_incremental_tests::library_override_draft_history_and_reset_never_encode_or_clone_the_library ... ok
+test program_compiler::library_tests::library_semantic_gate_rejects_task_in_function_and_write_in_pure_function ... ok
+test program_compiler::library_tests::library_integer_to_number_connection_requires_explicit_conversion ... ok
+test program_compiler::library_tests::retained_contract_can_save_but_missing_changed_or_ambiguous_real_catalog_cannot_compile ... ok
+test program_compiler::trial::tests::called_incomplete_function_reports_function_node_and_pin_names ... ok
+test program_compiler::trial::tests::uncalled_incomplete_function_does_not_block_entry_trial_or_modify_author_data ... ok
+test semantics::tests::registry_covers_every_template_with_unique_stable_kinds ... ok
+test semantics::tests::mutation_is_discoverable_and_validatable_but_read_only_prototype_never_applies ... ok
+test semantics::tests::edit_session_applies_revisioned_actions_without_owning_undo_history ... ok
+test program_compiler::library_tests::wasm_resolution_requires_same_exact_author_package_source ... ok
+test semantics::tests::stale_revision_is_reported_as_conflict ... ok
+test semantics::tests::snapshot_exposes_graph_nodes_pins_connections_and_affordances ... ok
+test fragment::tests::fragment_capacity_and_late_position_failure_leave_destination_unchanged ... ok
+test program_adapter::incremental::tests::unchanged_member_form_payload_renames_and_sets_scalar_default_without_graph_clone_or_codec ... ok
+test program_adapter::incremental::tests::move_many_is_one_sparse_reversible_atomic_batch ... ok
+test program_adapter::incremental::tests::scalar_delta_is_lossless_bounded_and_structurally_shared ... ok
+test program_adapter::incremental::tests::embedded_shell_preserves_other_host_fields_and_uses_no_warm_host_codecs ... ok
+test fragment::tests::fragment_connection_capacity_is_checked_before_insertion ... ok
+
+test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+
+     Running tests/attachment_contract.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/attachment_contract-0a88fb355a6adbd0)
+
+running 4 tests
+test fresh_slot_id_distinguishes_attachments_of_the_same_shared_definition ... ok
+test library_requirements_and_attachment_slots_reject_duplicate_map_keys ... ok
+test attachment_wire_keeps_shared_source_separate_and_rejects_inline_body_aliases ... ok
+test formal_library_compilation_keeps_code_source_and_static_binding_contracts_without_widget_ids ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/blueprint_edit_performance.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_edit_performance-d5054742a84049c9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/embedded_behavior.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/embedded_behavior-ea201586753c1265)
+
+running 12 tests
+test slot_duplicate_keys_and_typed_nil_are_rejected_without_silent_last_wins ... ok
+test strict_writer_rejects_unknown_fields_and_ui_resource_kind_uses_existing_identity ... ok
+test host_rejection_stale_revision_and_xor_do_not_create_partial_behavior ... ok
+test local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_node_and_rejects_foreign ... ok
+test public_query_pruning_keeps_short_variable_metadata_and_preserves_other_domains ... ok
+test full_scoped_graph_actions_discover_containment_and_public_record_pruning ... ok
+test main_event_graph_ensure_reuses_one_canvas_and_keeps_the_name_and_identity ... ok
+test library_first_event_creates_one_main_and_later_events_share_it ... ok
+test ensure_handler_is_atomic_idempotent_and_removed_objects_never_reuse_identity ... ok
+test attachment_events_create_one_canvas_and_share_it ... ok
+test variables_initial_values_interfaces_and_custom_events_share_complete_diff ... ok
+test current_program_property_replay_matches_complete_diff_for_all_field_edits ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/execution_connections.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/execution_connections-0da7174e665dfbca)
+
+running 4 tests
+test execution_is_not_an_any_data_coercion ... ok
+test flow_merge_data_replacement_and_flow_redirect_use_distinct_cardinality ... ok
+test data_multi_source_stored_image_is_rejected_without_losing_first_value ... ok
+test stored_flow_fan_in_roundtrips_but_ambiguous_flow_and_data_are_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/extraction.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/extraction-76d0e018c81f3d8a)
+
+running 13 tests
+test rejects_empty_duplicate_missing_selection_name_and_bad_mode ... ok
+test rejects_conditional_effect_result_and_consumer_bypass ... ok
+test rejects_effect_output_consumer_before_call_and_frozen_host_catalog_mismatch ... ok
+test collapsed_group_moves_members_geometry_annotations_and_internal_routes ... ok
+test rejects_internal_control_cycle_and_mixed_terminal_exit_without_mutation ... ok
+test rejects_external_mutable_reads_and_outputs_without_mutation ... ok
+test rejects_local_capture_cycles_multiple_entry_and_nonuniform_exit ... ok
+test impure_preserves_read_write_order_and_effect_output ... ok
+test repeated_reads_after_two_writes_preserve_epoch_order ... ok
+test task_preserves_delay_resume_and_late_variable_read ... ok
+test pure_boundary_parameters_and_fanout_execute_identically_and_move_ids ... ok
+test closed_pure_slice_and_same_pin_flow_fan_in_execute_identically ... ok
+test branch_with_uniform_continuation_executes_both_paths_and_terminal_branches ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/extraction_project.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/extraction_project-6f081cabd0bb2297)
+
+running 5 tests
+test extraction_prepared_before_another_command_conflicts_without_partial_publication ... ok
+test rejected_extraction_preserves_preexisting_history_revisions_and_exact_author_document ... ok
+test task_extraction_command_preserves_wait_execution_and_undo_redo_save_reopen ... ok
+test extraction_from_collapsed_members_is_one_atomic_project_command_with_complete_diff_and_history ... ok
+test semantic_wait_multiple_entry_crossing_cycle_and_local_write_rejections_keep_history ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+     Running tests/format_baseline.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/format_baseline-67414216e46f7225)
+
+running 5 tests
+test program_cannot_revive_events_without_a_main_canvas ... ok
+test retired_node_layout_is_rejected_even_with_the_current_version_and_identity ... ok
+test new_program_owns_one_event_canvas_and_copy_remaps_it_without_touching_source ... ok
+test program_and_library_require_exact_schema_one_and_explicit_schema_identity ... ok
+test deleting_default_ready_entry_atomically_clears_handlers_retains_declaration_and_emits_complete_diff ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/fragment.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/fragment-b7c4e14342bd2788)
+
+running 7 tests
+test fragment_retains_only_internal_connections_and_remaps_dynamic_output ... ok
+test flow_merge_fragment_retains_all_incoming_edges_and_rejects_output_fork ... ok
+test batch_delete_validates_every_full_reference_before_mutation ... ok
+test group_move_validates_all_targets_and_changes_only_the_requested_positions ... ok
+test batch_duplicate_and_single_clone_generate_fresh_dynamic_pin_identities ... ok
+test fragment_round_trips_every_basic_template_and_format_pin_inventory ... ok
+test invalid_fragment_payloads_are_rejected_without_partial_insertion ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/function_package_author.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_package_author-10188459b4abdcd2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/function_package_import.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_package_import-8a34ff5626a8add6)
+
+running 5 tests
+test package_snapshot_validates_descriptor_and_scopes_the_readonly_root ... ok
+test buffer_package_uses_shared_module_profile_validation_and_exact_archive_reopen ... ok
+test descriptor_is_strict_bounded_and_content_only_commits_are_forbidden ... ok
+test incomplete_changed_or_forged_archive_is_rejected ... ok
+test two_chunks_validate_in_any_order_and_preserve_package_identity ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.90s
+
+     Running tests/function_semantics.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_semantics-10b9bb086ca305ed)
+
+running 8 tests
+test existing_declarations_default_to_impure_public_and_protected_is_rejected ... ok
+test pure_call_has_only_data_pins_while_return_preserves_execution_input ... ok
+test private_functions_have_no_cross_definition_import_contract_but_public_can_call_them ... ok
+test compiler_rejects_external_effects_and_waiting_in_pure_functions_with_source ... ok
+test stale_public_projection_cannot_import_a_now_private_authorized_declaration ... ok
+test compiler_rejects_transitively_impure_calls_and_stale_call_pin_inventory ... ok
+test compiled_pure_function_runs_branch_return_and_keeps_private_entry_local ... ok
+test pure_call_lowering_and_demand_execution_work_through_the_real_compiler ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/graph_scope.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/graph_scope-cb4bd433bc250acc)
+
+running 5 tests
+test foreign_graph_batch_and_connection_are_rejected_atomically ... ok
+test two_scoped_sessions_with_same_local_uuid_never_match_each_others_targets ... ok
+test current_program_roundtrip_and_compile_facade_keep_identity ... ok
+test current_graph_operations_reject_foreign_addresses_and_fragment_remains_strict ... ok
+test scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/group_move_project.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/group_move_project-a20efcf1aa62a795)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/json_format.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/json_format-c332f2be5a2c4954)
+
+running 3 tests
+test library_compact_input_keeps_its_existing_readable_writer_contract ... ok
+test current_blueprint_compact_input_writes_readable_json_without_changing_identity ... ok
+test definition_and_program_compact_inputs_keep_schema_and_all_author_fields ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/library_author_commands.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/library_author_commands-146478194fd91f71)
+
+running 4 tests
+test number32_author_override_rounds_before_constraints_and_preserves_ports_on_reopen ... ok
+test field_commands_match_sparse_delta_and_reject_foreign_fields_or_type_coercion ... ok
+test library_creation_is_one_complete_author_change_with_exact_scope_and_reopen ... ok
+test clone_and_duplicate_commands_keep_library_dependency_and_allocate_fresh_pins ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/organization.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/organization-001220ce914ce862)
+
+running 13 tests
+test tests::align_and_distribute_touch_only_geometry_and_keep_endpoints ... ok
+test tests::invalid_selection_and_nonfinite_comment_are_atomic ... ok
+test tests::comment_member_movement_is_explicit_and_atomic ... ok
+test tests::group_pin_exposure_rejects_foreign_members_and_is_bounded ... ok
+test tests::auto_arrange_is_deterministic_selection_scoped_and_logic_preserving ... ok
+test tests::malformed_group_parent_and_partial_peer_overlap_are_atomic ... ok
+test tests::group_pin_removal_expand_and_retention_clear_only_references ... ok
+test tests::collapse_expand_preserve_real_nodes_and_nested_group_identity ... ok
+test tests::member_move_translates_nested_cards_and_keeps_real_connections ... ok
+test tests::owner_wrapper_updates_geometry_only_after_complete_validation ... ok
+test tests::routes_require_actual_connections_and_reject_duplicates_atomically ... ok
+test tests::operation_roundtrip_rejects_unknown_fields ... ok
+test tests::group_pin_exposure_is_atomic_and_does_not_change_logic ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/organization_project.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/organization_project-47ed942e09f0280f)
+
+running 3 tests
+test invalid_organization_and_foreign_graph_do_not_change_history_or_authority ... ok
+test human_paired_geometry_matches_agent_and_logic_only_create_stays_without_author_layout ... ok
+test organization_commands_are_atomic_complete_reversible_and_persistent ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/persistent_identity.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/persistent_identity-18e33378ac7aec4c)
+
+running 3 tests
+test data_only_blueprint_can_be_saved_and_reopened_before_it_can_run ... ok
+test node_and_dynamic_pin_identity_survive_reopen_and_change_on_branching ... ok
+test semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/presentation_separation.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/presentation_separation-61f2f6dbb29385c2)
+
+running 3 tests
+test a_logic_only_graph_has_a_non_mutating_default_view ... ok
+test moving_and_resizing_changes_only_presentation ... ok
+test retired_node_layout_is_rejected_without_rewriting_original_bytes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/program_compiler.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/program_compiler-07e30c586d5aab69)
+
+running 29 tests
+test compile_author_default_aggregate_is_checked_before_materializing_runtime_defaults ... ok
+test current_program_and_fragment_reject_incomplete_symbol_transfer ... ok
+test formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contracts ... ok
+test formal_ui_targeted_handler_keeps_abstract_widget_contract_without_resolved_objects ... ok
+test empty_public_inventory_and_zero_port_interface_are_valid_typed_programs ... ok
+test generic_signature_refresh_keeps_parameterless_start_inventory ... ok
+test function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_ports ... ok
+test actual_host_three_outputs_reuse_one_query_and_code_keeps_abstract_binding ... ok
+test functions_reject_transitive_waits_and_recursive_calls ... ok
+test host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports ... ok
+test direct_event_output_rejects_other_entry_and_keeps_payload_through_delay ... ok
+test direct_event_value_prints_numeric_payload_through_host_message_channel ... ok
+test incomplete_program_is_saveable_but_not_executable ... ok
+test shared_graph_parameter_remains_valid_after_an_async_delay ... ok
+test shared_graph_rejects_another_events_parameter_through_transitive_data_dependencies ... ok
+test nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_contracts ... ok
+test shared_graph_event_parameters_compile_and_execute_only_their_own_entry ... ok
+test shared_graph_rejects_parameter_leak_when_event_flows_join ... ok
+test shared_graph_unconnected_parameter_does_not_block_an_unrelated_event ... ok
+test branch_fan_in_and_delay_back_edge_compile_and_suspend_each_cycle ... ok
+test synthetic_property_defaults_have_exact_author_node_and_pin_sources ... ok
+test typed_signature_changes_reject_connected_removed_pin_and_stale_symbol ... ok
+test direct_event_output_preserves_identity_executes_payload_and_maps_source ... ok
+test slot_initial_value_aggregate_is_checked_at_the_current_attachment_boundary ... ok
+test current_program_roundtrips_all_templates_and_static_pin_inventory ... ok
+test two_event_entries_compile_and_execute_shared_instance_counter_with_full_sources ... ok
+test maximum_interface_signature_supports_both_256_port_groups_independently_of_geometry ... ok
+test partial_transform_presets_create_one_candidate_and_preserve_live_other_components ... ok
+test copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_needs_rebind ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/project_session.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/project_session-8f90951dedff4075)
+
+running 18 tests
+test color_command_tests::existing_color_output_compiles_to_print_color_without_alpha_quantization_or_log ... ok
+test blueprint_fragment_failed_batch_preserves_project_revision_history_and_author_bytes ... ok
+test empty_project_directly_creates_its_first_current_program ... ok
+test deleting_real_default_ready_is_one_history_step_and_survives_undo_redo_save_reopen ... ok
+test blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview ... ok
+test blueprint_group_move_one_history_step_conflict_undo_and_save_reopen ... ok
+test color_command_tests::color_and_vector_numeric_lists_are_atomic_typed_commands_and_preserve_saved_values ... ok
+test blueprint_and_explorer_edits_share_history_compile_and_reopen ... ok
+test blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen ... ok
+test stale_semantic_revision_and_delete_are_reversible ... ok
+test dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history ... ok
+test program_symbol_selection_uses_one_project_transaction_and_preserves_diff_history_reopen ... ok
+test nullable_reference_types_are_discoverable_and_create_through_project_command_then_reopen ... ok
+test reuse_type_and_local_author_commands_share_one_history_and_save_reopen ... ok
+test advanced_properties_and_pin_disconnect_share_project_history_and_save ... ok
+test property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_repair_and_query_trusted_signature ... ok
+test public_import_formal_commands_verify_dirty_author_signature_keep_history_and_save_reopen ... ok
+test execution_fan_in_prepare_preserves_previous_flow_and_save_reopen ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests/public_interface.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/public_interface-6d1089fef6fc76ef)
+
+running 6 tests
+test public_sync_signature_rejects_transitive_yield_and_structural_host_boundary ... ok
+test public_import_compilation_requires_typed_contract_and_full_port_source_identity ... ok
+test copied_foreign_ports_match_copied_export_and_nodes_keep_their_own_persistent_pins ... ok
+test public_signature_semantic_roundtrip_strict_fields_and_private_ports ... ok
+test destroy_prefab_typed_spec_is_discoverable_and_compiles ... ok
+test import_recreation_never_reuses_identity_and_refresh_rebinds_all_unconnected_users_atomically ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/reuse_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/reuse_authoring-c14db5e753ea8ecf)
+
+running 4 tests
+test builtin_catalog_and_all_templates_have_unique_real_pin_and_kind_identities ... ok
+test two_layer_imported_type_retains_real_source_and_nominal_literal_wire ... ok
+test lexical_author_commands_scope_refs_copy_and_reject_binding_defaults ... ok
+test atomic_function_creation_retains_port_identity_during_rename ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/variable_type_rebind.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/variable_type_rebind-5253acb557d096eb)
+
+running 2 tests
+test graph_local_integer_to_number_rebinds_get_set_and_rejects_connected_boolean ... ok
+test instance_variable_integer_to_number_rebinds_get_set_without_losing_pins_or_wires ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_editor_frontend-d85cacca18234b17)
+
+running 240 tests
+test author_members::tests::existing_default_type_change_keeps_nonzero_value_and_rejects_incompatible_choice ... ok
+test author_members::tests::function_form_flags_are_typed_and_task_cannot_be_pure ... ok
+test author_members::tests::functions_panel_is_restricted_retains_controls_for_canvas_revisions_and_rejects_stale_draft_rebase ... ok
+test author_members::function_layout_tests::function_form_has_no_legacy_upgrade_entry ... ok
+test blueprint_debug::tests::configuration_and_session_changes_retire_requests ... ok
+test author_members::tests::current_blueprint_variable_mode_uses_existing_declaration_commands ... ok
+test author_members::function_layout_tests::new_parameter_inherits_the_selected_type ... ok
+test blueprint_debug::tests::markers_are_canonical_and_identical_projection_does_not_redraw ... ok
+test blueprint_messages::scope_tests::runtime_scope_replacement_and_stop_clear_previous_screen_messages ... ok
+test blueprint_paint::tests::coincident_fusion_matches_original_pin_including_smooth_min_expansion ... ok
+test blueprint_paint::tests::flow_pin_chevron_points_in_execution_direction ... ok
+test author_members::tests::typed_members_emit_full_refs_and_cancel_retires_the_old_form_ids ... ok
+test blueprint_paint::tests::fusion_and_release_keep_the_source_pin_type_color ... ok
+test blueprint_paint::tests::fusion_stretches_to_thirty_pixels_and_target_grows_only_to_twenty_percent ... ok
+test blueprint_paint::tests::analytic_data_pin_keeps_its_hit_center_radius_color_and_stroke_at_every_zoom ... ok
+test blueprint_paint::tests::short_wire_shape_is_invariant_under_zoom ... ok
+test blueprint_paint::tests::ue_pin_palette_keeps_data_types_visually_distinct ... ok
+test blueprint_paint::tests::wire_curve_sampling_adapts_to_screen_length ... ok
+test blueprint_paint::tests::selected_node_uses_a_bright_perimeter_stroke_and_external_glow ... ok
+test blueprint_palette::tests::drag_freezes_geometry_and_context_and_cancels_on_change_or_readonly ... ok
+test blueprint_palette::tests::context_permission_and_availability_refresh_rows_without_layout ... ok
+test blueprint_palette::tests::every_palette_template_uses_current_declared_graph_and_write_gate ... ok
+test blueprint_palette::tests::drag_overlay_is_pass_through_and_leaves_library_inline ... ok
+test author_members::tests::local_create_has_explicit_literal_and_zero_graph_cannot_create_local ... ok
+test blueprint_palette::tests::graph_switch_rejects_old_drop_and_mismatched_canvas_geometry ... ok
+test blueprint_palette::tests::missing_or_unsupported_entries_are_visible_readonly_diagnostics ... ok
+test blueprint_palette::tests::geometry_change_clears_and_repaints_visible_drag_preview ... ok
+test blueprint_palette::tests::geometry_navigation_reuses_palette_layout_and_mesh_but_revokes_drag_lease ... ok
+test blueprint_palette::tests::catalog_refresh_preserves_stable_snapshot_and_retires_old_drag ... ok
+test blueprint_palette::tests::search_cancel_invalidates_drag_without_changing_document_context ... ok
+test blueprint_palette::tests::real_collapse_contains_registered_templates_and_restores_user_expansion ... ok
+test blueprint_palette::tests::real_library_drag_keeps_entry_and_screen_geometry_without_document_write ... ok
+test blueprint_pan_cache::tests::gpu::blueprint_pan_cache_gpu_matches_uncached_when_offscreen_content_enters ... ignored, requires an available GPU; compares real cached and uncached pixels
+test blueprint_palette::tests::search_value_changed_routes_only_its_real_text_input ... ok
+test blueprint_palette::tests::catalog_lists_same_named_functions_as_distinct_exact_entries ... ok
+test blueprint_palette::tests::scrolled_library_drag_releases_in_screen_coordinates ... ok
+test blueprint_pan_cache::tests::pan_cache_preserves_all_selection_highlights_and_reuses_them_while_panning ... ok
+test author_members::tests::array_default_tree_stays_draft_until_one_formal_variable_set_and_cancel_restores_original ... ok
+test blueprint_pan_cache::tests::rejected_byte_budget_is_not_rebuilt_on_each_pan ... ok
+test blueprint_pan_cache::tests::pan_cache_invalidates_selection_scale_snapshot_epoch_and_font_reset ... ok
+test blueprint_pan_cache::tests::zero_pan_clips_every_primitive_and_offscreen_nodes_enter_without_rebuild ... ok
+test blueprint_pan_gpu::readiness_tests::cold_glyph_deferred_preparation_recovers_without_input_or_author_change ... ignored, requires actual GPU; cold atlas rejection and completion-backed recovery
+test blueprint_pan_gpu::property_projection_tests::confirmed_print_property_requires_the_current_mesh_not_an_older_upload ... ok
+test author_members::tests::instance_variable_form_creates_typed_default_and_retains_identity_on_edit ... ok
+test author_members::tests::function_form_builds_one_formal_command_and_port_rename_keeps_identity ... ok
+test blueprint_surface::debug_projection_tests::cursor_only_marker_is_not_a_disabled_breakpoint_and_preserves_author_epoch ... ok
+test blueprint_surface::debug_projection_tests::readonly_canvas_enqueues_without_author_context_or_geometry ... ok
+test blueprint_surface::debug_projection_tests::stale_menu_and_missing_nodes_cannot_enqueue ... ok
+test blueprint_surface::debug_projection_tests::focus_node_centers_below_fixed_canvas_toolbar ... ok
+test author_members::tests::local_default_edit_keeps_id_and_rejects_invalid_scalar ... ok
+test blueprint_pan_cache::tests::oversized_graph_fallback_does_not_append_partial_cache_geometry ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_cursor_is_grabbing_on_down_and_move_then_resets_on_up ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_real_revision_change_still_cancels_existing_draft ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_cursor_does_not_claim_a_readonly_selection_is_dragging ... ok
+test author_members::tests::function_tree_navigation_and_reordering_keep_exact_graph_and_port_identity ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_same_revision_reread_does_not_cancel_a_live_drag ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_context_without_graph_and_unpainted_owner_cannot_start ... ok
+test blueprint_surface::event_once_tests::event_once_real_context_menu_emits_one_readonly_intent ... ok
+test blueprint_surface::event_once_tests::event_once_preserves_secondary_ordinary_and_blank_panning ... ok
+test blueprint_surface::field_feedback::tests::equivalent_number_is_zero_commands_and_keeps_focus ... ok
+test blueprint_surface::field_feedback::tests::rejection_retires_only_the_matching_field_without_a_compensating_write ... ok
+test blueprint_surface::field_feedback::tests::title_and_enabled_feedback_only_change_painted_node ... ok
+test blueprint_surface::field_feedback::tests::selection_or_permission_change_never_leaks_submitted_field_to_another_owner ... ok
+test blueprint_surface::field_feedback::tests::submitted_field_preserves_text_and_focus_until_exact_author_handoff ... ok
+test blueprint_surface::event_once_tests::event_once_reopening_menu_retires_previous_source ... ok
+test blueprint_pan_cache::tests::scalar_delivery_rebuilds_one_of_two_hundred_node_slices_and_keeps_wires ... ok
+test blueprint_surface::group_edit_tests::changed_group_member_rejects_whole_waiting_group ... ok
+test blueprint_surface::event_once_tests::widget_reference_node_menu_emits_getters_with_frozen_context_and_no_author_edit ... ok
+test blueprint_surface::group_edit_tests::marquee_pair_moves_every_member_without_collapsing_selection ... ok
+test blueprint_surface::event_once_tests::event_once_retired_context_and_surface_reject_old_menu_actions ... ok
+test blueprint_surface::group_edit_tests::busy_group_drags_queue_as_atomic_sets_and_keep_relative_offsets ... ok
+test blueprint_surface::group_edit_tests::group_noop_and_cancel_do_not_write ... ok
+test blueprint_surface::organization_canvas::tests::actual_secondary_menu_dispatches_frozen_selection_and_retires_on_revision ... ok
+test blueprint_surface::organization_canvas::tests::collapsed_interface_has_two_nodes_and_allows_zero_outputs ... ok
+test blueprint_surface::organization_canvas::tests::collapsed_interface_projects_multiple_data_and_flow_outputs ... ok
+test blueprint_surface::immediate_drag_tests::value_drag_is_not_remembered_as_a_double_click ... ok
+test blueprint_surface::organization_canvas::tests::crossing_wire_reaches_input_anchor_and_shape_scales_with_canvas ... ok
+test blueprint_surface::group_edit_tests::group_release_is_one_action_and_all_pending_positions_survive_selection_change ... ok
+test blueprint_surface::organization_canvas::tests::auto_arrange_preview_cancel_and_confirm_do_not_write_before_one_command ... ok
+test blueprint_surface::immediate_drag_tests::value_press_click_and_double_click_keep_field_semantics ... ok
+test blueprint_surface::organization_canvas::tests::collapsed_view_hides_real_nodes_and_enter_leave_changes_only_view_state ... ok
+test blueprint_surface::organization_canvas::tests::exposed_pins_and_crossings_deduplicate_and_parent_sockets_use_real_identity ... ok
+test blueprint_surface::organization_canvas::tests::readonly_busy_and_stale_context_cannot_queue_author_organization ... ok
+test blueprint_surface::organization_canvas::tests::internal_pin_menu_queues_one_exposure_and_rejects_stale_lease ... ok
+test blueprint_surface::organization_canvas::tests::named_route_double_click_adds_a_point_without_unnaming_or_reidentifying ... ok
+test blueprint_surface::organization_canvas::tests::route_paint_hit_cache_and_named_tunnel_use_the_same_visible_paths ... ok
+test blueprint_surface::organization_canvas::tests::extraction_button_queues_the_shared_graph_scoped_contract ... ok
+test blueprint_surface::organization_canvas::tests::retained_toolbar_queues_one_organization_without_writing_the_projection ... ok
+test blueprint_surface::organization_canvas::tests::selected_group_context_menu_extracts_members_and_old_group_scope_menu_is_rejected ... ok
+test blueprint_surface::organization_canvas::tests::secondary_drag_keeps_pan_and_does_not_open_the_organization_menu ... ok
+test blueprint_surface::organization_canvas::tests::wire_geometry_cache_reuses_scalar_delivery_and_updates_only_incident_curve ... ok
+test blueprint_surface::organization_canvas::tests::route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation ... ok
+test blueprint_surface::immediate_drag_tests::value_drag_at_small_zoom_does_not_turn_into_wire_drag ... ok
+test blueprint_surface::organization_canvas::tests::wire_double_click_queues_a_real_connection_route_without_a_logic_node ... ok
+test blueprint_surface::pending_move_selection_tests::accepted_move_rejection_after_selection_does_not_resurrect ... ok
+test blueprint_surface::pending_move_selection_tests::accepted_move_keeps_writer_gate_but_allows_next_pointer_preview ... ok
+test blueprint_surface::pending_move_selection_tests::selection_cancellation_removes_only_the_matching_unaccepted_move ... ok
+test blueprint_surface::pointer_intent_tests::background_busy_starting_after_down_does_not_cancel_the_capture ... ok
+test blueprint_surface::pointer_intent_tests::busy_drag_regression_press_moves_immediately_and_release_is_not_lost ... ok
+test blueprint_surface::pointer_intent_tests::escape_after_promotion_cancels_only_the_unaccepted_dispatch ... ok
+test blueprint_pan_cache::tests::two_hundred_nodes_pan_reuses_mesh_without_text_layout_or_author_changes ... ok
+test blueprint_surface::pointer_intent_tests::marquee_regression_blank_primary_selects_instead_of_panning ... ok
+test blueprint_surface::pointer_intent_tests::local_receipt_revalidates_held_drag_without_requiring_another_down ... ok
+test blueprint_surface::pointer_intent_tests::queued_wire_hits_follow_both_displaced_endpoints ... ok
+test blueprint_surface::pointer_intent_tests::rapid_released_drags_are_fifo_and_same_node_uses_visible_predecessor_position ... ok
+test blueprint_surface::pending_move_selection_tests::accepted_move_still_retires_when_document_or_permission_is_lost ... ok
+test blueprint_surface::press_drag_tests::double_value_release_opens_editor_without_a_timer_or_extra_frame ... ok
+test blueprint_surface::immediate_drag_tests::value_drag_cancellation_keeps_the_author_and_command_queue_unchanged ... ok
+test blueprint_surface::press_drag_tests::quick_second_value_press_can_drag_instead_of_opening_editor ... ok
+test blueprint_surface::press_drag_tests::value_drag_out_and_back_is_not_a_click_or_a_noop_command ... ok
+test blueprint_surface::tests::boolean_fields_use_a_checkbox_while_enum_fields_keep_select ... ok
+test blueprint_surface::press_drag_tests::value_single_click_selects_without_command_or_editor ... ok
+test blueprint_surface::drag_admission_tests::drag_admission_receipt_before_down_does_not_require_a_paint_frame ... ok
+test blueprint_surface::tests::canvas_fits_off_origin_author_nodes_without_mutating_positions ... ok
+test blueprint_surface::tests::cancelled_drag_and_click_never_create_pending_presentation_or_command ... ok
+test blueprint_surface::tests::canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit ... ok
+test blueprint_surface::pointer_intent_tests::queued_drag_rejects_unexplained_revision_changed_target_failure_or_permission_loss ... ok
+test blueprint_surface::tests::canvas_modifier_selection_is_transient_and_managed_delete_does_not_double_dispatch ... ok
+test blueprint_surface::tests::committed_positions_keep_the_drop_transform_and_zero_bounds_are_not_targets ... ok
+test blueprint_surface::tests::canvas_rename_uses_inline_field_and_selection_change_cancels_draft ... ok
+test blueprint_surface::tests::connected_wire_endpoint_and_node_rect_follow_frozen_release_position ... ok
+test blueprint_surface::tests::canvas_value_double_click_edits_a_float_through_the_shared_field_contract ... ok
+test blueprint_surface::tests::deletion_is_an_intent_and_inspector_old_revision_cannot_submit ... ok
+test blueprint_surface::tests::document_canvas_zoom_isolated_and_pointer_anchored ... ok
+test blueprint_surface::press_drag_tests::value_drag_cancel_and_stale_lease_never_commit ... ok
+test blueprint_surface::tests::execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom ... ok
+test blueprint_surface::tests::field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields ... ok
+test blueprint_surface::tests::finite_choice_fields_use_select_options_instead_of_free_text ... ok
+test blueprint_surface::tests::disconnect_wire_preserves_sibling_and_modifier_cursor_resets ... ok
+test blueprint_surface::tests::hierarchy_focus_centers_and_selects_existing_node_without_editing_it ... ok
+test blueprint_surface::tests::graph_identity_switch_retires_submitted_overlays_zoom_and_old_receipts ... ok
+test blueprint_surface::tests::graph_identity_switch_cancels_pointer_and_restores_independent_navigation ... ok
+test blueprint_surface::tests::inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease ... ok
+test blueprint_surface::tests::immediate_rejection_is_matched_to_the_submitted_move ... ok
+test blueprint_surface::tests::idle_node_pin_and_wire_hover_are_distinct_and_leave_clears_feedback ... ok
+test blueprint_surface::tests::later_node_body_occludes_lower_pin_in_dynamic_overlay ... ok
+test blueprint_surface::tests::late_author_epoch_after_paint_survives_mark_clean_without_layout ... ok
+test blueprint_surface::tests::inline_value_editor_keeps_screen_size_filters_types_and_commits_on_focus_loss ... ok
+test blueprint_surface::tests::node_drag_emits_only_at_release_and_cancel_restores_snapshot ... ok
+test blueprint_surface::pending_move_selection_tests::unaccepted_move_and_its_queued_action_retire_on_selection_change ... ok
+test blueprint_surface::tests::pin_drag_and_alt_disconnect_emit_stable_pin_identities_on_release ... ok
+test blueprint_surface::pointer_intent_tests::marquee_modifiers_reverse_direction_and_cancel_are_view_local ... ok
+test blueprint_surface::tests::provisional_layout_preserves_lease_and_drag_but_presented_resize_cancels ... ok
+test blueprint_surface::tests::replacing_document_discards_previous_document_selection_actions ... ok
+test blueprint_surface::tests::run_gate_observes_inline_text_and_ime_without_treating_focus_or_pending_as_drafts ... ok
+test blueprint_surface::tests::released_move_survives_old_snapshots_busy_and_context_gap_until_new_graph ... ok
+test blueprint_surface::tests::secondary_selection_change_cancels_a_node_draft_without_a_command ... ok
+test blueprint_surface::tests::semantic_pan_is_transient_and_navigation_rejects_nonvisible_canvas ... ok
+test blueprint_surface::tests::released_wire_and_ball_share_one_endpoint_before_and_after_author_snapshot ... ok
+test blueprint_surface::tests::sidebar_rebind_clears_stale_actions_but_preserves_document_and_selection ... ok
+test blueprint_surface::tests::semantic_pan_keeps_gliding_after_navigation_input_stops ... ok
+test blueprint_surface::tests::semantic_navigation_anchors_zoom_preserves_document_and_suppresses_duplicate_wheel ... ok
+test blueprint_surface::tests::pending_move_retires_on_selection_identity_and_readonly_changes ... ok
+test blueprint_surface::tests::stale_revision_and_readonly_cannot_commit_node_gestures ... ok
+test blueprint_surface::pending_move_selection_tests::accepted_move_survives_all_selection_routes ... ok
+test blueprint_surface::tests::terminal_failure_with_unchanged_revision_retires_without_resurrection ... ok
+test blueprint_surface::tests::titlebar_zoom_absolute_scale_reaches_one_to_one_after_large_graph_fit ... ok
+test blueprint_surface::tests::wire_candidate_reports_type_fit_and_allows_release_snap ... ok
+test blueprint_surface::tests::wire_culling_includes_the_visible_feather_at_viewport_edges ... ok
+test blueprint_surface::tests::titlebar_zoom_projects_before_immediate_host_render_and_pending_work_needs_a_frame ... ok
+test blueprint_surface::tests::titlebar_zoom_noop_is_constant_time_and_stale_requests_do_not_retarget ... ok
+test blueprint_surface::tests::titlebar_zoom_limits_invalid_values_and_composes_requests_without_author_edits ... ok
+test blueprint_surface::tests::titlebar_zoom_cancels_pointer_draft_and_matches_device_navigation ... ok
+test blueprint_surface::tests::wire_release_inside_snap_radius_commits_the_compatible_connection ... ok
+test blueprint_surface::wire_feedback::tests::clear_hover_clears_every_overlay_even_when_node_hover_is_present ... ok
+test blueprint_surface::wire_feedback::tests::busy_status_repaint_does_not_rebuild_static_geometry ... ok
+test blueprint_surface::wire_feedback::tests::connect_replacement_and_output_disconnect_preserve_exact_topology ... ok
+test blueprint_surface::tests::wire_release_without_a_candidate_cancels_without_a_command ... ok
+test blueprint_surface::wire_feedback::tests::disconnect_preview_matches_cached_author_paint_including_pin_indicators ... ok
+test blueprint_surface::wire_feedback::tests::failed_keyboard_disconnect_restores_wire_and_hit_target ... ok
+test blueprint_surface::tests::wire_sensed_release_keeps_feedback_until_fully_merged ... ok
+test blueprint_surface::wire_feedback::tests::memoized_hit_cannot_survive_a_disconnect_projection_or_a_new_snapshot ... ok
+test blueprint_surface::wire_feedback::tests::pending_flow_merge_keeps_existing_incoming_and_only_replaces_source_output ... ok
+test blueprint_surface::wire_feedback::tests::failed_connect_retires_body_and_glow_but_unrelated_rejection_does_not ... ok
+test blueprint_surface::wire_feedback::tests::disconnect_remains_hidden_until_confirmed_and_never_resubmits_on_frames ... ok
+test blueprint_surface::wire_feedback::tests::disconnect_press_is_immediate_and_cancel_or_outside_release_restores_without_a_command ... ok
+test blueprint_surface::tests::dense_node_drag_reuses_static_wires_and_node_meshes ... ok
+test blueprint_surface::wire_feedback::tests::fast_connect_never_double_draws_the_author_edge_during_animation ... ok
+test blueprint_surface::tests::queued_move_invalidation_and_accepted_move_author_input_gate ... ok
+test blueprint_surface::wire_feedback::tests::reduced_motion_pan_and_resize_retire_decoration_not_the_connection ... ok
+test debugger::inspection_tests::empty_and_dead_selection_disable_watch_changes_and_hide_stale_details ... ok
+test blueprint_surface::wire_feedback::tests::switching_graph_under_same_owner_retires_released_fusion_and_late_ack ... ok
+test debugger::inspection_tests::inspection_values_are_read_only_host_projection_with_visible_truncation ... ok
+test debugger::tests::bytes_debug_projection_never_reads_or_formats_payload ... ok
+test debugger::tests::private_strings_are_redacted ... ok
+test debugger_inspection::tests::groups_keep_host_types_redaction_and_unavailable_states ... ok
+test blueprint_surface::wire_feedback::tests::pending_wire_survives_selection_but_not_foreign_document_or_read_only ... ok
+test debugger_inspection::tests::unicode_multiline_payloads_and_row_count_are_bounded ... ok
+test document::tests::document_is_a_canvas_without_local_tool_controls ... ok
+test hierarchy::tests::roots_keep_author_node_order_and_complete_ids ... ok
+test input_intent::tests::option_or_control_requests_disconnect_but_command_does_not ... ok
+test inspector_metadata::choice_tests::retained_metadata_pointer_keeps_choices_but_invalid_new_allocation_is_rejected ... ok
+test debugger::inspection_tests::retained_history_and_trace_controls_do_not_require_a_live_paused_frame ... ok
+test document::tests::document_canvas_ids_are_local_to_each_document ... ok
+test inspector_metadata::choice_tests::stale_choice_keys_retire_with_metadata_and_reselected_values_do_not_queue_writes ... ok
+test inspector_metadata::tests::foreign_declarations_cannot_supply_reference_choices ... ok
+test inspector_metadata::choice_tests::typed_reference_selection_queues_one_formal_intent_without_editing_author_projection ... ok
+test inspector_metadata::tests::metadata_leases_include_owner_graph_and_author_revision ... ok
+test inspector_metadata::public_import_tests::public_nodes_use_only_declared_import_choices_and_never_uuid_text_fields ... ok
+test debugger::inspection_tests::inspection_controls_route_and_reject_every_retired_source ... ok
+test debugger::retained_tests::rebuilding_for_a_new_lease_rejects_previous_button_and_selection_ids ... ok
+test blueprint_surface::wire_feedback::tests::slow_connect_has_one_body_before_during_and_after_author_handoff ... ok
+test inspector_rows::color_tests::color_picker_drag_and_release_are_only_drafts_confirm_is_one_original_command ... ok
+test inspector_rows::color_tests::color_cancel_invalid_value_and_revision_change_never_change_author_data ... ok
+test inspector_rows::color_tests::unchanged_float_color_source_closes_without_formatting_author_values ... ok
+test inspector_rows::library_tests::connected_input_displays_its_fallback_without_changing_the_connection_or_pin_inventory ... ok
+test blueprint_surface::wire_feedback::tests::warm_wire_hit_uses_retained_samples_and_pan_does_not_rebuild ... ok
+test inspector_rows::library_tests::real_missing_boolean_text_input_commits_false_only_on_enter ... ok
+test inspector_rows::color_tests::ui_color_modal_channels_have_visible_bounds_and_accept_routed_pointer_focus ... ok
+test inspector_rows::library_tests::missing_boolean_is_not_synthesized_and_parameter_text_uses_a_distinct_field_identity ... ok
+test inspector_rows::library_tests::library_text_draft_validates_then_emits_one_exact_field_intent ... ok
+test inspector_rows::tests::advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel ... ok
+test inspector_rows::tests::cancel_unconfirmed_text_restores_author_and_suppresses_only_the_cancelled_blur ... ok
+test inspector_rows::library_tests::rejected_library_draft_never_rebases_on_a_second_submit_and_cancel_retires_it ... ok
+test inspector_rows::tests::command_context_ahead_of_author_snapshot_cannot_edit_old_fields ... ok
+test inspector_rows::tests::cancelling_text_preserves_unknown_submission_and_late_author_delivery ... ok
+test inspector_rows::tests::boolean_pin_value_is_a_checkbox_and_invalid_title_is_not_submitted ... ok
+test inspector_rows::library_tests::real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_input ... ok
+test inspector_rows::color_tests::color_modal_channels_have_visible_bounds_and_accept_routed_pointer_focus ... ok
+test inspector_rows::tests::focused_unchanged_text_is_not_a_draft_but_text_and_ime_are ... ok
+test inspector_rows::tests::ordinary_author_revision_keeps_title_widget_and_edit_buffer ... ok
+test inspector_rows::tests::graph_switch_never_retargets_an_old_inspector_source_before_or_after_reconcile ... ok
+test inspector_rows::tests::real_checkbox_pointer_emits_one_field_command ... ok
+test inspector_rows::tests::declared_title_and_boolean_use_one_author_intent_each ... ok
+test inspector_rows::tests::print_color_choice_is_a_declared_control ... ok
+test node_color_preview::tests::fully_transparent_color_still_has_a_bounded_visible_checkerboard ... ok
+test runtime_projection_tests::basic_templates_are_present_and_every_runtime_template_has_visible_paint ... ok
+test runtime_projection_tests::dynamic_pin_names_types_and_port_identity_survive_real_author_projection ... ok
+test runtime_projection_tests::typed_runtime_handles_and_resources_have_distinct_object_display ... ok
+test slot_inspector::tests::invalid_numeric_candidate_cannot_confirm_and_source_choice_stays_typed ... ok
+test slot_inspector::tests::nested_array_draft_is_typed_bounded_and_one_confirmed_request ... ok
+test inspector_rows::tests::common_print_properties_stay_within_seven_and_advanced_toggle_is_view_only ... ok
+test inspector_rows::tests::real_title_input_submits_once_after_local_text_edit ... ok
+test inspector_rows::tests::removed_node_row_cannot_submit_into_a_new_selection ... ok
+test inspector_rows::tests::text_draft_keeps_its_original_revision_and_rejects_a_late_submit ... ok
+test inspector_rows::tests::theme_change_retains_field_identity_and_the_focused_text_buffer ... ok
+test inspector_rows::tests::retained_reference_selector_uses_typed_declarations_and_rejects_text_or_stale_keys ... ok
+test blueprint_surface::tests::continuous_zoom_then_inline_edit_stays_bounded_and_commits ... ok
+test blueprint_surface::press_drag_tests::immediate_press_drag_event_batch_matrix ... ok
+test blueprint_pan_cache::tests::continuous_zoom_keeps_blueprint_glyph_atlas_bounded ... ok
+
+test result: ok. 238 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 41.98s
+
+     Running tests/author_member_hotreload.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/author_member_hotreload-9c8bdabc8feb132e)
+
+running 4 tests
+test dirty_purity_toggle_cannot_renew_after_owned_effect_body_change ... ok
+test dirty_declaration_change_is_retained_as_conflict_without_rebasing ... ok
+test shared_constructor_auto_selects_current_function_and_opens_exact_graph ... ok
+test disjoint_body_edit_renews_dirty_rename_and_retains_control_identity ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.74s
+
+     Running tests/organization_canvas.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/organization_canvas-501a5d88d3b2730b)
+
+running 21 tests
+test actual_comment_drag_always_moves_members_without_a_toggle ... ok
+test actual_group_drag_uses_draft_then_one_move_many_for_real_members ... ok
+test group_layout_revision_change_and_leave_retire_old_preview ... ok
+test actual_named_tunnel_references_the_original_real_connection ... ok
+test actual_align_button_queues_one_typed_operation_without_writing_author_data ... ok
+test actual_extraction_button_emits_shared_contract ... ok
+test actual_wire_double_click_adds_route_and_route_handle_drag_commits_once ... ok
+test active_group_empty_selection_layout_has_draft_cancel_and_scoped_confirmation ... ok
+test actual_layout_buttons_preview_cancel_and_confirm_one_command ... ok
+test readonly_controls_cannot_queue_author_edits ... ok
+test selected_group_extract_button_uses_real_members_without_reselection ... ok
+test whole_graph_layout_public_preview_keeps_source_immutable_until_confirm ... ok
+test scalar_delivery_preserves_two_hundred_cached_nodes_and_wire_geometry ... ok
+test properties::unrelated_node_scalar_update_renews_only_verified_property_readset ... ok
+test properties::group_size_confirmation_preserves_real_members_identity_and_parent ... ok
+test properties::comment_size_and_color_are_drafts_until_one_real_confirm ... ok
+test fifteen_hundred_node_viewport_culls_before_text_layout ... ok
+test properties::changed_property_target_keeps_draft_and_rejects_confirmation_without_rebase ... ok
+test properties::properties_cancel_discards_size_color_and_retires_old_control_events ... ok
+test formal_context::gui_group_extract_and_scoped_layout_are_real_project_transactions ... ok
+test properties::unchanged_float_color_and_invalid_size_or_color_never_submit ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.86s

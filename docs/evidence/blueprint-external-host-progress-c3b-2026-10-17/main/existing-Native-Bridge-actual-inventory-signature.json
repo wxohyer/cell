@@ -1,0 +1,109 @@
+{
+  "scope": "original frozen C3b physical products verified, reusable via Main normal Native production source equivalence; no rebuild/resign or new GUI claim",
+  "original_inventory_sha256": "8ae11987607b4c7c7bf2e988fe490989f2ed186501a59d03981b6df4fbfe63eb",
+  "actual_files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "bytes": 42747248
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Info.plist",
+      "sha256": "7da7aee7f64b5f7351fdc092bddcdc0e5dc47ccbfa137206353407d535d51a1b",
+      "bytes": 1060
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+      "sha256": "e5ea334a90d35ef21a8d6f0ea816adfccaa50595edca039f680891db49b338e9",
+      "bytes": 343149680
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Resources/Cell.icns",
+      "sha256": "53d3958c460773c75e9f90367f5bb07e708bf90fad3eee84b303b2d58bc9d21a",
+      "bytes": 396169
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-dev-build.json",
+      "sha256": "9bb38be5e2db300ac5a7974b2911b993287c9ebad5aa43f71d4d1b05944d8773",
+      "bytes": 1039
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-function-helper.json",
+      "sha256": "19e6432ba4af8bcdad8fdaa960521a8f7d04cef01a4a5948581ce53fb5bbc5f7",
+      "bytes": 152
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/_CodeSignature/CodeResources",
+      "sha256": "a02b66ea35c5d701c8053ba6b996a4652548c1dc196dca9608de6be3769e95c2",
+      "bytes": 3172
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/Helpers/cell-function-runner",
+      "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "bytes": 42747248
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/bin/cell_editor_bridge",
+      "sha256": "44ffbe38dfc83c3e673559d966dfb0ef2cbc09ca95a33939622917eb0ec4b6a2",
+      "bytes": 14465696
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/manifest.json",
+      "sha256": "e7252ed1f19dc147d0a2764a6c107cebb0035c90ff31f4f941ac597668c4bbfe",
+      "bytes": 967
+    }
+  ],
+  "actual_file_count": 10,
+  "actual_bytes": 443512431,
+  "strict_signatures": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app",
+      "argv": [
+        "codesign",
+        "--verify",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "argv": [
+        "codesign",
+        "--verify",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/bin/cell_editor_bridge",
+      "argv": [
+        "codesign",
+        "--verify",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/bin/cell_editor_bridge"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/Helpers/cell-function-runner",
+      "argv": [
+        "codesign",
+        "--verify",
+        "--strict",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/Helpers/cell-function-runner"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "source_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/native-bridge-production-closure.json"
+}

@@ -1,0 +1,55 @@
+{
+  "six_original_paths": [
+    {
+      "path": "actual-run-output.jpeg",
+      "sha256": "dfaa89ada7d5e4b33fec4a7072a799fe673efcf4ce1978af69b2c726d7319a42",
+      "bytes": 52529,
+      "selected": "web/main-r2/actual-run-output.jpeg",
+      "same_bytes_as_prior_capture": false
+    },
+    {
+      "path": "cold-actual-run-output.jpeg",
+      "sha256": "cf0b5aee730aba2f3ec416029a502ea26f1ae0189e2d155a5af8e5b3cf5ba2e2",
+      "bytes": 52534,
+      "selected": "web/main-r2/cold-actual-run-output.jpeg",
+      "same_bytes_as_prior_capture": false
+    },
+    {
+      "path": "cold-stopped-saved.jpeg",
+      "sha256": "70003fb1fc0a641c2daa33340260497798d643be1b7c1d0bffa846dc775357f7",
+      "bytes": 50785,
+      "selected": "web/main-r2/cold-stopped-saved.jpeg",
+      "same_bytes_as_prior_capture": false
+    },
+    {
+      "path": "cold-ungranted-refusal.jpeg",
+      "sha256": "60f07f99a2df70a14f5419bebba359ab8539fc18a5bfb36f73f96dd629b654ea",
+      "bytes": 54746,
+      "selected": "web/main-r2/cold-ungranted-refusal.jpeg",
+      "same_bytes_as_prior_capture": false
+    },
+    {
+      "path": "stopped-saved.jpeg",
+      "sha256": "70003fb1fc0a641c2daa33340260497798d643be1b7c1d0bffa846dc775357f7",
+      "bytes": 50785,
+      "selected": "web/main-r2/cold-stopped-saved.jpeg",
+      "same_bytes_as_prior_capture": true
+    },
+    {
+      "path": "ungranted-refusal.jpeg",
+      "sha256": "60f07f99a2df70a14f5419bebba359ab8539fc18a5bfb36f73f96dd629b654ea",
+      "bytes": 54746,
+      "selected": "web/main-r2/cold-ungranted-refusal.jpeg",
+      "same_bytes_as_prior_capture": true
+    }
+  ],
+  "unique_images": 4,
+  "qualification": "stopped-saved and cold-stopped-saved identical bytes; ungranted-refusal and cold-ungranted-refusal identical bytes. Stored once; no claim of independent captures. Two Run output images distinct. Per-case actions additionally attested by Root runtime-observation.",
+  "visual_inspected": [
+    "actual-run-output.jpeg",
+    "cold-actual-run-output.jpeg",
+    "cold-stopped-saved.jpeg"
+  ],
+  "visible_expected_refusal_ERR": "Run empty prior ungranted refusal retained; no all-log-clean claim",
+  "Web_fullQuery_history_cursor": "not available/not claimed"
+}

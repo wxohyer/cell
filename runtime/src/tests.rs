@@ -1402,6 +1402,7 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: target_source.project,
             owner_asset: target_source.resource,
@@ -1568,6 +1569,7 @@ fn vm_public_setter_waits_for_target_fifo_and_resumes_before_mount_without_deadl
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: target_source.project,
             owner_asset: target_source.resource,
@@ -1754,6 +1756,7 @@ fn ui_create_public_initialization_then_mount_runs_ready_after_the_injected_valu
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: ui_source.project,
             owner_asset: ui_source.resource,
@@ -1946,6 +1949,7 @@ fn public_signal_uses_exact_source_and_stable_port_mapping_with_fresh_receiver_i
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: source.project,
             owner_asset: source.resource,
@@ -2153,6 +2157,7 @@ fn public_function_queued_call_returns_stable_ports_and_selects_exact_historical
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: source.project,
             owner_asset: source.resource,
@@ -2658,6 +2663,7 @@ fn runtime_directory_lists_exact_owners_and_only_explicit_public_properties() {
                 declaration_source: None,
                 required_types: Default::default(),
                 required_import_types: Default::default(),
+                required_library_types: vec![],
                 qualified: QualifiedInterface {
                     project: program.owner.project,
                     owner_asset: program.owner.resource,
@@ -3263,6 +3269,7 @@ fn public_task_fixture(
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: target_owner.project,
             owner_asset: target_owner.resource,
@@ -3616,7 +3623,11 @@ fn debug_install_fixture() -> (
         "effect",
         NodeKind::HostCommand {
             operation: HostOperation::RuntimeLog,
-            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
             outputs: Default::default(),
         },
     ));
@@ -4537,3 +4548,6 @@ mod debug_calls_p5;
 
 #[path = "tests/debug_execution_p6.rs"]
 mod debug_execution_p6;
+
+#[path = "library_tests.rs"]
+mod library_tests;

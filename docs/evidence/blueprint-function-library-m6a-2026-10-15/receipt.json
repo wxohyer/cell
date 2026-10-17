@@ -1,0 +1,530 @@
+{
+  "schema_version": 1,
+  "status": "M6A_passed_acceptance_complete_commit_record_pending",
+  "phase_commit": null,
+  "observed_context_HEAD": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "whole_HEAD_verified": false,
+  "snapshot_counts": {
+    "definition": {
+      "Native": 117,
+      "actual_Chrome": 10,
+      "Chrome_breakdown": [
+        9,
+        1
+      ],
+      "source_manifest": "definition/manifest.json"
+    },
+    "compiler": {
+      "Native": 10,
+      "actual_Chrome": 10,
+      "Native_log": "compiler/native-third.log.txt",
+      "Chrome_log": "compiler/chrome-final.log.txt",
+      "native_named_final_is_historical_failure": true
+    },
+    "frontend": {
+      "Native": 6,
+      "Chrome": null,
+      "log": "frontend/focused-final-second.stdout.txt"
+    },
+    "app": {
+      "Native": 8,
+      "actual_Chrome": 1,
+      "Native_log": "app/native-frozen-binary.log.txt",
+      "Chrome_log": "app/chrome/actual-include-ignored.log.txt",
+      "Chrome_scope": "one serial async test of real App-linked scalar/buffer/typed + RunSession/backpressure;11 real calls, not11 tests"
+    },
+    "runtime_original_six": {
+      "Native": 6,
+      "actual_Chrome": 6,
+      "Native_log": "runtime/runtime-capture-fourth.log.txt",
+      "Chrome_log": "runtime/runtime-capture-chrome-first.log.txt"
+    },
+    "runtime_budget_regression": {
+      "passed": 0,
+      "failed": 1,
+      "log": "runtime/runtime-capture-budget-red.log.txt",
+      "status": "historical_red_0of1_retained; subsequent_Runtime8_Native_and_Chrome_passed"
+    },
+    "runtime_final": {
+      "Native": 8,
+      "actual_Chrome": 8,
+      "Native_log": "runtime/runtime-capture-final-native.log.txt",
+      "Chrome_log": "runtime/runtime-capture-final-chrome.log.txt",
+      "before_after_watched_source_equal": true,
+      "current_source_scope": "Core4 production match; other live watched source drift separately recorded, no current-source freeze"
+    },
+    "core_runtime_alltargets": {
+      "passed": 437,
+      "failed": 0,
+      "ignored": 0,
+      "Core": 225,
+      "Runtime": 212,
+      "Core_parts": [
+        212,
+        7,
+        1,
+        5
+      ],
+      "examples": 0,
+      "log": "runtime/core-runtime-alltargets.log.txt",
+      "record": "runtime/core-runtime-alltargets.json",
+      "includes_final_Core10_Runtime8": true
+    },
+    "core_final_focused": {
+      "Native": 10,
+      "actual_Chrome": 10,
+      "Native_log": "core/native-structured-budget-final.log.txt",
+      "Chrome_log": "core/chrome-structured-budget-final.log.txt",
+      "receipt": "core/receipt-final.json",
+      "source": "core/owned-source-sha256-final.json",
+      "note": "Earlier9 Chrome and9 Native are retained candidates before structured Budget repair."
+    },
+    "project_noop_targeted": {
+      "passed": 34,
+      "failed": 0,
+      "ignored": 0,
+      "parts": [
+        12,
+        9,
+        13
+      ],
+      "manifest": "project-noop/manifest.json",
+      "independent_review": "project-noop/review-final.json",
+      "saved_only_gap_closed": true
+    },
+    "project_final_libraries": {
+      "default": 196,
+      "memory_first": 285,
+      "failed": 0,
+      "ignored": 0,
+      "verification": "root-final/record-verification.json",
+      "old_interrupted_alltargets_not_gate": true
+    },
+    "author_final": {
+      "Native_default": 9,
+      "Native_memory_first": 9,
+      "actual_Chrome_memory_first": 9,
+      "failed": 0,
+      "ignored": 0,
+      "total_configured_tests": 27,
+      "each_host_parts": [
+        6,
+        2,
+        1
+      ],
+      "receipt": "author-final/final-project-receipt.json",
+      "manifest": "author-final/final-project-manifest.json",
+      "selected_author24_plus_Project9_unchanged": true,
+      "actual_Chrome_harnesses": 3,
+      "default_Chrome_executed": false,
+      "saved_only_covered_by_Project_owner_not_author_fixture": true
+    },
+    "frontend_final_escape_activation": {
+      "Native": 8,
+      "actual_Chrome": 8,
+      "Native_seconds": 7.1,
+      "Chrome_seconds": 1.74,
+      "receipt": "escape-cancel/receipt.json",
+      "diagnosis": "escape-cancel/diagnosis.txt",
+      "two_actual_reds_retained": true,
+      "new_product_GUI_pending": true,
+      "historical_frontend6_was_Native_only": true
+    }
+  },
+  "no_aggregate_pass_total": "Counts have different source snapshots and scopes; do not sum into a current-source or whole-M6A gate.",
+  "methods": "methods-and-history.md",
+  "owner_sources": "source-snapshots.json",
+  "inputs": "inputs/package-identities.json",
+  "pending": [],
+  "limits": [
+    "Actual Chrome crate tests differ from product GUI authoring.",
+    "Compiler final selected eight sources stayed stable Native→Chrome per owner, not whole shared-build dependencies.",
+    "App Native consolidated test binary and debug-stripped App test WASM are identified by owner hashes; enormous build/WASM not copied.",
+    "Only .debug_* custom sections removed from App test WASM; original guest packages remain unchanged.",
+    "All historical failures/skips retained and named by their actual result, not filename.",
+    "Historical interrupted Project alltargets metadata log_sha256 differs from actual raw final bytes; both preserved, explicit discrepancy in root-final/record-verification.json. This interrupted run is not a complete gate."
+  ],
+  "format": {
+    "status": "passed recorded --check/--self-test",
+    "families": 74,
+    "envelope_headers": 78,
+    "log": "runtime/format-current.log.txt"
+  },
+  "assembly_static_verification": {
+    "status": "passed_final_static_evidence_checks",
+    "checks": 3046,
+    "failed": 0,
+    "copied_artifact_versions": 788,
+    "report": "draft-verification.json",
+    "sha256_ledger": "evidence-sha256.json",
+    "scope": "Original/copy bytes, original owner manifests, actual log summaries, source-record coherence, three original ZIP/index/module identities, new Markdown and whitespace. No Cargo or GUI."
+  },
+  "builds": {
+    "native_bundle": {
+      "exit": 0,
+      "seconds": 107.35490758300148,
+      "record": "root-final/native-bundle-build.json",
+      "source_equal": true,
+      "GUI_pass_claim": false
+    },
+    "native_check_label_correction": "root-final/native-package-label-note.json",
+    "web_bundle": {
+      "exit": 0,
+      "seconds": 26.817458457997418,
+      "record": "root-final/web-bundle-build-third.json",
+      "source_equal": true,
+      "historical_failures_retained": [
+        "root-final/web-bundle-build.log.txt",
+        "root-final/web-bundle-build-second.log.txt"
+      ],
+      "GUI_pass_claim": false
+    },
+    "after_source_closure_fix": {
+      "Native": {
+        "exit": 0,
+        "source_equal": true,
+        "process_seconds": 45.493637457999284,
+        "record": "root-final/native-bundle-gui-final.json",
+        "final_GUI_started": false,
+        "reason": "Initial empty instances/locked observation remains historical. New product instance11545 cold-opened original project and actual Noop passed via Bridge. Natural Run completion/visual acceptance is blocked by newly observed completion-wake/service safe-point gap.",
+        "final_product_started": true
+      },
+      "Web": {
+        "exit": 0,
+        "source_equal": true,
+        "process_seconds": 236.0194371250036,
+        "record": "root-final/web-bundle-gui-final.json",
+        "same_origin": "http://127.0.0.1:18127/",
+        "cold_reopen_and_run_candidate": "gui-final-candidate/web-final-cold-reopen-run-output.png",
+        "visible_run": "2634eb45ac3d"
+      },
+      "App_wasm_alltargets": {
+        "exit": 0,
+        "source_equal": true,
+        "record": "root-final/app-wasm-all-targets-final.json"
+      },
+      "verification": "root-final/final-candidate-verification.json"
+    }
+  },
+  "gui_candidate": {
+    "status": "candidate_not_final_acceptance",
+    "record": "gui-candidate/observation-and-correction.json",
+    "Bridge_same_mode_prepare_gap_open": false,
+    "old_product_hypothesis": "refuted; all final Project9 hashes match Native build inputs and build started after final Project manifest",
+    "capture_run": "bprun:01a13e76-8b86-7bf2-b9d6-3001cb74ec23 completed/0faults/0tasks/0waiting; matching visible Print output",
+    "wired_disable_guard": "NeedsRebind invalid_request; full before/after result equal",
+    "all_gui_observations_candidate_until_fixes_and_final_product_rerun": true,
+    "additional_observation": "gui-candidate/mode-and-web-observation.json",
+    "Bridge_diagnosis": "Historical candidate gap is preserved in raw versions. Source fix and actual final Native cold-open/Noop apply now passed; new Native Runtime completion-wake/safe-point stall remains open.",
+    "historical_candidate_Bridge_gap_open_at_capture": true
+  },
+  "latest_live_observation": "live-drift-observations.json",
+  "app_full_history": {
+    "original": {
+      "passed": 1164,
+      "failed": 1,
+      "ignored": 52,
+      "log": "app-full-diagnosis/app-full-original.log.txt",
+      "titlebar_focused_after_test_barrier": 3
+    },
+    "latest_barrier": {
+      "passed": 1163,
+      "failed": 2,
+      "ignored": 52,
+      "seconds": 359.3,
+      "process_exit": 101,
+      "source_equal": false,
+      "log": "root-final/app-full-barrier-final.log.txt",
+      "record": "root-final/app-full-barrier-final.json",
+      "failures": [
+        "effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping: ProjectRevision3vs2",
+        "current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages: Print10vs9"
+      ]
+    },
+    "effect_diagnosis": {
+      "source_scope": "one test setup only; no production change",
+      "final_group_passed": 7,
+      "failed": 0,
+      "ignored": 1,
+      "report": "app-full-diagnosis-v2-effect/report.md.txt",
+      "limit": "Original concrete autosave receipt not captured; no full App green claim."
+    },
+    "ui_diagnosis": {
+      "focused_before": 1,
+      "focused_prefix_diagnostic": 1,
+      "production_root_cause": "unresolved; extra event not reproduced or identified",
+      "receipt": "app-full-diagnosis-v2-ui/receipt.json",
+      "no_count_relaxation": true
+    },
+    "closure_followup": {
+      "passed": 1166,
+      "failed": 0,
+      "ignored": 52,
+      "test_body_seconds": 364.07,
+      "process_seconds": 413.4323516669974,
+      "exit": 0,
+      "source_equal": false,
+      "only_before_after_drift": "project/src/lease.rs",
+      "log": "root-final/app-full-closure-final.log.txt",
+      "record": "root-final/app-full-closure-final.json",
+      "nontest_scope": "Project is a non-test App dependency; exact cfgtest-only production projection proof separately recorded; never rewrite whole source_equal=true."
+    }
+  },
+  "late_regressions_and_GUI": "late-regressions-and-candidate-gui.md",
+  "source_closure_followup": {
+    "status": "source_fix_targeted_and_actual_Native_noop_apply_passed_Runtime_progress_pending",
+    "receipt": "product-noop-audit/receipt.json",
+    "audit": "product-noop-audit/audit.md.txt",
+    "manifest": "product-noop-audit/manifest.json",
+    "production_path": "project/src/domain_relations.rs",
+    "production_sha256": "a452fff83c963ae5c54f43a94b24a8163e21078e3cdb6fdfa55856d7dab17058",
+    "actual_App_imported_prepare_red": {
+      "passed": 0,
+      "failed": 1
+    },
+    "actual_App_imported_prepare_final": {
+      "passed": 1,
+      "failed": 0,
+      "covers_dirty_saved_coldreopen_and_controlled_test_apply": true
+    },
+    "new_source_guards": 8,
+    "old_relations": 13,
+    "live_product_failed_prepare_applied": false
+  },
+  "project_closure_followup": {
+    "first_default": {
+      "passed": 203,
+      "failed": 1,
+      "ignored": 0,
+      "failure": "heartbeat did not advance",
+      "retained": true
+    },
+    "first_memory": {
+      "passed": 293,
+      "failed": 0,
+      "ignored": 0
+    },
+    "intermediate_default_after_first_lease_fix": {
+      "passed": 204,
+      "failed": 0,
+      "ignored": 0,
+      "source_equal": true
+    },
+    "intermediate_memory_after_first_lease_fix": {
+      "passed": 293,
+      "failed": 0,
+      "ignored": 0,
+      "source_equal": true
+    },
+    "lease_final_focused": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "shared_total_deadline_seconds": 2,
+      "timer_test_without_manual_notify": true,
+      "manifest": "project-lease-diagnosis/manifest.json",
+      "scope": "Pure cfgtest observation/test changes, non-test production projection unchanged; later complete default205/memory294 gates now passed, original intermediate204/293 retained."
+    },
+    "latest_final_v2": {
+      "default_passed": 205,
+      "memory_passed": 294,
+      "failed": 0,
+      "ignored": 0,
+      "each_exit": 0,
+      "each_source_equal": true,
+      "lease_before_after_sha256": "3801eedcdd54dd012d3a8e4b17b73e0118e84a64b377b9769aa0893f1be98ae5",
+      "default_record": "root-final/project-final-v2-default-lib.json",
+      "memory_record": "root-final/project-final-v2-memory-lib.json"
+    }
+  },
+  "closure_final_candidates": "closure-final-candidates.md",
+  "Native_final_followup": {
+    "verification": "native-final-followup/verification.json",
+    "instance": "37532152-ce07-4dff-a505-c357c088ef6d",
+    "pid": 11545,
+    "session_open": "0→1",
+    "catalog_revision": 15,
+    "cold_full_result_equal": true,
+    "actual_noop_apply": "accepted_in_session/fromseq0/toseq0/changes[]/history0/afterfullresultequal",
+    "Run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+    "Run_complete": false,
+    "Run_stall": "two exact Runtime results equal active_seconds0.30590713/tasks1/wait1/state running",
+    "explicit_Stop_after_stall": "separate stopped receipt; not natural completion; author fullresult unchanged",
+    "generic_runtime_rejected_is_not_package_permission_negative": true,
+    "timing_correction": "134.778s is Root tool time.time()-run-start reply mtime, not observe interval; raw observations have no protocol timestamp; FS observe mtime delta57.648032904s is separately sampled."
+  },
+  "Native_final_noop_and_stall": "native-final-noop-and-scheduler-stall.md",
+  "background_completion_v1": {
+    "status": "focused_gates_green_P1_fairness_blocked",
+    "source_manifest": "bridge-background-v1/source-manifest.json",
+    "production_sources": 13,
+    "test_sources": 7,
+    "App_Host_only": 5,
+    "Native_buffer_plus_typed": 10,
+    "Node_JS": 22,
+    "actual_Chrome": 6,
+    "verification": "bridge-background-v1/verification.json",
+    "new_product_or_M6A_pass_claim": false,
+    "implementation_version": "v1",
+    "latest_review_version": "v2_fairness_addendum_not_implementation_v2",
+    "v2_implementation_evidence_received": false,
+    "description": "Finite completion/receipt/credit tests passed; unbounded same-round Host self-rearm remains P1.",
+    "page": "background-wake-v1-and-fairness-blocker.md",
+    "superseded_by": "background_completion_v2",
+    "historical_capture_only": true
+  },
+  "blockers": [
+    {
+      "priority": "P1",
+      "status": "specific_chain_closed_for_frozen_v2_scope",
+      "topic": "Running self-rearm can keep macOS synchronous UserEvent drain nonempty and starve physical input/Stop/redraw/AboutToWait",
+      "review": "bridge-background-review/fairness-blocker-v2.md.txt",
+      "supersedes_overall_no_blocker": "bridge-background-review/review.md.txt",
+      "tests_of_finite_v1_work_do_not_close_it": true,
+      "latest_review": "bridge-background-review/final-freeze-review-v5.md.txt",
+      "scope_limit": "Static source/model wiring closure, not global hard-real-time fairness or whole M6A approval."
+    },
+    {
+      "priority": "blocking_regression",
+      "status": "closed_for_M6A_by_v3_targeted12_full_App1172_Host50_and_products",
+      "topic": "Background preparation executes startup before original first tick; six existing full App failures retained",
+      "source": "root-final/app-and-host-full-background-v2.log.txt",
+      "confirmed_by": "Root diagnosis; original source_equal=true full gate",
+      "next_version": "Frozen preparation-v3 targeted12 passed without changing original six test sources; full/products not yet accepted."
+    }
+  ],
+  "M6A_passed": true,
+  "M6A_complete": true,
+  "commit_ready": true,
+  "background_completion_v2": {
+    "implementation_version": "v2",
+    "owner_source_manifest": "bridge-background-v2/source-manifest.json",
+    "owner_manifest_sha256": "ae3ce9e1a2f4803f236ce25163e97ea5845bbe5333ea94bf2f5fdebde916835c",
+    "production14": 14,
+    "tests8": 8,
+    "original_v1_20_unchanged_in_frozen_v2": true,
+    "review": "bridge-background-review/final-freeze-review-v5.md.txt",
+    "review_receipt": "bridge-background-review/final-freeze-receipt-v5.json",
+    "scoped_fairness_chain_closed": true,
+    "focused": {
+      "Native_fairness": 2,
+      "existing_frame": 1,
+      "App_Host_only": 5,
+      "wasm_check_exit": 0
+    },
+    "actual_Native": {
+      "instance": "6b5a505d-0951-4c81-8cc6-e647328a16c8",
+      "pid": 24513,
+      "Run": "bprun:01a13f0b-0b84-7802-b11f-2df39b0efeda",
+      "natural_completed": true,
+      "active_seconds": 0.896952166,
+      "tasks": 0,
+      "waiting": 0,
+      "faulted_instances": 0,
+      "all_full_author_results_equal": true,
+      "query_after_generation_rotation_only_recovered_original_operation": true,
+      "verification": "bridge-background-v2/verification.json"
+    },
+    "actual_Web": {
+      "visible_Run": "1396215494b5",
+      "cold_open_escape_guard_cancel_new_grant_and_caption_observed": true,
+      "visual_observation": "web-background-v2/visual-observation.json"
+    },
+    "full_gate": {
+      "passed": 1165,
+      "failed": 6,
+      "ignored": 52,
+      "test_body_seconds": 340.4,
+      "exit": 101,
+      "source_equal": true,
+      "log": "root-final/app-and-host-full-background-v2.log.txt",
+      "record": "root-final/app-and-host-full-background-v2.json",
+      "eui_winit_full_library_not_reached_after_App_failure": true
+    },
+    "v2_product_commit_ready": false,
+    "current_preparation_v3_source_used_as_v2_freeze": false
+  },
+  "background_completion_v3": {
+    "source_manifest": "bridge-background-v3/source-manifest.json",
+    "manifest_sha256": "d220a6e30be571937254f4b0db9fc35810ba34be55a6cd755e282e6077a24327",
+    "changed_production_paths": [
+      "app/cell_editor/src/application_run.rs",
+      "app/cell_editor/src/ui/application_run.rs"
+    ],
+    "changed_test_paths": [
+      "app/cell_editor/src/ui/function_library_background_tests.rs"
+    ],
+    "original_six_four_sources_match_frozen_v2_and_git": true,
+    "exact_v2_red": {
+      "passed": 0,
+      "failed": 6
+    },
+    "final_targeted": {
+      "passed": 12,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 26.13
+    },
+    "verification": "bridge-background-v3/verification.json",
+    "full_gate_passed": true,
+    "new_products_actual_acceptance_received": true,
+    "full_gate_received": true,
+    "full_App": {
+      "passed": 1172,
+      "failed": 0,
+      "ignored": 52,
+      "seconds": 353.27
+    },
+    "full_Host": {
+      "passed": 50,
+      "failed": 0,
+      "ignored": 5,
+      "seconds": 6.72
+    },
+    "child1_not_additional_total": true,
+    "full_process_seconds": 376.32728845799284,
+    "full_source_equal": true,
+    "native_product_build": {
+      "exit": 0,
+      "source_equal": true,
+      "seconds": 16.99270412500482,
+      "record": "root-final/native-bundle-background-v3.json"
+    },
+    "web_product_build": {
+      "exit": 0,
+      "source_equal": true,
+      "seconds": 74.49811724999745,
+      "record": "root-final/web-bundle-background-v3.json"
+    },
+    "app_wasm_alltargets": {
+      "exit": 0,
+      "source_equal": true,
+      "record": "root-final/app-wasm-all-targets-background-v3.json"
+    },
+    "fmt": {
+      "exit": 0,
+      "source_equal": true,
+      "record": "root-final/fmt-background-v3.json"
+    },
+    "Native_natural_completed": true,
+    "Native_actual_UI_AX_guard_cancel_Escape_observed": true,
+    "Native_verification": "bridge-background-v3/final-gates-and-native-verification.json",
+    "Web_final_v3_visible_Run": "d792d4254d26",
+    "Web_final_v3_visible_Owner": "a52d0ea36d32/1",
+    "Web_natural_terminal_or_full_Query_inferred": false
+  },
+  "background_v2_actual_and_v3_followup": "background-v2-actual-runs-and-startup-regression.md",
+  "whole_current_source_frozen": true,
+  "whole_M6_complete": false,
+  "approval": "Root explicitly confirmed M6A acceptance after final Web v3 evidence. Only this stage is complete.",
+  "source_final_manifest": "source-final-m6a.json",
+  "source_final_verification": "source-final-m6a-verification.json",
+  "remaining_bookkeeping": [
+    "Actual Git commit records by Root; phase_commit remains null until recorded."
+  ],
+  "not_implemented": [
+    "Whole M6 is not complete; M6B–M6E unimplemented.",
+    "Bridge Inspector additional capability is Q readonly proposal only, no implementation claim."
+  ],
+  "final_v3_acceptance": "final-v3-acceptance.md"
+}

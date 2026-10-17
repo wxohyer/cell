@@ -33,6 +33,9 @@ mod blueprint_breakpoints;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_library_inspector_tests.rs"]
+mod blueprint_library_inspector_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -68,6 +71,13 @@ mod debugger;
 mod debugger_host;
 #[path = "ui/effects.rs"]
 mod effects;
+
+#[path = "ui/function_libraries.rs"]
+mod function_libraries;
+#[path = "ui/function_library_integration.rs"]
+mod function_library_integration;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod function_library_integration_tests;
 #[path = "ui/graph_navigation.rs"]
 mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -81,6 +91,21 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/library_diagnostic_tests.rs"]
+mod library_diagnostic_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_external_animator_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_external_number_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_host_progress_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_public_number_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_scene_animator_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod library_ui_value_tests;
 #[path = "ui/material_author.rs"]
 mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -143,6 +168,9 @@ mod ui_resource_author;
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
 use std::collections::BTreeMap;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_editor_ui.rs"]
+mod automation_editor_ui;
 #[path = "ui/automation_host.rs"]
 mod automation_host;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
@@ -207,6 +235,7 @@ struct CellEditorIds {
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
     blueprint_functions_panel: WidgetId,
+    function_library_panel: WidgetId,
     #[cfg(feature = "memory-first-authoring")]
     session_recovery_panel: WidgetId,
     ui_test_layer: WidgetId,
@@ -246,6 +275,8 @@ pub struct CellEditor {
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation_editor_ui: automation_editor_ui::EditorUiHost,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
@@ -308,6 +339,11 @@ pub struct CellEditor {
     )>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     package_picker: crate::resource_package_picker::ResourcePackagePicker,
+    function_package_picker: crate::function_package_picker::FunctionPackagePicker,
+    function_execution_approvals: crate::frozen_function_input::FunctionExecutionApprovals,
+    function_libraries: function_libraries::FunctionLibraryUi,
+    function_catalog_scope: Option<(db::ProjectId, u64, Vec<(db::AssetId, String)>)>,
+    function_catalog_retries: u8,
     effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
@@ -426,6 +462,8 @@ impl CellEditor {
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
+        blueprint_palette
+            .set_library_catalog(crate::builtin_function_libraries::catalog().to_vec());
         blueprint_palette
             .register_factories(&mut factories)
             .expect("Blueprint node library factory");
@@ -603,6 +641,8 @@ impl CellEditor {
         let mut app = Self {
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation: None,
+            #[cfg(all(unix, not(target_arch = "wasm32")))]
+            automation_editor_ui: Default::default(),
             declarative,
             run_output,
             author_views,
@@ -657,6 +697,11 @@ impl CellEditor {
             pending_ui_entry_focus: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             package_picker: Default::default(),
+            function_package_picker: Default::default(),
+            function_execution_approvals: Default::default(),
+            function_libraries: function_libraries::FunctionLibraryUi::new(),
+            function_catalog_scope: None,
+            function_catalog_retries: 0,
             effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
@@ -972,6 +1017,28 @@ impl CellEditor {
     }
 
     fn handle_explorer_action(&mut self, source_id: &str, action: ProjectExplorerAction) {
+        let function_package = source_id == "project"
+            && match &action {
+                ProjectExplorerAction::OpenPreview { key }
+                | ProjectExplorerAction::OpenPinned { key } => {
+                    key.parse::<db::AssetId>().ok().is_some_and(|asset| {
+                        self.project_controller
+                            .function_package_stamp()
+                            .iter()
+                            .any(|(id, _)| *id == asset)
+                    })
+                }
+                _ => false,
+            };
+        if function_package {
+            self.function_catalog_retries = 0;
+            self.capture_function_rebind_target();
+            self.function_libraries.show();
+            if let Err(error) = self.refresh_function_catalog() {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            }
+            return;
+        }
         let document = match &action {
             ProjectExplorerAction::Select { key }
             | ProjectExplorerAction::OpenPreview { key }
@@ -1005,6 +1072,9 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        // Retire disposable package projections at the lifecycle completion,
+        // before a following close/open request can reuse the same project path.
+        self.retire_function_library_scope();
         self.consume_blueprint_member_outcome(&outcome);
         if let Some(pixels) = outcome.preview_pixels
             && !outcome.scene_residency_only
@@ -1154,8 +1224,18 @@ impl CellEditor {
         let active = self.project_controller.ui_editor_active()
             && self.project_controller.active_document().is_some();
         if !active {
+            self.project_controller
+                .set_ui_layout_projection_active(false);
             self.author_views.set_read_only(true);
             return;
+        }
+        let layout_active = self.ui_author_surface()
+            == Some(ui_editor_frontend::author_view::UiAuthorSurface::Layout);
+        if let Some(outcome) = self
+            .project_controller
+            .set_ui_layout_projection_active(layout_active)
+        {
+            self.apply_project_outcome(outcome);
         }
         let palette = self.declarative.runtime().scene().theme().palette;
         let active_button = if active {
@@ -1986,6 +2066,7 @@ impl CellEditor {
                 .collect(),
         });
         // Drop targets contain presentation data, never Widget identities or children.
+
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -2666,6 +2747,37 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
+        if execution == CellEditorCommandExecution::OpenFunctionLibraries {
+            self.function_catalog_retries = 0;
+            self.capture_function_rebind_target();
+            self.function_libraries.show();
+            if let Err(error) = self.refresh_function_catalog() {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            }
+            return true;
+        }
+        if execution == CellEditorCommandExecution::NeedsFunctionPackageSelection {
+            let target = self
+                .project_controller
+                .image_import_target(context.destination.as_ref());
+            match target {
+                Ok((project, destination)) => {
+                    match self.project_controller.application_run_source() {
+                        Ok((_, revision, _)) => {
+                            self.function_package_picker
+                                .pick(project, destination, revision)
+                        }
+                        Err(error) => {
+                            self.with_workbench_mut(|workbench| {
+                                workbench.chrome_mut().status_left = error
+                            });
+                        }
+                    }
+                }
+                Err(error) => self.apply_project_outcome(error),
+            }
+            return true;
+        }
         if execution == CellEditorCommandExecution::NeedsProjectSettings {
             if let Err(error) = self.open_project_settings() {
                 self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
@@ -2854,7 +2966,15 @@ impl CellEditor {
                     | CellEditorCommand::PauseProject
                     | CellEditorCommand::ResumeProject
                     | CellEditorCommand::OutputConsole
+                    | CellEditorCommand::ManageFunctionLibraries
             )
+        {
+            return false;
+        }
+        if matches!(
+            command,
+            CellEditorCommand::ExportSavedNativeRun | CellEditorCommand::ExportSavedWebRun
+        ) && self.package_picker.is_pending()
         {
             return false;
         }
@@ -2916,6 +3036,8 @@ impl CellEditor {
             && !(command == CellEditorCommand::ImportHdrTexture
                 && self.hdr_texture_picker.is_pending())
             && !(command == CellEditorCommand::ImportAudio && self.audio_picker.is_pending())
+            && !(command == CellEditorCommand::ImportFunctionPackage
+                && self.function_package_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
@@ -3348,10 +3470,21 @@ impl EuiApplication for CellEditor {
         #[cfg(feature = "memory-first-authoring")]
         self.set_recovery_reconciliation_waker(wake.clone());
         self.run_output.set_waker(wake.clone());
+        self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
+        let runtime_wake = self
+            .application_run_ui
+            .bind_runtime_progress_waker(wake.clone());
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.host
+                .set_runtime_progress_waker(Some(runtime_wake.clone()));
+        }
         self.application_run_ui
             .scene_tasks
-            .set_completion_waker(Some(wake.clone()));
+            .set_completion_waker(Some(runtime_wake.clone()));
+        self.application_run_ui
+            .authorization_retry
+            .set_waker(runtime_wake);
         self.application_run_ui
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -3386,11 +3519,20 @@ impl EuiApplication for CellEditor {
         let prepared = self.service_application_run_preparation();
         let breakpoints_changed = self.poll_runtime_breakpoint_binding();
         let breakpoint_canvas_changed = self.poll_blueprint_breakpoints();
+        if self.application_run_ui.take_runtime_progress() {
+            self.service_application_runtime_progress();
+        }
+        // Computation receipts service only the original zero-time continuation.
+        // An accepted, due diagnostic projection can separately request a normal
+        // UI frame; ordinary Console traffic keeps its previous scheduling.
         project_changed
             || prepared
             || breakpoints_changed
             || breakpoint_canvas_changed
             || trace_changed
+            || (self.application_run_ui.diagnostic_output_run.is_some()
+                && self.run_output.library_progress_frame_due())
+            || self.run_output.library_ui_access_frame_due()
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
@@ -3502,7 +3644,14 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
-        if self.package_picker.is_pending() {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        if self.automation_editor_ui.needs_frame() {
+            return true;
+        }
+        if self.package_picker.is_pending()
+            || self.function_package_picker.is_pending()
+            || self.function_libraries.is_pending()
+        {
             return true;
         }
         #[cfg(target_arch = "wasm32")]
@@ -3640,6 +3789,8 @@ impl EuiApplication for CellEditor {
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
+
+        self.application_run_ui.library_advance.begin_frame();
         self.tick_audio_preview();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
@@ -3652,6 +3803,7 @@ impl EuiApplication for CellEditor {
         self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
         self.poll_recovery_prompt();
+        self.poll_function_libraries();
         self.poll_behavior_reuse();
         self.poll_blueprint_declarations();
         self.run_output.sync(&mut self.declarative);
@@ -3892,6 +4044,14 @@ impl EuiApplication for CellEditor {
             };
             self.apply_project_outcome(outcome);
         }
+        if let Some(result) = self.function_package_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_function_package(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入函数包"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
         if !self.package_picker.is_pending()
             && let Some(bytes) = self.project_controller.take_package_export()
         {
@@ -4003,6 +4163,8 @@ impl EuiApplication for CellEditor {
         {
             self.ui_inspector_rows
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);
+            self.blueprint_inspector_rows
+                .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
             let cancelled_rename = self
                 .declarative
                 .runtime_mut()
@@ -4040,11 +4202,15 @@ impl EuiApplication for CellEditor {
         });
         let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
         self.sync_editor_titlebar();
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        self.editor_ui_before_input(input);
         let mut frame = self
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
         self.ui_inspector_rows
+            .finish_cancelled_blurs(&mut self.declarative);
+        self.blueprint_inspector_rows
             .finish_cancelled_blurs(&mut self.declarative);
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
@@ -4143,9 +4309,17 @@ impl EuiApplication for CellEditor {
                 if let Some(position) = drop.geometry.screen_to_document(point) {
                     self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
                         context: drop.context,
-                        kind: crate::blueprint_actions::BlueprintEditKind::Create {
-                            template: drop.template,
-                            position,
+                        kind: match drop.library {
+                            Some(entry) => {
+                                crate::blueprint_actions::BlueprintEditKind::CreateLibraryCall {
+                                    entry,
+                                    position,
+                                }
+                            }
+                            None => crate::blueprint_actions::BlueprintEditKind::Create {
+                                template: drop.template,
+                                position,
+                            },
                         },
                     });
                     changed = true;
@@ -4173,6 +4347,45 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if self.run_output.handle_action(action) {
+                if let Some((run, generation)) = self.run_output.take_library_diagnostics_revoke() {
+                    let status = self
+                        .revoke_application_library_diagnostics(run, generation)
+                        .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
+                if let Some((run, generation)) = self.run_output.take_library_ui_revoke() {
+                    let status = self
+                        .revoke_application_ui_value(run, generation)
+                        .map_or_else(
+                            |error| error,
+                            |_| "此运行的控件函数读写权限已撤销".to_owned(),
+                        );
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
+                while let Some((run, generation, access)) =
+                    self.run_output.take_library_animator_revoke()
+                {
+                    let status = self
+                        .revoke_application_scene_animator(run, generation, access)
+                        .map_or_else(|error| error, |_| "此运行的动画函数权限已撤销".to_owned());
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
+                while let Some((run, generation, access)) =
+                    self.run_output.take_library_public_number_revoke()
+                {
+                    let status = self
+                        .revoke_application_public_number(run, generation, access)
+                        .map_or_else(|error| error, |_| "此运行的公开属性函数权限已撤销".into());
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
                 self.run_output.sync(&mut self.declarative);
                 changed = true;
                 continue;
@@ -4250,6 +4463,10 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if self.handle_blueprint_functions_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_function_library_action(action) {
                 changed = true;
                 continue;
             }
@@ -4735,15 +4952,23 @@ impl EuiApplication for CellEditor {
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
         changed |= self.sync_editor_titlebar();
-        let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let mut mesh_changed = changed || frame.mesh_changed;
+        let mut mesh = if changed {
             self.declarative.apply_bindings();
             self.declarative.runtime_mut().render(size)
         } else {
-            frame.mesh
+            frame.mesh.clone()
         };
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        if self.editor_ui_after_frame(&frame) {
+            self.declarative.apply_bindings();
+            mesh = self.declarative.runtime_mut().render(size);
+            self.editor_ui_after_selection_render();
+            mesh_changed = true;
+        }
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
+        self.application_run_ui.library_advance.end_frame();
         FrameOutput::new(mesh, mesh_changed)
     }
 
@@ -4835,6 +5060,7 @@ impl CellEditorIds {
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,
             blueprint_functions_panel: id("blueprint-functions-panel")?,
+            function_library_panel: id("function-library-panel")?,
             #[cfg(feature = "memory-first-authoring")]
             session_recovery_panel: id("session-recovery-panel")?,
             ui_test_layer: id("ui-test-layer")?,

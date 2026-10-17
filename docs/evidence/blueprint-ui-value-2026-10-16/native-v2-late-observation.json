@@ -1,0 +1,171 @@
+{
+  "observation_receipt": {
+    "schema_id": "cell.automation_cli_reply",
+    "schema_version": 1,
+    "value": {
+      "operation": "e51d3256-53be-4994-a990-73758a7dc49a",
+      "receipt": {
+        "result": {
+          "active_seconds": 1053.150550547,
+          "audio": {
+            "device": "Running",
+            "listener_available": true,
+            "sources": []
+          },
+          "author_history_changed": false,
+          "diagnostics": [
+            {
+              "kind": "host",
+              "message_redacted": true
+            },
+            {
+              "kind": "host",
+              "message_redacted": true
+            },
+            {
+              "kind": "host",
+              "message_redacted": true
+            }
+          ],
+          "faulted_instances": 1,
+          "instances": [
+            {
+              "faulted": true,
+              "handle": {
+                "generation": 1,
+                "instance": "bpinstance:01a14437-6e90-71f3-b22d-156c439370be",
+                "owner": {
+                  "generation": 1,
+                  "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f5c5918adb2",
+                  "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+                }
+              },
+              "owner_state": "ready",
+              "queued_events": 0,
+              "source": {
+                "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+                "definition": "bpdefinition:01a143f7-8554-78f2-abce-5b5eb6c6e16a",
+                "project": "project:01a143e5-03c9-7f01-9af9-0b409c0ec259"
+              },
+              "tasks": 0,
+              "waiting": 0
+            }
+          ],
+          "library_diagnostics": {
+            "enabled": true,
+            "grant_generation": 1
+          },
+          "owners": [
+            {
+              "handle": {
+                "generation": 1,
+                "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f443e1e2b19",
+                "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+              },
+              "instances": [],
+              "kind": "application",
+              "parent": null,
+              "state": "ready"
+            },
+            {
+              "handle": {
+                "generation": 1,
+                "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f5c5918adb2",
+                "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+              },
+              "instances": [
+                {
+                  "generation": 1,
+                  "instance": "bpinstance:01a14437-6e90-71f3-b22d-156c439370be",
+                  "owner": {
+                    "generation": 1,
+                    "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f5c5918adb2",
+                    "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+                  }
+                }
+              ],
+              "kind": "ui",
+              "parent": {
+                "generation": 1,
+                "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f443e1e2b19",
+                "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+              },
+              "state": "ready"
+            }
+          ],
+          "queued_events": 0,
+          "regions": [
+            {
+              "available": true,
+              "generation": 4,
+              "name": "left",
+              "occupant": null,
+              "reserved": null,
+              "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340",
+              "size": {
+                "height": 865.0,
+                "width": 568.0
+              }
+            },
+            {
+              "available": false,
+              "generation": 4,
+              "name": "main",
+              "occupant": {
+                "generation": 1,
+                "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f5c5918adb2",
+                "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+              },
+              "reserved": null,
+              "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340",
+              "size": {
+                "height": 865.0,
+                "width": 1136.0
+              }
+            },
+            {
+              "available": true,
+              "generation": 4,
+              "name": "right",
+              "occupant": null,
+              "reserved": null,
+              "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340",
+              "size": {
+                "height": 865.0,
+                "width": 568.0
+              }
+            }
+          ],
+          "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340",
+          "service_waits": 0,
+          "source_stale": false,
+          "state": "running",
+          "tasks": 0,
+          "ui": [
+            {
+              "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+              "mount_generation": 4,
+              "owner": {
+                "generation": 1,
+                "owner": "bpowner:01a14437-6e83-7d90-9d6d-6f5c5918adb2",
+                "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+              },
+              "region": "main",
+              "root": "uinode:aba5850f-d383-5af2-be86-368d2be07255"
+            }
+          ],
+          "ui_value_access": {
+            "enabled": false,
+            "grant_generation": 2,
+            "run": "bprun:01a14437-6e7e-70f1-af08-8692789d7340"
+          },
+          "waiting": 0
+        },
+        "state": "completed"
+      },
+      "runtime_preparation": null,
+      "session_generation": 1
+    }
+  },
+  "note": "Later observation before Stop; three recorded Host errors and faulted_instances=1. Input origins of the two additional errors were not recorded; do not extrapolate the earlier single-event faulted_instances=0 to the whole run. Runtime default instance_faults=3; this is a separate scheduler threshold, not evidence of new write permission."
+}

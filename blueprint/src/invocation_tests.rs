@@ -770,10 +770,10 @@ fn infinite_flow_consumes_shared_total_budget_instead_of_node_count_heuristic() 
 #[test]
 fn old_object_strings_never_become_runtime_handles_or_resources() {
     let legacy = Value::Object("bpowner:not-a-live-object".into());
-    assert!(legacy.cast_to(ValueType::Handle).is_none());
-    assert!(legacy.cast_to(ValueType::Resource).is_none());
+    assert!(legacy.cast_to(&ValueType::Handle).is_none());
+    assert!(legacy.cast_to(&ValueType::Resource).is_none());
     let handle = Value::Handle(RuntimeHandle::Instance(scope().instance));
-    assert_eq!(handle.cast_to(ValueType::Object), Some(handle));
+    assert_eq!(handle.cast_to(&ValueType::Object), Some(handle));
 }
 #[test]
 fn typed_catalog_is_complete_versioned_and_transform_units_are_explicit() {
@@ -895,23 +895,29 @@ fn nullable_reference_variable_defaults_preserve_none_and_accept_typed_overrides
         ),
         (ValueType::Resource, resource),
     ] {
-        assert!(ty.can_cast_from(ValueType::None));
-        assert_eq!(Value::None.cast_to(ty), Some(Value::None));
+        assert!(ty.can_cast_from(&ValueType::None));
+        assert_eq!(Value::None.cast_to(&ty), Some(Value::None));
         for value in [Value::Str("uuid".into()), Value::Object("uuid".into())] {
-            assert!(value.cast_to(ty).is_none());
-            assert!(!ty.can_cast_from(value.value_type()));
+            assert!(value.cast_to(&ty).is_none());
+            assert!(!ty.can_cast_from(&value.value_type()));
         }
         let variable = ids.generate();
         let port = ids.generate();
         let mut g = Graph::new();
-        g.add_node(Node::new("read", NodeKind::GetVariable { variable, ty }));
+        g.add_node(Node::new(
+            "read",
+            NodeKind::GetVariable {
+                variable,
+                ty: ty.clone(),
+            },
+        ));
         let (mut p, key) = program(
             g,
             "read",
             vec![EntryPort {
                 id: port,
                 name: "out".into(),
-                ty,
+                ty: ty.clone(),
             }],
         );
         p.variables.insert(variable, (ty, Value::None));
@@ -962,11 +968,15 @@ fn null_host_references_are_rejected_before_dispatch_even_without_object_categor
             .find(|s| s.operation == operation)
             .unwrap()
             .clone();
-        let inputs = spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect();
+        let inputs = spec
+            .inputs
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
         let outputs = spec
             .outputs
             .iter()
-            .map(|p| (p.name.clone(), p.ty))
+            .map(|p| (p.name.clone(), p.ty.clone()))
             .collect();
         let kind = if spec.kind == HostOperationKind::Task {
             NodeKind::HostTask {
@@ -1127,7 +1137,7 @@ fn host_object_category_diagnostic_locates_host_call_without_argument_text() {
             inputs: spec
                 .inputs
                 .iter()
-                .map(|port| (port.name.clone(), port.ty))
+                .map(|port| (port.name.clone(), port.ty.clone()))
                 .collect(),
             outputs: Default::default(),
         },
@@ -1281,11 +1291,15 @@ fn host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_resu
         "create",
         NodeKind::HostTask {
             operation: spec.operation,
-            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
             outputs: spec
                 .outputs
                 .iter()
-                .map(|p| (p.name.clone(), p.ty))
+                .map(|p| (p.name.clone(), p.ty.clone()))
                 .collect(),
         },
     ));
@@ -1508,6 +1522,7 @@ fn public_service_receives_current_charged_bytes_before_dispatch() {
     g.connect_execution("entry", "then", "service").unwrap();
     let (mut p, key) = program(g, "entry", vec![]);
     let signature = PublicInterfaceSignature {
+        required_library_types: Default::default(),
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],
@@ -1867,3 +1882,78 @@ mod collection_tests;
 
 #[path = "invocation_local_tests.rs"]
 mod local_tests;
+
+#[path = "invocation_library_tests.rs"]
+mod library_tests;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn runtime_bytes_variable_passes_vm_without_scalar_budget_or_body_cast() {
+    let scope = scope();
+    let issuer = crate::BytesIssuer::new(scope.run, Default::default()).unwrap();
+    issuer.register_owner(scope.owner).unwrap();
+    let lease = issuer
+        .input(scope.owner, &vec![7; 2 * 1024 * 1024])
+        .unwrap();
+    let variable = cell_id::SystemIdGenerator.generate();
+    let output: PortId = cell_id::SystemIdGenerator.generate();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "bytes",
+        NodeKind::GetVariable {
+            variable,
+            ty: ValueType::Bytes,
+        },
+    ));
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Bytes)]),
+        },
+    ));
+    graph
+        .connect("bytes", "out", "return", &output.to_string())
+        .unwrap();
+    graph.connect_execution("start", "then", "return").unwrap();
+    let (mut program, key) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: output,
+            name: "bytes".into(),
+            ty: ValueType::Bytes,
+        }],
+    );
+    program
+        .variables
+        .insert(variable, (ValueType::Bytes, Value::None));
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Bytes(lease.clone()));
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope,
+        NamedValues::new(),
+        Default::default(),
+    )
+    .unwrap();
+    let outcome = vm.step(&mut host, 1000);
+    let InvocationState::Completed(outputs) = outcome.state else {
+        panic!("Bytes VM did not complete: {:?}", outcome.state);
+    };
+    let result = &outputs[&output];
+    assert_eq!(result, &Value::Bytes(lease.clone()));
+    assert!(vm.budget.remaining_bytes() > 1024 * 1024);
+    assert_eq!(
+        vm.budget.remaining_bytes_processing(),
+        crate::MAX_BYTES_PROCESSING - 2 * 1024 * 1024
+    );
+    drop(vm);
+    drop(host);
+    drop(lease);
+    let Value::Bytes(result) = result else {
+        panic!("exact Bytes output")
+    };
+    assert_eq!(issuer.pin(scope.owner, result).unwrap().as_slice()[0], 7);
+}

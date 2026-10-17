@@ -1,0 +1,184 @@
+{
+  "tamper": {
+    "case": "buffer",
+    "fault_mode": "tamper",
+    "captured_utc": "2026-10-16T23:21:01.336282+00:00",
+    "original_journal": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/tamper/journal.json",
+      "sha256": "570b9af19621010cfb5ab9e6119dbe78d42725bcf1ed5469aefa555941e3e29f",
+      "scope": "point-in-time snapshot; Root may continue separate case later"
+    },
+    "stage": "awaiting_root_fault_proof",
+    "run": "bprun:01a146fd-0c1c-7ae3-b10f-7a9cdadce011",
+    "source_identity": {
+      "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+      "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+      "session_generation": 3
+    },
+    "last_observation": {
+      "state": "completed",
+      "run": "bprun:01a146fd-0c1c-7ae3-b10f-7a9cdadce011",
+      "tasks": 0,
+      "waiting": 0,
+      "diagnostics": [
+        {
+          "kind": "host",
+          "message_redacted": true
+        }
+      ],
+      "author_history_changed": false,
+      "source_stale": false
+    },
+    "Query_checks": [
+      {
+        "key": "read-0004-fault-arm-full",
+        "operation": "93895ae3-7891-4822-8e54-ece93b013ddd",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0013-fault-arm-save-exact",
+        "operation": "5e5de0bc-99b1-4816-8b99-786bd681547e",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0025-fault-before-run-exact",
+        "operation": "f5f96fdc-9792-4b2e-baf8-3514872b8658",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0037-fault-terminal-author-exact",
+        "operation": "dcb57ea2-7157-4180-a75c-1dce1dfd3001",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0043-pre-ui-stop-author-exact",
+        "operation": "c6c5ae27-4973-4255-8a5a-856e28f04cc7",
+        "full_query_equal": true
+      }
+    ],
+    "accepted_fault_case": false,
+    "pending": "actual RootUI original text/screenshot unavailable during renewedMaclock; machinefailure+Stop alone not fullpass",
+    "helper_restored": {
+      "original_signed_bytes_restored": true,
+      "sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+      "mode": 33261,
+      "helper_signature": {
+        "argv": [
+          "/usr/bin/codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "bundle_signature": {
+        "argv": [
+          "/usr/bin/codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app"
+        ],
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "no_resign_performed": true
+    }
+  },
+  "crash": {
+    "case": "buffer",
+    "fault_mode": "crash",
+    "captured_utc": "2026-10-16T23:21:01.500896+00:00",
+    "original_journal": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/crash/journal.json",
+      "sha256": "13bade9886b7e4f9e9996f67813115f2f14b2938a73ddd9dcc847ac84159b7dd",
+      "scope": "point-in-time snapshot; Root may continue separate case later"
+    },
+    "stage": "closed_not_accepted",
+    "run": "bprun:01a14700-2ab7-7811-8ec4-e4a64063fdeb",
+    "source_identity": {
+      "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+      "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+      "session_generation": 3
+    },
+    "last_observation": {
+      "state": "completed",
+      "run": "bprun:01a14700-2ab7-7811-8ec4-e4a64063fdeb",
+      "tasks": 0,
+      "waiting": 0,
+      "diagnostics": [],
+      "author_history_changed": false,
+      "source_stale": false
+    },
+    "Query_checks": [
+      {
+        "key": "read-0004-fault-arm-full",
+        "operation": "bb808add-d9c9-4e55-9600-64661e04eab0",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0013-fault-arm-save-exact",
+        "operation": "8c7d1558-b2b4-4bd3-97e4-f8d9f578b607",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0025-fault-before-run-exact",
+        "operation": "26170a86-9b77-46a6-bbba-53b763197238",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0097-not-observed-pre-stop",
+        "operation": "24e954d7-994b-46e2-8bdd-79fb62206adb",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0103-not-observed-post-stop",
+        "operation": "3f6c0940-5cb1-4741-97ef-8052d1f86991",
+        "full_query_equal": true
+      },
+      {
+        "key": "read-0109-not-observed-final-query",
+        "operation": "a54f48f0-7cfd-4179-aa6a-5d786e7cbe4f",
+        "full_query_equal": true
+      }
+    ],
+    "accepted_fault_case": false,
+    "crash_signal_sent": false,
+    "reason": "ps watcher did not observe exact short-lived helper; actual Run completed without diagnostic; not a crash pass",
+    "last_halt": "No machine-visible failure; cannot claim helper refusal",
+    "closure": "normal completed, no machinefault; exactStop/fullQuery/history/noopSave, NOT crashsuccess",
+    "final_validated_save": {
+      "command": {
+        "command_id": "projectcmd:01a14701-f647-7671-8df0-cb08dc622550",
+        "diagnostics": [],
+        "diff": {
+          "changes": [],
+          "from_revision": 30,
+          "history": {
+            "can_redo": false,
+            "can_undo": false,
+            "redo_len": 0,
+            "undo_len": 0
+          },
+          "to_revision": 30
+        },
+        "history": {
+          "can_redo": false,
+          "can_undo": false,
+          "redo_len": 0,
+          "undo_len": 0
+        },
+        "revision": 30,
+        "status": "validated"
+      },
+      "saved_through": {
+        "seq": 0,
+        "session": "projectedit:01a146f9-c282-7860-957a-1fdaf2c1543a"
+      }
+    }
+  }
+}

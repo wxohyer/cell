@@ -1,0 +1,21 @@
+{
+  "kind": "typed-evidence-finalization-static-receipt",
+  "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-typed/runtime-observation.compact.json",
+  "sha256": "86fb6a6b85783102a5c0e23520c0c82160ad262289ccc6b6b0bea287112275de",
+  "screenshots": 10,
+  "dom_refs": 4,
+  "inventory_files_equal": 6,
+  "bridge_executed": false,
+  "ui_executed": false,
+  "cargo_executed": false,
+  "main_modified": false,
+  "buffer_finalized": false,
+  "transcription_correction": {
+    "field": "cold Run short label",
+    "before": "6adc3bb2455",
+    "after": "6fadc3bb2455",
+    "basis": "Re-read both original cold output and cold stopped/save screenshots; 12-character visible short label",
+    "compact_before_sha256": "fe453cb55a10a9a1d1522fa07e224c5eac7ec02e709b2084ea5a547f338ac8e4",
+    "corrected_utc": "2026-10-16T21:21:50.380704+00:00"
+  }
+}

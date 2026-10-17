@@ -1,0 +1,23 @@
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.14s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_runtime-a06ba2d515eb306b)
+
+running 1 test
+test library_capture_tests::capture_runtime_error_value_budget_keeps_structured_budget_classification ... FAILED
+
+failures:
+
+---- library_capture_tests::capture_runtime_error_value_budget_keeps_structured_budget_classification stdout ----
+
+thread 'library_capture_tests::capture_runtime_error_value_budget_keeps_structured_budget_classification' (1466442) panicked at runtime/src/library_capture_tests.rs:438:10:
+capture budget is a structured library error
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    library_capture_tests::capture_runtime_error_value_budget_keeps_structured_budget_classification
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 210 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p cell_runtime --lib`

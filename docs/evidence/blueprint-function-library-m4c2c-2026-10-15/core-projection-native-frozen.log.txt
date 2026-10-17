@@ -1,0 +1,15 @@
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.92s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint-d93b31f71d2e0ecc)
+
+running 8 tests
+test library_projection_tests::library_projection_late_bad_or_missing_tuple_items_materialize_no_prefix ... ok
+test library_projection_tests::library_projection_full_typed_tuple_roundtrips_actual_source_and_all_supported_leaves ... ok
+test library_projection_tests::library_projection_tightened_budgets_refuse_before_materialization_and_scratch_is_explicit ... ok
+test library_projection_tests::library_projection_candidate_type_field_variant_and_outer_context_ids_are_exact ... ok
+test library_projection_tests::library_projection_excludes_runtime_bindings_none_bytes_and_nonfinite_candidates ... ok
+test library_projection_tests::library_projection_candidate_numeric_rounding_zero_and_i64_endpoints_are_checked_before_construction ... ok
+test library_projection_tests::library_projection_wasm_package_project_asset_revision_are_part_of_the_exact_source ... ok
+test library_projection_tests::library_projection_same_shape_foreign_full_sources_and_tables_never_gain_the_binding_source ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 183 filtered out; finished in 0.01s

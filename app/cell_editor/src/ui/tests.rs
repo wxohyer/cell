@@ -261,6 +261,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                         .output()
                         .id("session-recovery-panel")
                         .unwrap(),
+                    app.ids.function_library_panel,
                     app.declarative.output().id("shared-event-modal").unwrap(),
                     app.ids.project_modal,
                     app.ids.project_settings_modal,
@@ -791,7 +792,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 25);
+    assert_eq!(groups[0].items.len(), 28);
     assert_eq!(
         groups[0]
             .items
@@ -800,6 +801,41 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .count(),
         1,
     );
+    assert_eq!(
+        groups[0].items[4..8]
+            .iter()
+            .map(|item| item.command.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "file.save-project",
+            "file.export-saved-native-run",
+            "file.export-saved-web-run",
+            "file.project-settings",
+        ],
+        "saved Native/Web exports belong after Save and before Project Settings",
+    );
+    for (command, title) in [
+        (
+            "file.export-saved-native-run",
+            "导出已保存运行包（Native）…",
+        ),
+        ("file.export-saved-web-run", "导出已保存运行包（Web）…"),
+    ] {
+        let matching = groups[0]
+            .items
+            .iter()
+            .filter(|item| item.command == command)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "export command must be unique: {command}"
+        );
+        let export = matching[0];
+        assert_eq!(export.title, title);
+        assert!(!export.enabled, "export needs an opened project: {command}");
+        assert_eq!(export.accelerator.as_deref(), None);
+    }
     assert!(
         groups[0]
             .items
@@ -818,6 +854,12 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .iter()
             .any(|item| item.command == "file.import-audio")
     );
+    assert!(groups[0].items.iter().any(|item| {
+        item.command == "file.import-function-package" && item.title == "导入函数包…"
+    }));
+    assert!(groups[2].items.iter().any(|item| {
+        item.command == "run.function-library-authorization" && item.title == "函数包执行授权…"
+    }));
     assert!(
         !groups[0]
             .items
@@ -825,7 +867,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .any(|item| item.command == "file.import-project")
     );
     assert_eq!(groups[1].items.len(), 9);
-    assert_eq!(groups[2].items.len(), 6);
+    assert_eq!(groups[2].items.len(), 7);
     assert_eq!(
         groups[3]
             .items
@@ -1004,6 +1046,16 @@ fn windows_and_web_use_left_aligned_title_bar_menu_widget() {
                     platform == PlatformKind::Web
                 );
                 assert_eq!(menu.item_enabled("file.import-glb"), Some(false));
+                assert_eq!(
+                    menu.item_enabled("file.import-function-package"),
+                    Some(false),
+                    "external package import must be present in the shared window menu",
+                );
+                assert_eq!(
+                    menu.item_enabled("run.function-library-authorization"),
+                    Some(false),
+                    "execution authorization must be present before a project is opened",
+                );
                 widget.bounds()
             })
             .unwrap();

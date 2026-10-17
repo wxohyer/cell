@@ -1,0 +1,154 @@
+{
+  "scope": "17ownedcode paths only, not fullworkspace/binary/source equivalence",
+  "Main_base": "e562ff4c69d3f32b00f876ac55e51f3fb92cd1b7",
+  "Native_final_source": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+  "Native_product": "native-r11/product-handoff.json",
+  "Web_v2_final_source": "c46aba502643a73902081da507b7bee8fb71d8ad",
+  "Web_v2_product": "web-r11-v2/product-receipt.json",
+  "paths": [
+    {
+      "path": "app/cell_editor/src/application_runtime_host.rs",
+      "Main_sha256": "0a743440025fdfb5ef7986d5d6cd9fa681aa5e09c5dffa5a0d41606ef3855ce5",
+      "Native_sha256": "0a743440025fdfb5ef7986d5d6cd9fa681aa5e09c5dffa5a0d41606ef3855ce5",
+      "Web_sha256": "0a743440025fdfb5ef7986d5d6cd9fa681aa5e09c5dffa5a0d41606ef3855ce5",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/library_sync_number.rs",
+      "Main_sha256": "08f57d73e24deda1161c47652715f9e53494b8863a89283adbd5e0951bcb85b5",
+      "Native_sha256": "bb6a1204d7196ab75b697515ac7aa6f16411a8d852bf051127a44d262c609b93",
+      "Web_sha256": "08f57d73e24deda1161c47652715f9e53494b8863a89283adbd5e0951bcb85b5",
+      "Main_equals_Native_fullfile": false,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/sync_instance_factory.rs",
+      "Main_sha256": "5b7ebbbd71e885d6730f37b2fc1df516e312bd66262709efb0a8af93aa149637",
+      "Native_sha256": "5b7ebbbd71e885d6730f37b2fc1df516e312bd66262709efb0a8af93aa149637",
+      "Web_sha256": "5b7ebbbd71e885d6730f37b2fc1df516e312bd66262709efb0a8af93aa149637",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/sync_instance_factory_tests.rs",
+      "Main_sha256": "cf9191d524b5d2b98c9c234ae3865b04f0c3dabb2a6904ac9002cf517c5f495e",
+      "Native_sha256": "cf9191d524b5d2b98c9c234ae3865b04f0c3dabb2a6904ac9002cf517c5f495e",
+      "Web_sha256": "cf9191d524b5d2b98c9c234ae3865b04f0c3dabb2a6904ac9002cf517c5f495e",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/frozen_sync_input.rs",
+      "Main_sha256": "fd94358d5bc2079cbc4d381958ebc43f13c0a23416eabcf0b957f3c02fbea700",
+      "Native_sha256": "fd94358d5bc2079cbc4d381958ebc43f13c0a23416eabcf0b957f3c02fbea700",
+      "Web_sha256": "fd94358d5bc2079cbc4d381958ebc43f13c0a23416eabcf0b957f3c02fbea700",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/lib.rs",
+      "Main_sha256": "7b70cf180668542a0f65e6e88c9bce420a721bbbbca2c6698d58c1d11a7bed20",
+      "Native_sha256": "7b70cf180668542a0f65e6e88c9bce420a721bbbbca2c6698d58c1d11a7bed20",
+      "Web_sha256": "7b70cf180668542a0f65e6e88c9bce420a721bbbbca2c6698d58c1d11a7bed20",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/blueprint_edit_tests.rs",
+      "Main_sha256": "03d04aed03a8910f3fc95215eaf40c8b369778250d1995b5ace0568a3c053d50",
+      "Native_sha256": "03d04aed03a8910f3fc95215eaf40c8b369778250d1995b5ace0568a3c053d50",
+      "Web_sha256": "03d04aed03a8910f3fc95215eaf40c8b369778250d1995b5ace0568a3c053d50",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/sync_instance_reuse_tests.rs",
+      "Main_sha256": "7cd1a560cdc487d41b40809d9b2371bf09af1972ba252272841e60f7c30de3ca",
+      "Native_sha256": "7cd1a560cdc487d41b40809d9b2371bf09af1972ba252272841e60f7c30de3ca",
+      "Web_sha256": "7cd1a560cdc487d41b40809d9b2371bf09af1972ba252272841e60f7c30de3ca",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/sync_number_business_tests.rs",
+      "Main_sha256": "6b2c406d40f1f2546efe69611b92e8f97fa12267189a13035139e03e4a21eccb",
+      "Native_sha256": "6b2c406d40f1f2546efe69611b92e8f97fa12267189a13035139e03e4a21eccb",
+      "Web_sha256": "6b2c406d40f1f2546efe69611b92e8f97fa12267189a13035139e03e4a21eccb",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/sync_number_tests.rs",
+      "Main_sha256": "0e284890c2a516abbc419020871a01d08fcf9759bdf87c0440faa7254bee6d11",
+      "Native_sha256": "0e284890c2a516abbc419020871a01d08fcf9759bdf87c0440faa7254bee6d11",
+      "Web_sha256": "0e284890c2a516abbc419020871a01d08fcf9759bdf87c0440faa7254bee6d11",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/runtime_options.rs",
+      "Main_sha256": "9355b97d7bece90e4353781c63e75ffa05bb03da774252485e958fcee0a9d3c7",
+      "Native_sha256": "9355b97d7bece90e4353781c63e75ffa05bb03da774252485e958fcee0a9d3c7",
+      "Web_sha256": "9355b97d7bece90e4353781c63e75ffa05bb03da774252485e958fcee0a9d3c7",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/function_library_integration.rs",
+      "Main_sha256": "08357c3a2c5b12752688b9edfcdae24e680d271e429686cd42893d0a100c32cc",
+      "Native_sha256": "08357c3a2c5b12752688b9edfcdae24e680d271e429686cd42893d0a100c32cc",
+      "Web_sha256": "08357c3a2c5b12752688b9edfcdae24e680d271e429686cd42893d0a100c32cc",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/tools/check-sync-reuse-report.py",
+      "Main_sha256": "4972015a86c097b27157b5ffcf570f02f8bb40a6aa05860070665b24f74770a7",
+      "Native_sha256": "4972015a86c097b27157b5ffcf570f02f8bb40a6aa05860070665b24f74770a7",
+      "Web_sha256": "4972015a86c097b27157b5ffcf570f02f8bb40a6aa05860070665b24f74770a7",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "app/cell_editor/src/library_diagnostics.rs",
+      "Main_sha256": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+      "Native_sha256": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+      "Web_sha256": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "eui_components/src/workbench.rs",
+      "Main_sha256": "bffe5e6cbc72b9299733692b9d6b56746ebbb141e27e0b2b2b8ce4dcdb76d424",
+      "Native_sha256": "bffe5e6cbc72b9299733692b9d6b56746ebbb141e27e0b2b2b8ce4dcdb76d424",
+      "Web_sha256": "bffe5e6cbc72b9299733692b9d6b56746ebbb141e27e0b2b2b8ce4dcdb76d424",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "eui_components/src/workbench/chrome.rs",
+      "Main_sha256": "23227b16bc7136f46feedafcc8ae75753c959a7a0f7f70d39efe32ca616e7fcd",
+      "Native_sha256": "23227b16bc7136f46feedafcc8ae75753c959a7a0f7f70d39efe32ca616e7fcd",
+      "Web_sha256": "23227b16bc7136f46feedafcc8ae75753c959a7a0f7f70d39efe32ca616e7fcd",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": true
+    },
+    {
+      "path": "eui_components/src/workbench/tests.rs",
+      "Main_sha256": "0d951d2d58f6ab9932da7d435c6d6199ba9768fe01a6693a7a213df629e9401d",
+      "Native_sha256": "0d951d2d58f6ab9932da7d435c6d6199ba9768fe01a6693a7a213df629e9401d",
+      "Web_sha256": "b79428341d8d01f826224ad533526a4a91222feef944bd3e6743b0f9ccf171af",
+      "Main_equals_Native_fullfile": true,
+      "Main_equals_Web_fullfile": false
+    }
+  ],
+  "Native_fullfile_equal": 16,
+  "Native_difference": "library_sync_number.rs adds only cfgwasm32 diagnostic detail; Native original check_gate retained, reviewed exact 10c→0035 diff; other16 fullbytes equal2bad",
+  "Web_fullfile_equal": 16,
+  "Web_difference": "Main tests0d951 final causal fixture vs Webc46 testsb794 original UI8; cfgtest-only excluded from Web production. workbenchbffe/chrome23227/policy2ac exact. No rebuild implied by test-only supplement.",
+  "actual_evidence_scope": "Native backend/modes/cold retainedr06; Web4ms backend/modes/cold/revoke retainedr11v1 source3a9; final Native2bad/Webc46 UI-only dual-platform actual complete per ui/final-dual-platform-actual.json; no pass relabelling",
+  "shared_final_receipt": "ui/shared-actual-final-receipt.json",
+  "reference_refresh": "ui/reference-finalization.json",
+  "new_Main_Cargo_or_UI": false
+}

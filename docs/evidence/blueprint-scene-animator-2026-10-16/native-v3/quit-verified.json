@@ -1,0 +1,18 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "instances": [
+      {
+        "build": "cell_editor 0.1.0:304527712:1792160320198220088",
+        "executable": "/Volumes/App/codex/cell-material-preview-fix/apps/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+        "instance": "ac7ecd60-41ef-4fb5-81ff-13e30697f041",
+        "pid": 48709,
+        "protocol": 1,
+        "schema_id": "cell.automation_instance",
+        "socket": "/tmp/cell-editor-baseline-1-501/ac7ecd60-41ef-4fb5-81ff-13e30697f041.sock",
+        "started_unix_ms": 1792160348536
+      }
+    ]
+  }
+}

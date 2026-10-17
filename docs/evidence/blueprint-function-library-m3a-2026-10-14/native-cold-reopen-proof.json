@@ -1,0 +1,21 @@
+{
+  "before_pid": 93822,
+  "after_pid": 94344,
+  "before_instance": "bc328ba6-889c-4e9b-bc48-80f09f275fa7",
+  "after_instance": "22398bef-cae0-4fb9-9487-81c65393e4b7",
+  "normal_exit_verified": true,
+  "complete_author_result_equal": true,
+  "project_revision": 10,
+  "document_revision": 7,
+  "dirty": false,
+  "gui_nodes": 3,
+  "gui_connections": 2,
+  "confirmed_value": 0.30000001192092896,
+  "runtime_output": 0.30000001192092896,
+  "run_display_id": "e0414a9ea1a5",
+  "run_stopped": true,
+  "after_run_complete_author_result_equal": true,
+  "render_host_trace": "native-host-trace.log",
+  "present_verified": true,
+  "screenshot": "native-controlled-cold-output.png"
+}

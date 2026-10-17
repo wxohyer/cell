@@ -81,6 +81,9 @@ UI 和 GUI 不建立另一份作者正文或历史。
 受支持的 Blueprint scalar、move、member delta 校验完整 owner/definition/graph/node scope、
 声明类型及引用不变性；warm 编辑和 Undo/Redo 不做整宿主 codec/snapshot。
 Shared、无 Inline 附件及其他宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
+Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的实际合同与签名 reducer；
+宿主先核验冻结附件与完整 NodeRef，再委派模式切换或严格同模式证明。
+同模式受理保持作者正文、Revision、历史与游标，不能用空语义 Diff 跳过授权或来源验证。
 字节正文读取、保存或完整 fallback 才 materialize 当前定义与宿主结构，保留所有 Widget、CSS、
 公开 Slot、资源实例与 settings。
 
@@ -105,3 +108,29 @@ cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 
 运行预览接入见 [UI Frontend](../../frontend/ui/README.md)，统一编辑入口见
 [Cell Editor](../../app/cell_editor/README.md)。
+
+## 库类型公开构造参数
+
+构造 Property 写入必须使用 `apply_action_with_sources` 的真实授权 descriptors。
+Adapter 从实际 UI 端点与 Inline/Shared 代码来源重建完整 signature，核对 endpoint、Project、
+code owner 和只读库合同，再按实际 Definition 归一候选。库类型的 f32、数值范围、正零与
+有限 Color/Vector 复用函数库合同；有限 HDR 和负分量不钳制。查询同样使用带实际来源的
+signature 生成器，`required_library_types.reference_owner` 不由 UI 端点猜测。
+
+公开查询的 `ui.constructor_exports` 和 `ui.resource_contract` 是构造表单需要的完整操作合同，
+不使用 16 KiB 展示摘要。单项合同复用 Project 正式查询的 2 MiB 上限，超限明确返回
+`BudgetExceeded`；完整响应仍计入同一查询的 schema、节点与响应总预算。附件和实例正文的
+只读展示投影保留原 16 KiB 摘要策略。应用收到截断、缺字段或畸形合同会显示错误并禁止
+确认，不能把未知接口解释成“无公开属性”。
+
+保存、重开、粘贴与整份正文替换对库构造 literal 使用同一个借用 canonical 校验；未舍入
+Number32 或负零不能通过别的写入入口持久化。普通 Definition 的既有数值政策保持。
+清除 override 核对完整原 member 引用；只有 ExportId 相同而 Definition 不同仍拒绝。
+memory-first 未保存作者状态中已退休的覆盖可按原确切身份修复后再保存；正式发布仍拒绝
+制造悬空构造覆盖。清除不用制造默认值或授予执行来源。
+
+constructor set/reset 与资源 rebind 的来源发现使用临时关系投影：仅去掉本次 export 的
+旧覆盖，或临时替换 rebind 的资源并保留 instance 身份；不会产生 Diff、作者 ID 或历史。
+正式 reducer 仍从原 bytes 和 expected revision 执行并验证完整候选。UI 组合操作明确走
+完整 Adapter，避免先检查旧增量缓存而挡住修复。GUI 复合 Inspector、窗口运行和磁盘冷重开
+验收另行记录，这些规则不声明窗口验收完成。

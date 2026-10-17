@@ -1,0 +1,11 @@
+{
+  "scope": "only four C3c-owned documentation paths within67, preserve accepted C3b text",
+  "paths": [
+    "app/cell_editor/README.md",
+    "app/cell_editor/docs/external-public-number.md",
+    "blueprint_function_wasm/README.md",
+    "blueprint_function_wasm/docs/public-number-host-task.md"
+  ],
+  "Native_source_impact": false,
+  "pending": "Main Web r2/source receipt/Root final acceptance; no fabricated new App19"
+}

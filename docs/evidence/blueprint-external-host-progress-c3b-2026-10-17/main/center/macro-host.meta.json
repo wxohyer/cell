@@ -1,0 +1,31 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/macro-host.json",
+    "bytes": 2734070,
+    "sha256": "bf8a3bcd3db4bdb62b72004d2b2fb12a79e3fa6ba4c2d16e94ac8dfa0b425098",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "macro-host",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_macros",
+      "--lib",
+      "external_host_task_profile_is_explicit_and_keeps_old_guest_abi_separate",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:10:01.442470+00:00",
+    "elapsed_seconds": 44.0268083330011,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "342d7020bb4a4a8fba3a430e34e1009c6de598ae02d8184a0e030199cd37817a"
+  }
+}

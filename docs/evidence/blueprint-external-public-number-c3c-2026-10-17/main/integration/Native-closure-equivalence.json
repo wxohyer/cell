@@ -1,0 +1,31 @@
+{
+  "scope": "actual Main effective Native production/cfgtest source projection; only cfgtest declaration-order normalization, explicit noncompiled doc updates",
+  "Main_base": "2911e6e4ade1e3dd7872481bf4d4919134f9bc83",
+  "original_preintegration_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3c-preintegration-r01/cfgtest-module-order-normalization.json",
+  "original2872_hash": "3287ffd63ce01ccaf86e23f8ef66288db730e3f47d6343709cf8ea9823610eb8",
+  "two_new_documentation_only_differences": [
+    {
+      "path": "app/cell_editor/docs/external-public-number.md",
+      "frozen_C3c": "d5365df096637e3d92f4669a0613fd508bb680a9245e626d4dcac68e83a83e87",
+      "Main": "b7ede310cbb7ee313f3afe2b6fdcc61f014dfb4421a3f5bb0cf3407d1aede628",
+      "reason": "phase-owned documentation status update; no Native compile or named test runtime input"
+    },
+    {
+      "path": "blueprint_function_wasm/docs/public-number-host-task.md",
+      "frozen_C3c": "be4f9ada6ea9006b8a969e88091a9604558e8165ad6d5c34697592b7677ab29c",
+      "Main": "7e5f40787bfdd59be1ab79d07b6acf0b9e822559cfc6dc516ea57008abef9148",
+      "reason": "phase-owned documentation status update; no Native compile or named test runtime input"
+    }
+  ],
+  "no_Rust_reference_to_two_docs": true,
+  "ui_normalized_sha256": "2615485cb26935df743e03391934a9e01c90cb088cfc0c8a111def410666f0dc",
+  "ui_parent_and_child_bodies_exact_frozen": true,
+  "actual_Native_input_count": 2870,
+  "frozen_and_actual_Main_same_hash": "02f3b8ffbd13a4a734abb16def9d4a88b5bf0241f50091a5bef4dd4a9be2badd",
+  "input_map": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3c-integration/Native-normalized-input-map.json",
+  "original_test_scope_inherited_not_rerun": true,
+  "no_App_recompile_for_module_order": true,
+  "all_40_local_Cargo_manifests_and_root_lock_toolchain_equal": true,
+  "must_preserve_target_features_helper1bba_and_original_artifact_identity": true,
+  "full_Main_snapshot_will_guard_all_docs_and_Web_sources_separately": true
+}

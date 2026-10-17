@@ -18,6 +18,31 @@ struct LibraryHost<'a> {
     library: &'a library_document::LibraryDocument,
 }
 impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for LibraryHost<'_> {
+    fn is_ui_resource_binding(
+        &self,
+        binding: BindingId,
+        _: Option<&cell_project::ProjectDomainAssetReference>,
+    ) -> bool {
+        matches!(
+            self.library.requirements.bindings.get(&binding),
+            Some(BindingRequirement::Resource {
+                resource_kind: ResourceKind::Ui,
+                ..
+            })
+        )
+    }
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        Some(self.library.requirements.host_kind)
+    }
+    fn local_object_kind(
+        &self,
+        binding: &BindingId,
+    ) -> Result<blueprint_definition::ObjectKind, ProjectCommandError> {
+        match self.library.requirements.bindings.get(binding) {
+            Some(BindingRequirement::Local { object_kind }) => Ok(*object_kind),
+            _ => Err(error("Library target requires its declared local category")),
+        }
+    }
     fn abstract_local(&self, binding: BindingId) -> Result<Option<BindingId>, ProjectCommandError> {
         Ok(matches!(
             self.library.requirements.bindings.get(&binding),
@@ -228,6 +253,11 @@ impl Default for BlueprintLibraryProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_error_mode"
+            || crate::function_library::is_context_request(request)
+            || crate::function_library::is_override_request(request)
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::program_adapter::incremental::LIBRARY_SCHEMA)
     }
@@ -266,6 +296,18 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         Ok(crate::public_interface::merge_relation_checks([
             ProjectDomainRelationCheck::Require(saved),
             ProjectDomainRelationCheck::RequireAuthor(author),
+        ]))
+    }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        Ok(crate::public_interface::merge_relation_checks([
+            self.query_source_requirements(asset, bytes, sources)?,
+            crate::function_library::request_source_requirements(request, sources)?,
         ]))
     }
     fn query_snapshot_with_sources(
@@ -410,13 +452,19 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 export.id,
             );
             if let Some(node) = snapshot.nodes.iter_mut().find(|n| n.reference == reference)
-                && let Ok(mut signature) = crate::public_interface_signature(
+                && let Ok(mut signature) = crate::public_interface_signature_with_source(
                     &document.definition,
                     QualifiedInterface {
                         project: project.into_raw(),
                         owner_asset: asset.into_raw(),
                         definition: document.definition.id,
                         export: export.id,
+                    },
+                    DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: document.definition.id,
+                        pinned_revision: None,
                     },
                 )
             {
@@ -453,30 +501,20 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 },
             );
             root.properties.insert(
+                "behavior.library_types".parse().unwrap(),
+                SemanticProperty {
+                    value: crate::public_interface::bounded_readonly_metadata(
+                        &document.definition.library_imports,
+                    ),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            root.properties.insert(
                 "behavior.import_types".parse().unwrap(),
                 SemanticProperty {
-                    value: SemanticValue::List(
-                        document
-                            .definition
-                            .imports
-                            .iter()
-                            .filter(|i| {
-                                !i.signature.required_types.is_empty()
-                                    || !i.signature.required_import_types.is_empty()
-                            })
-                            .map(|i| {
-                                SemanticValue::Object(BTreeMap::from([
-                                    (
-                                        "behavior.import".parse().unwrap(),
-                                        SemanticValue::Text(i.id.to_string()),
-                                    ),
-                                    (
-                                        "behavior.signature".parse().unwrap(),
-                                        crate::public_interface::signature_value(&i.signature),
-                                    ),
-                                ]))
-                            })
-                            .collect(),
+                    value: crate::public_interface::readonly_import_type_metadata(
+                        &document.definition,
                     ),
                     mutable: false,
                     sensitive: false,
@@ -539,6 +577,16 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_sources(asset, bytes, revision, request, &Default::default())
+    }
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         let mut document = library_document::decode_library(bytes)?;
         let before = self.snapshot(asset, revision, &document)?;
         let target = before
@@ -591,8 +639,14 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             };
             body.definition.main_event_graph = Some(main);
         }
-        let applied =
-            apply_behavior_request(asset.into_raw(), revision, Some(&body), request, &host)?;
+        let applied = crate::behavior::apply_behavior_request_with_sources(
+            asset.into_raw(),
+            revision,
+            Some(&body),
+            request,
+            &host,
+            descriptors,
+        )?;
         document.definition = applied
             .behavior
             .ok_or_else(|| error("Library body cannot be removed by host action"))?

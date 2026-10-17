@@ -32,6 +32,7 @@ pub struct ProjectChangeSet {
     pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
     pub(crate) relation_evidence: crate::domain_relations::ProjectRelationEvidence,
     semantic_mapping: Vec<(cell_semantics::SemanticRef, cell_semantics::SemanticRef)>,
+    verified_domain_noop: bool,
 }
 
 impl ProjectChangeSet {
@@ -268,6 +269,7 @@ impl ProjectChangeSet {
             external_inputs: None,
             relation_evidence,
             semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
         }
     }
     pub(crate) fn from_domain_delta(
@@ -332,7 +334,49 @@ impl ProjectChangeSet {
             external_inputs: None,
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
         }
+    }
+
+    /// Internal review material for an authorized, domain-proven no-op. It has
+    /// no reversible operations and must never be installed into history.
+    pub(crate) fn from_verified_domain_noop(
+        id: ChangeSetId,
+        label: &str,
+        catalog: &db::ResourceCatalog,
+        asset: AssetId,
+    ) -> Self {
+        let required =
+            crate::AuthorizationRequirement::asset(catalog, "project.domain.edit", asset);
+        Self {
+            id,
+            label: label.into(),
+            merge_key: None,
+            affected_assets: vec![asset],
+            dependency_impact: ProjectDependencyImpact {
+                affected_assets: vec![asset],
+                blocking_dependents: Vec::new(),
+            },
+            operations: ChangeSet::new(id, label),
+            forward_changes: Vec::new(),
+            reverse_changes: Vec::new(),
+            capability: "project.domain.edit".into(),
+            forward_requirements: vec![required.clone()],
+            reverse_requirements: vec![required],
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            external_inputs: None,
+            relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
+            verified_domain_noop: true,
+        }
+    }
+
+    pub(crate) fn is_verified_domain_noop(&self) -> bool {
+        self.verified_domain_noop
+            && self.operations().is_empty()
+            && self.forward_changes.is_empty()
+            && self.reverse_changes.is_empty()
     }
 
     pub(crate) fn is_domain_delta(&self) -> bool {
@@ -414,6 +458,7 @@ impl ProjectChangeSet {
             external_inputs: None,
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
         }
     }
 
@@ -635,6 +680,7 @@ impl ProjectChangeSet {
             external_inputs: None,
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
+            verified_domain_noop: false,
         }
     }
 

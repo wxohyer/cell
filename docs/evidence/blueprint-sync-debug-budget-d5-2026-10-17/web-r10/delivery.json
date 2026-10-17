@@ -1,0 +1,47 @@
+{
+  "scope": "D5 ready and served HTTP14 exact; actual Editor pending dedicated acceptance; Native original r06 retained, no new test pass",
+  "head": "9f2b8bf44db0f6a969af81f031a0de7833c3f30a",
+  "URL": "http://127.0.0.1:18210/",
+  "server_session": 80481,
+  "module": [
+    {
+      "relative": "cell_editor-738be8317ae730fa_bg.wasm",
+      "url": "http://127.0.0.1:18210/cell_editor-738be8317ae730fa_bg.wasm",
+      "status": 200,
+      "size": 101500463,
+      "sha256": "4a22f9061e2eefc6e6c94914ceb1c155ab541b68b2c41aaa9a922f375fe11abd",
+      "content_type": "application/wasm"
+    }
+  ],
+  "files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/source.json",
+      "sha256": "18245c7ea52a5a15ccf7215d296184edb31f0328b34fec4e2d2e792b4efe3440"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/web-product-receipt.json",
+      "sha256": "837f78c7c2998c88ed90154320ba937919b640499f93c387ad5a62a666936027"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/server-change.json",
+      "sha256": "a04c458f74344216c56daa50d1d4ea3b79f025ab3772f33f8e8df9b4d025d411"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/server-change-http14.json",
+      "sha256": "957d2feb5d7dea690fd5642810f5466472543c60876c2dc6482d5436ba3f413a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/D4-to-D5-input-delta.json",
+      "sha256": "636a19c0f20d2958db68c2f533dd13b219a1b1182cbc51378fa2e1feee60680a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/qa-handoff.json",
+      "sha256": "e16513d27491d48f79ab239e9a179c1c9581a46d138384e15a7239c5627f6393"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/logs/Web-Editor-product.json",
+      "sha256": "b0cc153aa350433342e87d8b96d311200d18d9a159231a890eada76a424fc67c"
+    }
+  ],
+  "build_state": "BASE/build idlehold; E4 frozen awaiting later Stop boundary"
+}

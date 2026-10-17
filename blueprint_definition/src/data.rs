@@ -84,7 +84,15 @@ impl NodeData {
         {
             return Err(DefinitionError::InvalidNode(self.id));
         }
-        if self.dynamic_pins.len() > 514
+        let max_dynamic_pins = if self.template == NodeTemplate::LibraryCall
+            && matches!(&self.property, NodeProperty::LibraryCall(property)
+                if property.error_mode == LibraryErrorMode::CaptureBusiness)
+        {
+            518
+        } else {
+            514
+        };
+        if self.dynamic_pins.len() > max_dynamic_pins
             || (!self.dynamic_pins.is_empty() && !self.template.has_dynamic_signature())
         {
             return Err(DefinitionError::InvalidNode(self.id));
@@ -95,6 +103,14 @@ impl NodeData {
                 || pin.id.len() > 256
                 || pin.label.len() > 1024
                 || !keys.insert(pin.id.as_ref())
+            {
+                return Err(DefinitionError::InvalidNode(self.id));
+            }
+            if self.template == NodeTemplate::LibraryCall
+                && pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN
+                && (pin.direction != PinDirection::Input
+                    || pin.data_type != PinType::Handle
+                    || pin.port.is_some())
             {
                 return Err(DefinitionError::InvalidNode(self.id));
             }
@@ -110,7 +126,13 @@ impl NodeData {
             NodeProperty::Collection(p) => {
                 p.count <= 256
                     && p.ty.is_none_or(|ty| {
-                        matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. })
+                        matches!(
+                            ty,
+                            PinType::NamedType(_)
+                                | PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
+                        )
                     })
             }
             NodeProperty::HostCall(call) => {
@@ -125,6 +147,7 @@ impl NodeData {
                     })
                     && self.dynamic_pins.iter().all(|pin| pin.port.is_none())
             }
+            NodeProperty::LibraryCall(call) => call.validate_local().is_ok(),
             _ => true,
         };
         if !finite {
@@ -146,6 +169,7 @@ impl NodeData {
                 NodeProperty::PrintString(value) => {
                     value.text.len().saturating_add(value.key.len())
                 }
+                NodeProperty::LibraryCall(call) => call.text_bytes(),
                 _ => 0,
             })
     }
@@ -221,6 +245,22 @@ impl GraphData {
             .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]))
     }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
+        self.validate_connections(limits, |target, source| target.accepts(source))
+    }
+    pub(crate) fn validate_for_owner(
+        &self,
+        limits: DefinitionLimits,
+        owner: &BlueprintDefinition,
+    ) -> Result<(), DefinitionError> {
+        self.validate_connections(limits, |target, source| {
+            owner.pin_types_compatible(target, source)
+        })
+    }
+    fn validate_connections(
+        &self,
+        limits: DefinitionLimits,
+        compatible: impl Fn(PinType, PinType) -> bool,
+    ) -> Result<(), DefinitionError> {
         self.presentation.validate(self, limits)?;
         if self.nodes.len() > limits.nodes || self.connections.len() > limits.connections {
             return Err(DefinitionError::Budget);
@@ -262,7 +302,7 @@ impl GraphData {
             if edge.from_node == edge.to_node
                 || source.direction != PinDirection::Output
                 || target.direction != PinDirection::Input
-                || !target.data_type.accepts(source.data_type)
+                || !compatible(target.data_type, source.data_type)
                 || !edges.insert((edge.from_node, edge.from_pin, edge.to_node, edge.to_pin))
                 || if source.data_type == PinType::Flow {
                     !flow_sources.insert((edge.from_node, edge.from_pin))
@@ -308,6 +348,8 @@ pub struct BlueprintDefinition {
     pub bindings: Vec<BindingDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<InterfaceImport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_imports: Vec<LibraryImport>,
 }
 impl BlueprintDefinition {
     pub fn new(id: DefinitionId) -> Self {
@@ -322,6 +364,7 @@ impl BlueprintDefinition {
             handlers: Vec::new(),
             bindings: Vec::new(),
             imports: Vec::new(),
+            library_imports: Vec::new(),
         }
     }
 
@@ -342,7 +385,7 @@ impl BlueprintDefinition {
         let mut edge_count = 0usize;
         let mut bytes = 0usize;
         for graph in &self.graphs {
-            graph.data.validate(limits)?;
+            graph.data.validate_for_owner(limits, self)?;
             if graph.name.trim().is_empty() || graph.name.len() > 1024 {
                 return Err(DefinitionError::InvalidDeclaration(
                     "invalid graph name".into(),
@@ -397,6 +440,7 @@ impl BlueprintDefinition {
         validate_type_table(&self.types, limits)?;
         self.validate_declarations(limits, bytes)?;
         self.validate_imports(limits)?;
+        self.validate_library_imports(limits)?;
         self.validate_all_type_references()?;
         for graph in &self.graphs {
             for node in &graph.data.nodes {

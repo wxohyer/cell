@@ -1,0 +1,107 @@
+{
+  "label": "main-c3a-cow-task-adapters",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "-vv",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_editor",
+    "--features",
+    "memory-first-authoring",
+    "--lib",
+    "application_runtime_host::function_tasks::",
+    "--",
+    "--include-ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "env": {
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_BUILD_JOBS": "2",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3a-recheck-cow/tmp",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "CELL_FUNCTION_HELPER_SHA256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+    "CELL_M3D_BUFFER_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn",
+    "CELL_TYPED_TASK_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/typed.cellfn",
+    "CELL_TYPED_PARAMETER_TASK_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/typed-author.cellfn"
+  },
+  "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+  "start_utc": "2026-10-16T20:49:56.032506+00:00",
+  "elapsed_seconds": 278.9710468330013,
+  "exit": 0,
+  "source_equal": true,
+  "watched_sources_before": {
+    "count": 9084,
+    "canonical_map_sha256": "4b467027650b909d7b93b9abe971dcdc838d24e74d2686eda5ecc38e0273362b",
+    "selected": {
+      "Cargo.lock": "2f841d9b7fe14f64dc25beb2cbf51b43773dd91811d4e03dac250913e95dc2fa",
+      "app/cell_editor/src/application_runtime_host/function_tasks.rs": "32d0772fa33d1b981d2fe9156b21b2370da4ca8a61af46d039a5f140570052b9",
+      "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "cf7c518dd5cd59fc1cf0abec746c336ecf928cd76c50d39a14260945a8fe1423",
+      "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "ceee1963f4fd819002d2b7c702e801c8193727482c09451a5475fe236dc07f84"
+    }
+  },
+  "watched_sources_after": {
+    "count": 9084,
+    "canonical_map_sha256": "4b467027650b909d7b93b9abe971dcdc838d24e74d2686eda5ecc38e0273362b",
+    "selected": {
+      "Cargo.lock": "2f841d9b7fe14f64dc25beb2cbf51b43773dd91811d4e03dac250913e95dc2fa",
+      "app/cell_editor/src/application_runtime_host/function_tasks.rs": "32d0772fa33d1b981d2fe9156b21b2370da4ca8a61af46d039a5f140570052b9",
+      "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "cf7c518dd5cd59fc1cf0abec746c336ecf928cd76c50d39a14260945a8fe1423",
+      "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "ceee1963f4fd819002d2b7c702e801c8193727482c09451a5475fe236dc07f84"
+    }
+  },
+  "log_sha256": "4080e954f9190d5d1dc7296bbdab1b060202f7567f585a121bf8c9c14121f373",
+  "counts": [
+    [
+      38,
+      0,
+      0
+    ]
+  ],
+  "compiled_workspace_roots": {
+    "count": 39,
+    "canonical_map_sha256": "242c86e4ec334fd988d4e6ac13464889f610bfcaf5960e36530f13d7ad9d092d",
+    "all_under_expected_main_root": true,
+    "selected": {
+      "cell_editor": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+      "cell_blueprint_function_wasm": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm",
+      "cell_runtime": "/Volumes/App/worktrees/09ff/Cell/runtime"
+    }
+  },
+  "running_workspace_roots": {
+    "count": 39,
+    "canonical_map_sha256": "242c86e4ec334fd988d4e6ac13464889f610bfcaf5960e36530f13d7ad9d092d",
+    "all_under_expected_main_root": true,
+    "selected": {
+      "cell_editor": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+      "cell_blueprint_function_wasm": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm",
+      "cell_runtime": "/Volumes/App/worktrees/09ff/Cell/runtime"
+    }
+  },
+  "workspace_fresh": [],
+  "provenance_violations": [],
+  "accepted": true,
+  "original_receipt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3a-recheck-cow/main-c3a-cow-task-adapters.json",
+    "sha256": "07dcca9ddc2f9045e41eb71422dec31ff13ecdb792984542318fba5f7e5d82ff"
+  },
+  "log_evidence": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3a-recheck-cow/main-c3a-cow-task-adapters.log",
+    "raw_sha256": "4080e954f9190d5d1dc7296bbdab1b060202f7567f585a121bf8c9c14121f373",
+    "gzip": "main-c3a-cow-task-adapters.meta.log.gz",
+    "gzip_sha256": "b6bc96b167d5912a8d1c16667e29db4113f5cd57555a62bc2ad620f7ed3b6684",
+    "raw_bytes": 157048
+  },
+  "observed_log_test_summaries": [
+    {
+      "passed": 38,
+      "failed": 0,
+      "ignored": 0
+    }
+  ],
+  "compact_map_encoding": "UTF-8 json.dumps(sort_keys=True,separators=(comma,colon)); source snapshot raw-file digest is separately recorded in result"
+}

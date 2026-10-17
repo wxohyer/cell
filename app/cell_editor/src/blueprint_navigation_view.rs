@@ -70,6 +70,25 @@ impl Widget for BlueprintNavigationView {
         visit(&mut self.open);
         visit(self.canvas.as_mut());
     }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(3)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        match index {
+            0 => Some(&self.breadcrumb),
+            1 => Some(&self.open),
+            2 => Some(self.canvas.as_ref()),
+            _ => None,
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        match index {
+            0 => Some(&mut self.breadcrumb),
+            1 => Some(&mut self.open),
+            2 => Some(self.canvas.as_mut()),
+            _ => None,
+        }
+    }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
     }

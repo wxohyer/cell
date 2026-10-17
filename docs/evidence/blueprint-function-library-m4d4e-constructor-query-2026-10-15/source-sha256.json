@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "baseline": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "observed_head": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "phase_commit": null,
+  "source_manifest": "ui-constructor-contract-validation-manifest.json",
+  "source_files": {
+    "editor/ui/src/project_adapter.rs": {
+      "sha256": "1fdd38e649ee765e0769d777c1712e1b50d2317fd7224dd8b69359cf1d16144b",
+      "bytes": 23515
+    },
+    "editor/ui/tests/constructor_contract_query.rs": {
+      "sha256": "a7c1f71a2373ed331469ff780612f08b6837b613f60e4fc4f5ceafbd6aef38fb",
+      "bytes": 23202
+    },
+    "editor/ui/README.md": {
+      "sha256": "edb82dc21e86631985e73c08344201f308b64c18a31832c81b4c7b2bdeedbb69",
+      "bytes": 9774
+    },
+    "app/cell_editor/src/ui/ui_resource_author.rs": {
+      "sha256": "9fca1359d97d7c1ee5a726927b1f55fb4402eae4c0b4f22f6b11785ec8a2ad11",
+      "bytes": 87905
+    },
+    "app/cell_editor/src/ui/ui_constructor_contract_tests.rs": {
+      "sha256": "c1b54520f3b728ac1c329fca39756444a4415b422925e19e12bf6fe8905c151a",
+      "bytes": 15829
+    }
+  },
+  "aggregate_algorithm": "SHA256 of sorted lines: sha256 + two spaces + repo-relative path + newline",
+  "limitations": [
+    "Shared dirty worktree; source hash read verification cannot retroactively prove all historic compile inputs.",
+    "Five-file owner allowlist only, including one README; does not claim unrelated M5/App sources are frozen."
+  ],
+  "aggregate_sha256": "218fb553f4bfd3c4f7f42dff63bef91aa2d20e9c6bd916af3d601f5f41ac46af"
+}

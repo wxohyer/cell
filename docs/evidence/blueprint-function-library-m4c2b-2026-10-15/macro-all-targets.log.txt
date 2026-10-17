@@ -1,0 +1,17 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_blueprint_function_macros v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_macros)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 16s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_blueprint_function_macros-b2420a45ba7b83e7)
+
+running 9 tests
+test tests::library_rejects_bad_identity_and_duplicate_export_paths ... ok
+test tests::required_semantics_and_effect_combinations_are_checked ... ok
+test tests::guest_export_mode_is_explicit_boolean_and_defaults_to_native ... ok
+test tests::host_and_task_metadata_keep_call_and_effect_independent ... ok
+test tests::context_is_an_explicit_first_borrow_with_matching_effect ... ok
+test tests::literals_defaults_and_constraints_have_strict_diagnostics ... ok
+test tests::signatures_require_exact_business_parameter_coverage ... ok
+test tests::cfg_attr_propagates_existence_without_copying_function_only_attributes ... ok
+test tests::generated_code_parses_for_owned_aliases_multioutput_and_raw_names ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

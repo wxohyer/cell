@@ -16,6 +16,8 @@ pub struct ProjectPreparedSessionEdit<G = SystemIdGenerator> {
     allocation_epoch: u64,
     policy_generation: u64,
     typed_bases: BTreeMap<db::AssetId, crate::ProjectWorkingCopy>,
+    /// Only produced by the authorized working-state no-op proof, never decoded.
+    no_op: bool,
     prepared: crate::PreparedProjectCommand<G>,
 }
 
@@ -140,7 +142,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "review label exceeds recovery budget",
             ));
         }
-        if self.accepted_edit_ids.contains(&command.command_id) {
+        if self.accepted_edit_ids.contains(&command.command_id)
+            || self.prepared_outcomes.noop_result(command).is_some()
+        {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "review command ID was already accepted; do not replan an unknown result",
@@ -208,6 +212,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             None
         };
         let mut ids = snapshot.ids.clone();
+        let mut no_op = incremental.as_ref().is_some_and(|edit| edit.no_op);
         let mut change = if let Some(undo) = history_undo {
             let step = if undo {
                 snapshot.history.next_undo()
@@ -238,10 +243,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             step
         } else {
             match incremental {
-                Some(change) => change,
+                Some(edit) => edit.change,
                 None => snapshot.prepare_change_set(command, &mut ids).await?,
             }
         };
+        no_op |= change.is_verified_domain_noop();
         // A domain factory can allocate persistent inner identities. Freeze its
         // initial body once; neither validation nor apply may recreate that body.
         let typed_bases = change
@@ -288,7 +294,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 );
             }
         }
-        let change = if history_undo.is_none() {
+        let change = if history_undo.is_none() && !no_op {
             let change = snapshot.complete_domain_dependencies(&command.principal, change)?;
             let change = snapshot
                 .complete_domain_relations(&command.principal, change, &OperationContext::default())
@@ -307,7 +313,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         let mut candidate = snapshot.state.clone();
-        if let Some(undo) = history_undo {
+        if no_op {
+            // Keep the original state/history. The opaque plan still freezes
+            // Head, author epoch/cursor, policies, adapters and authorization.
+        } else if let Some(undo) = history_undo {
             let mut step = change.clone();
             if undo {
                 step.revert(&mut candidate)
@@ -327,44 +336,49 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         snapshot.check_review_body_budget(&candidate)?;
         candidate.validate().map_err(operation_error)?;
         snapshot.validate_entrypoint_transition(&snapshot.state, &candidate)?;
-        let seq = self.edit_seq.checked_add(1).ok_or_else(|| {
-            ProjectCommandError::new(
-                ProjectErrorCode::RevisionOverflow,
-                "review sequence exhausted",
-            )
-        })?;
-        let frame = if change.is_domain_delta() {
-            crate::session_recovery::PendingRecoveryFrame::from_domain_delta(
-                seq,
-                command.command_id,
-                change.operations(),
-                history_undo.unwrap_or(false),
-            )
-        } else {
-            crate::session_recovery::PendingRecoveryFrame::from_author_transition(
-                seq,
-                command.command_id,
-                &snapshot.state,
-                &candidate,
-                change.operations(),
-            )
-        }
-        .map_err(|e| ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string()))?;
-        let seed = (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
-            let (undo, redo) = self.history.entries_for_backup();
-            (undo.to_vec(), redo.to_vec())
-        });
-        let frame = if let Some(undo) = history_undo {
-            frame.with_history_move(change.id, undo)
-        } else {
-            frame.with_history_execute(&change)
-        };
-        frame
-            .with_history_seed(seed)
-            .to_storage_frame()
+        if !no_op {
+            let seq = self.edit_seq.checked_add(1).ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionOverflow,
+                    "review sequence exhausted",
+                )
+            })?;
+            let frame = if change.is_domain_delta() {
+                crate::session_recovery::PendingRecoveryFrame::from_domain_delta(
+                    seq,
+                    command.command_id,
+                    change.operations(),
+                    history_undo.unwrap_or(false),
+                )
+            } else {
+                crate::session_recovery::PendingRecoveryFrame::from_author_transition(
+                    seq,
+                    command.command_id,
+                    &snapshot.state,
+                    &candidate,
+                    change.operations(),
+                )
+            }
             .map_err(|e| {
                 ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string())
             })?;
+            let seed =
+                (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
+                    let (undo, redo) = self.history.entries_for_backup();
+                    (undo.to_vec(), redo.to_vec())
+                });
+            let frame = if let Some(undo) = history_undo {
+                frame.with_history_move(change.id, undo)
+            } else {
+                frame.with_history_execute(&change)
+            };
+            frame
+                .with_history_seed(seed)
+                .to_storage_frame()
+                .map_err(|e| {
+                    ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string())
+                })?;
+        }
         if publisher
             .head()
             .await
@@ -408,6 +422,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             allocation_epoch: self.review_allocation_epoch,
             policy_generation: self.entrypoint_policy_generation,
             typed_bases,
+            no_op,
             prepared: crate::PreparedProjectCommand {
                 outcome_ticket: self
                     .prepared_outcomes
@@ -471,6 +486,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             Some(plan.prepared),
             true,
             Some(plan.typed_bases),
+            plan.no_op,
         )
         .await
     }

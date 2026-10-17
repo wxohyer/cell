@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "status": "final_10_native_10_actual_chrome_passed",
+  "recorded_utc": "2026-10-15T06:08:24.012313+00:00",
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "ownership": [
+    "editor/blueprint/src/program_compiler.rs",
+    "editor/blueprint/src/program_compiler/library_error_tests.rs",
+    "editor/blueprint/src/function_library.rs: resolve_call return construction only"
+  ],
+  "production": "checked error_mode on resolved exact binding; output-bearing entries require both completed/failed typed Return; common Core.validate branch proof reused",
+  "source_files": {
+    "editor/blueprint/src/program_compiler.rs": {
+      "sha256": "76c3868752bd3301aaa496212cd0f7cf9c6ff69439af1d36cd6eeeb2ef2f56ce",
+      "bytes": 69212
+    },
+    "editor/blueprint/src/program_compiler/library_error_tests.rs": {
+      "sha256": "a4928a772d74553a05bd46df79cabc8cf19327cdd2335ef288c16ce13fb674d7",
+      "bytes": 17868
+    },
+    "editor/blueprint/src/function_library.rs": {
+      "sha256": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+      "bytes": 49776
+    },
+    "blueprint/src/program.rs": {
+      "sha256": "f26fc4e9c1f5cb6b02fc8bb7906646dcd24e00dbe6c5e4fbcf3eb81c7b225a51",
+      "bytes": 84199
+    },
+    "blueprint/src/library.rs": {
+      "sha256": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+      "bytes": 50197
+    },
+    "blueprint/src/graph.rs": {
+      "sha256": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+      "bytes": 25558
+    },
+    "blueprint_definition/src/library_call.rs": {
+      "sha256": "2b33d82ec0fc2a16bfc43151fd3cb331bd343934cef3886fadf0fcf66f3f050d",
+      "bytes": 29007
+    },
+    "blueprint_definition/src/signature.rs": {
+      "sha256": "e615e42dd2b98a649c5b03f298abacc3c1bfb273fde1659b573781ae4848d281",
+      "bytes": 29275
+    }
+  },
+  "selected_sources_unchanged_after_native_through_chrome": true,
+  "source_proof_scope": "Eight selected compiler/Core/Definition paths; not a full shared-build-source freeze. Initial read explicitly after Native and before Chrome.",
+  "native": {
+    "log": "native-third.log",
+    "exit": 0,
+    "passed": 10,
+    "failed": 0,
+    "ignored": 0,
+    "seconds": 0.01
+  },
+  "chrome": {
+    "log": "chrome-final.log",
+    "exit": 0,
+    "passed": 10,
+    "failed": 0,
+    "ignored": 0,
+    "seconds": 0.1,
+    "headless_url": "http://127.0.0.1:61592/"
+  },
+  "checks": {
+    "owned_compiler_and_test_rustfmt": "passed",
+    "owned_compiler_and_test_diff_check": "passed",
+    "shared_function_library_whole_file_fmt": "not performed to preserve concurrent author owner"
+  },
+  "logs": {
+    "native-compile-first.log": {
+      "sha256": "2be28d1e1f5018ccb0575163155ac4b0c5c19bb723c667a3e1d7f1c3e0c447a1",
+      "bytes": 4972
+    },
+    "native-compile-second.log": {
+      "sha256": "a4772132c8adee2741985fea8dcfb5b92bd0c9efa3a3339df378156e89d096b3",
+      "bytes": 4053
+    },
+    "native-first.log": {
+      "sha256": "383cf82bef4100eb4b57ce8e0d8fa3566f16af76f531eaeca4dfb13d0aff4293",
+      "bytes": 9402
+    },
+    "native-second.log": {
+      "sha256": "e713e3c8d86455847a6291c5b89f25a45b52ac2c1d5555206414cb9f86c93fee",
+      "bytes": 4803
+    },
+    "chrome-first.log": {
+      "sha256": "5f2a034feecd6ab200309690263ea68827e5366ef7596e7ee44aac5012299dec",
+      "bytes": 6294
+    },
+    "native-final.log": {
+      "sha256": "1c4538a4888f0c7a12a0b513005eccd61e7fcbae2712d19c26205c361d6bb12c",
+      "bytes": 6148
+    },
+    "native-third.log": {
+      "sha256": "bdf81b6b3ebbe042b2aa5458ca477da33d9c8fdc22c08f53a0e3d66b7f3cb589",
+      "bytes": 5121
+    },
+    "chrome-final.log": {
+      "sha256": "a428937f5a7d43ba81287cd8d30b44e0d59ed267c17e963f90e926f1d08191e7",
+      "bytes": 6535
+    }
+  },
+  "no_other_owned_production_changes": true,
+  "commit": null,
+  "gui_or_bridge": false,
+  "guest_execution_claim": false
+}

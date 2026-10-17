@@ -22,6 +22,7 @@ pub struct BehaviorIdentityMap {
     pub ports: BTreeMap<PortId, PortId>,
     pub bindings: BTreeMap<BindingId, BindingId>,
     pub imports: BTreeMap<ImportId, ImportId>,
+    pub library_imports: BTreeMap<LibraryImportId, LibraryImportId>,
     pub handlers: BTreeMap<HandlerId, HandlerId>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +138,10 @@ impl BehaviorIdentityMap {
             ),
             bindings: map!(definition.bindings.iter().map(|value| value.id), "binding"),
             imports: map!(definition.imports.iter().map(|value| value.id), "import"),
+            library_imports: map!(
+                definition.library_imports.iter().map(|value| value.id),
+                "library_import"
+            ),
             handlers: map!(definition.handlers.iter().map(|value| value.id), "handler"),
         })
     }
@@ -158,6 +163,9 @@ impl BehaviorIdentityMap {
         for import in &mut target.definition.imports {
             import.id = mapped(&self.imports, import.id)?;
             import.binding = mapped(&self.bindings, import.binding)?;
+        }
+        for import in &mut target.definition.library_imports {
+            import.id = mapped(&self.library_imports, import.id)?;
         }
         for declaration in &mut target.definition.types {
             declaration.id = mapped(&self.types, declaration.id)?;
@@ -188,6 +196,28 @@ impl BehaviorIdentityMap {
             for node in &mut graph.data.nodes {
                 node.id = mapped(&self.nodes, node.id)?;
                 match &mut node.property {
+                    NodeProperty::LibraryCall(property) => {
+                        if let Some(id) = property.import {
+                            property.import = Some(mapped(&self.library_imports, id)?);
+                        }
+                        if let Some(LibraryContextTarget::Binding { binding }) =
+                            &mut property.context_target
+                        {
+                            *binding = mapped(&self.bindings, *binding)?;
+                        }
+                        if let Some(LibraryContextTarget::PublicInterface { import }) =
+                            &mut property.context_target
+                        {
+                            *import = mapped(&self.imports, *import)?;
+                        }
+                        for value in property
+                            .input_overrides
+                            .values_mut()
+                            .chain(property.parameter_overrides.values_mut())
+                        {
+                            self.remap_value(value)?;
+                        }
+                    }
                     NodeProperty::PublicInterface(p) => {
                         if let Some(id) = p.import {
                             p.import = Some(mapped(&self.imports, id)?);
@@ -223,14 +253,21 @@ impl BehaviorIdentityMap {
                 }
                 for pin in &mut node.dynamic_pins {
                     if !matches!(node.property, NodeProperty::PublicInterface(_))
-                        || matches!(pin.data_type, PinType::ImportedType { .. })
+                        || matches!(
+                            pin.data_type,
+                            PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
+                        )
                     {
                         pin.data_type = self.remap_type(pin.data_type)?;
                     }
-                    if let Some(id) = pin
-                        .port
-                        .filter(|_| !matches!(node.property, NodeProperty::PublicInterface(_)))
-                    {
+                    if let Some(id) = pin.port.filter(|_| {
+                        !matches!(
+                            node.property,
+                            NodeProperty::PublicInterface(_) | NodeProperty::LibraryCall(_)
+                        )
+                    }) {
                         let next = mapped(&self.ports, id)?;
                         if pin.id.as_ref() == id.to_string() {
                             pin.id = next.to_string().into();
@@ -458,6 +495,12 @@ impl BehaviorIdentityMap {
                     format!("behavior/{new}/imports/{mapped}"),
                 );
             }
+            for (id, mapped) in &self.library_imports {
+                result.insert(
+                    format!("behavior/{old}/library_imports/{id}"),
+                    format!("behavior/{new}/library_imports/{mapped}"),
+                );
+            }
             for (id, mapped) in &self.handlers {
                 result.insert(
                     format!("behavior/{old}/handlers/{id}"),
@@ -480,6 +523,25 @@ impl BehaviorIdentityMap {
                     .imports
                     .get(&import)
                     .ok_or(DefinitionError::InvalidValue)?,
+                type_id,
+            },
+            PinType::LibraryType { import, type_id } => PinType::LibraryType {
+                import: *self
+                    .library_imports
+                    .get(&import)
+                    .ok_or(DefinitionError::InvalidValue)?,
+                type_id,
+            },
+            PinType::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } => PinType::ImportedLibraryType {
+                import: *self
+                    .imports
+                    .get(&import)
+                    .ok_or(DefinitionError::InvalidValue)?,
+                library,
                 type_id,
             },
             _ => ty,
@@ -541,9 +603,15 @@ pub fn remap_declaration_literal(
         PinType::NamedType(id) => Ok(PinType::NamedType(copied_behavior_identity(
             namespace, "type", id,
         ))),
-        PinType::ImportedType { .. } => Err(DefinitionError::InvalidDeclaration(
-            "imported literal needs its foreign declaration source map".into(),
-        )),
+        PinType::ImportedType { .. } | PinType::ImportedLibraryType { .. } => {
+            Err(DefinitionError::InvalidDeclaration(
+                "imported literal needs its foreign declaration source map".into(),
+            ))
+        }
+        PinType::LibraryType { import, type_id } => Ok(PinType::LibraryType {
+            import: copied_behavior_identity(namespace, "library_import", import),
+            type_id,
+        }),
         _ => Ok(ty),
     };
     let mut work = vec![value];
@@ -555,17 +623,23 @@ pub fn remap_declaration_literal(
                 work.extend(items.iter_mut());
             }
             AuthorValue::Struct { ty, fields } => {
+                let local = matches!(ty, PinType::NamedType(_));
                 *ty = remap_type(*ty)?;
-                let mut mapped = BTreeMap::new();
-                for (id, value) in std::mem::take(fields) {
-                    mapped.insert(copied_behavior_identity(namespace, "field", id), value);
+                if local {
+                    let mut mapped = BTreeMap::new();
+                    for (id, value) in std::mem::take(fields) {
+                        mapped.insert(copied_behavior_identity(namespace, "field", id), value);
+                    }
+                    *fields = mapped;
                 }
-                *fields = mapped;
                 work.extend(fields.values_mut());
             }
             AuthorValue::Enum { ty, variant } => {
+                let local = matches!(ty, PinType::NamedType(_));
                 *ty = remap_type(*ty)?;
-                *variant = copied_behavior_identity(namespace, "variant", *variant);
+                if local {
+                    *variant = copied_behavior_identity(namespace, "variant", *variant);
+                }
             }
             _ => {}
         }

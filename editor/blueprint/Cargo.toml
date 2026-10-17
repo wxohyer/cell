@@ -8,9 +8,12 @@ memory-first-authoring = ["cell_project/memory-first-authoring"]
 
 [dependencies]
 blueprint_definition = { workspace = true }
-cell_id = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+cell_blueprint_function_wasm = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_semantics = { workspace = true }
 cell_project = { workspace = true }
+cell_storage = { workspace = true }
 blueprint = { path = "../../blueprint" }
 db = { path = "../../db" }
 math = { path = "../../math" }
@@ -18,7 +21,12 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+cell_blueprint_function = { workspace = true, features = ["macros"] }
+wasm-encoder = { workspace = true }
+serde_json_canonicalizer = { workspace = true }
 cell_permission = { workspace = true }
-cell_storage = { workspace = true }
 chrono = { workspace = true }
 pollster = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

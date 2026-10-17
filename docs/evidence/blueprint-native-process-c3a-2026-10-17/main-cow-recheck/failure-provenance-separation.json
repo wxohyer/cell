@@ -1,0 +1,37 @@
+{
+  "scope": "Do not conflate the old C3a r04 unknown failures with new explicitly observed C3b Budget/physical retirement evidence",
+  "old_r04": "exit101 36pass/2fail; causal attribution remains unproven; retain original log",
+  "new_forward_fix": "cfgtest bounded wait for actual receipt/reap + read-only scalar ledger getter, no production cleanup or rights relaxation",
+  "forward_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/fixes/scalar-slot-retirement-forward/main/receipt.json",
+  "current_main": "new-cache actual full38/source2 results recorded separately; a pass does not retrospectively prove r04 cause",
+  "selected_receipts": [
+    {
+      "metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3a-app-all-task-adapters-r04.json",
+      "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+      "exit": 101,
+      "source_equal": true,
+      "log_sha256": "bcaa0752c68f5f571667905e4cdc369d103b763ef7cf78ad14301a95bc5cdc3f",
+      "counts": [
+        [
+          "36",
+          "2",
+          "0"
+        ]
+      ]
+    },
+    {
+      "metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-app-scalar-after-retirement-r02.json",
+      "head": "854d30065305efd3f7589fcc7de9e844964d793d",
+      "exit": 0,
+      "source_equal": true,
+      "log_sha256": "41151402389d2725d578237e9fdee0acdff8a0586d743521a831bd454dd20f2d",
+      "counts": [
+        [
+          "12",
+          "0",
+          "0"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1003 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "outputs": {
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "function_id": "transform",
+      "name": "nested-canonical",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "scale": {
+            "kind": "number",
+            "value": 1.0
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expected": {
+        "outputs": {
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.0
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "function_id": "transform",
+      "name": "negative-zero",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.0
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "scale": {
+            "kind": "number",
+            "value": 1.0
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expected_error_wire": {
+        "error": {
+          "code": "test.typed.range",
+          "message": "gain result exceeds range"
+        },
+        "wire_version": 1
+      },
+      "function_id": "transform",
+      "name": "business-range",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 1.5
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "scale": {
+            "kind": "number",
+            "value": 2.0
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expect_host_kind": "input",
+      "function_id": "transform",
+      "name": "incomplete-parameters",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {},
+        "wire_version": 1
+      }
+    },
+    {
+      "expect_host_kind": "input",
+      "function_id": "transform",
+      "name": "wrong-type-id",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:00000000-0000-0000-0000-000000000000"
+          }
+        },
+        "parameters": {
+          "scale": {
+            "kind": "number",
+            "value": 1.0
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expect_host_kind": "input",
+      "function_id": "transform",
+      "name": "narrow-integer-overflow",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "256"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "scale": {
+            "kind": "number",
+            "value": 1.0
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expected": {
+        "outputs": {
+          "caption": {
+            "kind": "string",
+            "value": "复合默认值"
+          },
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "2"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.75,
+                        -2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.25,
+                        0.0,
+                        1.5,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f"
+          }
+        },
+        "wire_version": 1
+      },
+      "function_id": "author_demo",
+      "name": "author-default-tuple",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "2"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        -2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.2,
+                        0.0,
+                        1.5,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "settings": {
+            "fields": [
+              {
+                "field_id": "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266",
+                "value": {
+                  "kind": "number",
+                  "value": 1.0
+                }
+              },
+              {
+                "field_id": "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52",
+                "value": {
+                  "kind": "color",
+                  "value": [
+                    0.25,
+                    0.0,
+                    1.5,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "field_id": "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00",
+                "value": {
+                  "kind": "enum",
+                  "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+                  "variant_id": "bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f"
+                }
+              },
+              {
+                "field_id": "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff",
+                "value": {
+                  "kind": "string",
+                  "value": "复合默认值"
+                }
+              },
+              {
+                "field_id": "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817",
+                "value": {
+                  "kind": "vector",
+                  "value": [
+                    0.0,
+                    0.5,
+                    0.0
+                  ]
+                }
+              }
+            ],
+            "kind": "record",
+            "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expected": {
+        "outputs": {
+          "caption": {
+            "kind": "string",
+            "value": "复合参数覆盖"
+          },
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "2"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        1.0,
+                        3.25,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.5,
+                        2.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.20000000298023224
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "function_id": "author_demo",
+      "name": "author-parameter-override",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "2"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        -2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.2,
+                        0.0,
+                        1.5,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "settings": {
+            "fields": [
+              {
+                "field_id": "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266",
+                "value": {
+                  "kind": "number",
+                  "value": 2.0
+                }
+              },
+              {
+                "field_id": "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52",
+                "value": {
+                  "kind": "color",
+                  "value": [
+                    0.0,
+                    0.5,
+                    2.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "field_id": "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00",
+                "value": {
+                  "kind": "enum",
+                  "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+                  "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+                }
+              },
+              {
+                "field_id": "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff",
+                "value": {
+                  "kind": "string",
+                  "value": "复合参数覆盖"
+                }
+              },
+              {
+                "field_id": "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817",
+                "value": {
+                  "kind": "vector",
+                  "value": [
+                    1.0,
+                    2.0,
+                    3.0
+                  ]
+                }
+              }
+            ],
+            "kind": "record",
+            "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+          }
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "expected_error_wire": {
+        "error": {
+          "code": "test.typed.range",
+          "message": "gain result exceeds range"
+        },
+        "wire_version": 1
+      },
+      "function_id": "author_demo",
+      "name": "author-business-range",
+      "request": {
+        "inputs": {
+          "samples": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.2,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 1.5
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          }
+        },
+        "parameters": {
+          "settings": {
+            "fields": [
+              {
+                "field_id": "bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266",
+                "value": {
+                  "kind": "number",
+                  "value": 2.0
+                }
+              },
+              {
+                "field_id": "bpfield:183095bd-f27b-5d08-8f07-a704625e8e52",
+                "value": {
+                  "kind": "color",
+                  "value": [
+                    0.0,
+                    0.0,
+                    1.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "field_id": "bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00",
+                "value": {
+                  "kind": "enum",
+                  "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+                  "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+                }
+              },
+              {
+                "field_id": "bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff",
+                "value": {
+                  "kind": "string",
+                  "value": "范围拒绝"
+                }
+              },
+              {
+                "field_id": "bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817",
+                "value": {
+                  "kind": "vector",
+                  "value": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                }
+              }
+            ],
+            "kind": "record",
+            "type_id": "bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17"
+          }
+        },
+        "wire_version": 1
+      }
+    }
+  ],
+  "module": "cell_function_typed_fixture.wasm",
+  "performance": {
+    "case": "nested-canonical",
+    "iterations": 10
+  },
+  "profile": "cell.typed.v1",
+  "schema_version": 1,
+  "source": {
+    "expected_values": "direct-rust-typed-task-body"
+  }
+}

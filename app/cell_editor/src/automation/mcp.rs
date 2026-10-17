@@ -163,8 +163,8 @@ pub fn tools() -> Value {
         ),
         tool(
             "editor.view_intent",
-            "Send a typed, document-bound view intent. Does not modify author state or business bindings.",
-            json!({"intent":{"type":"object","properties":{"intent":{"enum":["activate_document","set_mode","fit","set_zoom"]},"asset":asset,"mode":{"enum":["design","preview"]},"factor":{"type":"number","minimum":0.1,"maximum":8}},"required":["intent","asset"],"additionalProperties":false}}),
+            "Send a typed, document-bound view intent. UI/Scene/Prefab support logic and design surface navigation; preview is UI-only. Fit and zoom use the current layout or Logic canvas. Does not modify author state or business bindings.",
+            json!({"intent":super::schema::view_intent()}),
             &["intent"],
             true
         ),
@@ -183,13 +183,24 @@ pub fn tools() -> Value {
             true
         )
     ]);
+    for (name, description, input, readonly) in super::editor_ui_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     for (name, description, input, readonly) in super::breakpoint_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
     for (name, description, input) in super::import_protocol::inputs() {
-        let mut entry = tool(name, description, json!({}), &[], false);
+        let mut entry = tool(
+            name,
+            description,
+            json!({}),
+            &[],
+            name == "function_package.catalog",
+        );
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
@@ -305,7 +316,10 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             args["timeout_ms"].as_u64().unwrap_or(30000),
         );
     }
-    if name.starts_with("resource.import3d.") {
+    if name.starts_with("resource.import3d.")
+        || name.starts_with("resource.function_package.")
+        || name.starts_with("function_package.")
+    {
         return request(&instance, super::import_protocol::tool_request(name, args)?);
     }
     if name.starts_with("project.debug.breakpoints.") {
@@ -318,6 +332,12 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         return request(
             &instance,
             super::lifecycle_protocol::tool_request(name, args)?,
+        );
+    }
+    if name.starts_with("editor.ui.") {
+        return request(
+            &instance,
+            super::editor_ui_protocol::tool_request(name, args)?,
         );
     }
     if name.starts_with("run.") {
@@ -392,7 +412,7 @@ pub fn run(
     let mut initialized = false;
     let mut ready = false;
     while let Some(line) = bounded_line(reader)? {
-        let parsed = serde_json::from_slice::<Value>(&line);
+        let parsed = super::editor_ui_protocol::transport_json_value(&line);
         let message = match parsed {
             Ok(v) => v,
             Err(_) => {

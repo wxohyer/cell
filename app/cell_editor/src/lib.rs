@@ -8,6 +8,7 @@ use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
 use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
+mod application_run_authorization_retry;
 mod application_run_control;
 mod application_run_surface;
 mod application_runtime_host;
@@ -17,6 +18,7 @@ mod audio_device;
 mod audio_preview;
 pub mod automation;
 mod blueprint_navigation_view;
+mod builtin_function_libraries;
 mod command;
 mod debug_breakpoints;
 mod editor_documents;
@@ -25,8 +27,15 @@ mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 mod format_registry;
+pub mod frozen_function_input;
+mod frozen_library_types;
 pub mod frozen_resource_input;
 pub mod frozen_scene_input;
+pub mod frozen_sync_input;
+mod function_library_catalog;
+pub mod function_package_execution;
+mod function_package_picker;
+mod library_diagnostics;
 pub mod material_draft_input;
 mod output_service;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
@@ -41,7 +50,9 @@ pub mod render_recipe_input;
 pub mod run_compile;
 pub mod run_input;
 mod run_output;
+mod run_release;
 mod runtime_camera_input;
+pub mod runtime_options;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
@@ -101,6 +112,12 @@ use eui_winit::{PlatformCapabilities, WindowSpec, run_app};
 pub use ui::CellEditor;
 
 pub fn run() -> anyhow::Result<()> {
+    let options = runtime_options::RuntimeOptions::platform().map_err(anyhow::Error::msg)?;
+    run_with_runtime_options(options)
+}
+/// Freeze runtime policy once for this process/page, before opening any Project.
+pub fn run_with_runtime_options(options: runtime_options::RuntimeOptions) -> anyhow::Result<()> {
+    options.freeze().map_err(anyhow::Error::msg)?;
     let platform = PlatformCapabilities::current();
     let mut spec = WindowSpec::new(ui::APPLICATION_NAME, (1440, 900)).with_min_size(900, 620);
     #[cfg(not(target_arch = "wasm32"))]

@@ -21,6 +21,16 @@ pub trait BehaviorHost<R, L> {
         Ok(None)
     }
 
+    /// Owning endpoint policy for contextual library calls, independent of ordinary Host nodes.
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        None
+    }
+
+    /// Author resource contract only; this never resolves a runtime receiver.
+    fn is_ui_resource_binding(&self, _binding: BindingId, _resource: Option<&R>) -> bool {
+        false
+    }
+
     fn host_operation_specs(&self) -> Vec<blueprint::HostOperationSpec> {
         blueprint::builtin_operation_specs()
     }
@@ -125,6 +135,62 @@ pub fn validate_behavior_parts<R, L>(
         .map_err(|e| failure(e.to_string()))?;
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
+            if let NodeProperty::LibraryCall(call) = &node.property
+                && !call.is_unselected()
+            {
+                let (_, spec, _) = definition
+                    .library_callable(call)
+                    .map_err(definition_error)?;
+                if let Some(blueprint_definition::LibraryContextTarget::PublicInterface {
+                    import,
+                }) = call.context_target
+                {
+                    let declaration = definition
+                        .imports
+                        .iter()
+                        .find(|candidate| candidate.id == import)
+                        .ok_or_else(|| failure("public library context import missing"))?;
+                    if !host.is_ui_resource_binding(
+                        declaration.binding,
+                        slot.resources.get(&declaration.binding),
+                    ) {
+                        return Err(failure(
+                            "public library context requires a UI resource declaration",
+                        ));
+                    }
+                }
+                if let Some(expected) = spec
+                    .host_context
+                    .and_then(|context| context.bound_object_kind())
+                {
+                    if expected == ObjectKind::Animator
+                        && host.library_host_kind()
+                            != Some(blueprint_definition::LibraryHostKind::Scene)
+                    {
+                        return Err(failure(
+                            "Animator library context requires a Scene endpoint",
+                        ));
+                    }
+                    if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+                        call.context_target
+                    {
+                        let abstract_target = host.abstract_local(binding)?;
+                        match slot.targets.get(&binding).or(abstract_target.as_ref()) {
+                            Some(target) if host.local_object_kind(target)? != expected => {
+                                return Err(failure(
+                                    "library context target category differs from callable contract",
+                                ));
+                            }
+                            None if expected == ObjectKind::Animator => {
+                                return Err(failure(
+                                    "Animator library context requires a bound owner-local Animator",
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             if matches!(node.property, NodeProperty::HostCall(_)) {
                 let signature =
                     blueprint_definition::node_signature(definition, graph.id, node, &specs)
@@ -255,6 +321,7 @@ pub fn member_ref(
         "bindings" => "blueprint.binding",
         "handlers" => "blueprint.handler",
         "imports" => "blueprint.import",
+        "library_imports" => "blueprint.library_import",
         _ => unreachable!(),
     };
     SemanticRef::document_path(
@@ -510,6 +577,16 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             name("behavior.definition_id"),
             property(SemanticValue::Text(definition.id.to_string())),
         );
+        root.properties.insert(
+            name("behavior.library_import_order"),
+            property(SemanticValue::List(
+                definition
+                    .library_imports
+                    .iter()
+                    .map(|import| SemanticValue::Text(import.id.to_string()))
+                    .collect(),
+            )),
+        );
         if let Some(graph) = definition.main_event_graph {
             root.properties.insert(
                 name("blueprint.main_event_graph"),
@@ -544,6 +621,25 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             for node in &mut nodes {
                 // Persistent diffs never carry transient editor selection or run status.
                 normalize_graph_node(node);
+                if let Some((_, _, id)) = crate::parse_node_target(&node.reference) {
+                    if let Some(author) =
+                        graph.data.nodes.iter().find(|candidate| candidate.id == id)
+                    {
+                        let eligible =
+                            crate::library_error_authoring::error_mode_eligible(definition, author);
+                        if !eligible {
+                            node.affordances.retain(|action| {
+                                action.operation.as_str() != "blueprint.library_error_mode"
+                            });
+                        }
+                        if let Some(property) = node
+                            .properties
+                            .get_mut(&name("blueprint.library_error_mode"))
+                        {
+                            property.mutable = eligible;
+                        }
+                    }
+                }
                 if node.reference == graph_semantic_ref(document, target) {
                     node.label = graph.name.clone();
                     contained(node, definition_ref(document, definition.id));
@@ -580,6 +676,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                                     "behavior.graph_rename",
                                     "behavior.local_reference_create",
                                     "behavior.host_node_create",
+                                    "blueprint.library_call_create",
                                 ]
                                 .contains(&op.action.operation.as_str())
                             })
@@ -717,6 +814,17 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                     port,
                 )?);
             }
+        }
+        for import in &definition.library_imports {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "library_imports", import.id),
+                import.library.name.clone(),
+                &[],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(import)?));
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
         }
         for import in &definition.imports {
             let mut node = semantic_node(
@@ -1263,6 +1371,7 @@ pub fn parse_data_type(value: &str) -> Result<PinType, ProjectCommandError> {
         "object" => PinType::Object,
         "handle" => PinType::Handle,
         "resource" => PinType::Resource,
+        "bytes" => PinType::Bytes,
         "any" => PinType::Any,
         _ => return Err(failure("invalid behavior data type")),
     })
@@ -1281,10 +1390,13 @@ pub fn data_type_name(ty: PinType) -> &'static str {
         PinType::Object => "object",
         PinType::Handle => "handle",
         PinType::Resource => "resource",
+        PinType::Bytes => "bytes",
         PinType::Any => "any",
         PinType::Flow => "flow",
         PinType::NamedType(_) => "named",
         PinType::ImportedType { .. } => "imported",
+        PinType::LibraryType { .. } => "library",
+        PinType::ImportedLibraryType { .. } => "imported_library",
     }
 }
 pub fn author_value_semantic(value: &AuthorValue) -> SemanticValue {
@@ -1411,7 +1523,13 @@ fn parse_author_value_at(
             return Err(failure("unknown or missing compound field"));
         }
         let ty = crate::public_interface::parse_pin_type_semantic(&body[&name("behavior.type")])?;
-        if !matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+        if !matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        ) {
             return Err(failure("compound requires nominal type"));
         }
         return Ok(match kind.as_str() {
@@ -1717,6 +1835,38 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
 ) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    apply_behavior_request_with_sources(
+        document,
+        current_revision,
+        current,
+        request,
+        host,
+        &Default::default(),
+    )
+}
+pub fn apply_behavior_request_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    current_revision: u64,
+    current: Option<&EmbeddedBehavior<R, L>>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    let normalized_request;
+    let request = if request.operation.as_str() == "blueprint.fragment_paste" {
+        let mut normalized = request.clone();
+        if let Some(SemanticValue::Text(payload)) = normalized
+            .arguments
+            .get_mut(&"blueprint.payload".parse().unwrap())
+        {
+            *payload = crate::fragment::package_context_payload(payload, descriptors.project())?;
+        }
+        normalized_request = normalized;
+        &normalized_request
+    } else {
+        request
+    };
+    crate::function_library::validate_request_source(request, descriptors)?;
     cell_project::validate_domain_request(behavior_operation_schema_ref(), request)?;
     if request.dry_run {
         return Err(failure(
@@ -1756,6 +1906,16 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
         }
         "behavior.remove" => candidate = None,
+        "blueprint.library_call_rebind" => {
+            let behavior = candidate
+                .as_mut()
+                .ok_or_else(|| failure("behavior does not exist"))?;
+            crate::function_library::rebind_from_request(
+                &mut behavior.definition,
+                request,
+                descriptors,
+            )?;
+        }
         "behavior.event_handler_ensure" => {
             if candidate.is_none() {
                 candidate = Some(fresh_author_behavior());
@@ -2843,12 +3003,16 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 request,
                 "behavior.type",
             )?)?;
-            let default = request
+            let mut default = request
                 .arguments
                 .get(&name("behavior.value"))
                 .map(parse_author_value)
                 .transpose()?
                 .unwrap_or_else(|| default_value(ty));
+            behavior
+                .definition
+                .normalize_author_value(&mut default, ty, Default::default())
+                .map_err(definition_error)?;
             behavior.definition.variables.push(VariableDeclaration {
                 id: SystemIdGenerator.generate(),
                 name: required_text(request, "behavior.name")?.into(),
@@ -2889,10 +3053,19 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             } else if request.operation.as_str() == "behavior.slot_initial_remove" {
                 behavior.slot.initial_values.remove(&id);
             } else if request.operation.as_str() == "behavior.slot_initial_set" {
-                behavior.slot.initial_values.insert(
-                    id,
-                    parse_author_value(argument(request, "behavior.value")?)?,
-                );
+                let ty = behavior
+                    .definition
+                    .variables
+                    .iter()
+                    .find(|v| v.id == id)
+                    .ok_or_else(|| failure("variable missing"))?
+                    .data_type;
+                let mut value = parse_author_value(argument(request, "behavior.value")?)?;
+                behavior
+                    .definition
+                    .normalize_author_value(&mut value, ty, Default::default())
+                    .map_err(definition_error)?;
+                behavior.slot.initial_values.insert(id, value);
             } else {
                 let before = behavior
                     .definition
@@ -2910,7 +3083,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .map(crate::public_interface::parse_pin_type_semantic)
                     .transpose()?
                     .unwrap_or(before.data_type);
-                let next_default = request
+                let mut next_default = request
                     .arguments
                     .get(&name("behavior.value"))
                     .map(parse_author_value)
@@ -2919,6 +3092,14 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .unwrap_or_else(|| {
                         convert_author_default(&before.default, before.data_type, next_type)
                     })?;
+                if request.arguments.contains_key(&name("behavior.value"))
+                    || next_type != before.data_type
+                {
+                    behavior
+                        .definition
+                        .normalize_author_value(&mut next_default, next_type, Default::default())
+                        .map_err(definition_error)?;
+                }
                 next_default
                     .validate_type(next_type)
                     .map_err(|error| failure(format!(
@@ -3231,11 +3412,147 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if definition != definition_id {
                 return Err(failure("foreign definition"));
             }
+            if operation == "blueprint.library_call_create" {
+                return crate::function_library::create_from_request(
+                    &mut behavior.definition,
+                    graph_id,
+                    request,
+                );
+            }
+            if operation == "blueprint.library_error_mode" {
+                let (owner, actual_graph, node) = crate::parse_node_target(&request.target)
+                    .ok_or_else(|| failure("complete library node target required"))?;
+                if owner != document || actual_graph != graph {
+                    return Err(failure("foreign library error mode target"));
+                }
+                return crate::library_error_authoring::set_error_mode(
+                    &mut behavior.definition,
+                    graph_id,
+                    node,
+                    crate::library_error_authoring::parse_error_mode(argument(
+                        request,
+                        "blueprint.error_mode",
+                    )?)?,
+                );
+            }
+            if matches!(
+                operation,
+                "blueprint.node_clone" | "blueprint.nodes_duplicate"
+            ) {
+                let number = |key| match argument(request, key)? {
+                    SemanticValue::Number(value) => Ok(*value),
+                    _ => Err(failure("duplicate position must be numeric")),
+                };
+                let data = behavior
+                    .definition
+                    .graph(graph_id)
+                    .ok_or_else(|| failure("graph missing"))?;
+                let (nodes, x, y) = if operation == "blueprint.node_clone" {
+                    let (_, _, source) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("complete clone node required"))?;
+                    let node = data
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == source)
+                        .ok_or_else(|| failure("clone node is absent"))?;
+                    let position = data
+                        .presentation
+                        .nodes
+                        .get(&source)
+                        .map(|value| value.position)
+                        .unwrap_or([0., 0.]);
+                    let x = number("blueprint.position_x")?;
+                    let y = number("blueprint.position_y")?;
+                    crate::fragment::validate_coordinate(x)?;
+                    crate::fragment::validate_coordinate(y)?;
+                    (
+                        vec![node.id],
+                        x - f64::from(position[0]),
+                        y - f64::from(position[1]),
+                    )
+                } else {
+                    let SemanticValue::List(values) = argument(request, "blueprint.nodes")? else {
+                        return Err(failure("duplicate requires node references"));
+                    };
+                    if values.is_empty() || values.len() > crate::fragment::MAX_FRAGMENT_NODES {
+                        return Err(failure("duplicate node selection exceeds budget"));
+                    }
+                    let mut nodes = std::collections::BTreeSet::new();
+                    for value in values {
+                        let SemanticValue::Reference(reference) = value else {
+                            return Err(failure("complete duplicate node reference required"));
+                        };
+                        let (_, _, node) = crate::parse_node_target(reference)
+                            .ok_or_else(|| failure("invalid duplicate node reference"))?;
+                        if reference.as_ref() != &crate::node_semantic_ref(document, graph, node)
+                            || !data.nodes.iter().any(|candidate| candidate.id == node)
+                        {
+                            return Err(failure("foreign or retired duplicate node"));
+                        }
+                        nodes.insert(node);
+                    }
+                    (
+                        nodes.into_iter().collect(),
+                        number("blueprint.offset_x")?,
+                        number("blueprint.offset_y")?,
+                    )
+                };
+                let payload = crate::fragment::copy_blueprint_fragment_for_definition(
+                    &behavior.definition,
+                    graph_id,
+                    &nodes,
+                )?;
+                let inserted = crate::fragment::paste_blueprint_fragment_for_definition(
+                    &mut behavior.definition,
+                    graph_id,
+                    &payload,
+                    x,
+                    y,
+                )?;
+                if operation == "blueprint.node_clone" {
+                    let data = &mut behavior
+                        .definition
+                        .graphs
+                        .iter_mut()
+                        .find(|graph| graph.id == graph_id)
+                        .unwrap()
+                        .data;
+                    if let Some(node) = inserted
+                        .first()
+                        .and_then(|id| data.nodes.iter_mut().find(|node| node.id == *id))
+                    {
+                        node.title.push_str(" Copy");
+                    }
+                }
+                return Ok(());
+            }
+            if operation == "blueprint.fragment_paste" {
+                // Fragment JSON has its own bounded decoder (1 MiB); the
+                // declaration-label helper intentionally limits names to 1 KiB.
+                let SemanticValue::Text(payload) = argument(request, "blueprint.payload")? else {
+                    return Err(failure("fragment payload must be text"));
+                };
+                let number = |key| match argument(request, key)? {
+                    SemanticValue::Number(value) => Ok(*value),
+                    _ => Err(failure("fragment offset must be numeric")),
+                };
+                crate::fragment::paste_blueprint_fragment_for_definition(
+                    &mut behavior.definition,
+                    graph_id,
+                    payload,
+                    number("blueprint.offset_x")?,
+                    number("blueprint.offset_y")?,
+                )?;
+                return Ok(());
+            }
             if operation == "blueprint.property_set" {
                 let property = required_text(request, "blueprint.property_name")?;
                 if matches!(
                     property,
                     "blueprint.symbol"
+                        | "blueprint.library_input"
+                        | "blueprint.library_parameter"
+                        | "blueprint.library_context"
                         | "blueprint.receiver_event"
                         | "blueprint.host_signature"
                         | "blueprint.conversion_type"
@@ -3342,7 +3659,7 @@ pub fn host_operation_inventory(
                                         name("behavior.type"),
                                         SemanticValue::Text(
                                             data_type_name(
-                                                crate::program_compiler::author_type(p.ty)
+                                                crate::program_compiler::author_type(&p.ty)
                                                     .map_err(|e| failure(e.to_string()))?,
                                             )
                                             .into(),

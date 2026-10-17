@@ -1,0 +1,5 @@
+import pathlib,os,subprocess,json
+root=pathlib.Path('/Volumes/App/worktrees/09ff/Cell');q=pathlib.Path('/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c');env=os.environ.copy();env.update(CARGO_HOME='/Volumes/App/codex/cell/blueprint-function-library/cargo-home',CARGO_TARGET_DIR='/Volumes/App/codex/cell/blueprint-function-library/build',TMPDIR='/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp');env.update(CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER='/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/wasm-cli/bin/wasm-bindgen-test-runner',CHROMEDRIVER='/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/chromedriver-mac-arm64/chromedriver',WASM_BINDGEN_USE_CHROME='1',WASM_BINDGEN_TEST_TIMEOUT='120')
+cmd=['cargo','test','--locked','--offline','-p','blueprint_editor','--target','wasm32-unknown-unknown','--lib','query_json_key_tests','--','--include-ignored']
+with (q/'query-keys-chrome-first.log').open('w') as f:r=subprocess.run(cmd,cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT)
+print('querykeysChrome',r.returncode,flush=True)

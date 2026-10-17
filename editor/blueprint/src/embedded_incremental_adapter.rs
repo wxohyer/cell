@@ -26,9 +26,10 @@ pub trait EmbeddedBlueprintHost: Send + Sync {
     fn encode_with_definitions(&self, definitions: &[BlueprintDefinition]) -> Vec<u8>;
 }
 
-/// Checks payload scope and proves that it cannot edit a binding/reference or
-/// signature. The Working reducer separately checks every exact old value;
-/// the host remains responsible for its owning slot/location/binding proof.
+/// Checks payload scope and restricts ordinary scalar edits from changing a
+/// binding/reference or signature. LibraryErrorMode is checked by the Working
+/// reducer against the actual unchanged callable contract and exact Pin images.
+/// The host remains responsible for its owning slot/location/binding proof.
 pub fn validate_embedded_blueprint_delta(
     asset: AssetId,
     definition: DefinitionId,
@@ -166,9 +167,15 @@ pub fn validate_embedded_blueprint_delta(
     if parse_node_target(&node.target).is_none() {
         return Err(invalid("node delta requires complete node Ref"));
     }
+    // LibraryCall properties are admitted structurally here; the original
+    // owning Working::transition then verifies exact import/function/mode,
+    // scalar/typed overrides and context BindingId against its frozen Definition.
     if let FieldDelta::Property { before, after } = &node.edit
-        && (!scalar(before)
-            || !scalar(after)
+        && ((!scalar(before) || !scalar(after))
+            && !matches!(
+                (before, after),
+                (NodeProperty::LibraryCall(_), NodeProperty::LibraryCall(_))
+            )
             || std::mem::discriminant(before) != std::mem::discriminant(after))
     {
         return Err(invalid("node cannot change binding/reference/kind"));
@@ -273,6 +280,22 @@ impl ProjectDomainWorkingState for EmbeddedWorking {
     }
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
         self.references.as_ref()
+    }
+    fn is_noop_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        prepared: &ProjectDomainDeltaResult,
+    ) -> Result<bool, ProjectCommandError> {
+        if asset != self.asset {
+            return Err(invalid("embedded author owner differs"));
+        }
+        let Some(definition) = self.locate(&request.target) else {
+            return Ok(false);
+        };
+        self.shell.validate_action(definition, request)?;
+        self.definitions[&definition].is_noop_action(asset, revision, request, prepared)
     }
     fn prepare_action(
         &self,

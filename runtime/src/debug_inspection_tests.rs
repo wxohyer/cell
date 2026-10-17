@@ -99,7 +99,7 @@ impl Fixture {
                 inputs: spec
                     .inputs
                     .iter()
-                    .map(|port| (port.name.clone(), port.ty))
+                    .map(|port| (port.name.clone(), port.ty.clone()))
                     .collect(),
                 outputs: Default::default(),
             },

@@ -21,6 +21,20 @@ pub mod author_signature;
 pub mod behavior;
 mod fragment;
 pub mod function_layout;
+pub mod function_library;
+pub mod function_package_adapter;
+pub mod function_package_document;
+pub mod function_package_import;
+pub use blueprint_definition::function_library as function_library_contract;
+pub use function_library::LibraryCatalogEntry;
+pub use function_package_adapter::FunctionPackageProjectAdapter;
+pub use function_package_document::{
+    FunctionPackageDocument, decode_function_package_document, encode_function_package_document,
+    function_package_kind,
+};
+pub use function_package_import::{
+    FunctionPackageImportCandidate, prepare_function_package_import,
+};
 pub mod graph_address;
 pub mod inspector_schema;
 pub mod program_compiler;
@@ -31,7 +45,10 @@ mod project_adapter;
 mod semantics;
 
 pub use author_commands::BlueprintEditKind;
-pub use fragment::copy_blueprint_fragment;
+pub use fragment::{
+    copy_blueprint_fragment, copy_blueprint_fragment_for_definition,
+    copy_blueprint_fragment_with_context,
+};
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
     CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,
@@ -46,14 +63,16 @@ pub use semantics::{
 
 pub use blueprint_definition::{
     BehaviorSlot, BindingId, BlueprintDefinition, ConnectionData, DefinitionError, DefinitionId,
-    DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget, NodeData,
-    PinDataType,
+    DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget,
+    LibraryPackageSource, NodeData, PinDataType,
 };
 pub use blueprint_definition::{
     CollapsedGroup, CommentBox, GraphPresentation, GroupPin, NodePresentation, PresentationId,
     WireRoute,
 };
 pub use blueprint_definition::{FunctionPurity, InterfaceVisibility};
+pub use blueprint_definition::{LibraryErrorMode, library_error_port_id};
+pub mod library_error_authoring;
 
 pub use graph_address::{
     graph_semantic_ref, node_semantic_ref, parse_graph_target, parse_node_target, parse_pin_target,
@@ -77,15 +96,15 @@ pub use blueprint_definition::{
 pub use blueprint_definition::{
     ImportId, ImportedTypeContract, InterfaceImport, InterfaceImportId, PublicInterfaceProperty,
     PublicInterfaceSignature, QualifiedInterface, public_interface_signature,
-    uses_public_interface_features,
+    public_interface_signature_with_source, uses_public_interface_features,
 };
 pub mod public_interface;
 
 pub use blueprint_definition::{
     BehaviorAttachment, BehaviorSlotId, BehaviorSource, BindingRequirement, CollectionProperty,
-    EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements, ObjectKind,
-    ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId, VariantId,
-    validate_type_table,
+    EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements, NumericContract,
+    ObjectKind, ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId,
+    VariantId, validate_type_table,
 };
 
 pub use blueprint_definition::{
@@ -93,7 +112,7 @@ pub use blueprint_definition::{
 };
 pub mod library_document;
 
-pub use blueprint_definition::DeclarationSource;
+pub use blueprint_definition::{DeclarationSource, LibraryImport, LibraryImportId};
 pub mod attachment_resolution;
 
 pub mod typed_compiler;
@@ -120,3 +139,6 @@ mod program_adapter;
 pub mod type_authoring;
 
 pub mod library_authoring;
+
+#[cfg(test)]
+mod library_context_tests;

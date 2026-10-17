@@ -1,0 +1,85 @@
+{
+  "scope": "E4 Native UI activity synchronization v2 + platform wall policy candidate; actual GUI pending; not Main accepted",
+  "source_head": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/source.json",
+  "source_snapshot_sha256": "05412b4ed68aa7777a0a1540b2797ba38ccc93f279a58a9e1748882bcf6f65f5",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/products/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.sync.e4uipolicyv11",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "d58f3e23ffa7e5ff304670d4be3379a6c00f72ef64d10c01936532638e01c6e1",
+  "helper": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/products/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "helper_sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d",
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-r01/pinned-helper/cell-function-runner",
+  "helper_scope": "original signed C3 child reachable behavior unchanged; not whole crate/source equivalence",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d"
+  },
+  "helper_manifest_sha256": "166a7c2b176698584a54daf45438215d2721652cf7fddb46e195db4423827b1d",
+  "build_metadata": {
+    "source_head": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+    "source_dirty": false,
+    "profile": "debug",
+    "built_at_utc": "2026-10-17T12:57:12.661415+00:00",
+    "startup_environment": {
+      "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/qa/ReuseQA.cell",
+      "CELL_PROJECT_ACCESS": "writable",
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "bundle_id": "dev.cell.blueprint.sync.e4uipolicyv11",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "89fc897af8b06e084c4e6d98025450c672518e27b7bf1a742ff5ee79553ee12a",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "codesign_strict": true,
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "jobs": 2,
+  "policy": {
+    "Native_ms": 2,
+    "Web_ms": 4,
+    "instructions": 8192,
+    "public_ABI_changed": false
+  },
+  "new_policy_test": [
+    1,
+    0,
+    0
+  ],
+  "original_UI8": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/green",
+  "direct_bubble_cause_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/workbench-activity-panel-sync-r03/receipt.json",
+  "QA": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/qa/ReuseQA.cell",
+  "QA_file_count": 37,
+  "QA_copy_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/qa/copy-receipt.json",
+  "QA_scope": "byte-identical full original r06 E4 37-file export; GUI may use complete independent old saved P8/D17 Button copy, no repeat author creation needed",
+  "prior_backend_and_mode_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/handoff.json",
+  "direct_no_project_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    }
+  },
+  "not_run": [
+    "backend54",
+    "E4_7",
+    "cost",
+    "BridgeCLI",
+    "GUI by builder"
+  ]
+}

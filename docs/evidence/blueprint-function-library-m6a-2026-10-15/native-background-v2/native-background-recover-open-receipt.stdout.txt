@@ -1,0 +1,1 @@
+{"schema_id":"cell.automation_cli_reply","schema_version":1,"value":{"operation":"fe5c5e0f-f159-4a4f-a81c-75c2e553332b","receipt":{"result":{"project":"project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5","sequence":1,"session_generation":1,"status":"opened"},"state":"completed"},"runtime_preparation":null,"session_generation":1}}

@@ -3,7 +3,9 @@ use crate::*;
 use blueprint_definition::{GraphId, NodeId as AuthorNodeId, PortId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+mod cost;
 mod scratch;
+pub use cost::PreparedProgramCost;
 
 #[cfg(test)]
 std::thread_local! {
@@ -122,6 +124,7 @@ pub struct PreparedProgram {
     pins_by_source: HashMap<SourceLocation, usize>,
     pins_by_node: HashMap<(GraphId, AuthorNodeId), Vec<usize>>,
     index_bytes: usize,
+    source_backing_bytes: usize,
     scratch_bytes: usize,
 }
 impl PreparedProgram {
@@ -152,6 +155,9 @@ impl PreparedProgram {
         #[cfg(test)]
         record_validation_pass();
         program.validate()?;
+        // The prepared payload and indexes share each immutable source backing.
+        let source_backing_bytes = program.type_source_bytes()?;
+        budget.charge(source_backing_bytes)?;
         let limits = blueprint_definition::DefinitionLimits::default();
         let mut host_specs: HashMap<HostOperation, Vec<usize>> = HashMap::new();
         budget.rows::<(HostOperation, Vec<usize>)>(program.required_specs.len(), 0)?;
@@ -292,7 +298,7 @@ impl PreparedProgram {
             )?;
             budget.rows::<(GraphId, PortId, ValueType)>(entry.inputs.len(), 0)?;
             for port in &entry.inputs {
-                parameter_bindings.insert((entry.graph, port.id, port.ty));
+                parameter_bindings.insert((entry.graph, port.id, port.ty.clone()));
             }
             entries.insert(*key, Arc::new(EntryDirectory::new(entry.clone())));
         }
@@ -401,6 +407,7 @@ impl PreparedProgram {
             pins_by_source,
             pins_by_node,
             index_bytes: budget.bytes,
+            source_backing_bytes,
             scratch_bytes,
         }))
     }
@@ -443,7 +450,7 @@ impl PreparedProgram {
                 if key.2 != "out"
                     || node_source != source
                     || *name != port.to_string()
-                    || !parameters.contains(&(key.0, port, *ty))
+                    || !parameters.contains(&(key.0, port, ty.clone()))
                 {
                     return None;
                 }
@@ -452,13 +459,16 @@ impl PreparedProgram {
         }
         node.input_types
             .get(&key.2)
-            .map(|ty| (true, *ty))
-            .or_else(|| node.output_types.get(&key.2).map(|ty| (false, *ty)))
+            .map(|ty| (true, ty.clone()))
+            .or_else(|| node.output_types.get(&key.2).map(|ty| (false, ty.clone())))
     }
     pub fn program(&self) -> &Arc<CompiledProgram> {
         &self.program
     }
     /// Shared reservation; excluded from ProgramInvocation::retained_bytes().
+    pub fn source_backing_bytes(&self) -> usize {
+        self.source_backing_bytes
+    }
     pub fn index_bytes(&self) -> usize {
         self.index_bytes
     }
@@ -536,7 +546,7 @@ impl PreparedProgram {
     pub(crate) fn pin_site(&self, source: &SourceLocation) -> Option<(&PinKey, bool, ValueType)> {
         let index = *self.pins_by_source.get(source)?;
         let site = &self.debug_pins[index];
-        Some((&self.pin_keys[index], site.input, site.ty))
+        Some((&self.pin_keys[index], site.input, site.ty.clone()))
     }
     pub(crate) fn pins_for_node(
         &self,
@@ -548,7 +558,12 @@ impl PreparedProgram {
             .flatten()
             .map(|index| {
                 let site = &self.debug_pins[*index];
-                (&self.pin_keys[*index], &site.source, site.input, site.ty)
+                (
+                    &self.pin_keys[*index],
+                    &site.source,
+                    site.input,
+                    site.ty.clone(),
+                )
             })
     }
     pub(crate) fn legacy_entry(

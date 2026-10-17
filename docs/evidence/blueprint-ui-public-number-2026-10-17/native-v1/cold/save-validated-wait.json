@@ -1,0 +1,41 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "6a8d5266-b4e2-4ba1-a5d9-c900cf42cf58",
+    "receipt": {
+      "result": {
+        "command": {
+          "command_id": "projectcmd:01a14596-11f1-7af1-b71f-334c5fded034",
+          "diagnostics": [],
+          "diff": {
+            "changes": [],
+            "from_revision": 4,
+            "history": {
+              "can_redo": false,
+              "can_undo": false,
+              "redo_len": 0,
+              "undo_len": 0
+            },
+            "to_revision": 4
+          },
+          "history": {
+            "can_redo": false,
+            "can_undo": false,
+            "redo_len": 0,
+            "undo_len": 0
+          },
+          "revision": 4,
+          "status": "validated"
+        },
+        "saved_through": {
+          "seq": 0,
+          "session": "projectedit:01a14592-aa90-7341-9c5b-2cbca96398d8"
+        }
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

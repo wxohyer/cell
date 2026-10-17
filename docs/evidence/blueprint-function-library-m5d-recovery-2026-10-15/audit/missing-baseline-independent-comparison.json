@@ -1,0 +1,101 @@
+{
+  "status": "passed",
+  "scope": "independent JSON and committed-artifact audit only; no author/GUI/Bridge calls",
+  "project": "project:01a13dbf-0661-7513-9dc9-6cecc9746d69",
+  "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+  "project_revision": 6,
+  "document_revision": 9,
+  "dirty": false,
+  "whole_query_complete_next_cursor": null,
+  "node_count": 3,
+  "wire_count": 3,
+  "package_source": null,
+  "library_contract_and_complete_callables_equal_actual_redone_source": true,
+  "typed_values_equal_actual_source_after_only_owner_ImportId_remap": true,
+  "input_override_count": 1,
+  "parameter_override_count": 1,
+  "eight_terminal_author_receipts": [
+    {
+      "label": "07-begin",
+      "status": "accepted_in_session",
+      "receipt": "07-begin-apply-wait1.reply.json"
+    },
+    {
+      "label": "08-library-placeholder",
+      "status": "accepted_in_session",
+      "receipt": "08-library-placeholder-apply-wait1.reply.json"
+    },
+    {
+      "label": "16-print-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "16-print-attempt1-apply-wait1.reply.json"
+    },
+    {
+      "label": "19-input-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "19-input-attempt1-apply-wait1.reply.json"
+    },
+    {
+      "label": "20-parameter-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "20-parameter-attempt1-apply-wait1.reply.json"
+    },
+    {
+      "label": "22-begin-task-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "22-begin-task-attempt1-apply-wait1.reply.json"
+    },
+    {
+      "label": "23-task-print-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "23-task-print-attempt1-apply-wait1.reply.json"
+    },
+    {
+      "label": "24-caption-print-attempt1",
+      "status": "accepted_in_session",
+      "receipt": "24-caption-print-attempt1-apply-wait1.reply.json"
+    }
+  ],
+  "read_only_rejections_preserved": [
+    {
+      "file": "11-print-attempt1-before-wait1.reply.json",
+      "reply": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "1416f580-c00d-4e46-bd59-32341a3d61ba",
+          "receipt": {
+            "error": {
+              "code": "revision_conflict",
+              "message": "project recovery is required at .cell/HEAD.json: unresolved publication intent requires writer recovery"
+            },
+            "state": "failed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    },
+    {
+      "file": "26-before-save-wait1.reply.json",
+      "reply": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "45540678-599f-4902-afd3-f7029597cdf5",
+          "receipt": {
+            "error": {
+              "code": "revision_conflict",
+              "message": "project recovery is required at .cell/HEAD.json: journal identity mismatch"
+            },
+            "state": "failed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    }
+  ],
+  "explicit_Save_request": "not issued according to original formal command recipe; final actual autosave clean/catalog saved revision evidence retained",
+  "limitation": "No missing-source runtime refusal or GUI restore/cold reopen evidence inferred from this prepared author baseline."
+}

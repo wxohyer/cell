@@ -1,0 +1,108 @@
+{
+  "status": "v2_product_natural_completion_passed_full_gate_regression_open",
+  "phase_commit": null,
+  "recorded_at_UTC": "2026-10-15T10:27:11.073962+00:00",
+  "frozen_source_scope": {
+    "production14": 14,
+    "tests8": 8,
+    "v1_20_entries_preserved": true,
+    "review_v5_matches_all22": true,
+    "current_v3_source_used_as_v2_input": false
+  },
+  "Native": {
+    "instance": {
+      "build": "cell_editor 0.1.0:359926720:1792058675697782733",
+      "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/native-app-background/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+      "instance": "6b5a505d-0951-4c81-8cc6-e647328a16c8",
+      "pid": 24513,
+      "protocol": 1,
+      "schema_id": "cell.automation_instance",
+      "socket": "/tmp/cell-editor-baseline-1-501/6b5a505d-0951-4c81-8cc6-e647328a16c8.sock",
+      "started_unix_ms": 1792058757232
+    },
+    "startup_session": 0,
+    "project_open_recovery": {
+      "original_operation": "fe5c5e0f-f159-4a4f-a81c-75c2e553332b",
+      "first_wait_error": {
+        "code": "authentication_required",
+        "message": "attach grant missing or expired",
+        "operation": "fe5c5e0f-f159-4a4f-a81c-75c2e553332b"
+      },
+      "recovery_method": "wait",
+      "recovery_same_operation": true,
+      "recovery_result": {
+        "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+        "sequence": 1,
+        "session_generation": 1,
+        "status": "opened"
+      },
+      "write_reissued_by_recovery": false
+    },
+    "full_author_result_equal_stages": {
+      "native-background-cold-query-wait.json": true,
+      "native-background-after-same-mode-wait.json": true,
+      "native-background-author-after-natural-completion-wait.json": true,
+      "native-background-author-after-stop-wait.json": true
+    },
+    "baseline_revision": {
+      "project": 15,
+      "document": 9,
+      "dirty": false
+    },
+    "same_mode": {
+      "prepare_changes": [],
+      "apply": {
+        "changes": [],
+        "command_id": "projectcmd:01a13f0a-46ee-7e12-9446-87af1985c984",
+        "diagnostics": [],
+        "from": {
+          "seq": 0,
+          "session": "projectedit:01a13f07-d59b-7683-919b-d0a90007b6e1"
+        },
+        "history": {
+          "can_redo": false,
+          "can_undo": false,
+          "redo_len": 0,
+          "undo_len": 0
+        },
+        "published_revision": 15,
+        "status": "accepted_in_session",
+        "to": {
+          "seq": 0,
+          "session": "projectedit:01a13f07-d59b-7683-919b-d0a90007b6e1"
+        }
+      }
+    },
+    "natural_terminal": {
+      "run": "bprun:01a13f0b-0b84-7802-b11f-2df39b0efeda",
+      "state": "completed",
+      "active_seconds": 0.896952166,
+      "tasks": 0,
+      "waiting": 0,
+      "faulted_instances": 0,
+      "diagnostics": []
+    },
+    "stop_occurred_after_natural_completion": true,
+    "active_clock_correction": {
+      "original_error": "Root initially asserted entire App active_seconds==0; wrong for ordinary frames.",
+      "corrected_scope": "First assertion incorrectly expected entire ordinary App active_seconds to stay zero. Actual natural completion is valid; ordinary frames advanced .896952166. Host-only tests separately prove notification slices add zero time. No product source changed for this assertion.",
+      "original_receipt_preserved": "native-background-runtime-and-author-receipt.json",
+      "does_not_claim_raw_original_terminal_AssertionError_copied": true,
+      "source_was_not_changed_for_this_assertion": true,
+      "new_clock_files": "Each native-background operation has separate UTC+monotonic command invocation clocks; no historical clock backfill."
+    }
+  },
+  "full_gate": {
+    "log": "../root-final/app-and-host-full-background-v2.log.txt",
+    "passed": 1165,
+    "failed": 6,
+    "ignored": 52,
+    "test_body_seconds": 340.4,
+    "source_equal": true,
+    "process_exit": 101,
+    "Host_package_full_tests_completed_in_this_command": false,
+    "reason": "Only child1 result and failed App terminal appear. Cargo stops at App failure; no eui_winit test binary line. Separate Host focused2+frame1 remain valid."
+  },
+  "fairness_review_scope": "v5 closes concrete synchronous self-wake chain in frozen v2 source/model scope; not universal real-time fairness or whole-phase approval.",
+  "latest_blocker": "Root identifies real startup-before-preparation regression from six original full App failures; owner preparing v3. No v3 source or green used here."
+}

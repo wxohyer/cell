@@ -1,0 +1,27 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.25s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 1 test
+test ui::function_library_integration_tests::background_tests::background_debug_task_receipt_drains_before_first_ordinary_tick_without_stepping ... FAILED
+
+failures:
+
+---- ui::function_library_integration_tests::background_tests::background_debug_task_receipt_drains_before_first_ordinary_tick_without_stepping stdout ----
+
+thread 'ui::function_library_integration_tests::background_tests::background_debug_task_receipt_drains_before_first_ordinary_tick_without_stepping' (1876523) panicked at app/cell_editor/src/ui/function_library_background_tests.rs:257:9:
+assertion failed: !app.service_host_work()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::function_library_integration_tests::background_tests::background_debug_task_receipt_drains_before_first_ordinary_tick_without_stepping
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1223 filtered out; finished in 10.37s
+
+error: test failed, to rerun pass `-p cell_editor --lib`

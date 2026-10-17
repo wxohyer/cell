@@ -65,6 +65,7 @@ pub struct BlueprintAuthorSnapshot {
     pub document_revision: u64,
     pub document: Arc<BlueprintEditor>,
     pub author_definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
+    pub(crate) library_bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
     pub(crate) attachment_slot: Option<blueprint_editor::BehaviorSlotId>,
     pub(crate) spatial_local_choices: Vec<super::author_graph::SpatialLocalChoice>,
     pub dirty: bool,
@@ -1175,8 +1176,15 @@ impl ProjectController {
     /// Immutable author fragment; copying also works in an authorized read-only session.
     pub fn blueprint_copy_fragment(&self, nodes: &[NodeId]) -> Result<String, String> {
         let snapshot = self.blueprint_snapshot().ok_or("蓝图作者文档尚未加载")?;
-        blueprint_editor::copy_blueprint_fragment(&snapshot.document, nodes)
-            .map_err(|e| e.to_string())
+        blueprint_editor::copy_blueprint_fragment_with_context(
+            &snapshot.document,
+            snapshot
+                .author_definition
+                .as_ref()
+                .map_or(&[], |definition| definition.library_imports.as_slice()),
+            nodes,
+        )
+        .map_err(|e| e.to_string())
     }
     pub fn blueprint_status(&self) -> String {
         if self.blueprint_key().is_none() {
@@ -1483,8 +1491,32 @@ impl ProjectController {
                         result
                     }
                     Ok(result) => {
+                        if let Some(diagnostic) = result.diagnostics.first() {
+                            let error = ProjectSessionPortError::from_command(
+                                "Blueprint session edit",
+                                diagnostic.code,
+                                diagnostic.message.clone(),
+                            );
+                            let code = if result.status
+                                == cell_project::ProjectSessionEditStatus::Conflict
+                            {
+                                ProjectSessionErrorCode::RevisionConflict
+                            } else {
+                                error.code()
+                            };
+                            return scene_controller_error(code, diagnostic.message.clone());
+                        }
+                        let code = match result.status {
+                            cell_project::ProjectSessionEditStatus::Conflict => {
+                                ProjectSessionErrorCode::RevisionConflict
+                            }
+                            cell_project::ProjectSessionEditStatus::Unsupported => {
+                                ProjectSessionErrorCode::Unsupported
+                            }
+                            _ => ProjectSessionErrorCode::InvalidRequest,
+                        };
                         return scene_controller_error(
-                            ProjectSessionErrorCode::RevisionConflict,
+                            code,
                             format!("{label} 未被项目会话接受：{:?}", result.status),
                         );
                     }
@@ -1840,6 +1872,7 @@ async fn read_blueprint_snapshot(
         document: Arc::new(document),
         attachment_slot: projection.attachment_slot,
         author_definition: projection.definition,
+        library_bindings: projection.library_bindings,
         spatial_local_choices: super::author_graph::spatial_local_choices(
             &author.document.domain,
             &author.document.bytes,
@@ -1911,6 +1944,7 @@ async fn read_blueprint_session_snapshot(
                 document: Arc::new(document),
                 attachment_slot: projection.attachment_slot,
                 author_definition: projection.definition,
+                library_bindings: projection.library_bindings,
                 spatial_local_choices: super::author_graph::spatial_local_choices(
                     &image.document.domain,
                     &image.document.bytes,
@@ -1991,6 +2025,25 @@ fn project_scalar_receipt(
         || accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
         || accepted.published_revision != baseline.project_revision
     {
+        return None;
+    }
+    if baseline.library_bindings.is_some()
+        && !accepted.changes.iter().all(|change| match change {
+            cell_project::ProjectChange::Semantic { asset, diff, .. }
+                if *asset == baseline.asset =>
+            {
+                library_binding_graph_diff_proof(baseline, diff)
+            }
+            cell_project::ProjectChange::WorkingCopyChanged { asset, .. }
+                if *asset == baseline.asset =>
+            {
+                true
+            }
+            _ => false,
+        })
+    {
+        // A binding/slot/entity/component/declaration change needs a new complete
+        // owner projection; it cannot inherit categories from the old body.
         return None;
     }
     let mut next = baseline.clone();
@@ -2238,7 +2291,60 @@ fn project_scalar_receipt(
             }
             _ => None,
         })?;
+    if let Some(bindings) = &next.library_bindings {
+        bindings.validate(next.author_definition.as_deref()?).ok()?;
+    }
     Some(Arc::new(next))
+}
+
+/// A complete Diff can carry the frozen object category projection forward
+/// only when every persistent change is a scalar on this graph. The attachment
+/// record proof checks the entire shell, including slot.targets, requirements,
+/// binding kinds and library/import identities, with only graph data replaced.
+fn library_binding_graph_diff_proof(
+    baseline: &BlueprintAuthorSnapshot,
+    diff: &cell_semantics::SemanticDiff,
+) -> bool {
+    let Some((graph_diff, _)) = graph_attachment_receipt(baseline, diff) else {
+        return false;
+    };
+    graph_diff.changes.iter().all(|change| {
+        let SemanticChange::PropertyChanged {
+            target,
+            property,
+            before: Some(SemanticValue::Text(before)),
+            after: Some(SemanticValue::Text(after)),
+        } = change
+        else {
+            return false;
+        };
+        let Some((owner, graph, node)) = blueprint_editor::parse_node_target(target) else {
+            return false;
+        };
+        if owner != baseline.asset.into_raw()
+            || graph != baseline.graph
+            || baseline.document.node(node).is_none()
+        {
+            return false;
+        }
+        match property.as_str() {
+            "behavior.node_title" | "behavior.node_enabled" | "behavior.node_presentation" => true,
+            "behavior.node_property" => {
+                let (
+                    Ok(blueprint_editor::NodeProperty::LibraryCall(before)),
+                    Ok(blueprint_editor::NodeProperty::LibraryCall(after)),
+                ) = (
+                    serde_json::from_str::<blueprint_editor::NodeProperty>(before),
+                    serde_json::from_str::<blueprint_editor::NodeProperty>(after),
+                )
+                else {
+                    return false;
+                };
+                before.import == after.import && before.function_id == after.function_id
+            }
+            _ => false,
+        }
+    })
 }
 async fn read_blueprint_delivery(
     session: &dyn ProjectSessionPort,
@@ -2409,6 +2515,9 @@ fn project_moved_blueprint(
     {
         return None;
     }
+    if baseline.library_bindings.is_some() && !library_binding_graph_diff_proof(baseline, diff) {
+        return None;
+    }
     let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
     let diff = &graph_diff;
     #[derive(Default, PartialEq)]
@@ -2571,6 +2680,7 @@ fn project_moved_blueprint(
         spatial_local_choices: baseline.spatial_local_choices.clone(),
         attachment_slot: baseline.attachment_slot,
         author_definition: project_definition_metadata(baseline, &document)?,
+        library_bindings: baseline.library_bindings.clone(),
         document: Arc::new(document),
         dirty: true,
         #[cfg(feature = "memory-authoring-test")]
@@ -2632,15 +2742,20 @@ fn project_property_blueprint(
     {
         return None;
     }
+    if baseline.library_bindings.is_some() && !library_binding_graph_diff_proof(baseline, diff) {
+        return None;
+    }
     let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
-    let document = BlueprintProjectAdapter::new().replay_confirmed_property_for_graph(
-        *asset,
-        baseline.graph,
-        *before_author,
-        &baseline.document,
-        request,
-        &graph_diff,
-    )?;
+    let document = BlueprintProjectAdapter::new()
+        .replay_confirmed_property_for_graph_with_libraries(
+            *asset,
+            baseline.graph,
+            *before_author,
+            &baseline.document,
+            &baseline.author_definition.as_ref()?.library_imports,
+            request,
+            &graph_diff,
+        )?;
     if !attachment_receipt_matches(baseline, &document, attachment_definition.as_ref()) {
         return None;
     }
@@ -2653,6 +2768,7 @@ fn project_property_blueprint(
         spatial_local_choices: baseline.spatial_local_choices.clone(),
         attachment_slot: baseline.attachment_slot,
         author_definition: project_definition_metadata(baseline, &document)?,
+        library_bindings: baseline.library_bindings.clone(),
         document: Arc::new(document),
         dirty: true,
         #[cfg(feature = "memory-authoring-test")]
@@ -3443,6 +3559,9 @@ impl ProjectController {
             // A clean owner publishes nothing. Its receipt retains the previous
             // saved prefix and must not acknowledge unrelated confirmed edits.
             return if current {
+                if let Ok(saved) = &result {
+                    self.rebase_session_ui_publication(saved);
+                }
                 outcome(format!("{label}: no changes to save"))
             } else {
                 outcome("Original project document save completed")
@@ -3529,6 +3648,7 @@ mod tests {
                 document: Arc::new(BlueprintEditor::new()),
                 attachment_slot: None,
                 author_definition: None,
+                library_bindings: None,
                 spatial_local_choices: Vec::new(),
                 dirty: false,
                 #[cfg(feature = "memory-authoring-test")]

@@ -244,6 +244,11 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
     );
     let initial = controller.apply_render_recipe_author(request);
     crate::project_controller::tests::drain_scene_tasks(&mut controller, initial);
+    // This case observes one fixed author basis while the disposable reader is
+    // held. Publish setup edits through the real save path before entering it;
+    // the ordinary autosave clock must not introduce an unrelated new revision.
+    let saved = controller.save_project();
+    crate::project_controller::tests::drain_scene_tasks(&mut controller, saved);
     crate::project_controller::tests::render_recipe_author_tests::read(&mut controller, asset);
     // This test holds a resource reader, not an unrelated save already dispatched
     // before the Draft began. A real PR advance must still retire the old Draft.
@@ -340,6 +345,7 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
         "published fixture must not begin the reader test with an already dispatched save"
     );
 
+    let draft_version = app.recipe_inspector.preview_candidate().unwrap().version;
     for _ in 0..32 {
         app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
         assert!(app.project_controller.recipe_preview_data(asset).is_none());
@@ -357,6 +363,7 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
             asset_preview::render_recipe_inspector::RecipeCandidateKind::Draft
         );
         assert_eq!(draft.generation, draft_generation);
+        assert_eq!(draft.version, draft_version);
     }
     assert_eq!(
         gate.foreground_queries.load(Ordering::SeqCst),
@@ -375,6 +382,10 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
         std::thread::yield_now();
     }
     let data = app.project_controller.recipe_preview_data(asset).unwrap();
+    assert_eq!(
+        app.recipe_inspector.preview_candidate().unwrap().version,
+        draft_version
+    );
     assert_eq!(
         data.key().kind,
         asset_preview::render_recipe_inspector::RecipeCandidateKind::Draft,

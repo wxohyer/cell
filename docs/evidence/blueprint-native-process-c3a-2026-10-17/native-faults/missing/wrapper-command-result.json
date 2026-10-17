@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/fault_cases.py",
+    "--session",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing",
+    "start"
+  ],
+  "exit": 0,
+  "note": "Nonzero may preserve pending/unknown; no automatic retry. Inspect original journal."
+}

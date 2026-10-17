@@ -1,0 +1,32 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_editor",
+    "--lib",
+    "compound_parameters",
+    "--",
+    "--include-ignored",
+    "--test-threads=1"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "environment": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d3/tmp",
+    "RUST_BACKTRACE": "1",
+    "CARGO_BUILD_JOBS": "4",
+    "RUSTUP_AUTO_INSTALL": "0",
+    "CELL_TYPED_PARAMETER_TASK_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/typed-author.cellfn"
+  },
+  "head": "c73a4772c6c777e0ae217678f3a4c91dea356596",
+  "lock_sha256": "6ca0593a0ec946f6dd481f63fb581b3fc5ba5dafd33f7499a5b7ddc554cbbb4e",
+  "toolchain": "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"rust-analyzer\", \"rustfmt\", \"clippy\"]\ntargets = [\"wasm32-unknown-unknown\"]\n",
+  "test_source_sha256": "f33681754906cb9052cdf78bcaa4cc688ea919790d6716816e16f9c9accbaa8e",
+  "started_unix": 1792018638.785057,
+  "exit_code": 0,
+  "finished_unix": 1792019379.657818
+}

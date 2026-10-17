@@ -91,19 +91,32 @@ impl UiScene {
         if !self.focus.accepts_path(&path) {
             return;
         }
+        self.dispatch_resolved_accessibility(request, &node, &path, None, frame, announced_focus);
+    }
+
+    pub(super) fn dispatch_resolved_accessibility(
+        &mut self,
+        request: &SemanticsActionRequest,
+        node: &SemanticsNode,
+        path: &[WidgetId],
+        bounded_slots: Option<&[usize]>,
+        frame: &mut UiFrame,
+        announced_focus: &mut Option<WidgetId>,
+    ) -> bool {
         // An embedded scene may expose virtual descendants whose actual scroll owner lives
         // inside that scene. Give the retained owner the same semantic action first; ordinary
         // virtual rows that do not handle it keep the existing outer ancestor-scroll behavior.
         if request.target != node.owner && request.action == SemanticsAction::ScrollIntoView {
-            let output = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
-                widget.perform_semantics_action(request.target, &request.action)
-            })
-            .flatten();
+            let output =
+                visit_semantics_widget_mut(self.root.as_mut(), path, bounded_slots, |widget| {
+                    widget.perform_semantics_action(request.target, &request.action)
+                })
+                .flatten();
             if let Some(output) = output {
                 merge_widget_update(frame, output, node.owner);
                 frame.event_paint_requested = true;
                 self.dirty = true;
-                return;
+                return true;
             }
         }
         if matches!(
@@ -113,17 +126,22 @@ impl UiScene {
                 | SemanticsAction::Activate
                 | SemanticsAction::ShowContextMenu
         ) {
-            self.scroll_semantics_into_view(request.target, &path, frame);
+            if let Some(slots) = bounded_slots {
+                self.scroll_bounded_semantics_into_view(slots, frame);
+            } else {
+                self.scroll_semantics_into_view(request.target, path, frame);
+            }
             if request.action == SemanticsAction::ScrollIntoView {
-                return;
+                return true;
             }
         }
         let preserve_activation = request.action == SemanticsAction::Activate
             && preserves_activation_focus(&self.widget_index, &path);
-        let redirected_focus = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
-            widget.semantics_focus_target()
-        })
-        .flatten();
+        let redirected_focus =
+            visit_semantics_widget_mut(self.root.as_mut(), path, bounded_slots, |widget| {
+                widget.semantics_focus_target()
+            })
+            .flatten();
         if matches!(
             request.action,
             SemanticsAction::Focus
@@ -143,10 +161,11 @@ impl UiScene {
                 frame,
             );
         }
-        let output = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
-            widget.perform_semantics_action(request.target, &request.action)
-        })
-        .flatten();
+        let output =
+            visit_semantics_widget_mut(self.root.as_mut(), path, bounded_slots, |widget| {
+                widget.perform_semantics_action(request.target, &request.action)
+            })
+            .flatten();
         if let Some(output) = output {
             let mut output = output;
             if preserve_activation {
@@ -168,11 +187,12 @@ impl UiScene {
 
             if matches!(request.action, SemanticsAction::SetValue(_)) {
                 for len in (1..path.len()).rev() {
-                    if let Some(output) =
-                        visit_widget_mut_on_path(self.root.as_mut(), &path[..len], |widget| {
-                            widget.descendant_semantics_edited(node.owner)
-                        })
-                    {
+                    if let Some(output) = visit_semantics_widget_mut(
+                        self.root.as_mut(),
+                        &path[..len],
+                        bounded_slots.map(|slots| &slots[..len - 1]),
+                        |widget| widget.descendant_semantics_edited(node.owner),
+                    ) {
                         merge_widget_update(frame, output, path[len - 1]);
                     }
                 }
@@ -182,7 +202,8 @@ impl UiScene {
             self.dirty = true;
         } else if request.target == node.owner && request.action == SemanticsAction::Activate {
             frame.semantic_activation_target = Some(node.owner);
-            dispatch_event_along_path(
+            let before_events = frame.ui_events.len();
+            let handled = dispatch_event_along_path(
                 self.root.as_mut(),
                 &path,
                 &UiEvent {
@@ -196,7 +217,16 @@ impl UiScene {
                 frame,
             );
             frame.semantic_activation_target = None;
+            return handled
+                && frame.ui_events[before_events..].iter().any(|event| {
+                    event.widget == node.owner
+                        && event.phase == UiEventPhase::Target
+                        && event.propagation_stopped
+                });
+        } else {
+            return request.action == SemanticsAction::Focus;
         }
+        true
     }
 }
 
@@ -491,5 +521,19 @@ mod embedded_scroll_tests {
             assert_eq!(delegated.get(), usize::from(handles));
             assert_eq!(outer.get(), usize::from(!handles));
         }
+    }
+}
+
+fn visit_semantics_widget_mut<R>(
+    root: &mut dyn Widget,
+    path: &[WidgetId],
+    slots: Option<&[usize]>,
+    visitor: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    match slots {
+        Some(slots) => super::bounded_semantics::at_slots_mut(root, slots)
+            .filter(|widget| path.last() == Some(&widget.id()))
+            .map(visitor),
+        None => visit_widget_mut_on_path(root, path, visitor),
     }
 }

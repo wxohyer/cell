@@ -1,0 +1,17 @@
+{
+  "path": "docs/architecture/format-baseline-registry.json",
+  "sha256_at_final": "aa9d272b908aef92a5a02ffd34263892863e626c451f2dcaf76276b2a2de7a73",
+  "ownership": "Root only; documentation owner did not write",
+  "review": {
+    "owner": "editor/blueprint/src/incremental_adapter.rs",
+    "function": "prepare_override_noop",
+    "serde_call": "serde_json::to_vec",
+    "count": 2,
+    "reason": "normalized NodeProperty comparison and validated typed request-arguments hash; ephemeral exact-owner/revision no-op proof, no author publication or standalone envelope",
+    "registry_only_fix": true
+  },
+  "original_format_exit": 1,
+  "fixed_exit": 0,
+  "families_headers": "75/78 per Root fixed gate",
+  "no_Rust_API_or_product_rebuild": true
+}

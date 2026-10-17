@@ -1,0 +1,22 @@
+{
+  "status": "final_Web_v3_observed_and_Root_M6A_accepted",
+  "phase_commit": null,
+  "recorded_at_UTC": "2026-10-15T10:54:29.716137+00:00",
+  "observed_by_assembler": "Four PNGs independently viewed; no UI operated.",
+  "Root_sequence": "New same-origin v3 page cold Open original project, new-session grant, run then explicit Stop.",
+  "images": {
+    "web-bg3-final-cold-reopen-run-output": "web-bg3-final-cold-reopen-run-output.png",
+    "web-bg3-final-cold-reopen": "web-bg3-final-cold-reopen.png",
+    "web-bg3-final-new-session-granted": "web-bg3-final-new-session-granted.png",
+    "web-bg3-final-new-session-ungranted": "web-bg3-final-new-session-ungranted.png"
+  },
+  "visible_run": "d792d4254d26",
+  "visible_owner": "a52d0ea36d32/1",
+  "caption": "Web M6A: 声明业务错误已捕获",
+  "observed": "Cold page retains3nodes/3wires/capture/message; grant Dialog changes Allow→Revoke; matching visible Run/caption/start/stop.",
+  "limits": [
+    "No natural Web terminal completion or whole author Query inferred.",
+    "No OS offline/empty HTTP cache or exact module byte identity inferred from PNG.",
+    "Escape/guard/cancel Web and final Native AX/EUI regressions remain separately versioned evidence."
+  ]
+}

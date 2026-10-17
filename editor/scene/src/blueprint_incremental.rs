@@ -23,9 +23,18 @@ struct Guard {
     graphs: BTreeSet<SemanticRef>,
     variables: BTreeMap<SemanticRef, (PinType, bool)>,
     interfaces: BTreeSet<SemanticRef>,
+    public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
+    library_contexts: BTreeMap<SemanticRef, blueprint_definition::ObjectKind>,
+    binding_kinds: BTreeMap<blueprint_definition::BindingId, blueprint_definition::ObjectKind>,
+    is_prefab: bool,
 }
 impl Guard {
-    fn new(asset: AssetId, definition: &BlueprintDefinition) -> Self {
+    fn new(
+        asset: AssetId,
+        definition: &BlueprintDefinition,
+        binding_kinds: BTreeMap<blueprint_definition::BindingId, blueprint_definition::ObjectKind>,
+        is_prefab: bool,
+    ) -> Self {
         let mut guard = Self {
             asset,
             definition: definition.id,
@@ -34,6 +43,10 @@ impl Guard {
             graphs: BTreeSet::new(),
             variables: BTreeMap::new(),
             interfaces: BTreeSet::new(),
+            public_ui_imports: BTreeSet::new(),
+            library_contexts: BTreeMap::new(),
+            binding_kinds,
+            is_prefab,
         };
         for graph in &definition.graphs {
             let target = GraphTarget::Definition {
@@ -45,6 +58,17 @@ impl Guard {
                 target,
             ));
             for node in &graph.data.nodes {
+                if let NodeProperty::LibraryCall(call) = &node.property
+                    && let Ok((_, spec, _)) = definition.library_callable(call)
+                    && let Some(expected) = spec
+                        .host_context
+                        .and_then(|context| context.bound_object_kind())
+                {
+                    guard.library_contexts.insert(
+                        blueprint_editor::node_semantic_ref(asset.into_raw(), target, node.id),
+                        expected,
+                    );
+                }
                 guard.nodes.insert(blueprint_editor::node_semantic_ref(
                     asset.into_raw(),
                     target,
@@ -81,6 +105,59 @@ impl Guard {
         guard.targets.extend(guard.variables.keys().cloned());
         guard.targets.extend(guard.interfaces.iter().cloned());
         guard
+    }
+    fn context(
+        &self,
+        reference: &SemanticRef,
+        context: Option<blueprint_definition::LibraryContextTarget>,
+    ) -> Result<(), ProjectCommandError> {
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            context
+            && !self.public_ui_imports.contains(&import)
+        {
+            return Err(invalid(
+                "public library context requires a UI resource declaration",
+            ));
+        }
+        if let Some(expected) = self.library_contexts.get(reference) {
+            if *expected == blueprint_definition::ObjectKind::Animator && self.is_prefab {
+                return Err(invalid(
+                    "Animator library context requires a Scene endpoint",
+                ));
+            }
+            if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) = context {
+                match self.binding_kinds.get(&binding) {
+                    Some(actual) if actual != expected => {
+                        return Err(invalid("library context target category differs"));
+                    }
+                    None if *expected == blueprint_definition::ObjectKind::Animator => {
+                        return Err(invalid(
+                            "Animator context requires a bound owner-local target",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+    fn action(
+        &self,
+        definition: DefinitionId,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        self.target(definition, &request.target)?;
+        if blueprint_editor::function_library::is_context_request(request) {
+            let value = request
+                .arguments
+                .get(&"blueprint.property_value".parse().unwrap())
+                .ok_or_else(|| invalid("library context value missing"))?;
+            self.context(
+                &request.target,
+                blueprint_editor::function_library::parse_context_target(value)?,
+            )?;
+        }
+        Ok(())
     }
     fn location(&self, definitions: &[BlueprintDefinition]) -> Result<(), ProjectCommandError> {
         if definitions.len() != 1 || definitions[0].id != self.definition {
@@ -154,7 +231,9 @@ impl Guard {
                 return Err(invalid("embedded scalar needs a frozen NodeRef"));
             }
             match edit.get("field").and_then(Value::as_str) {
-                Some("Title" | "Enabled" | "Presentation") => {}
+                // The shared Working reducer proves the exact LibraryCall
+                // identity/contract is retained and only its mode/pins change.
+                Some("Title" | "Enabled" | "Presentation" | "LibraryErrorMode") => {}
                 Some("Property") => {
                     let before: NodeProperty = serde_json::from_value(
                         edit.get("before")
@@ -181,7 +260,12 @@ impl Guard {
                                 | NodeProperty::Duration(_)
                         )
                     };
-                    if !literal(&before)
+                    if let (NodeProperty::LibraryCall(before), NodeProperty::LibraryCall(after)) =
+                        (&before, &after)
+                    {
+                        self.context(&target, before.context_target)?;
+                        self.context(&target, after.context_target)?;
+                    } else if !literal(&before)
                         || !literal(&after)
                         || std::mem::discriminant(&before) != std::mem::discriminant(&after)
                     {
@@ -325,7 +409,7 @@ impl EmbeddedBlueprintHost for SceneShell {
         definition: DefinitionId,
         request: &SemanticActionRequest,
     ) -> Result<(), ProjectCommandError> {
-        self.guard.target(definition, &request.target)
+        self.guard.action(definition, request)
     }
     fn validate_delta(
         &self,
@@ -368,7 +452,9 @@ fn open_host(
     if wire.pointer(document.path()).is_none() {
         return Err(invalid("inline Scene/Prefab attachment wire path missing"));
     }
-    let guard = Guard::new(asset, &definition);
+    let kinds = crate::library_binding_context(scene, document.prefab())?;
+    let mut guard = Guard::new(asset, &definition, kinds.bindings, document.prefab());
+    guard.public_ui_imports = kinds.public_ui_imports;
     let shell = Arc::new(SceneShell {
         validated_host: Arc::new(document),
         wire,
@@ -981,7 +1067,7 @@ mod scope_tests {
             variable,
         );
         (
-            Guard::new(asset, &definition),
+            Guard::new(asset, &definition, BTreeMap::new(), false),
             node,
             member,
             PinType::Number,

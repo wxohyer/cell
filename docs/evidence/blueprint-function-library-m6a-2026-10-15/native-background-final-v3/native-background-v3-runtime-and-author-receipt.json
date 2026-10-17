@@ -1,0 +1,21 @@
+{
+  "at_utc": "2026-10-15T10:36:35.505666+00:00",
+  "instance": "9d3a9689-7a76-4ec3-a867-ac5c603c1258",
+  "run": "bprun:01a13f21-4a77-7a80-975b-c87e3e29c29c",
+  "natural_completed": true,
+  "terminal": {
+    "state": "completed",
+    "active_seconds": 0.79719951,
+    "tasks": 0,
+    "waiting": 0,
+    "faulted_instances": 0,
+    "diagnostics": [],
+    "author_history_changed": false
+  },
+  "cold_reopen_full_author_equal_original_baseline": true,
+  "after_natural_completion_full_author_equal": true,
+  "after_explicit_stop_full_author_equal": true,
+  "project_revision": 15,
+  "document_revision": 9,
+  "note": "No all-App zero-time assertion; ordinary frames may advance simulation clock. No-op production sources unchanged from actual v2 same-mode apply proof."
+}

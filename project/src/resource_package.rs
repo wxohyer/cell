@@ -20,6 +20,34 @@ pub struct ResourcePackageExport {
     pub asset_count: usize,
 }
 
+/// Read-only exact saved-version inventory derived from the encoded package.
+/// It is not a second author model and carries no permissions or user state.
+#[derive(Clone, Debug)]
+pub struct SavedResourcePackageVersion {
+    pub asset: AssetId,
+    pub revision: db::AssetRevisionId,
+    pub kind: AssetKind,
+    pub document: BlobId,
+    pub document_bytes: u64,
+    pub references: Vec<ProjectDomainAssetReference>,
+    /// Full exact role set, including content and auxiliary blocks.
+    pub blobs: Vec<BlobReference>,
+}
+#[derive(Clone, Debug)]
+pub struct SavedResourcePackageExport {
+    pub package: ResourcePackageExport,
+    pub project: db::ProjectId,
+    pub revision: ProjectRevision,
+    pub versions: Vec<SavedResourcePackageVersion>,
+    /// Captured metadata/selection authority; saved bodies remain exact revisions.
+    pub author_cursor: Option<ProjectEditCursor>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExportPolicy {
+    ConfirmedAuthor,
+    SavedOnly,
+}
+
 /// Validate a package before a host prepares an import.
 pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortError> {
     decode(bytes).map(|_| ())
@@ -168,13 +196,67 @@ pub async fn export_resource_package(
     selection: &[ProjectEntryRef],
     context: OperationContext,
 ) -> Result<ResourcePackageExport, ProjectSessionPortError> {
+    export_resource_package_inner(
+        session,
+        selection,
+        None,
+        ExportPolicy::ConfirmedAuthor,
+        context,
+    )
+    .await
+    .map(|result| result.package)
+}
+
+/// Export saved content only at the caller's exact ProjectRevision. Dirty author
+/// bodies are never read or saved, and exact historical pins remain independent.
+pub async fn export_saved_resource_package(
+    session: &dyn ProjectSessionPort,
+    selection: &[ProjectEntryRef],
+    expected_revision: ProjectRevision,
+    context: OperationContext,
+) -> Result<SavedResourcePackageExport, ProjectSessionPortError> {
+    export_resource_package_inner(
+        session,
+        selection,
+        Some(expected_revision),
+        ExportPolicy::SavedOnly,
+        context,
+    )
+    .await
+}
+
+async fn export_resource_package_inner(
+    session: &dyn ProjectSessionPort,
+    selection: &[ProjectEntryRef],
+    expected_revision: Option<ProjectRevision>,
+    policy: ExportPolicy,
+    context: OperationContext,
+) -> Result<SavedResourcePackageExport, ProjectSessionPortError> {
     check(&context, 0)?;
     if selection.is_empty() || selection.len() > IMPORT_GRAPH_ASSETS {
         return Err(invalid("select resources or folders to export"));
     }
+    let author_cursor = if policy == ExportPolicy::SavedOnly {
+        session.author_cursor()?
+    } else {
+        None
+    };
     let snapshot = session.current_explorer_snapshot()?;
     let revision = ProjectRevision::new(snapshot.generation);
+    if expected_revision.is_some_and(|expected| expected != revision) {
+        return Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::RevisionConflict,
+            OPERATION,
+            "project changed before saved package export",
+        ));
+    }
     let catalog = session.current_catalog()?;
+    if policy == ExportPolicy::SavedOnly
+        && (catalog.project_id != snapshot.project_id
+            || session.manifest().project_id != snapshot.project_id)
+    {
+        return Err(invalid("saved package source project identity differs"));
+    }
     let mut pending = VecDeque::new();
     for entry in selection {
         if !snapshot
@@ -240,6 +322,17 @@ pub async fn export_resource_package(
                             context.clone(),
                         )
                         .await?;
+                    if policy == ExportPolicy::SavedOnly {
+                        check_saved_blob(
+                            &read,
+                            snapshot.project_id,
+                            revision,
+                            asset,
+                            pin,
+                            "content",
+                            version,
+                        )?;
+                    }
                     (read.blob, read.bytes, Vec::new())
                 } else {
                     let read = session
@@ -254,6 +347,15 @@ pub async fn export_resource_package(
                             context.clone(),
                         )
                         .await?;
+                    if policy == ExportPolicy::SavedOnly
+                        && (read.project != snapshot.project_id
+                            || read.project_revision != revision
+                            || read.asset != asset
+                            || read.revision != pin
+                            || read.kind != record.kind)
+                    {
+                        return Err(invalid("historical saved document identity differs"));
+                    }
                     (read.hash, read.bytes, read.references)
                 };
                 total = total
@@ -272,6 +374,14 @@ pub async fn export_resource_package(
                     || reference_count > IMPORT_GRAPH_REFERENCES
                 {
                     return Err(budget());
+                }
+                if policy == ExportPolicy::SavedOnly {
+                    reference_count = reference_count
+                        .checked_add(version.blobs.iter().filter(|b| b.role != "content").count())
+                        .ok_or_else(budget)?;
+                    if reference_count > IMPORT_GRAPH_REFERENCES {
+                        return Err(budget());
+                    }
                 }
                 let blobs: Vec<_> = version
                     .blobs
@@ -294,6 +404,17 @@ pub async fn export_resource_package(
                                 context.clone(),
                             )
                             .await?;
+                        if policy == ExportPolicy::SavedOnly {
+                            check_saved_blob(
+                                &read,
+                                snapshot.project_id,
+                                revision,
+                                asset,
+                                pin,
+                                &blob.role,
+                                version,
+                            )?;
+                        }
                         total = total
                             .checked_add(read.bytes.len() as u64)
                             .ok_or_else(budget)?;
@@ -335,6 +456,9 @@ pub async fn export_resource_package(
         if assets.len() >= IMPORT_GRAPH_ASSETS {
             return Err(budget());
         }
+        if policy == ExportPolicy::SavedOnly {
+            session.authorize_asset_views(snapshot.project_id, &[id], revision)?;
+        }
         let record = catalog
             .assets
             .get(&id)
@@ -363,6 +487,17 @@ pub async fn export_resource_package(
                     context.clone(),
                 )
                 .await?;
+            if policy == ExportPolicy::SavedOnly {
+                check_saved_blob(
+                    &content,
+                    snapshot.project_id,
+                    revision,
+                    id,
+                    saved,
+                    "content",
+                    &catalog.revisions[&saved],
+                )?;
+            }
             total = total
                 .checked_add(content.bytes.len() as u64)
                 .ok_or_else(budget)?;
@@ -398,32 +533,80 @@ pub async fn export_resource_package(
             loaded_saved.insert((id, saved));
             continue;
         }
-        let author = session
-            .read_author_document(
-                ProjectAuthorDocumentRequest {
-                    project: snapshot.project_id,
-                    asset: id,
-                    expected_project_revision: revision,
-                    max_bytes: IMPORT_DESCRIPTOR_BYTES as u64,
-                },
-                context.clone(),
-            )
-            .await?;
+        let (document, source_revision, references, author_dirty) =
+            if policy == ExportPolicy::SavedOnly {
+                let pin = record
+                    .current_revision
+                    .ok_or_else(|| invalid("saved package resource has no saved revision"))?;
+                let saved = session
+                    .read_saved_author_document(
+                        ProjectSavedAuthorDocumentRequest {
+                            project: snapshot.project_id,
+                            asset: id,
+                            revision: pin,
+                            expected_project_revision: revision,
+                            max_bytes: IMPORT_DESCRIPTOR_BYTES as u64,
+                        },
+                        context.clone(),
+                    )
+                    .await?;
+                let version = catalog
+                    .revisions
+                    .get(&pin)
+                    .filter(|v| v.asset_id == id)
+                    .ok_or_else(|| invalid("saved package revision owner differs"))?;
+                if saved.project != snapshot.project_id
+                    || saved.project_revision != revision
+                    || saved.asset != id
+                    || saved.revision != pin
+                    || saved.kind != record.kind
+                    || saved.hash != BlobId::for_bytes(&saved.bytes)
+                    || version.blobs.iter().filter(|b| b.role == "content").count() != 1
+                    || version
+                        .blobs
+                        .iter()
+                        .find(|b| b.role == "content")
+                        .is_none_or(|b| b.blob != saved.hash || b.len != saved.bytes.len() as u64)
+                {
+                    return Err(invalid(
+                        "saved package document identity/length/digest differs",
+                    ));
+                }
+                (saved.bytes, Some(pin), saved.references, false)
+            } else {
+                let author = session
+                    .read_author_document(
+                        ProjectAuthorDocumentRequest {
+                            project: snapshot.project_id,
+                            asset: id,
+                            expected_project_revision: revision,
+                            max_bytes: IMPORT_DESCRIPTOR_BYTES as u64,
+                        },
+                        context.clone(),
+                    )
+                    .await?;
+                (
+                    author.document.bytes.as_ref().clone(),
+                    author.saved_revision,
+                    author.references,
+                    author.document.dirty,
+                )
+            };
         descriptor_bytes = descriptor_bytes
-            .checked_add(author.document.bytes.len())
+            .checked_add(document.len())
             .ok_or_else(budget)?;
         reference_count = reference_count
-            .checked_add(author.references.len())
+            .checked_add(references.len())
             .ok_or_else(budget)?;
         if descriptor_bytes > IMPORT_GRAPH_DESCRIPTOR_BYTES
             || reference_count > IMPORT_GRAPH_REFERENCES
         {
             return Err(budget());
         }
-        if author.document.dirty {
+        if author_dirty {
             dirty.insert(id);
         }
-        for reference in &author.references {
+        for reference in &references {
             let target = catalog
                 .assets
                 .get(&reference.asset)
@@ -454,7 +637,7 @@ pub async fn export_resource_package(
             return Err(budget());
         }
         total = total
-            .checked_add(author.document.bytes.len() as u64)
+            .checked_add(document.len() as u64)
             .ok_or_else(budget)?;
         for blob in &blobs {
             if blob.len > ImportBudget::default().chunk_bytes {
@@ -481,6 +664,17 @@ pub async fn export_resource_package(
                     context.clone(),
                 )
                 .await?;
+            if policy == ExportPolicy::SavedOnly {
+                check_saved_blob(
+                    &data,
+                    snapshot.project_id,
+                    revision,
+                    id,
+                    record.current_revision.unwrap(),
+                    &blob.role,
+                    &catalog.revisions[&record.current_revision.unwrap()],
+                )?;
+            }
             objects.insert(blob.blob, data.bytes);
         }
         assets.insert(
@@ -488,15 +682,15 @@ pub async fn export_resource_package(
             PackageAsset {
                 source: ImportAssetIdentity {
                     asset: id,
-                    revision: author.saved_revision,
+                    revision: source_revision,
                 },
                 kind: record.kind.clone(),
                 path: record.path.clone(),
                 display_name: record.display_name.clone(),
                 tags: record.tags.clone(),
-                document: author.document.bytes.as_ref().clone(),
+                document,
                 raw_content: None,
-                references: author.references,
+                references,
                 blobs,
                 saved_images: Vec::new(),
             },
@@ -533,7 +727,130 @@ pub async fn export_resource_package(
     let asset_count = package.assets.len();
     let bytes = encode(&package, &objects)?;
     check(&context, total)?;
-    Ok(ResourcePackageExport { bytes, asset_count })
+    let versions = if policy == ExportPolicy::SavedOnly {
+        saved_version_inventory(&package, &catalog)?
+    } else {
+        Vec::new()
+    };
+    if policy == ExportPolicy::SavedOnly {
+        let latest = session.current_explorer_snapshot()?;
+        if latest.project_id != snapshot.project_id
+            || latest.generation != revision.value()
+            || session.author_cursor()? != author_cursor
+        {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                OPERATION,
+                "project changed during saved package encoding",
+            ));
+        }
+    }
+    Ok(SavedResourcePackageExport {
+        package: ResourcePackageExport { bytes, asset_count },
+        project: snapshot.project_id,
+        revision,
+        versions,
+        author_cursor,
+    })
+}
+
+fn check_saved_blob(
+    read: &ProjectResourceBlob,
+    project: db::ProjectId,
+    expected: ProjectRevision,
+    asset: AssetId,
+    pin: db::AssetRevisionId,
+    role: &str,
+    version: &db::AssetRevision,
+) -> Result<(), ProjectSessionPortError> {
+    let declared = version
+        .blobs
+        .iter()
+        .find(|blob| blob.role == role)
+        .ok_or_else(|| invalid("saved blob role absent"))?;
+    if read.project != project
+        || read.project_revision != expected
+        || read.asset != asset
+        || read.revision != pin
+        || read.role != role
+        || read.blob != declared.blob
+        || read.bytes.len() as u64 != declared.len
+        || BlobId::for_bytes(&read.bytes) != declared.blob
+    {
+        return Err(invalid("saved blob identity/role/length/digest differs"));
+    }
+    Ok(())
+}
+
+fn saved_version_inventory(
+    package: &Package,
+    catalog: &db::ResourceCatalog,
+) -> Result<Vec<SavedResourcePackageVersion>, ProjectSessionPortError> {
+    let mut versions = BTreeMap::new();
+    for asset in &package.assets {
+        for image in &asset.saved_images {
+            let declared = catalog
+                .revisions
+                .get(&image.revision)
+                .filter(|v| v.asset_id == asset.source.asset)
+                .ok_or_else(|| invalid("saved inventory revision owner differs"))?;
+            let mut blobs = image.blobs.clone();
+            blobs.push(BlobReference {
+                role: "content".into(),
+                blob: image.hash,
+                len: image.document.len() as u64,
+            });
+            blobs.sort_by(|a, b| a.role.cmp(&b.role));
+            let mut expected = declared.blobs.clone();
+            expected.sort_by(|a, b| a.role.cmp(&b.role));
+            if blobs != expected || image.hash != BlobId::for_bytes(&image.document) {
+                return Err(invalid(
+                    "saved inventory role/length/digest differs from exact catalog revision",
+                ));
+            }
+            if versions
+                .insert(
+                    (asset.source.asset, image.revision),
+                    SavedResourcePackageVersion {
+                        asset: asset.source.asset,
+                        revision: image.revision,
+                        kind: asset.kind.clone(),
+                        document: image.hash,
+                        document_bytes: image.document.len() as u64,
+                        references: image.references.clone(),
+                        blobs,
+                    },
+                )
+                .is_some()
+            {
+                return Err(invalid("duplicate saved inventory version"));
+            }
+        }
+        let current = asset
+            .source
+            .revision
+            .ok_or_else(|| invalid("saved package current revision missing"))?;
+        let current_image = asset
+            .saved_images
+            .iter()
+            .find(|image| image.revision == current)
+            .ok_or_else(|| invalid("saved package current image missing"))?;
+        if asset.references != current_image.references
+            || asset.blobs != current_image.blobs
+            || asset.raw_content.map_or_else(
+                || {
+                    BlobId::for_bytes(&asset.document) != current_image.hash
+                        || asset.document.len() != current_image.document.len()
+                },
+                |raw| raw != current_image.hash,
+            )
+        {
+            return Err(invalid(
+                "saved package primary image differs from its exact saved snapshot",
+            ));
+        }
+    }
+    Ok(versions.into_values().collect())
 }
 
 fn encode(

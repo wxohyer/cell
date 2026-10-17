@@ -1,0 +1,96 @@
+{
+  "schema": "cell.m6.c4.signed_helper_limited_startup_observation.v1",
+  "created_utc": "2026-10-17T00:57:46.499236+00:00",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/fixed-path-dev-r01/run-r01/source.json",
+  "helper_pin": "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/fixed-path-dev-r01/run-r01/helper-pin.json",
+  "helper_sha256": "88a2bcc68d74e2151cbdfae187bb01077332f8fcb6e4db568ad2a98d03c3cf9c",
+  "strict_signature_verify_exit": 0,
+  "controls": [
+    {
+      "name": "default-empty-job",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/fixed-path-dev-r01/run-r01/pinned-helper/cell-function-runner"
+      ],
+      "owned_pid": 81981,
+      "returncode": 70,
+      "timeout_or_parent_kill": false,
+      "elapsed_seconds": 0.317463500003214,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "actual_helper_sha256": "88a2bcc68d74e2151cbdfae187bb01077332f8fcb6e4db568ad2a98d03c3cf9c"
+    },
+    {
+      "name": "stricter-fd32-empty-job",
+      "argv": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/fixed-path-dev-r01/signed-helper-os-startup/stricter-inherited-fd-launcher.py",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/fixed-path-dev-r01/run-r01/pinned-helper/cell-function-runner"
+      ],
+      "owned_pid": 81982,
+      "returncode": 70,
+      "timeout_or_parent_kill": false,
+      "elapsed_seconds": 0.019887250004103407,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "943594dfa1a21bb2b6164d0c12211420afb0ef41261870741337e7ea59b4d478",
+      "actual_helper_sha256": "88a2bcc68d74e2151cbdfae187bb01077332f8fcb6e4db568ad2a98d03c3cf9c",
+      "launcher_observation": {
+        "inherited_nofile_before": [
+          1048575,
+          9223372036854775807
+        ],
+        "inherited_nofile_for_exec": [
+          32,
+          32
+        ]
+      }
+    }
+  ],
+  "parent_limits_before": {
+    "RLIMIT_CORE": [
+      0,
+      9223372036854775807
+    ],
+    "RLIMIT_CPU": [
+      9223372036854775807,
+      9223372036854775807
+    ],
+    "RLIMIT_NOFILE": [
+      1048575,
+      9223372036854775807
+    ],
+    "RLIMIT_NPROC": [
+      2666,
+      4000
+    ]
+  },
+  "parent_limits_after": {
+    "RLIMIT_CORE": [
+      0,
+      9223372036854775807
+    ],
+    "RLIMIT_CPU": [
+      9223372036854775807,
+      9223372036854775807
+    ],
+    "RLIMIT_NOFILE": [
+      1048575,
+      9223372036854775807
+    ],
+    "RLIMIT_NPROC": [
+      2666,
+      4000
+    ]
+  },
+  "parent_limits_unchanged": true,
+  "child_reaped": true,
+  "interpretation": "exact production main returns71 on policy install/readback failure; both signed-helper controls reach existing helper_main empty-Job decoder failure70, thus trusted startup policy succeeded before Job. Inherited32 verified in isolated launcher; source min/readback preserves it. No valid task/guest execution claimed by these controls.",
+  "original_component_effects": "9cd original4 suite +4 raw, retained and related-input closure proven separately",
+  "not_proven": [
+    "new production30second CPU termination",
+    "inherited FD whitelist/closing highFD",
+    "all descendants sandbox",
+    "Linux behavior",
+    "hard AS/RSS or filesystem/network sandbox",
+    "policy failure injection"
+  ]
+}

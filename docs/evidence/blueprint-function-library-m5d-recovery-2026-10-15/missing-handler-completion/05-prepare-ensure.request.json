@@ -1,0 +1,28 @@
+{
+  "command": {
+    "command": "apply_semantic_action",
+    "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+    "request": {
+      "request_id": "semreq:340fd625-0b81-4ba7-a7d0-94785a1c8088",
+      "target": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior"
+        },
+        "kind": "behavior.owner"
+      },
+      "operation": "behavior.event_handler_ensure",
+      "arguments": {
+        "behavior.host_event": {
+          "kind": "text",
+          "value": "blueprint.ready"
+        }
+      },
+      "expected_revision": 9,
+      "dry_run": false
+    }
+  },
+  "label": "Missing source QA: ensure formal zero-parameter blueprint.ready handler",
+  "expected_revision": 6
+}

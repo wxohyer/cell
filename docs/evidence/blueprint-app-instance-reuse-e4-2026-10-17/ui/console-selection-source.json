@@ -1,0 +1,30 @@
+{
+  "base": "c04ba168dfc2a627bb01a9cd71646b4e13c485e3",
+  "paths": {
+    "eui_components/src/workbench.rs": {
+      "before_sha256": "86a41554b698fe76d4382e770dd3ee6ca0127dfcf62f8ff65d0a81e25524d7de",
+      "Main_App_preimages_equal": true,
+      "after_sha256": "bffe5e6cbc72b9299733692b9d6b56746ebbb141e27e0b2b2b8ce4dcdb76d424"
+    },
+    "eui_components/src/workbench/chrome.rs": {
+      "before_sha256": "649805b0897b3de840e9fee28d4f30346382845d582e0e34e46c61268ad2b254",
+      "Main_App_preimages_equal": true,
+      "after_sha256": "a03e3321bc43362b1995ad934eeab90f118b83b7f6da6f7f700f42ba9baeb69f"
+    },
+    "eui_components/src/workbench/tests.rs": {
+      "before_sha256": "f495568ccbac1b481169dd65d3180cfba0eb9b43b761c2b69a47b449ce8d56af",
+      "Main_App_preimages_equal": true,
+      "after_sha256": "289f1dae030212fb21b59aef43b0b39710829ef2c5810144e121685287c3f31a"
+    }
+  },
+  "scope": "external source-only UI fix, no Main/App-owned source/Cargo/UI; original backend evidence retained",
+  "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/workbench-activity-panel-sync-r01/incremental.patch",
+  "patch_sha256": "400ebab9e0782592eb24d22c4fea1865062e59659c2222f2c26c81a9ca17a69a",
+  "regression": "workbench::tests::independent_output_panel_survives_real_input_and_project_activity_reselects_then_toggles",
+  "regression_scope": "real UiScene pointer Move/Down/Up, real LogView original-row selection, semantic Tab focus, real ActivityBar project reselect/toggle, real TabView page click and programmatic activity choice; Documents interactive sentinel, not domain ProjectBrowser catalog",
+  "checks": {
+    "rustfmt": true,
+    "diff_check": true
+  },
+  "tests_executed": false
+}

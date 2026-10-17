@@ -1,0 +1,111 @@
+{
+  "scope": "E4 Native prelink/formal dev wasmtime-opt3 candidate product; actual GUI pending; no Main acceptance or performance benefit claim",
+  "source_head": "10c20c9dbc6e102bbcc31e2f3987f59bd17bbe86",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/source.json",
+  "source_snapshot_sha256": "d2b509533c6704fa9469547373a834e1d1e0b714ceae36a573a10e279a89f645",
+  "component_source_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/source/receipt.json",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.sync.e4prelinkoptv6",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "4a15fd8ff348107a83cba7ec01eacac4f71f32487bb5b71b9c8c195c9ac5c590",
+  "helper": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "helper_sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d",
+  "original_signed_helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-r01/pinned-helper/cell-function-runner",
+  "helper_scope": "original C3 child reachable behavior unchanged; whole crate source/profile differs; not rebuilt/resigned",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d"
+  },
+  "helper_manifest_sha256": "166a7c2b176698584a54daf45438215d2721652cf7fddb46e195db4423827b1d",
+  "build_metadata": {
+    "source_head": "10c20c9dbc6e102bbcc31e2f3987f59bd17bbe86",
+    "source_dirty": false,
+    "profile": "debug",
+    "built_at_utc": "2026-10-17T08:45:40.136760+00:00",
+    "startup_environment": {
+      "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/app/ReuseQA.cell",
+      "CELL_PROJECT_ACCESS": "writable",
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "bundle_id": "dev.cell.blueprint.sync.e4prelinkoptv6",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "59eb8b77620de8c6471b0ec40939460a1d5c8db36c3966f8ca8968b0ea60a81d",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "build_metadata_sha256": "2e33ca5839bd83f7118a3538a428ba6257a01523858ac61113a2b0b21d15e611",
+  "codesign_strict": true,
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "jobs": 2,
+  "formal_profile": "profile.dev.package.wasmtime opt-level3; no CLI override",
+  "new_actual_parent_test": [
+    1,
+    0,
+    0
+  ],
+  "actual_report": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/app/app-native.json",
+  "actual_report_sha256": "258cb1c11be5c65320fba2fa45b152c6bdcbf6b640cb8d88c5c7214ccdcbee1c",
+  "actual12rows_complete_IEEE_oracle": true,
+  "instances": {
+    "fresh": {
+      "completed": 6,
+      "created": 6,
+      "discarded": 6,
+      "idle": 0,
+      "reused": 0
+    },
+    "reuse": {
+      "completed": 6,
+      "created": 1,
+      "discarded": 0,
+      "idle": 1,
+      "reused": 5
+    }
+  },
+  "debug_component_timing_not_release_benefit": true,
+  "QA": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/app/ReuseQA.cell",
+  "QA_file_count": 37,
+  "QA_file_manifest": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/app/QA-file-manifest.json",
+  "QA_scope": "fresh real E4 UI Project Commands export from new formal sameRun test; no D3 plain fixture",
+  "identity_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/app/identity.cellfn",
+  "identity_archive_sha256": "05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+  "original_E4_7_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/handoff.json",
+  "new_D4_prelink2_business5_original_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-native-prelink-r05/stopped-receipt.json",
+  "direct_no_project_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "next": "formal Open independent actual E4 UI QA copy via author driver; defaultFresh; distinct process CELL_SYNC_REUSE=qualified-one-slot for qualified arm"
+  },
+  "not_run": [
+    "wholeE4_7",
+    "D5_13",
+    "lowlevel7 repeated",
+    "Backend54",
+    "cost",
+    "BridgeCLI",
+    "GUI by builder"
+  ],
+  "GUI_project_reuse_authorized": {
+    "allowed": "independent complete copy of prior formally saved P8/D17 Button project; exact archive/package unchanged; dynamically freeze actual project/source",
+    "fresh_component_QA_separate": true,
+    "no_need_to_rebuild_Button_author_fixture": true
+  }
+}

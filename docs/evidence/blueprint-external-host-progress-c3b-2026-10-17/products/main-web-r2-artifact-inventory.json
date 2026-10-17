@@ -1,0 +1,54 @@
+{
+  "files": {
+    "app-icons/apple-touch-icon.png": {
+      "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "bytes": 37195
+    },
+    "app-icons/favicon.png": {
+      "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "bytes": 1442
+    },
+    "app-icons/favicon.svg": {
+      "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "bytes": 715
+    },
+    "cell-function-wasm/host-task.js": {
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "bytes": 1390
+    },
+    "cell-function-wasm/runner.js": {
+      "sha256": "4617dd4137515b53f4f10ba69c209dbb6bb2f2148822098e68e862f4c7ad7e65",
+      "bytes": 62169
+    },
+    "cell-function-wasm/worker.js": {
+      "sha256": "e1c3cd39112d7df67d843670d63fb68420b044df543055c7bc237d4ba0f5af34",
+      "bytes": 21872
+    },
+    "cell_editor-735fc8d80f268435.js": {
+      "sha256": "aa9c3f254ab5be0f0c32685a7310effd0a3df4a1dca91980399930b81d6b897d",
+      "bytes": 222406
+    },
+    "cell_editor-735fc8d80f268435_bg.wasm": {
+      "sha256": "b8f25e20c6a73e707a34fe7319c4f3469dad9a44bed4c83b8db582a23d7e79b8",
+      "bytes": 232091508
+    },
+    "index.html": {
+      "sha256": "d6264449659fc045c05bfee8bf574563a0fb8e9cac71659d22364454a0a1c4a9",
+      "bytes": 13005
+    },
+    "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js": {
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "bytes": 557
+    },
+    "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js": {
+      "sha256": "c19bee541b4d2354ad30462daf18f5156b53a6748ed1b3a876f5a4d8a81d8529",
+      "bytes": 18454
+    },
+    "web-splash-cosmic-ark-v7.png": {
+      "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "bytes": 2077087
+    }
+  },
+  "count": 12,
+  "bytes": 234547800
+}

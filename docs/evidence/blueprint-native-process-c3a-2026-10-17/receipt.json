@@ -1,0 +1,851 @@
+{
+  "phase": "M6C3a",
+  "status": "C3a localmacOS+Chrome actualacceptance evidence complete;Linux/knownUX/completeOSboundaries explicitly unclaimed;C3b/M6Cnotclosed",
+  "source_baseline": {
+    "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+    "worktree": "/Volumes/App/worktrees/09ff/Cell",
+    "code_state": "staged C3a changes; each gate records its own source snapshot; not a clean-HEAD-only claim",
+    "source_equal_scope": "byte stability during recorded gate, not sufficient alone for artifact origin",
+    "full_source_json_copied": false
+  },
+  "records": [
+    {
+      "name": "c3a-core-projection-main-r02",
+      "meta": "center/c3a-core-projection-main-r02.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-app-all-task-adapters-r04",
+      "meta": "center/c3a-app-all-task-adapters-r04.meta.json",
+      "passed": false,
+      "exit": 101,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 36,
+          "failed": 2,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-app-all-task-adapters-r05",
+      "meta": "center/c3a-app-all-task-adapters-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 38,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-app-formal-source-r05",
+      "meta": "center/c3a-app-formal-source-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-shared-wasm-all-targets-r05",
+      "meta": "center/c3a-shared-wasm-all-targets-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-public-native-api-regression-r05",
+      "meta": "center/c3a-public-native-api-regression-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-packager-tests-main-r05",
+      "meta": "center/c3a-packager-tests-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-fmt-main-r05",
+      "meta": "center/c3a-fmt-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-dependencies-main-r05",
+      "meta": "center/c3a-dependencies-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-format-main-r05",
+      "meta": "center/c3a-format-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-environment-main-r05",
+      "meta": "center/c3a-environment-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-native-v1-automation-build",
+      "meta": "products/c3a-native-v1-automation-build.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-native-v1-manifest-check",
+      "meta": "products/c3a-native-v1-manifest-check.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-bridge-v1-build-and-freeze",
+      "meta": "products/c3a-bridge-v1-build-and-freeze.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-web-v1-build",
+      "meta": "products/c3a-web-v1-build.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "c3a-web-v1-dist-check",
+      "meta": "products/c3a-web-v1-dist-check.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    },
+    {
+      "name": "contracts--compiler-exact-source",
+      "meta": "main-r01/contracts--compiler-exact-source.meta.json",
+      "passed": false,
+      "exit": 101,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 0,
+          "failed": 1,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "contracts--compiler-exact-source",
+      "meta": "main-r02/contracts--compiler-exact-source.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "log_counts": [
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "native-app--original-app-scalar-helper",
+      "meta": "main-r02/native-app--original-app-scalar-helper.meta.json",
+      "passed": false,
+      "exit": 101,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 10,
+          "failed": 2,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "contracts--sdk-public_number_task",
+      "meta": "main-r03/contracts--sdk-public_number_task.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      },
+      "log_counts": [
+        {
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "helper-smoke--real-native_process",
+      "meta": "main-r03/helper-smoke--real-native_process.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": {
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      },
+      "log_counts": [
+        {
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "helper-smoke--real-real_process_profiles",
+      "meta": "main-r03/helper-smoke--real-real_process_profiles.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": {
+        "passed": 10,
+        "failed": 0,
+        "ignored": 0
+      },
+      "log_counts": [
+        {
+          "passed": 10,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "receipt",
+      "meta": "stop-r04-frozen-sequence/receipt.meta.json",
+      "passed": false,
+      "exit": 101,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 11,
+          "failed": 1,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "receipt",
+      "meta": "stop-isolated/receipt.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "receipt",
+      "meta": "r02-frozen-source/receipt.meta.json",
+      "passed": false,
+      "exit": 101,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 0,
+          "failed": 2,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "receipt",
+      "meta": "r02-frozen-buffer_tests/receipt.meta.json",
+      "passed": false,
+      "exit": null,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 9,
+          "failed": 1,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "receipt",
+      "meta": "r02-frozen-typed_tests/receipt.meta.json",
+      "passed": false,
+      "exit": null,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 12,
+          "failed": 1,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-parent-sdk-errors-main-r03",
+      "meta": "center/c3a-parent-sdk-errors-main-r03.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": [
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    {
+      "name": "c3a-docs-pending-runtime-main-r05",
+      "meta": "center/c3a-docs-pending-runtime-main-r05.meta.json",
+      "passed": true,
+      "exit": 0,
+      "test_counts": null,
+      "log_counts": []
+    }
+  ],
+  "history": {
+    "r02": "Original scalar12=10/2, with Stop/Owner passing; only the two error-classification tests failed.",
+    "r04": "All adapters36/2 includes same Stop/Owner assertion failure plus confirmed Buffer Budget.",
+    "r04_frozen_sequence": "APFS-cloned r04 artifact at main-r04/frozen-runtime/scalar-sequence: scalar12=11/1, Stop/Owner failed.",
+    "isolated": "Same r04 compiled artifact and pinned helper isolated Stop case1/0; not a source rebuild.",
+    "r05": "Final all adapters38/0/0ignored includes Stop with diagnostics-only assertion retained.",
+    "root_cause": "Not proven; original failures lack a distinguishing admission error code. Prior global-slot/reap overlap remains a hypothesis.",
+    "cleanup_candidate_applied": false,
+    "cleanup_candidate_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/fixes/c3a-stop-owner-admission/cleanup-candidate/receipt.json",
+    "cleanup_candidate_receipt_sha256": "4b3ad4eb467d0827afd41aaef057fe7f0db19b4406317a85b26aecdeebc2454f",
+    "conclusion": "Do not claim a global-slot defect was fixed or the external cleanup candidate was applied.",
+    "new_c3b_budget_evidence": {
+      "diagnostic": "Budget / cell.wasm.staging / native scalar retention slots are full",
+      "original_c3b_r01_meta": "main-cow-recheck/c3b-scalar-original-r01.meta.json",
+      "original_c3b_r01_counts": [
+        11,
+        1,
+        0
+      ],
+      "cfgtest_boundary_proof": "main-cow-recheck/cfgtest-boundary-proof.json",
+      "fixture_fix": "cfgtest only bounded wait for own eight jobs actual terminal receipt/reap and original slot ledger restoration; no reset/relaxed allowance",
+      "c3b_scalar_result": [
+        12,
+        0,
+        0
+      ],
+      "meta": "main-cow-recheck/c3b-app-scalar-after-retirement-r02.meta.json",
+      "main_followup": [
+        38,
+        0,
+        0
+      ],
+      "causal_limit": "New explicit evidence does not establish the cause of old r04 failures; old results retained independently"
+    }
+  },
+  "pending": [
+    "Linux actualdeployment remainsunverified",
+    "Typedcold two menu-show panel UX observed, no rootcause/productionfix claimed",
+    "AudioXrun INFO withoutRun separatelyobserved, no audioquality assertion",
+    "physicalnocheckout/fullOSsandbox/RSS/fullprocessdescendant constraints outside demonstratedscope"
+  ],
+  "static": {
+    "r05_recorded": [
+      "fmt",
+      "dependencies",
+      "format",
+      "environment"
+    ],
+    "new_documentation_check": {
+      "checks": [
+        {
+          "name": "check-docs",
+          "argv": [
+            "python3",
+            "scripts/check_docs.py"
+          ],
+          "exit": 0,
+          "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3a-closeout-draft/repo-documentation-checks/check-docs.log",
+          "log_sha256": "aa8fc5fddb0ff35d9f10529fb087301bcf870672575dbe11d06eeb696aa1c614",
+          "copied_log": "static/check-docs.log.gz",
+          "copied_gzip_sha256": "23d77d31feb62060bb2217de511eb866de1a186e32a36287c1f13453fb939747"
+        },
+        {
+          "name": "diff-check",
+          "argv": [
+            "git",
+            "diff",
+            "--check",
+            "--",
+            "app/cell_editor/docs/native-function-helper.md",
+            "app/cell_editor/README.md",
+            "docs/development/blueprint-function-library-progress.md",
+            "docs/evidence/blueprint-native-process-c3a-2026-10-17"
+          ],
+          "exit": 0,
+          "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3a-closeout-draft/repo-documentation-checks/diff-check.log",
+          "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "copied_log": "static/diff-check.log.gz",
+          "copied_gzip_sha256": "9ceffb7310338057cfe71a4ae1e2c98d2c485d81cdef906532a801f457a38d64"
+        }
+      ],
+      "scope": "after parent SDK gate evidence addition; no Cargo/UI",
+      "owned_documents_sha256": {
+        "app/cell_editor/docs/native-function-helper.md": "61b6dd6479134bd580522b3a6bf28957d3dec6233eaf8cff5c69f5fd4fbe9426",
+        "app/cell_editor/README.md": "eed34dfe05d093e3ab51d4d1579f3937d8438725d09d2507bf9963357ed50034",
+        "docs/development/blueprint-function-library-progress.md": "ac69847badc270b91304af036247005e783150a198fcad1495a45a0628a9f304",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md": "70eab7359fbe0a987cbeaba6ad27cbfe172d14c1171f8332f984239dbbd51258"
+      }
+    },
+    "main_cfgtest_evidence_update": {
+      "scope": "pure Markdown checks plus scoped diff only; no Cargo/UI/commit",
+      "checks": [
+        "scripts/check_docs.py::check_links",
+        "scripts/check_docs.py::check_locations",
+        "scripts/check_docs.py::check_mermaid_fences",
+        "git diff --check -- authorized docs/evidence"
+      ],
+      "exit": 0,
+      "markdown_count": 5,
+      "log": "main-cow-recheck/documentation-static.log.gz",
+      "log_sha256": "24cdc4583fe408f0ec88f69cc1d6c8f0f6e6bc0f639aaa11ee0d6b124aa14059",
+      "gzip_sha256": "b6697cb1b02fe11975e2050678e9940d17f71f40ffafa7d5b11b6c0019c8d3b2",
+      "owned_markdown_sha256": {
+        "app/cell_editor/README.md": "5ff405baee5fa6e659a674b371c6e840eb348711d0ac2b54519dbf735038490e",
+        "app/cell_editor/docs/native-function-helper.md": "b64cdc1cb748547ff3dcb177490875f586b7d25c95ec2d23cf1a973f2c3febe6",
+        "docs/development/blueprint-function-library-progress.md": "b0be74ebe8504e74c3d68877270affb33352ccb0197cde9089492eca5792ba96",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md": "8ccb364c3b71c3b95b6e990fb6997b074fcaca32de2031a6176461fb59f63866",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/main-cow-recheck/production-closure.md": "074d74463c1813e107c13a88dcb726be90ae0856c97514c5e3ee787719011747"
+      }
+    },
+    "web_scalar_runtime_update": {
+      "scope": "4 Markdown files pure check_docs helpers + scoped diff and source/index preservation; no Cargo or UI by assembler",
+      "exit": 0,
+      "log": "web-scalar-runtime/documentation-static.log.gz",
+      "raw_log_sha256": "dc90931163f34abd11d07a1ca4dc37a18269a8fcf844ad9ae4cd19aff4f1e92b",
+      "gzip_sha256": "ab2f1e5a28e8cbf06704e4d40f4205efd1df5b27250484db639b8832477f37f2",
+      "documents_sha256": {
+        "app/cell_editor/README.md": "2d6ce979ab86b7677e2ed4f8fd89c6078bef1389d20e66602f14212b2b1eae65",
+        "app/cell_editor/docs/native-function-helper.md": "268bc68e5f1199e0047c3a3902e7bc6d270c2dab31d1100513df8d3b2795c05d",
+        "docs/development/blueprint-function-library-progress.md": "0208928c91d4901cb4d96111357784ae8af349c8e3a45ed6b0f9db991a5a3123",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md": "560f8cedf41b2c29b9f7d5f2410ab7388c16543b5d1ecedf06d47e9d70bcc821"
+      }
+    },
+    "web_typed_runtime_update": {
+      "scope": "4 Markdown files pure check_docs helpers + scoped diff and source/index preservation; no Cargo or UI by assembler",
+      "exit": 0,
+      "log": "web-typed-runtime/documentation-static.log.gz",
+      "raw_log_sha256": "26eb41ff3784831d7e1d659afd731a257d72b42fcdd12b15fb4bf2f01a595b28",
+      "gzip_sha256": "e7c72e3db40c567b3283d4361a2a1fbda63b7019652855bdcdb5725c2c786570",
+      "documents_sha256": {
+        "app/cell_editor/README.md": "4a7ca5d6f5bed012c61400c3c85c3d710d5726ef81468218a3be320af43567d5",
+        "app/cell_editor/docs/native-function-helper.md": "0c14be588891533105bd245f2a79b1d6654e5bfd715cbeac3075a6146a06a9c3",
+        "docs/development/blueprint-function-library-progress.md": "0355888961e869e6168c7296404446d9d1670f5498b1d8f744da9a0aa5edc42a",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md": "ec3ddd4a09fb8de5c3ba7bb629604b4cb4426671433ce13bf4a82098158aa2d8"
+      }
+    },
+    "web_buffer_runtime_update": {
+      "scope": "4 Markdown files pure check_docs helpers + scoped diff and source/index preservation; no Cargo or UI by assembler",
+      "exit": 0,
+      "log": "web-buffer-runtime/documentation-static.log.gz",
+      "raw_log_sha256": "7afabec03094a37a1860637e461b862f94897c66cc3a12e31bc93318c712d585",
+      "gzip_sha256": "38bd15cb7c5f9531289d2038b472bff5e2bd27c44ab81109e9d28de1b6bd3ed6",
+      "documents_sha256": {
+        "app/cell_editor/README.md": "6602f8363dc960e8a16d44fb21aa708fd80d9ff9667c100416a9671686179097",
+        "app/cell_editor/docs/native-function-helper.md": "508a5c093fddaa78e54a5ff9457c968fe16b7d1e93c7065419961220db71d435",
+        "docs/development/blueprint-function-library-progress.md": "a7f807cc46fd0e110599db706b572bd528f037ef06e9dd2cb9734a5789f986ff",
+        "docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md": "50e6f75b87a6706dd526e30123611de7838c6f6187f49196f13d304920c1d2ce"
+      }
+    },
+    "final_native_web_closeout": {
+      "whole_doc": {
+        "argv": [
+          "python3",
+          "scripts/check_docs.py"
+        ],
+        "cwd": "/Volumes/App/worktrees/09ff/Cell",
+        "exit": 0,
+        "elapsed_seconds": 2.0678734999964945,
+        "env": {
+          "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+          "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+          "CARGO_NET_OFFLINE": "true",
+          "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3a-native-closeout/final-06/tmp",
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "GIT_OPTIONAL_LOCKS": "0"
+        },
+        "metadata_only_not_build": true,
+        "raw_log_sha256": "abde28191feb63b4f65ea64e176ab77ff21bad65df4d55fba6f70d419ec168c3"
+      },
+      "diff": [
+        {
+          "argv": [
+            "git",
+            "--no-optional-locks",
+            "diff",
+            "--check"
+          ],
+          "exit": 0
+        },
+        {
+          "argv": [
+            "git",
+            "--no-optional-locks",
+            "diff",
+            "--cached",
+            "--check"
+          ],
+          "exit": 0
+        }
+      ],
+      "integrity_raw_log_sha256": "3b276b39c702c3d84db08cf00edcd7bc408b715b44d78e244d30c45da959001d",
+      "integrity_log": "static/c3a-final-evidence-integrity.log.gz",
+      "whole_doc_log": "static/c3a-final-whole-doc.log.gz",
+      "diff_log": "static/c3a-final-diff.log.gz",
+      "native_source_original_journal_count_rehashed": 12,
+      "recovery_pure_saved_JSON_checker": "ASTselected7purefunctions only; no Driver import/RPC",
+      "entire_index_HEAD_unchanged": true,
+      "production_or_config_edited": false,
+      "new_product_build_or_Rust_test_claim": false
+    }
+  },
+  "assembly": "Lossless gzip of original terminal logs; compact metadata preserves original receipt SHA, complete watched-map digest/count and selected keys; no binaries, full QA, or giant source manifests.",
+  "parent_sdk_error_gate_scope": {
+    "test": "parent_validation_tests::parent_sdk_errors_keep_identity_and_business_requires_declaration",
+    "actual_counts": {
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "validated": [
+      "local parent SDK incomplete Output tuple and malformed UTF-8 retain cell.sdk.invalid_output",
+      "undeclared Business stays system cell.sdk.undeclared_error",
+      "declared Business retains original code/field",
+      "ordinary local transport Protocol error has no SDK node_error slot"
+    ],
+    "boundary": "child Failed has no SDK NodeError slot; this test is local parent validation, not a new child/IPC execution or every-profile/failure coverage"
+  },
+  "main_cfgtest_recheck": {
+    "scope": "Main35d85+frozen staged C3a and cfgtest-only retirement cleanup; independent official clean cache; automated acceptance only",
+    "result": "main-cow-recheck/result.meta.json",
+    "gates": [
+      {
+        "meta": "main-cow-recheck/official-clean-workspace.meta.json",
+        "passed": true,
+        "counts": []
+      },
+      {
+        "meta": "main-cow-recheck/main-c3a-cow-task-adapters.meta.json",
+        "passed": true,
+        "counts": [
+          [
+            38,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "meta": "main-cow-recheck/main-c3a-cow-formal-source.meta.json",
+        "passed": true,
+        "counts": [
+          [
+            2,
+            0,
+            0
+          ]
+        ]
+      }
+    ],
+    "source_count": 9084,
+    "source_equal_all_phases": true,
+    "source_manifest_file_sha256": "533c6e045c8537db1bb970a26b5b9100036c48346cb56612037934993918bc0e",
+    "source_equal_scope": "historical frozen test interval; documentation/evidence addition follows that interval",
+    "helper_copy": "main-cow-recheck/helper-copy-receipt.json",
+    "first_vv_workspace_origin": {
+      "compiled": 39,
+      "running_roots": 39,
+      "workspace_fresh": [],
+      "violations": []
+    },
+    "old_r05_retained": true,
+    "v1_production_closure": "main-cow-recheck/production-closure.meta.json",
+    "wasm_inheritance": "main-cow-recheck/wasm-inheritance.json",
+    "new_wasm_run": false,
+    "production_cleanup_candidate_applied": false
+  },
+  "runtime_checkpoint_history": [
+    {
+      "source": "Root reported current UI progress; no new Run receipt yet",
+      "web": "C3a v1 new dist on18127 formally opened existing WebM6CaptureQA and authorized; formal set-main and Run pending",
+      "native": "original TCC/locked-screen block remains",
+      "actual_run_pass_claim": false
+    },
+    {
+      "source": "Root actual CUA formal Open/SetMain/Save/grant/Run/Stop/reload/reopen/regrant/Run/Stop/Save, bounded by archived screenshots",
+      "web_scalar": "actual global Run and cold-reopen replay accepted",
+      "web_typed_buffer": "not rerun",
+      "native": "fresh read-only same instance pending/none; actual Mac locked/TCC blocked",
+      "receipt": "web-scalar-runtime/receipt.json",
+      "actual_run_pass_claim": "Scalar Web only",
+      "phase_complete": false
+    },
+    {
+      "source": "Root actual CUA formal Open/grant/Run/Stop/reload/reopen/regrant/Run/Stop/Save; bounded by selected screenshots and independent per-page product bindings",
+      "web_scalar": "actual global Run and cold-reopen replay accepted",
+      "web_typed": "actual global Run and cold-reopen replay accepted; no SetMain/work edit in this run",
+      "web_buffer": "first Run reported passed; cold replay in progress, not accepted yet",
+      "native": "fresh read-only same instance pending/none; actual Mac locked/TCC blocked",
+      "receipts": [
+        "web-scalar-runtime/receipt.json",
+        "web-typed-runtime/receipt.json"
+      ],
+      "actual_run_pass_claim": "Scalar/Typed Web only",
+      "phase_complete": false
+    },
+    {
+      "source": "Root actual formal CUA author/runtime operations; per-profile selected screenshots and independent product binding receipts",
+      "web_scalar": "actual global Run and cold-reopen replay accepted",
+      "web_typed": "actual global Run and cold-reopen replay accepted; preexisting main/no author edit",
+      "web_buffer": "actual global Run and cold-reopen replay accepted; current8nodes9wires, initial no-main then intentional SetMain+Save baseline; input-output corresponding visible prefix",
+      "native": "fresh read-only same instance pending/none; actual Mac locked/TCC blocked",
+      "receipts": [
+        "web-scalar-runtime/receipt.json",
+        "web-typed-runtime/receipt.json",
+        "web-buffer-runtime/receipt.json"
+      ],
+      "actual_run_pass_claim": "all three Web profiles only",
+      "phase_complete": false
+    },
+    {
+      "source": "Root actualNative Bridge author/runtime operations + actualUIConsole proof; saved immutable journals independently verified",
+      "web_profiles": "all3 actual Run+cold accepted, original per-page scope retained",
+      "native_first": "scalar/typed/buffer complete exactfullQuery/within-sessionhistorycursor/Stop/validatedSave",
+      "native_cold": "Scalar process restart complete; Typed/Buffer await Root",
+      "native_console_scope": "Root-attested actual screenshot/proof; not machine Bridge Console readback",
+      "buffer_input_scope": "machine-authorQuery blueprint.value exact fullwidth input only",
+      "cross_session_scope": "sessionUUID differs, preserve each baseline separately; only within-session equality claim",
+      "receipts": [
+        "native-runtime/first/scalar/receipt.json",
+        "native-runtime/first/typed/receipt.json",
+        "native-runtime/first/buffer/receipt.json",
+        "native-runtime/cold/scalar/receipt.json"
+      ],
+      "phase_complete": false
+    },
+    {
+      "source": "Root actualNative Bridge/author/runtime ops + Root actualUIConsole proofs; six immutable journals independently verified",
+      "web_profiles": "all3 actual Run+cold accepted in originalboundedUI/source scope",
+      "native_first": "all3 complete exactfullQuery/within-sessionhistorycursor/Stop/validatedSave",
+      "native_cold": "all3 complete afternewinstance1edf/PID63745; newold fullQuery/PackageSource equal",
+      "typed_buffer_cold_Console_timing": "naturalcompleted observed beforeStop; actualConsole images afteronecompletedStop; finish reusesreceipt notresend",
+      "native_console_scope": "Root-attested screenshot/proof, not machine BridgeConsole bytes",
+      "buffer_machine_input_scope": "FullQueryblueprint.value exactauthorstring only",
+      "cross_session_cursor_scope": "newsessionUUID differs, within-session invariants exact; no crosssessioncursorUUIDpreservation claim",
+      "pending_UX": "Typed two menu show actions exposed no runtime panel beforeStop; afterStop visible; cause unproven, not lostregistration conclusion",
+      "global_logs": "AudioXrun INFO/noRun separate; no claim entireapp log-free",
+      "receipts": [
+        "native-runtime/first/scalar/receipt.json",
+        "native-runtime/first/typed/receipt.json",
+        "native-runtime/first/buffer/receipt.json",
+        "native-runtime/cold/scalar/receipt.json",
+        "native-runtime/cold/typed/receipt.json",
+        "native-runtime/cold/buffer/receipt.json"
+      ],
+      "phase_complete": false
+    },
+    {
+      "source": "previous6Native/Web cases retained; Root missing actualUIproof and wrapperrestore + independentlyverified author/lifecycle saved receipts",
+      "native_cases": "all3 first+cold complete as previous checkpoint",
+      "missing": "complete:actualUIUnavailable,redactedmachinehostdiagnostic,exactauthor/history/cursor/Stop/validatedSave",
+      "missing_helper_restore": "originalsignedbytes d9/mode restored; helper+bundle strictverify0; noresign",
+      "missing_receipt": "native-faults/missing/receipt.json",
+      "tamper": "machinefailure+Stop+restore proven; actualUItext/image missing due renewedMaclock, not accepted",
+      "crash_first": "nochildobserved/noSIG/normalcompleted/no diagnostic; closednotaccepted, no crashpass",
+      "pending_negative": "native-faults/pending-negative-cases.json",
+      "retained_UX": "Typed2shows no panel beforeStop, latervisible; causeunproved",
+      "global_Audio_INFO": "noRun,not claimed applicationlogfree",
+      "phase_complete": false
+    }
+  ],
+  "native_increment_01": {
+    "state": "authorized incremental evidence; finalmanifest/whole-doc gate deferred until remainingRootproofs",
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3a-native-closeout/increment-01/case-review-summary.json",
+    "production_or_config_edits": false,
+    "committed": false
+  },
+  "native_increment_02": {
+    "state": "6case incremental evidence, faultcases and finalmanifest/whole-doc still awaiting Root",
+    "production_config_edits": false,
+    "committed": false
+  },
+  "native_increment_03": {
+    "missing": "complete",
+    "tamper": "pendingUI",
+    "crash_first": "closed_not_accepted",
+    "final_manifest_whole_doc": "stillawaitingRoot",
+    "production_config_edits": false,
+    "committed": false
+  },
+  "native_machine_pending_checkpoint": {
+    "receipt": "native-faults/machine-pending-r02/checkpoint.json",
+    "crash_libproc_run": "bprun:01a14703-52ba-7801-9bac-6056228e5bde",
+    "child_PID": 67519,
+    "PPID": 63745,
+    "one_SIGKILL": true,
+    "machine_host_diagnostic_count": 1,
+    "Stop_Query_history_cursor_finalSave_exact": true,
+    "App_alive_helper0_d9_double_signature0": true,
+    "actual_UI_fault_proof": false,
+    "continued_edit_proof": false,
+    "accepted_full_fault_case": false,
+    "tamper_machine_terminal_also_complete_UIpending": true,
+    "old_pswatch_negative_replaced": false
+  },
+  "source_read_controls_checkpoint": {
+    "receipt": "native-release-read-controls/r01/read-proof.json",
+    "lineage": "native-release-read-controls/r01/script-proof-lineage.json",
+    "actual_controls_passed": 4,
+    "scope": "specified2sourceREADMEdenied+2manifestpositive, no App execution/physicalnocheckout claim",
+    "profile_SHA256": "38cef1fc8365aabdd1df12bd9aa0a47d9c48d831f3fee6ab8ab3a3f1ecc7284a",
+    "updated_TMPDIR_script_rerun": false
+  },
+  "native_increment_04": {
+    "scope": "machinepending+4readcontrols only",
+    "accepted_Native_scope_expanded": false,
+    "manifest_whole_doc_commit": false,
+    "production_config_edits": false
+  },
+  "native_fault_UI_completion_checkpoint": {
+    "source": "RootactualCUAexpanded retainedConsole in originalPID63745, bothoriginaljournalscomplete",
+    "cases": [
+      {
+        "mode": "tamper",
+        "run": "bprun:01a146fd-0c1c-7ae3-b10f-7a9cdadce011",
+        "actual_UI": "cell.wasm.helper_unavailable: helper digest differs",
+        "classification": "Unavailable",
+        "receipt": "native-faults/tamper/receipt.json"
+      },
+      {
+        "mode": "crash-libproc",
+        "run": "bprun:01a14703-52ba-7801-9bac-6056228e5bde",
+        "actual_UI": "cell.wasm.process_protocol: input transport failed",
+        "classification": "child crash based additionally on exactchildSIGKILLreceipt, not Unavailable",
+        "receipt": "native-faults/crash-libproc/receipt.json"
+      }
+    ],
+    "shared_image": "native-faults/retained-console-expanded-r01.jpeg",
+    "all_original_Query_history_cursor_Stop_finalSave_exact": true,
+    "machine_Bridge_raw_diagnostic_claim": false,
+    "continued_edit_recovery_accepted": false,
+    "old_pending_psnegative_modified": false
+  },
+  "native_increment_05": {
+    "state": "bothoriginalcomplete readableUIproofs closed, originalhistorypendingkept",
+    "production_or_index_changes": false,
+    "final_manifest_whole_doc_commit": false
+  },
+  "runtime_checkpoint": {
+    "scope": "C3a localmacOS/Chrome acceptance evidence closed with explicitLinux/UX/OSlimits",
+    "Native_run_groups": {
+      "first": 3,
+      "process_cold": 3,
+      "helper_fault": 3,
+      "clean_known_source_deny_process": 3
+    },
+    "recovery_author": "7phase,exact2formalcommands,title restored,logicalreopen only",
+    "clean_runtime": "newPID85011/instance3fa76e71 fromprofilelauncher equalsinspection+all3journals,normalQuitexit0",
+    "Buffer_headers": "intentional2authortransactions:PR30→32/Doc53→55/snapshot53→55 only; no semantic changes",
+    "known_negatives_retained": [
+      "pswatch crashnotobserved",
+      "launchr01 no liveinstance/noexitcode",
+      "projectioncheckerfirstred",
+      "draft_active knownfail then Escape newoperation"
+    ],
+    "Console_scope": "Root actualvisualproofs, no machineUnicodebyte readback",
+    "source_scope": "known2root read-deny withpositivecontrols, sourcephysicallypresent,notfullsandbox",
+    "cross_session_history": "separateUUIDbaselines,within-sessionexactonly",
+    "C3b_or_M6C_closed": false
+  },
+  "local_acceptance_complete": true,
+  "native_recovery_author": "native-recovery-author/r01/receipt.json",
+  "native_clean_source_deny_runtime": "native-release-runtime/r02/receipt.json",
+  "source_read_controls_r02": "native-release-read-controls/r02/read-proof.json",
+  "final_production_closure": "products/source-vs-accepted-product-final.json",
+  "native_run_counts_scope": "12recorded actualRun cases across4groups, not additiveRustcoverage/performance claim",
+  "accepted_full_Native_cases_history": [
+    {
+      "as_of": "increment04",
+      "count": 7,
+      "scope": "original6Run+cold plusmissing; latercases heldseparately untilactualUI/recovery/release"
+    }
+  ],
+  "native_final_06": {
+    "state": "localacceptance+finalwhole-doc/diff/integrity complete; readyRootreview/commit only",
+    "production_or_index_edits": false,
+    "commit_by_this_agent": false,
+    "whole_doc_Markdown_count": 731
+  }
+}

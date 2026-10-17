@@ -484,7 +484,7 @@ impl ProgramInvocation {
                 match budget.value(
                     &port.name,
                     Some(port.id),
-                    port.ty,
+                    port.ty.clone(),
                     frame.context.inputs.get(&port.id.to_string()),
                 ) {
                     Some(row) => {
@@ -511,7 +511,7 @@ impl ProgramInvocation {
                     match budget.value(
                         &local.name,
                         None,
-                        local.data_type,
+                        local.data_type.clone(),
                         frame.locals.get(&local.id),
                     ) {
                         Some(row) => {
@@ -540,7 +540,7 @@ impl ProgramInvocation {
                     .or_else(|| frame.context.outputs.get(&port.name))
                     .or_else(|| frame.latest_outputs.get(&port.id.to_string()))
                     .or_else(|| frame.latest_outputs.get(&port.name));
-                match budget.value(&port.name, Some(port.id), port.ty, value) {
+                match budget.value(&port.name, Some(port.id), port.ty.clone(), value) {
                     Some(row) => {
                         truncated |= row.truncated;
                         outputs.push(row);

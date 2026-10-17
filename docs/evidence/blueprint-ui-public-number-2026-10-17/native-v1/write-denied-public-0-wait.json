@@ -1,0 +1,157 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "7bf2419e-a96b-48e5-89e5-368be74c6b00",
+    "receipt": {
+      "result": {
+        "instance": {
+          "generation": 1,
+          "instance": "bpinstance:01a1458c-4b66-7d42-ac7b-205a4cec5231",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a1458c-4b63-7970-bf7f-ad2da2102030",
+            "run": "bprun:01a1458c-4a15-73b0-9486-0124e162189e"
+          }
+        },
+        "interfaces": [
+          {
+            "binding_owner": {
+              "asset": "asset:01a1457d-08d7-7a13-8847-bceec4f71480",
+              "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e",
+              "slot": "bpslot:01a1457d-09a1-70e3-bb82-388243ed6a9d"
+            },
+            "definition_source": {
+              "definition": "bpdefinition:01a1457d-099f-7302-9658-1c0875afa707",
+              "resource": {
+                "asset": "asset:01a1457d-08d7-7a13-8847-bceec4f71480",
+                "kind": "ui",
+                "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e",
+                "version": {
+                  "document_revision": 4,
+                  "fingerprint": [
+                    174,
+                    201,
+                    36,
+                    23,
+                    69,
+                    234,
+                    239,
+                    139,
+                    45,
+                    42,
+                    55,
+                    30,
+                    119,
+                    76,
+                    242,
+                    213,
+                    191,
+                    12,
+                    234,
+                    142,
+                    185,
+                    237,
+                    103,
+                    41,
+                    243,
+                    151,
+                    129,
+                    105,
+                    124,
+                    90,
+                    217,
+                    63
+                  ],
+                  "kind": "author",
+                  "project_revision": 4
+                }
+              }
+            },
+            "endpoint_source": {
+              "asset": "asset:01a1457d-08d7-7a13-8847-bceec4f71480",
+              "kind": "ui",
+              "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e",
+              "version": {
+                "document_revision": 4,
+                "fingerprint": [
+                  174,
+                  201,
+                  36,
+                  23,
+                  69,
+                  234,
+                  239,
+                  139,
+                  45,
+                  42,
+                  55,
+                  30,
+                  119,
+                  76,
+                  242,
+                  213,
+                  191,
+                  12,
+                  234,
+                  142,
+                  185,
+                  237,
+                  103,
+                  41,
+                  243,
+                  151,
+                  129,
+                  105,
+                  124,
+                  90,
+                  217,
+                  63
+                ],
+                "kind": "author",
+                "project_revision": 4
+              }
+            },
+            "property": {
+              "kind": "number",
+              "value": 0.0
+            },
+            "signature": {
+              "declaration_source": {
+                "asset": "01a1457d-08d7-7a13-8847-bceec4f71480",
+                "definition": "bpdefinition:01a1457d-099f-7302-9658-1c0875afa707",
+                "pinned_revision": null,
+                "project": "01a1457d-07a9-7c60-b4e5-17ece25e0a6e"
+              },
+              "inputs": [
+                {
+                  "data_type": "number",
+                  "id": "bpport:01a1457d-0b58-7653-ba88-d3c5a004fb1d",
+                  "name": "value"
+                }
+              ],
+              "kind": "property",
+              "outputs": [
+                {
+                  "data_type": "number",
+                  "id": "bpport:01a1457d-0b58-7653-ba88-d3d663d3d004",
+                  "name": "value"
+                }
+              ],
+              "qualified": {
+                "definition": "bpdefinition:01a1457d-099f-7302-9658-1c0875afa707",
+                "export": "bpexport:01a1457d-0b58-7653-ba88-d3b001d7d05e",
+                "owner_asset": "01a1457d-08d7-7a13-8847-bceec4f71480",
+                "project": "01a1457d-07a9-7c60-b4e5-17ece25e0a6e"
+              }
+            }
+          }
+        ],
+        "private_variables_available": false
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+error[E0425]: cannot find type `PortId` in this scope
+  --> runtime/src/library_capture_tests.rs:45:13
+   |
+45 |     result: PortId,
+   |             ^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `PortId` in this scope
+   --> runtime/src/library_capture_tests.rs:147:17
+    |
+147 |     let result: PortId = ids.generate();
+    |                 ^^^^^^ not found in this scope
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `cell_runtime` (lib test) due to 2 previous errors

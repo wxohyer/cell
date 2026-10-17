@@ -301,6 +301,17 @@ mod tests {
             widget.visit_all_children(&mut |child| total += count(child));
             total
         }
-        assert_eq!(count(app.declarative.runtime().scene().root()), 1);
+        for name in ["session-recovery-panel", "function-library-panel"] {
+            let id = app.declarative.output().id(name).unwrap();
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| { widget.as_any().is::<RecoveryLayer>() }),
+                Some(true),
+                "{name} must use the registered overlay widget"
+            );
+        }
+        assert_eq!(count(app.declarative.runtime().scene().root()), 2);
     }
 }

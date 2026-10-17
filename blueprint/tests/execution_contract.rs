@@ -99,7 +99,7 @@ fn pin_names_and_identity_casts_are_consistent() {
             value
         );
     }
-    assert!(ValueType::Vector.can_cast_from(ValueType::Vector));
+    assert!(ValueType::Vector.can_cast_from(&ValueType::Vector));
 }
 
 #[test]

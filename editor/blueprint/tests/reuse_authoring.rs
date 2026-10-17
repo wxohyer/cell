@@ -184,6 +184,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
         name: "Point".into(),
         body: TypeDeclarationKind::Struct {
             fields: vec![StructFieldDeclaration {
+                numeric: None,
                 id: field,
                 name: "x".into(),
                 data_type: PinType::Number,
@@ -197,6 +198,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
         pinned_revision: None,
     };
     let raw = PublicInterfaceSignature {
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project,
             owner_asset: b_asset,
@@ -279,6 +281,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
     let c_source = frozen(c_asset, c_def);
     let b_source = frozen(b_asset, b_def);
     let compiled = blueprint::CompiledPublicSignature {
+        library_type_sources: BTreeMap::new(),
         declaration: raw,
         definition_source: b_source,
         inputs: vec![],
@@ -286,7 +289,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
             id: decoded.outputs[0].id,
             name: "point".into(),
             ty: blueprint::ValueType::Typed(blueprint::TypeKey {
-                source: c_source,
+                source: blueprint::TypeSource::Definition(c_source),
                 id: ty,
             }),
         }],
@@ -304,7 +307,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
     assert_eq!(
         ty_resolved,
         blueprint::ValueType::Typed(blueprint::TypeKey {
-            source: c_source,
+            source: blueprint::TypeSource::Definition(c_source),
             id: ty
         })
     );

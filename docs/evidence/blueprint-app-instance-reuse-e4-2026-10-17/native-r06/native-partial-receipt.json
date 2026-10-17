@@ -1,0 +1,57 @@
+{
+  "status": "two-mode-events-complete-cold-pending",
+  "artifact": {
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "executable_sha256": "4a15fd8ff348107a83cba7ec01eacac4f71f32487bb5b71b9c8c195c9ac5c590",
+    "bridge": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+    "bridge_sha256": "ccd261866fe65215a24a787c310770b78058100eab29b269a857d0106588dde3",
+    "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/handoff.json",
+    "product_receipt_sha256": "15a7669605050efa9e911b4d6d1c28d854f0f2309ae9a02d18e36ca7f5341542",
+    "contract_sha256": "96efafaedb0af8004ab173c384d669589aa4ec82bfbffffc7d40dabd4e8b706d",
+    "engine_sha256": "53990e8a0412c95965edc32e1c043c405dffcdb5f4c2503698a7fc46a93f8e94",
+    "client_sha256": "1200931d0d94eb25c49e0260698ac11322d1a1a2c25747de05c329d0e1c3a583",
+    "script_sha256": "e37a66a10504b71c650a6a148134dd384f9daabd348d894ae07b27940f965921",
+    "qa_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/qa-copies/E4R6ButtonQA.cell"
+  },
+  "mode_processes": {
+    "fresh": {
+      "run": "bprun:01a1493a-0b81-7e31-a764-eafc5a361577",
+      "mouse_events": 6,
+      "visible_zero_count": 7,
+      "normal_stop": true,
+      "normal_quit_exit": 0,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/fresh-corrected-six-events.png"
+    },
+    "qualified-one-slot": {
+      "run": "bprun:01a14941-b076-7263-95c1-e7347afe2501",
+      "mouse_events": 6,
+      "visible_zero_count": 7,
+      "normal_stop": true,
+      "normal_quit_exit": 0,
+      "same_instance_before_after": true,
+      "faulted_instances_after": 0,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/qualified-six-events.png",
+      "warning": "Audio Xrun buffer underrun/overrun separately visible"
+    }
+  },
+  "mouse_coordinates_screenshot_pixels": [
+    72,
+    103
+  ],
+  "expectation_correction": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e4-main-closeout-prep-r01/mount-precedence-correction.json",
+  "old_missed_inputs": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/fresh-partial-receipt.json",
+  "qualified_author_full_query_equal": true,
+  "saved_baseline": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-qualified-r06/saved-baseline.json",
+  "saved_revision": {
+    "project": 8,
+    "document": 17,
+    "dirty": false
+  },
+  "cold": {
+    "pid": 65507,
+    "open_sent": false,
+    "run_sent": false,
+    "status": "process alive but automation instance absent; CUA procNotFound, root notified"
+  },
+  "limits": "GUI七0不代表内部created/reused；正式组件1+5另scope。旧错误mount3预期/六miss/未grant failed operation均保留。"
+}

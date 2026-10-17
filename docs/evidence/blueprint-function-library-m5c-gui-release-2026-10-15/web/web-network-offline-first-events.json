@@ -1,0 +1,53 @@
+{
+  "cursor": 59,
+  "events": [
+    {
+      "sequence": 58,
+      "source": {
+        "tabId": 1849944735
+      },
+      "method": "Network.requestWillBeSent",
+      "params": {
+        "documentURL": "http://127.0.0.1:18125/cell-function-wasm/worker.js",
+        "frameId": "78557069E878F16712088ECCBBF47A7E",
+        "hasUserGesture": false,
+        "initiator": {
+          "type": "other",
+          "url": "http://127.0.0.1:18125/"
+        },
+        "loaderId": "",
+        "redirectHasExtraInfo": false,
+        "request": {
+          "headers": {
+            "Accept": "*/*",
+            "DNT": "1"
+          },
+          "initialPriority": "VeryLow",
+          "method": "GET",
+          "referrerPolicy": "strict-origin-when-cross-origin",
+          "url": "http://127.0.0.1:18125/cell-function-wasm/worker.js"
+        },
+        "requestId": "22B87E63BF7A9920516C892633265211",
+        "timestamp": 42104.49697,
+        "type": "Script",
+        "wallTime": 1792032631.754211
+      }
+    },
+    {
+      "sequence": 59,
+      "source": {
+        "tabId": 1849944735
+      },
+      "method": "Network.loadingFailed",
+      "params": {
+        "canceled": true,
+        "errorText": "net::ERR_ABORTED",
+        "requestId": "22B87E63BF7A9920516C892633265211",
+        "timestamp": 42104.506355,
+        "type": "Other"
+      }
+    }
+  ],
+  "hasMore": false,
+  "truncated": false
+}

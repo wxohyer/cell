@@ -578,6 +578,25 @@ impl RuntimeUiInstance {
         self.live()?;
         self.state.get_value(node)
     }
+    /// Read only a finite numeric model value without cloning an owned value.
+    /// In particular, a TextInput is rejected before its text can be copied.
+    pub fn get_number(&self, node: UiNodeId) -> Result<f64, LayoutError> {
+        self.live()?;
+        let state = self.state.node(node)?;
+        if state.sensitive {
+            return Err(error(
+                "runtime.sensitive",
+                "protected UI value is not readable",
+            ));
+        }
+        match state.value.as_ref() {
+            Some(UiValue::Number(value)) if value.is_finite() => Ok(*value),
+            Some(UiValue::Number(_)) => {
+                Err(error("runtime.value", "UI numeric values must be finite"))
+            }
+            _ => Err(error("runtime.type", "widget has no numeric model value")),
+        }
+    }
     fn commit_state(&mut self, node: UiNodeId, state: NodeState) -> Result<(), LayoutError> {
         let bytes = self.state.check_replacement(node, &state)?;
         let changed = self.state.node(node)? != &state;
@@ -1288,3 +1307,7 @@ pub use automation::{
 
 #[cfg(test)]
 mod resource_tests;
+
+#[cfg(test)]
+#[path = "runtime_instance/library_number_tests.rs"]
+mod library_number_tests;

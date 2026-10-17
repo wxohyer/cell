@@ -155,6 +155,7 @@ fn public_fixture(function: bool) -> (CompiledProgram, EntryKey) {
         .unwrap();
     let (mut p, mut key) = program(graph, "entry", vec![]);
     let signature = PublicInterfaceSignature {
+        required_library_types: Default::default(),
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],

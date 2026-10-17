@@ -1,0 +1,22 @@
+{
+  "baseline": "5f07fdd955b55bfcc2bd3ec9787aad45c6b85751",
+  "fixture_commits": [
+    "92d40564",
+    "a1fd7a20"
+  ],
+  "scope": "Test setup/awaiter/cache-only schedule; production policy unchanged; full App fixed run still pending",
+  "exact_cases": {
+    "ui32": "pass",
+    "navigation": "pass",
+    "connect_last_session_owner": "pass",
+    "gizmo_writer_gate": "pass",
+    "thumbnail_cache_only_schedule": "pass"
+  },
+  "files": {
+    "app/cell_editor/src/ui/application_run_query_tests.rs": "21427ae809281b284d1d092c5697e5bbf742b3f2dfb5f7157e1a8334b936cc66",
+    "app/cell_editor/src/ui/blueprint_navigation_tests.rs": "9d164126183b35ec5647d1c5521998214f1addb4f0106a10b3ac633287592f4b",
+    "app/cell_editor/src/project_controller/asset_thumbnails.rs": "cf0c468f1f2074b5470b370e0569957bb6ab3b8c9a2107d5fe8d344a81839f6a",
+    "app/cell_editor/src/project_controller/blueprint_edit_tests.rs": "20dccd6440ee0a4e7c5264de8b72741b4daf85d6efa437518b5234d4ee898718",
+    "app/cell_editor/src/ui/scene_tests.rs": "601f882a1e5901b9f60359c1392a6bfcd57b3dc5d4e7cfe224e754137c3ffa41"
+  }
+}

@@ -1,0 +1,11 @@
+Set timeout to 180 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:60093/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 2 tests
+test application_runtime_host::function_tasks::web::web_task_tests::actual_app_buffer_worker_execution_and_output_callbacks ... ok
+test application_runtime_host::function_tasks::web::web_task_tests::actual_app_buffer_loading_cancel_reclaims_callbacks_once ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 filtered out; finished in 1.60s

@@ -1,0 +1,10 @@
+{
+  "instance": "37532152-ce07-4dff-a505-c357c088ef6d",
+  "method": "view",
+  "body": {
+    "intent": {
+      "intent": "activate_document",
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908"
+    }
+  }
+}

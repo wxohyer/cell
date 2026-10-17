@@ -1,0 +1,69 @@
+{
+  "client_date": "2026-10-15",
+  "source_status": [
+    " M Cargo.lock",
+    " M app/cell_editor/src/application_runtime_host.rs",
+    " M app/cell_editor/src/application_runtime_host/function_tasks.rs",
+    " M app/cell_editor/src/command.rs",
+    " M app/cell_editor/src/lib.rs",
+    " M app/cell_editor/src/project_controller.rs",
+    " M app/cell_editor/src/ui.rs",
+    " M app/cell_editor/src/ui/application_run_tests.rs",
+    " M app/cell_editor/src/ui/scene_drop_tests.rs",
+    " M app/cell_editor/ui/cell_editor.eui.xml",
+    " M blueprint_function_wasm/examples/native_buffer_vector_probe.rs",
+    " M docs/architecture/format-baseline-registry.json",
+    " M editor/blueprint/README.md",
+    " M editor/blueprint/src/inspector_schema.rs",
+    " M frontend/blueprint/Cargo.toml",
+    " M frontend/blueprint/README.md",
+    " M frontend/blueprint/src/blueprint_surface.rs",
+    " M frontend/blueprint/src/inspector_color.rs",
+    " M frontend/blueprint/src/inspector_rows.rs",
+    " M frontend/blueprint/src/slot_inspector.rs",
+    "?? app/cell_editor/src/project_controller/run_release_export.rs",
+    "?? app/cell_editor/src/run_release.rs",
+    "?? app/cell_editor/src/run_release_tests.rs",
+    "?? docs/evidence/blueprint-function-library-m4d4b-2026-10-15/",
+    "?? frontend/blueprint/src/inspector_compound_tests.rs",
+    "?? frontend/blueprint/src/inspector_library_value.rs",
+    "?? frontend/blueprint/src/slot_numeric_presentation_tests.rs",
+    "?? frontend/blueprint/ui/inspector_library_value_row.eui.xml"
+  ],
+  "source_sha256": {
+    "blueprint_function_wasm/examples/native_buffer_vector_probe.rs": "ddd2c8e2f31e52d78158e2fe269190f7b32ac77db031a411b4e4ed373f311132",
+    "blueprint_function_wasm/src/native.rs": "0addeb46c7662746d5fcd539f51c84b4c7fb0753e408acf804918681fb6b9c0b",
+    "blueprint_function_wasm/src/native/buffer.rs": "0dde698303cbdac12064269c7fb67def05efcd8236aa2a518da51b0a0ebb3821",
+    "blueprint_function/src/buffer/mod.rs": "9dd65790118f8b21dfecfce431546031c4012595fe5f292b4b7885e7c0d025db",
+    "blueprint_function/src/buffer/wire.rs": "a0edb3cb4c495fd67fe80314cab1db9726c0b82e58fea1fc8ca24f1e0e57bb70",
+    "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+    "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+  },
+  "probe_binary": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/examples/native_buffer_vector_probe",
+  "probe_binary_sha256": "5ec8ab6b49ada9673ee79bd496e4a66a07cd9bcedaa4638796e7831abcd60a2e",
+  "guest": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+  "guest_sha256": "6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+  "guest_producer_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/native/receipt.json",
+  "guest_producer_baseline": "4a71c8813a3809c1fff23cd0830d1d1e5775c67a",
+  "host_platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "load_average_start": [
+    1.84521484375,
+    3.34326171875,
+    3.302734375
+  ],
+  "host_sysctl": [
+    "hw.logicalcpu: 10",
+    "hw.memsize: 17179869184",
+    "kern.osversion: 26A434"
+  ],
+  "limitations": [
+    "Debug-profile host binary; guest is retained M3 optimized artifact, not rebuilt here.",
+    "Root App compilation runs concurrently; wall timings include scheduler contention and are not an exclusive-load latency SLA.",
+    "Observation-only plans do not contribute to checked passed counts; formal expectations will be separately frozen after first observation."
+  ],
+  "observed_checkout_head_at_run": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "source_provenance_note": "Root supplied compiled binary; these current-source hashes and checkout state were read at invocation, not a complete compiler input attestation.",
+  "root_build_log": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/buffer-performance-build.log",
+  "root_build_log_sha256": "d6dd11fd87cde8563d443f0dbb79f250e7cc868a7a8fef32a30314c4e7ebd2eb"
+}

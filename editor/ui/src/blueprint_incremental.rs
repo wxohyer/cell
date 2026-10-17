@@ -25,6 +25,7 @@ struct Guard {
     graphs: BTreeSet<SemanticRef>,
     variables: BTreeMap<SemanticRef, (PinType, bool)>,
     interfaces: BTreeSet<SemanticRef>,
+    public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
 }
 impl Guard {
     fn new(asset: AssetId, definition: &BlueprintDefinition) -> Self {
@@ -36,6 +37,7 @@ impl Guard {
             graphs: BTreeSet::new(),
             variables: BTreeMap::new(),
             interfaces: BTreeSet::new(),
+            public_ui_imports: BTreeSet::new(),
         };
         for graph in &definition.graphs {
             let target = GraphTarget::Definition {
@@ -104,6 +106,37 @@ impl Guard {
         }
         Ok(())
     }
+    fn context(
+        &self,
+        context: Option<blueprint_definition::LibraryContextTarget>,
+    ) -> Result<(), ProjectCommandError> {
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            context
+            && !self.public_ui_imports.contains(&import)
+        {
+            return Err(invalid(
+                "public library context requires a UI resource declaration",
+            ));
+        }
+        Ok(())
+    }
+    fn action(
+        &self,
+        definition: DefinitionId,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        self.target(definition, &request.target)?;
+        if blueprint_editor::function_library::is_context_request(request) {
+            let value = request
+                .arguments
+                .get(&"blueprint.property_value".parse().unwrap())
+                .ok_or_else(|| invalid("library context value missing"))?;
+            self.context(blueprint_editor::function_library::parse_context_target(
+                value,
+            )?)?;
+        }
+        Ok(())
+    }
     fn delta(&self, definition: DefinitionId, delta: &Value) -> Result<(), ProjectCommandError> {
         let owner: AssetId = serde_json::from_value(
             delta
@@ -156,7 +189,9 @@ impl Guard {
                 return Err(invalid("embedded scalar needs a frozen NodeRef"));
             }
             match edit.get("field").and_then(Value::as_str) {
-                Some("Title" | "Enabled" | "Presentation") => {}
+                // The shared Working reducer proves the exact LibraryCall
+                // identity/contract is retained and only its mode/pins change.
+                Some("Title" | "Enabled" | "Presentation" | "LibraryErrorMode") => {}
                 Some("Property") => {
                     let before: NodeProperty = serde_json::from_value(
                         edit.get("before")
@@ -183,8 +218,21 @@ impl Guard {
                                 | NodeProperty::Duration(_)
                         )
                     };
-                    if !literal(&before)
-                        || !literal(&after)
+                    // The shared inner Working validates every retained
+                    // LibraryCall field and exact existing BindingId. This UI
+                    // shell remains immutable: widget/slot/source/targets cannot
+                    // be modified by this node-only delta.
+                    let library = matches!(
+                        (&before, &after),
+                        (NodeProperty::LibraryCall(_), NodeProperty::LibraryCall(_))
+                    );
+                    if let (NodeProperty::LibraryCall(before), NodeProperty::LibraryCall(after)) =
+                        (&before, &after)
+                    {
+                        self.context(before.context_target)?;
+                        self.context(after.context_target)?;
+                    }
+                    if ((!literal(&before) || !literal(&after)) && !library)
                         || std::mem::discriminant(&before) != std::mem::discriminant(&after)
                     {
                         return Err(invalid(
@@ -297,7 +345,7 @@ impl EmbeddedBlueprintHost for UiShell {
         definition: DefinitionId,
         request: &SemanticActionRequest,
     ) -> Result<(), ProjectCommandError> {
-        self.guard.target(definition, &request.target)
+        self.guard.action(definition, request)
     }
     fn validate_delta(
         &self,
@@ -348,7 +396,8 @@ pub(crate) fn open(
     if wire.pointer("/attachment/source/definition").is_none() {
         return Err(invalid("inline UI attachment wire path missing"));
     }
-    let guard = Guard::new(asset, &definition);
+    let mut guard = Guard::new(asset, &definition);
+    guard.public_ui_imports = crate::behavior::library_binding_context(&document).public_ui_imports;
     let shell = Arc::new(UiShell {
         _validated_host: Arc::new(document),
         wire,

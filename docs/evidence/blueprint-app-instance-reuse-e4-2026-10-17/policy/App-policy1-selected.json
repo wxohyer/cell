@@ -1,0 +1,22 @@
+{
+  "label": "App-policy1",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "argv": [
+    "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+    "library_diagnostics::tests::platform_wall_policies_share_epoch_anchor_and_instruction_exhaustion",
+    "--exact",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "cargo_build_jobs": "2",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "start_utc": "2026-10-17T12:55:48.676226+00:00",
+  "elapsed_seconds": 5.043012624999392,
+  "exit": 0,
+  "head": "2bad0033deb00f110010725d1d4ae5627457bbe9",
+  "source_equal": true,
+  "log_sha256": "973e38f578c0b5ef3532bdf19b7f597198ba5d730903a818b408969debf1b466",
+  "scope": "selected metadata; original full source guard retained externally",
+  "original_metadata": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-policy1.json",
+  "original_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-ui-policy-r11/logs/App-policy1.log"
+}

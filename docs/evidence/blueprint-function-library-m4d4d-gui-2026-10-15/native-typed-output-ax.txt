@@ -1,0 +1,92 @@
+Window: "Cell Editor", App: Cell Editor.
+0 standard window Cell Editor, Secondary Actions: Raise
+	1 container
+		2 tab group (settable) Activity Bar, Value: blueprint-hierarchy-view
+		3 tab group (settable) Blueprint Hierarchy
+			4 text (settable) 图目录 · 1 张图
+			5 pop up button (settable) main · 3 节点 / 3 连线
+			6 text (settable) 从图目录选择要查看的逻辑。
+			7 outline
+				8 row (selectable) Event BeginPlay, Secondary Actions: Pick
+				9 row (selected) Compound author values, Secondary Actions: Pick
+				10 row (selectable) Print String, Secondary Actions: Pick
+			11 text field (settable) 搜索节点…
+			12 container
+				13 button 添加 Event BeginPlay
+				14 button 添加 分支
+				15 button 添加 延迟
+				16 button 添加 Print String
+				17 button 添加 布尔常量
+				18 button 添加 Format Text
+		19 tab group (settable) New Blueprint.bp
+			20 tab (settable, boolean) New Blueprint.bp, Value: on
+			21 container (settable) Breadcrumb, Value: New Blueprint.bp · main
+				22 button (disabled) New Blueprint.bp · main, Help: Current location
+			23 button 打开所选引用 / 实现
+			24 container Blueprint 画布
+				25 text field (settable) 区块
+				26 button 布局
+				27 button (disabled) 确认
+				28 button (disabled) 取消
+				29 button (disabled) 返回上层
+				30 button (disabled) 对齐
+				31 button (disabled) 等距
+				32 button 注释
+				33 button 折叠
+				34 button (disabled) 展开
+				35 button (disabled) 命名
+				36 button 抽取
+				37 button (disabled) 改名
+				38 button (disabled) 尺寸/颜色
+				39 button (disabled) 移除
+		40 tab group (settable) 属性
+			41 tab (settable, boolean) 函数, Value: off
+			42 tab (settable, boolean) 变量, Value: off
+			43 tab (settable, boolean) 属性, Value: on
+			44 tab (settable, boolean) 调试, Value: off
+			45 tab group (settable) Blueprint 属性
+				46 container Blueprint 属性
+				47 checkbox (settable, boolean) 显示高级属性, Value: off
+				48 text (settable) 名称
+				49 text field (settable) Compound author values
+				50 text (settable) 启用
+				51 checkbox (settable, boolean) on
+				52 text (settable) samples
+				53 button 列表 · 2 项
+				54 button 重置
+				55 text (settable)
+				56 text (settable) settings
+				57 button 记录 · 5 个字段
+				58 button 重置
+				59 text (settable)
+		60 tab group (settable) 输出
+			61 tab (settable, boolean) PROJECT, Value: off
+			62 tab (settable, boolean) 输出, Value: on
+			63 text (settable) 项目运行已终止
+			64 button (disabled) 跟随最新
+			65 button (disabled) 复制原文
+			66 button 清空记录
+			67 text (settable) 5 条 · 待入库 0 · 淘汰 0 · 丢弃 0 · 截断 0
+			68 list Log output, 5 visible rows
+		69 button 试跑当前图
+		70 button (disabled) 停止试跑
+		71 button (disabled) 保存蓝图
+		72 button 撤销
+		73 button (disabled) 重做
+		74 button 缩小
+		75 button 放大
+		76 button 蓝图全屏 / 恢复
+		77 button 适应视图
+		78 text field (settable) 缩放倍率, Value: 88.1%
+	79 close button
+	80 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	81 minimize button
+82 menu bar
+	83 Cell Editor
+	84 文件
+	85 编辑
+	86 运行
+	87 视图
+	88 帮助
+
+The focused UI element is 62 tab (settable, boolean) 输出, Value: on

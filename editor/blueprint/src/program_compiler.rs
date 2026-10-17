@@ -10,6 +10,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+#[cfg(test)]
+mod library_error_tests;
+#[cfg(test)]
+pub(crate) mod library_tests;
 mod trial;
 pub use trial::trial_definition;
 #[derive(Clone, Copy, Debug)]
@@ -82,8 +86,12 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Object => ValueType::Object,
         PinType::Handle => ValueType::Handle,
         PinType::Resource => ValueType::Resource,
+        PinType::Bytes => ValueType::Bytes,
         PinType::Any => ValueType::Any,
-        PinType::NamedType(_) | PinType::ImportedType { .. } => {
+        PinType::NamedType(_)
+        | PinType::ImportedType { .. }
+        | PinType::LibraryType { .. }
+        | PinType::ImportedLibraryType { .. } => {
             return Err(error(
                 "nominal runtime type requires exact definition source context",
             ));
@@ -91,7 +99,7 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Flow => return Err(error("execution pin cannot be a runtime value")),
     })
 }
-pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
+pub fn author_type(ty: &ValueType) -> Result<PinType, ProgramCompileError> {
     Ok(match ty {
         ValueType::Bool => PinType::Boolean,
         ValueType::Int => PinType::Integer,
@@ -104,6 +112,7 @@ pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
         ValueType::Object => PinType::Object,
         ValueType::Handle => PinType::Handle,
         ValueType::Resource => PinType::Resource,
+        ValueType::Bytes => PinType::Bytes,
         ValueType::Any => PinType::Any,
         ValueType::Typed(_) => {
             return Err(error(
@@ -142,7 +151,7 @@ pub fn host_signatures(
                 Ok(PinDefinition {
                     id: p.name.clone().into(),
                     label: p.name.clone().into(),
-                    data_type: author_type(p.ty)?,
+                    data_type: author_type(&p.ty)?,
                     direction: d,
                     port: None,
                 })
@@ -238,12 +247,7 @@ fn lower(
             let declaration = definition
                 .type_declaration(author_ty)
                 .map_err(|e| error(e.to_string()))?;
-            let qualify = |child| match (author_ty, child) {
-                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
-                    PinType::ImportedType { import, type_id }
-                }
-                _ => child,
-            };
+            let qualify = |child| blueprint_definition::qualify_child(child, author_ty);
             match (template, &declaration.body) {
                 (
                     NodeTemplate::ArrayMake | NodeTemplate::ArrayGet | NodeTemplate::ArraySet,
@@ -348,9 +352,10 @@ fn lower(
         (NodeTemplate::GetVariable, NodeProperty::Variable(Some(variable))) => {
             NodeKind::GetVariable {
                 variable: *variable,
-                ty: *outputs
+                ty: outputs
                     .get("out")
-                    .ok_or_else(|| error("missing variable signature"))?,
+                    .ok_or_else(|| error("missing variable signature"))?
+                    .clone(),
             }
         }
         (NodeTemplate::SetVariable, NodeProperty::Variable(Some(variable))) => {
@@ -359,22 +364,25 @@ fn lower(
             }
             NodeKind::SetVariable {
                 variable: *variable,
-                ty: *inputs
+                ty: inputs
                     .get("value")
-                    .ok_or_else(|| error("missing variable signature"))?,
+                    .ok_or_else(|| error("missing variable signature"))?
+                    .clone(),
             }
         }
         (NodeTemplate::GetBinding, NodeProperty::Binding(Some(binding))) => NodeKind::GetBinding {
             binding: *binding,
-            ty: *outputs
+            ty: outputs
                 .get("out")
-                .ok_or_else(|| error("missing binding signature"))?,
+                .ok_or_else(|| error("missing binding signature"))?
+                .clone(),
         },
         (NodeTemplate::EventParameter, NodeProperty::Parameter(Some(port))) => NodeKind::Input {
             name: port.to_string(),
-            ty: *outputs
+            ty: outputs
                 .get("out")
-                .ok_or_else(|| error("missing parameter signature"))?,
+                .ok_or_else(|| error("missing parameter signature"))?
+                .clone(),
         },
         (NodeTemplate::SelfValue, _) => NodeKind::SelfValue,
         (NodeTemplate::OwnerValue, _) => NodeKind::OwnerValue,
@@ -459,9 +467,10 @@ fn lower(
                     NodeKind::GetPublicProperty {
                         import,
                         port: p.id,
-                        ty: *outputs
+                        ty: outputs
                             .get(&p.id.to_string())
-                            .ok_or_else(|| error("public property output signature missing"))?,
+                            .ok_or_else(|| error("public property output signature missing"))?
+                            .clone(),
                     }
                 }
                 NodeTemplate::SubscribePublicSignal => NodeKind::SubscribePublicSignal {
@@ -533,6 +542,7 @@ pub struct CompileDefinitionInput<'a> {
     pub definition: &'a BlueprintDefinition,
     pub required_bindings: &'a BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
     pub host_specs: &'a [HostOperationSpec],
+    pub library_catalog: &'a [crate::LibraryCatalogEntry],
     pub imports: &'a BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
     pub module: CompileModuleKind,
 }
@@ -549,6 +559,7 @@ pub fn compile_definition_with_types(
         owner,
         definition,
         host_specs,
+        library_catalog,
         module,
         ..
     } = input;
@@ -569,8 +580,16 @@ pub fn compile_definition_with_types(
         ));
     }
     let signatures = host_signatures(host_specs)?;
+    let library_sources =
+        crate::function_library::resolve_frozen_library_types(definition, library_catalog)
+            .map_err(error)?;
+    let context = crate::typed_compiler::ResolvedTypeContext {
+        definition: input.source,
+        public_imports: input.imports,
+        library_imports: &library_sources,
+    };
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
-        crate::typed_compiler::resolve_author_type(input.source, input.imports, ty)
+        crate::typed_compiler::resolve_author_type_with_context(&context, ty)
     };
     let mut program = CompiledProgram::new_with_source(owner, input.source).map_err(error)?;
     program.required_bindings = input.required_bindings.clone();
@@ -597,7 +616,88 @@ pub fn compile_definition_with_types(
             return Err(error("static binding contract kind mismatch"));
         }
     }
+    program.library_type_sources = library_sources.clone();
     program.types = crate::typed_compiler::compile_type_table(input.source, &definition.types)?;
+    let references = crate::function_library::library_type_references(definition).map_err(error)?;
+    let mut library_roots: BTreeMap<crate::LibraryImportId, BTreeSet<crate::TypeId>> =
+        BTreeMap::new();
+    for &ty in &references {
+        if let PinType::LibraryType { import, type_id } = ty {
+            library_roots.entry(import).or_default().insert(type_id);
+        }
+    }
+    for (id, roots) in library_roots {
+        let retained = definition
+            .library_imports
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| error("library type import missing"))?;
+        let (_, library) =
+            crate::function_library::resolve_library_type_source(retained, library_catalog)
+                .map_err(error)?;
+        let declarations =
+            crate::function_library::reachable_library_type_declarations(&library, &roots)
+                .map_err(error)?;
+        merge_type_table(
+            &mut program.types,
+            blueprint::compile_library_type_table(&library_sources[&id], &declarations)
+                .map_err(error)?,
+        )?;
+    }
+    for (outer, signature) in input.imports {
+        for retained in &signature.declaration.required_library_types {
+            let (source, library) =
+                crate::function_library::resolve_library_type_source(retained, library_catalog)
+                    .map_err(error)?;
+            let frozen = signature
+                .library_type_sources
+                .get(&retained.id)
+                .ok_or_else(|| error("frozen public library type source missing"))?;
+            if frozen != &source {
+                return Err(error(
+                    "frozen public library type provenance differs from actual catalog",
+                ));
+            }
+            let mut roots = BTreeSet::new();
+            for port in signature
+                .declaration
+                .inputs
+                .iter()
+                .chain(&signature.declaration.outputs)
+            {
+                match port.data_type {
+                    PinType::LibraryType { import, type_id } if import == retained.id => {
+                        roots.insert(type_id);
+                    }
+                    PinType::ImportedLibraryType {
+                        library, type_id, ..
+                    } if library == retained.id => {
+                        roots.insert(type_id);
+                    }
+                    _ => {}
+                }
+            }
+            for ty in &references {
+                if let PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } = *ty
+                    && import == *outer
+                    && library == retained.id
+                {
+                    roots.insert(type_id);
+                }
+            }
+            let declarations =
+                crate::function_library::reachable_library_type_declarations(&library, &roots)
+                    .map_err(error)?;
+            merge_type_table(
+                &mut program.types,
+                blueprint::compile_library_type_table(frozen, &declarations).map_err(error)?,
+            )?;
+        }
+    }
     program.import_signatures = input
         .imports
         .iter()
@@ -618,7 +718,7 @@ pub fn compile_definition_with_types(
     }
 
     {
-        let mut pending: Vec<_> = program.types.keys().copied().collect();
+        let mut pending: Vec<_> = program.types.keys().cloned().collect();
         for signature in program.import_signatures.values() {
             pending.extend(
                 signature
@@ -626,8 +726,8 @@ pub fn compile_definition_with_types(
                     .iter()
                     .chain(&signature.outputs)
                     .filter_map(|p| {
-                        if let ValueType::Typed(key) = p.ty {
-                            Some(key)
+                        if let ValueType::Typed(key) = &p.ty {
+                            Some(key.clone())
                         } else {
                             None
                         }
@@ -636,7 +736,7 @@ pub fn compile_definition_with_types(
         }
         let mut visited = BTreeSet::new();
         while let Some(key) = pending.pop() {
-            if !visited.insert(key) {
+            if !visited.insert(key.clone()) {
                 continue;
             }
             let value = types
@@ -648,11 +748,11 @@ pub fn compile_definition_with_types(
                 blueprint::CompiledTypeDeclaration::Array {
                     element: ValueType::Typed(key),
                     ..
-                } => pending.push(*key),
+                } => pending.push(key.clone()),
                 blueprint::CompiledTypeDeclaration::Struct { fields } => {
                     pending.extend(fields.values().filter_map(|f| {
-                        if let ValueType::Typed(key) = f.data_type {
-                            Some(key)
+                        if let ValueType::Typed(key) = &f.data_type {
+                            Some(key.clone())
                         } else {
                             None
                         }
@@ -698,10 +798,9 @@ pub fn compile_definition_with_types(
     for graph in &definition.graphs {
         let mut locals = BTreeMap::new();
         for local in &graph.locals {
-            let default = crate::typed_compiler::compile_author_value(
+            let default = crate::typed_compiler::compile_author_value_with_context(
                 definition,
-                input.source,
-                input.imports,
+                &context,
                 &program.types,
                 &local.default,
                 local.data_type,
@@ -739,7 +838,7 @@ pub fn compile_definition_with_types(
                 blueprint::CompiledBindingRequirement::Resource { .. } => ValueType::Resource,
             };
 
-            if !ty.can_cast_from(actual) {
+            if !ty.can_cast_from(&actual) {
                 return Err(error(
                     "initial binding changes the declared variable signature",
                 ));
@@ -750,10 +849,9 @@ pub fn compile_definition_with_types(
             variable.id,
             (
                 ty,
-                crate::typed_compiler::compile_author_value(
+                crate::typed_compiler::compile_author_value_with_context(
                     definition,
-                    input.source,
-                    input.imports,
+                    &context,
                     &program.types,
                     value,
                     variable.data_type,
@@ -790,7 +888,87 @@ pub fn compile_definition_with_types(
                     return Err(error("node signature NeedsRebind"));
                 }
             }
-            let kind = lower(graph.id, node, definition, &resolver).map_err(|mut e| {
+            let library_call = if node.template == NodeTemplate::LibraryCall {
+                if let NodeProperty::LibraryCall(property) = &node.property
+                    && let Ok((_, spec, _)) = definition.library_callable(property)
+                    && spec.host_context.is_some_and(|context| {
+                        context.bound_object_kind() == Some(blueprint::ObjectKind::Animator)
+                    })
+                    && !matches!(module, CompileModuleKind::Scene)
+                {
+                    return Err(ProgramCompileError {
+                        graph: Some(graph.id),
+                        node: Some(node.id),
+                        message: "Animator 函数对象上下文首版仅支持 Scene 端点".into(),
+                    });
+                }
+                Some(
+                    crate::function_library::resolve_call(
+                        definition,
+                        node,
+                        library_catalog,
+                        &library_sources,
+                    )
+                    .map_err(|message| ProgramCompileError {
+                        graph: Some(graph.id),
+                        node: Some(node.id),
+                        message,
+                    })?,
+                )
+            } else {
+                None
+            };
+            let kind = if let Some(call) = &library_call {
+                if let Some(expected) = call
+                    .spec()
+                    .host_context
+                    .and_then(|context| context.bound_object_kind())
+                {
+                    if let Some(binding) = call.context_target()
+                        && program.required_bindings.get(&binding)
+                            != Some(&blueprint::CompiledBindingRequirement::Local {
+                                object_kind: expected,
+                            })
+                    {
+                        return Err(ProgramCompileError {
+                            graph: Some(graph.id),
+                            node: Some(node.id),
+                            message: format!("函数对象绑定需要当前实例的 {expected:?} LocalTarget"),
+                        });
+                    }
+                }
+                if let Some(import_id) = call.public_context_import() {
+                    let import = definition
+                        .imports
+                        .iter()
+                        .find(|import| import.id == import_id)
+                        .ok_or_else(|| error("公开属性 import 不属于当前定义"))?;
+                    if !matches!(
+                        program.required_bindings.get(&import.binding),
+                        Some(blueprint::CompiledBindingRequirement::Resource {
+                            resource_kind: blueprint::ResourceKind::Ui
+                        })
+                    ) {
+                        return Err(error("公开属性上下文需要 UI Resource import"));
+                    }
+                    // The actual endpoint is the UI Resource binding above. Shared
+                    // behavior may keep its code in a BlueprintLibrary source.
+                    // The existing import loop normalized and checked the whole
+                    // frozen CompiledPublicSignature against the author projection.
+                    if !input.imports.contains_key(&import_id) {
+                        return Err(error("公开属性缺少完整冻结接口合同"));
+                    }
+                }
+                program.required_library_calls.push(call.clone());
+                Ok(if call.is_task() {
+                    NodeKind::LibraryTask { call: call.clone() }
+                } else {
+                    NodeKind::LibraryFunction { call: call.clone() }
+                })
+            } else {
+                lower(graph.id, node, definition, &resolver)
+            }
+            .map_err(|mut e| {
                 e.graph = Some(graph.id);
                 e.node = Some(node.id);
                 e
@@ -881,6 +1059,39 @@ pub fn compile_definition_with_types(
                 }
             }
             let mut defaults: Vec<(String, Value)> = match (&node.template, &node.property) {
+                (NodeTemplate::LibraryCall, NodeProperty::LibraryCall(property)) => {
+                    let call = library_call.as_ref().expect("library binding resolved");
+                    let mut defaults = Vec::new();
+                    for (id, field) in call.inputs() {
+                        let value = if let Some(value) = property.input_overrides.get(id) {
+                            Some(
+                                definition
+                                    .library_call_value_local(
+                                        property.import.expect("selected import"),
+                                        field.value_type,
+                                        &field.constraints,
+                                        value,
+                                    )
+                                    .map_err(|e| error(e.to_string()))?,
+                            )
+                        } else {
+                            None
+                        };
+                        if let Some(value) = value.as_ref().or(field.default.as_ref()) {
+                            defaults.push((
+                                id.to_string(),
+                                call.project_input_default(
+                                    &program.types,
+                                    id,
+                                    value,
+                                    Default::default(),
+                                )
+                                .map_err(|e| error(e.to_string()))?,
+                            ));
+                        }
+                    }
+                    defaults
+                }
                 (NodeTemplate::Branch, NodeProperty::Boolean(v)) => {
                     vec![("condition".into(), Value::Bool(*v))]
                 }
@@ -959,6 +1170,18 @@ pub fn compile_definition_with_types(
             }
             let fi = from.pin_index(edge.from_pin).unwrap();
             let ti = to.pin_index(edge.to_pin).unwrap();
+            if to.template == NodeTemplate::LibraryCall
+                && from.pin(fi).unwrap().data_type != to.pin(ti).unwrap().data_type
+            {
+                return Err(ProgramCompileError {
+                    graph: Some(graph.id),
+                    node: Some(to.id),
+                    message: format!(
+                        "函数库输入引脚“{}”要求精确类型，请使用显式转换节点",
+                        to.pin(ti).unwrap().label
+                    ),
+                });
+            }
             if from.pin(fi).unwrap().data_type == PinType::Flow {
                 if !flow_sources.insert((from.id, edge.from_pin)) {
                     return Err(error("execution output has multiple targets"));
@@ -1162,16 +1385,19 @@ pub fn compile_definition_with_types(
         };
         // Incomplete or non-public callables stay local. Every exposed interface carries
         // its resolved type signature and exact definition source.
-        if let Ok(mut signature) = public_interface_signature(definition, qualified) {
-            signature.declaration_source = Some(DeclarationSource {
-                project: owner.project,
-                asset: owner.resource,
-                definition: definition.id,
-                pinned_revision: match input.source.resource.version {
-                    blueprint::ResourceVersion::Published { revision } => Some(revision),
-                    _ => None,
-                },
-            });
+        let declaration_source = DeclarationSource {
+            project: owner.project,
+            asset: owner.resource,
+            definition: definition.id,
+            pinned_revision: match input.source.resource.version {
+                blueprint::ResourceVersion::Published { revision } => Some(revision),
+                _ => None,
+            },
+        };
+        if let Ok(mut signature) =
+            public_interface_signature_with_source(definition, qualified, declaration_source)
+        {
+            signature.declaration_source = Some(declaration_source);
             program.public_signatures.insert(
                 export.id,
                 blueprint::CompiledPublicSignature {
@@ -1180,6 +1406,10 @@ pub fn compile_definition_with_types(
                     inputs: entry_ports(&signature.inputs, &resolver)?,
                     outputs: entry_ports(&signature.outputs, &resolver)?,
                     type_sources: compiled_import_sources(input.imports)?,
+                    library_type_sources: compiled_library_sources(
+                        &library_sources,
+                        input.imports,
+                    )?,
                 },
             );
             let implementation = match export.kind {
@@ -1307,11 +1537,14 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
             if export.purity == FunctionPurity::Pure {
-                if node.template.has_external_effect() {
+                if matches!(&node.property, NodeProperty::LibraryCall(call)
+                    if call.error_mode == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                {
                     return Err(ProgramCompileError {
                         graph: export.graph,
                         node: Some(node.id),
-                        message: "pure function cannot produce external effects".into(),
+                        message: "pure function cannot contain explicit business capture flow"
+                            .into(),
                     });
                 }
                 let child = match &node.property {
@@ -1334,21 +1567,37 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                         message: "pure function cannot call an impure function or task".into(),
                     });
                 }
+                // Preserve the specific call-chain diagnostic before classifying
+                // generic writes (including library implementations) as effects.
+                if blueprint_definition::node_semantics(def, node)
+                    .map_err(|e| error(e.to_string()))?
+                    .has_external_effect
+                {
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: "pure function cannot produce external effects".into(),
+                    });
+                }
             }
             let synchronous_public_call = node.template == NodeTemplate::PublicCall
                 && matches!(&node.property, NodeProperty::PublicInterface(property)
                     if property.import.and_then(|id| def.imports.iter().find(|import| import.id == id))
                         .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
-            if matches!(
-                node.template,
-                NodeTemplate::Delay
-                    | NodeTemplate::WaitEvent
-                    | NodeTemplate::HostTask
-                    | NodeTemplate::CallTask
-                    | NodeTemplate::PublicCall
-                    | NodeTemplate::SetPublicProperty
-                    | NodeTemplate::SubscribePublicSignal
-            ) && !synchronous_public_call
+            if (blueprint_definition::node_semantics(def, node)
+                .map_err(|e| error(e.to_string()))?
+                .may_suspend
+                || matches!(
+                    node.template,
+                    NodeTemplate::Delay
+                        | NodeTemplate::WaitEvent
+                        | NodeTemplate::HostTask
+                        | NodeTemplate::CallTask
+                        | NodeTemplate::PublicCall
+                        | NodeTemplate::SetPublicProperty
+                        | NodeTemplate::SubscribePublicSignal
+                ))
+                && !synchronous_public_call
             {
                 return Err(ProgramCompileError {
                     graph: export.graph,
@@ -1410,7 +1659,11 @@ fn validate_entry_returns(
             let expected: Vec<&str> = if matches!(node.kind, NodeKind::Branch) {
                 outputs.to_vec()
             } else if node.kind.has_execution_output("completed") {
-                vec!["completed"]
+                let mut branches = vec!["completed"];
+                if node.kind.has_execution_output("failed") {
+                    branches.push("failed");
+                }
+                branches
             } else if node.kind.has_execution_output("then") {
                 vec!["then"]
             } else {
@@ -1449,6 +1702,24 @@ fn normalize_declaration_signature(
         },
         ..declaration
     });
+    let actual_pin = match source.resource.version {
+        blueprint::ResourceVersion::Published { revision } => Some(revision),
+        _ => None,
+    };
+    for library in &mut signature.required_library_types {
+        if let Some(owner) = &mut library.reference_owner
+            && owner.project == source.resource.project
+            && owner.asset == source.resource.resource
+            && owner.definition == source.definition
+        {
+            if owner.pinned_revision.is_some() && owner.pinned_revision != actual_pin {
+                return Err(error(
+                    "library reference owner pin differs from exact frozen code source",
+                ));
+            }
+            owner.pinned_revision = actual_pin;
+        }
+    }
     if declaration.project != source.resource.project
         || declaration.asset != source.resource.resource
         || declaration.definition != source.definition
@@ -1493,6 +1764,42 @@ pub fn compiled_import_sources(
                 && old != *source
             {
                 return Err(error("Ambiguous nested imported type context"));
+            }
+        }
+    }
+    Ok(sources)
+}
+
+fn merge_type_table(
+    target: &mut blueprint::TypeTable,
+    incoming: blueprint::TypeTable,
+) -> Result<(), ProgramCompileError> {
+    for (key, value) in incoming {
+        if let Some(prior) = target.insert(key, value.clone())
+            && prior != value
+        {
+            return Err(error("conflicting library type declaration"));
+        }
+        if target.len() > 64 {
+            return Err(error("combined program type table exceeds 64"));
+        }
+    }
+    Ok(())
+}
+pub fn compiled_library_sources(
+    direct: &BTreeMap<crate::LibraryImportId, std::sync::Arc<blueprint::LibraryTypeSource>>,
+    imports: &BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
+) -> Result<
+    BTreeMap<crate::LibraryImportId, std::sync::Arc<blueprint::LibraryTypeSource>>,
+    ProgramCompileError,
+> {
+    let mut sources = direct.clone();
+    for signature in imports.values() {
+        for (id, source) in &signature.library_type_sources {
+            if let Some(prior) = sources.insert(*id, source.clone())
+                && prior != *source
+            {
+                return Err(error("ambiguous forwarded library type source"));
             }
         }
     }

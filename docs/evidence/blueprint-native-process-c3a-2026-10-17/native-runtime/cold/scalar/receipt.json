@@ -1,0 +1,128 @@
+{
+  "case": "scalar",
+  "cycle": "cold",
+  "status": "Root actualNative complete; independent saved evidence verification only",
+  "original_journal": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/scalar/journal.json",
+    "bytes": 8666264,
+    "sha256": "214f45fa3923592e9e85039763d35112f4344cb046baafb66a2a6b959202f245"
+  },
+  "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+  "instance_info": {
+    "build": "cell_editor 0.1.0:342719872:1792176272209721903",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+    "pid": 63745,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/1edf15b6-d54e-4095-bc0f-47cb840ba967.sock",
+    "started_unix_ms": 1792191810335
+  },
+  "artifact": {
+    "executable_sha256_on_disk": "71811e80fed841173b6717401673a7930a1d02c502ab1c98aed85012a6f3b32f",
+    "bridge_cli_sha256_on_disk": "99d70a622bf1f3a164b3c8a04f17b2b11adf8288328a10ffbafbcf2a137ba04d"
+  },
+  "source_identity": {
+    "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+    "session_generation": 1,
+    "project_revision": 23,
+    "document_revision": 17
+  },
+  "package_source": {
+    "asset": "a81d7588-956e-503b-8efc-6e260fcea24a",
+    "project": "01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "revision": "8a0b39d8-47fb-54ef-8b99-bbf3731eb871"
+  },
+  "package_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+  "run": "bprun:01a146f6-4788-7110-a889-86a8b8ef9d84",
+  "expected_console_Root_attested": "Native M6A：声明业务错误已捕获",
+  "console_proof": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/scalar/console-proof.json",
+    "sha256": "17c720f015b017fc1e9eb447e488d2f32ff467b881fa1b061ee1c42f94463776",
+    "actual_evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/scalar/console.jpeg",
+    "actual_evidence_sha256": "0dbac2f4600fb6fa4c4fa65448e15414eb05248ccfce34447367ad5cf61205ef",
+    "verification": "Root-attested UI Console evidence, not a machine-readable Bridge output"
+  },
+  "Console_not_machine_Bridge_readback": true,
+  "query": {
+    "canonical_encoding": "UTF8JSON sortedkeys compact comma/colon ensure_ascii=false",
+    "baseline_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+    "baseline_headers": {
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+      "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+      "project_revision": 23,
+      "document_revision": 17,
+      "dirty": false,
+      "read_only": false
+    },
+    "semantic_snapshot_node_count": 27,
+    "not_graph_node_count": true,
+    "pagination_next_cursor": null,
+    "five_checks": [
+      {
+        "key": "read-0031-cold-before-run-exact",
+        "operation": "ebef85aa-c9d4-41de-9c88-1d8c87d29891",
+        "query_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0055-natural-terminal-author-exact",
+        "operation": "6b9031ef-11b6-4823-9192-47fae342281f",
+        "query_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0061-before-stop-author-exact",
+        "operation": "327403aa-9f2f-401f-a638-60928851f9ce",
+        "query_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0067-after-stop-author-exact",
+        "operation": "e152f998-0983-4f78-bea8-760144b2011f",
+        "query_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0073-final-saved-author-exact",
+        "operation": "5f837e1d-a744-439d-a5bd-6ef0c852f658",
+        "query_canonical_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      }
+    ]
+  },
+  "history_baseline": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a146f5-d8c1-7521-9091-2193ba4bbacd"
+    }
+  },
+  "final_history_cursor_exact": true,
+  "stop_author_exact": true,
+  "final_save_validated_emptyDiff_sameRev": true,
+  "intentional_setmain_before_runtime_baseline": false,
+  "previous_driver_halt_preserved": "original Host operation pending; do not submit/replay any write",
+  "process_restart_operator_report": "Root normal super+q oldPID16301 exited then samebundle relaunched newinstance/PID63745",
+  "cold_reopen": {
+    "full_query_exact_previous_first_baseline": true,
+    "old_instance": "0386183a-167e-4e76-822e-11c57256edcd",
+    "new_instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+    "old_PID": 16301,
+    "new_PID": 63745,
+    "package_source_exact": true,
+    "cross_session_cursor_identity_preserved": false,
+    "history_rule": "old/new session baseline separately recorded; within each Run/Stop/Save history+cursor exact, never assert cross-session UUID equality"
+  }
+}

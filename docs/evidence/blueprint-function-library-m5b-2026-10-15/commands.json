@@ -1,0 +1,77 @@
+{
+  "environment": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp",
+    "CELL_TYPED_PARAMETER_TASK_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn"
+  },
+  "final_command": "cargo test -p cell_editor --lib run_release::tests --locked --offline -- --include-ignored --nocapture",
+  "working_directory": "/Volumes/App/worktrees/09ff/Cell",
+  "final_log": "publisher-native-final.txt",
+  "format_checks": [
+    "rustfmt --edition 2024 --check app/cell_editor/src/run_release.rs app/cell_editor/src/run_release_tests.rs",
+    "git diff --check -- app/cell_editor/src/run_release.rs app/cell_editor/src/run_release_tests.rs"
+  ],
+  "note": "The initial parent run omitted CELL_TYPED_PARAMETER_TASK_PACKAGE; the preserved final-first log uses the environment above and exposed only a test assertion about the compressed codec header.",
+  "controller_command": "cargo test -p cell_editor --lib run_release_export_tests --locked --offline -- --nocapture",
+  "controller_logs": [
+    "controller-first-fixture-failures.txt",
+    "controller-native-final.txt"
+  ],
+  "controller_command_provenance": "parent-and-scene original receipt; environment preserved there; no test_threads override recorded",
+  "full_app": {
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib",
+      "--",
+      "--nocapture"
+    ],
+    "features": "default memory-first-authoring; no feature override supplied",
+    "test_threads": "Rust default; no override supplied",
+    "log": "full-app/constructor-final-second.log.txt",
+    "source_identity": "full-app/constructor-final-second-source-before.json",
+    "result": {
+      "passed": 1159,
+      "failed": 0,
+      "ignored": 50,
+      "seconds": 367.14,
+      "exit_code": 0
+    }
+  },
+  "format_logs": [
+    "format-first-unregistered.txt",
+    "format-second-header-type.txt",
+    "format-final.txt"
+  ],
+  "format_command_provenance": "Original logs retained; no separate exact command/timestamp record in provided source artifacts. No command reconstructed as machine-original.",
+  "prior_full_app_command_records": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "--",
+        "--nocapture"
+      ],
+      "features": "default memory-first-authoring",
+      "test_threads": "Rust default, not overridden",
+      "log": "full-app-default-final-first.txt",
+      "source_identity": "original-records/full-app-source-before.json",
+      "result": {
+        "passed": 1155,
+        "failed": 2,
+        "ignored": 50,
+        "seconds": 330.7
+      }
+    }
+  ]
+}

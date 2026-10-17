@@ -5,6 +5,7 @@ pub use breakpoint_protocol::BreakpointIntent;
 pub mod debug_output;
 pub mod debug_protocol;
 pub mod debug_schema;
+pub mod editor_ui_protocol;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod engine;
 pub mod import_protocol;

@@ -49,8 +49,16 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_error_mode"
+            || blueprint_editor::function_library::is_context_request(request)
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
+    }
+    fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint.")
     }
     fn open_working_state(
         &self,
@@ -71,7 +79,13 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         request: &SemanticActionRequest,
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        let current = resource_relations::action_source_requirements(
+            self,
+            asset,
+            bytes,
+            request,
+            descriptors,
+        )?;
         if current != cell_project::ProjectDomainRelationCheck::Complete {
             return Ok(current);
         }
@@ -244,12 +258,17 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         pinned_revision: None,
                     },
                 );
-                let exports:Vec<_>=definition.interfaces.iter().filter_map(|e|{
-                    let q=blueprint_definition::QualifiedInterface {project:project.into_raw(),owner_asset:asset.into_raw(),definition:definition.id,export:e.id};
-                    let mut signature=blueprint_definition::public_interface_signature(definition,q).ok()?;
-                    signature.declaration_source=Some(blueprint_definition::DeclarationSource {project:project.into_raw(),asset:asset.into_raw(),definition:definition.id,pinned_revision:None});
-                    Some(serde_json::json!({"name":e.name,"reference":blueprint_editor::behavior::member_ref(asset.into_raw(),definition.id,"interfaces",e.id),"signature":signature}))
-                }).collect();
+                let exports = resource_relations::exports_value(
+                    project,
+                    asset,
+                    definition,
+                    Some(blueprint_definition::DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: definition.id,
+                        pinned_revision: None,
+                    }),
+                )?;
                 if let Some(root) = snapshot
                     .nodes
                     .iter_mut()
@@ -258,9 +277,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                     root.properties.insert(
                         name("ui.constructor_exports"),
                         SemanticProperty {
-                            value: layout_adapter::json_semantic(
-                                serde_json::to_value(exports).map_err(adapter_error)?,
-                            )?,
+                            value: exports,
                             mutable: false,
                             sensitive: false,
                         },
@@ -314,7 +331,11 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         {
             return self.apply_ui_attachment(asset, bytes, revision, request, descriptors);
         }
-        self.apply_action(asset, bytes, revision, request)
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
+            return Ok(result);
+        }
+        layout_adapter::apply_with_sources(self, asset, bytes, revision, request, Some(descriptors))
     }
     fn prepare_extraction(
         &self,
@@ -414,11 +435,25 @@ fn bound_ui_query_projections(snapshot: &mut SemanticSnapshot) -> Result<(), Pro
         for (key, property) in &mut node.properties {
             if matches!(
                 key.as_str(),
-                "behavior.attachment_record"
-                    | "ui.attachment"
-                    | "ui.resource_instance"
-                    | "ui.resource_contract"
-                    | "ui.constructor_exports"
+                "ui.resource_contract" | "ui.constructor_exports"
+            ) {
+                // These are operational contracts consumed by the constructor
+                // form, not presentation caches. Never turn a valid ABI into
+                // an apparently empty interface. Project still bounds each
+                // complete response (including schema/node overhead).
+                if serde_json::to_vec(&property.value)
+                    .map_err(adapter_error)?
+                    .len()
+                    > cell_project::DOMAIN_QUERY_MAX_BYTES
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "UI constructor contract exceeds the domain query byte budget",
+                    ));
+                }
+            } else if matches!(
+                key.as_str(),
+                "behavior.attachment_record" | "ui.attachment" | "ui.resource_instance"
             ) {
                 let size = serde_json::to_vec(&property.value)
                     .map_err(adapter_error)?
@@ -536,4 +571,66 @@ fn adapter_failure(message: impl Into<String>) -> ProjectCommandError {
 
 fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
     adapter_failure(error.to_string())
+}
+
+#[cfg(test)]
+mod constructor_query_budget_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    fn complete_contract_budget_errors_and_display_summary_policy_are_distinct() {
+        let mut ids = SequenceIdGenerator::new(9_810_000);
+        let asset = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let bytes = adapter.create_layout_document(asset).unwrap();
+        for key in ["ui.resource_contract", "ui.constructor_exports"] {
+            let mut snapshot = adapter.current_snapshot_base(asset, &bytes, 0).unwrap();
+            snapshot.nodes[0].properties.insert(
+                name(key),
+                property(
+                    key,
+                    SemanticValue::Text("x".repeat(cell_project::DOMAIN_QUERY_MAX_BYTES)),
+                )
+                .1,
+            );
+            assert_eq!(
+                bound_ui_query_projections(&mut snapshot).unwrap_err().code,
+                ProjectErrorCode::BudgetExceeded
+            );
+        }
+        let mut snapshot = adapter.current_snapshot_base(asset, &bytes, 0).unwrap();
+        let complete = SemanticValue::Text("x".repeat(64 * 1024));
+        for key in [
+            "ui.resource_contract",
+            "ui.constructor_exports",
+            "ui.resource_instance",
+            "ui.attachment",
+            "behavior.attachment_record",
+        ] {
+            snapshot.nodes[0]
+                .properties
+                .insert(name(key), property(key, complete.clone()).1);
+        }
+        bound_ui_query_projections(&mut snapshot).unwrap();
+        for key in ["ui.resource_contract", "ui.constructor_exports"] {
+            assert_eq!(snapshot.nodes[0].properties[&name(key)].value, complete);
+        }
+        for key in [
+            "ui.resource_instance",
+            "ui.attachment",
+            "behavior.attachment_record",
+        ] {
+            let SemanticValue::Object(summary) = &snapshot.nodes[0].properties[&name(key)].value
+            else {
+                panic!()
+            };
+            assert_eq!(summary[&name("ui.omitted")], SemanticValue::Bool(true));
+        }
+    }
 }

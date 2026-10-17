@@ -96,6 +96,12 @@ pub enum NodeKind {
         binding: BindingId,
         ty: ValueType,
     },
+    LibraryFunction {
+        call: std::sync::Arc<crate::CompiledLibraryCall>,
+    },
+    LibraryTask {
+        call: std::sync::Arc<crate::CompiledLibraryCall>,
+    },
     HostQuery {
         operation: HostOperation,
         inputs: BTreeMap<String, ValueType>,
@@ -201,53 +207,53 @@ impl Node {
         let outputs: Vec<String> = match &kind {
             NodeKind::ArrayMake { ty, element, count } => {
                 for index in 0..(*count).min(256) {
-                    input_types.insert(format!("item{index}"), *element);
+                    input_types.insert(format!("item{index}"), element.clone());
                 }
-                output_types.insert("out".into(), ValueType::Typed(*ty));
+                output_types.insert("out".into(), ValueType::Typed(ty.clone()));
                 vec!["out".into()]
             }
             NodeKind::ArrayGet { ty, element } => {
-                input_types.insert("array".into(), ValueType::Typed(*ty));
+                input_types.insert("array".into(), ValueType::Typed(ty.clone()));
                 input_types.insert("index".into(), ValueType::Int);
-                output_types.insert("out".into(), *element);
+                output_types.insert("out".into(), element.clone());
                 vec!["out".into()]
             }
             NodeKind::ArraySet { ty, element } => {
-                input_types.insert("array".into(), ValueType::Typed(*ty));
+                input_types.insert("array".into(), ValueType::Typed(ty.clone()));
                 input_types.insert("index".into(), ValueType::Int);
-                input_types.insert("value".into(), *element);
-                output_types.insert("out".into(), ValueType::Typed(*ty));
+                input_types.insert("value".into(), element.clone());
+                output_types.insert("out".into(), ValueType::Typed(ty.clone()));
                 vec!["out".into()]
             }
             NodeKind::StructMake { ty, fields } => {
                 for (field, field_type) in fields.iter().take(256) {
-                    input_types.insert(field.to_string(), *field_type);
+                    input_types.insert(field.to_string(), field_type.clone());
                 }
-                output_types.insert("out".into(), ValueType::Typed(*ty));
+                output_types.insert("out".into(), ValueType::Typed(ty.clone()));
                 vec!["out".into()]
             }
             NodeKind::StructGet { ty, field_type, .. } => {
-                input_types.insert("struct".into(), ValueType::Typed(*ty));
-                output_types.insert("out".into(), *field_type);
+                input_types.insert("struct".into(), ValueType::Typed(ty.clone()));
+                output_types.insert("out".into(), field_type.clone());
                 vec!["out".into()]
             }
             NodeKind::StructSet { ty, field_type, .. } => {
-                input_types.insert("struct".into(), ValueType::Typed(*ty));
-                input_types.insert("value".into(), *field_type);
-                output_types.insert("out".into(), ValueType::Typed(*ty));
+                input_types.insert("struct".into(), ValueType::Typed(ty.clone()));
+                input_types.insert("value".into(), field_type.clone());
+                output_types.insert("out".into(), ValueType::Typed(ty.clone()));
                 vec!["out".into()]
             }
             NodeKind::EnumConst { ty, .. } => {
-                output_types.insert("out".into(), ValueType::Typed(*ty));
+                output_types.insert("out".into(), ValueType::Typed(ty.clone()));
                 vec!["out".into()]
             }
             NodeKind::EnumIs { ty, .. } => {
-                input_types.insert("in".into(), ValueType::Typed(*ty));
+                input_types.insert("in".into(), ValueType::Typed(ty.clone()));
                 output_types.insert("out".into(), ValueType::Bool);
                 vec!["out".into()]
             }
             NodeKind::ForEach { ty, .. } => {
-                input_types.insert("array".into(), ValueType::Typed(*ty));
+                input_types.insert("array".into(), ValueType::Typed(ty.clone()));
                 output_types.insert("count".into(), ValueType::Int);
                 vec!["count".into()]
             }
@@ -262,7 +268,7 @@ impl Node {
                 vec![]
             }
             NodeKind::Input { ty, .. } => {
-                output_types.insert("out".into(), *ty);
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::Const { value } => {
@@ -308,12 +314,12 @@ impl Node {
             }
             NodeKind::Cast { ty } => {
                 input_types.insert("in".into(), ValueType::Any);
-                output_types.insert("out".into(), *ty);
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::GetPublicProperty { port, ty, .. } => {
                 input_types.insert("target".into(), ValueType::Handle);
-                output_types.insert(port.to_string(), *ty);
+                output_types.insert(port.to_string(), ty.clone());
                 vec![port.to_string()]
             }
             NodeKind::SubscribePublicSignal { .. } => {
@@ -323,17 +329,23 @@ impl Node {
             NodeKind::GetVariable { ty, .. }
             | NodeKind::GetBinding { ty, .. }
             | NodeKind::GetLocal { ty, .. } => {
-                output_types.insert("out".into(), *ty);
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::SetVariable { ty, .. } | NodeKind::SetLocal { ty, .. } => {
-                input_types.insert("value".into(), *ty);
-                output_types.insert("out".into(), *ty);
+                input_types.insert("value".into(), ty.clone());
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::SelfValue | NodeKind::OwnerValue => {
                 output_types.insert("out".into(), ValueType::Handle);
                 vec!["out".into()]
+            }
+            NodeKind::LibraryFunction { call } | NodeKind::LibraryTask { call } => {
+                input_types.extend(call.input_types());
+                output_types.extend(call.output_types());
+                output_types.extend(call.error_output_types());
+                output_types.keys().cloned().collect()
             }
             NodeKind::HostQuery {
                 inputs, outputs, ..
@@ -353,16 +365,16 @@ impl Node {
             | NodeKind::CallTask {
                 inputs, outputs, ..
             } => {
-                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), *ty)));
-                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), ty.clone())));
+                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), ty.clone())));
                 outputs.keys().cloned().collect()
             }
             NodeKind::EmitEvent { inputs, .. } | NodeKind::Return { outputs: inputs } => {
-                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                input_types.extend(inputs.iter().map(|(name, ty)| (name.clone(), ty.clone())));
                 vec![]
             }
             NodeKind::WaitEvent { outputs, .. } => {
-                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), *ty)));
+                output_types.extend(outputs.iter().map(|(name, ty)| (name.clone(), ty.clone())));
                 outputs.keys().cloned().collect()
             }
             NodeKind::Yield => vec![],
@@ -380,11 +392,11 @@ impl Node {
                 vec!["out".into()]
             }
             NodeKind::Event { ty, .. } => {
-                output_types.insert("out".into(), *ty);
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::AsyncWait { ty, .. } => {
-                output_types.insert("out".into(), *ty);
+                output_types.insert("out".into(), ty.clone());
                 vec!["out".into()]
             }
             NodeKind::ConsoleLog { .. } => {
@@ -425,11 +437,11 @@ impl Node {
                 for local_pin in input_map.keys() {
                     input_types.insert(local_pin.clone(), ValueType::Any);
                 }
-                output_types.insert(output_pin.clone(), *output_ty);
+                output_types.insert(output_pin.clone(), output_ty.clone());
                 vec![output_pin.clone()]
             }
             NodeKind::Output { expected, .. } => {
-                input_types.insert("in".into(), *expected);
+                input_types.insert("in".into(), expected.clone());
                 vec![]
             }
         };
@@ -447,11 +459,14 @@ impl Node {
     }
 
     pub fn input_type(&self, pin: &str) -> ValueType {
-        *self.input_types.get(pin).unwrap_or(&ValueType::Any)
+        self.input_types.get(pin).unwrap_or(&ValueType::Any).clone()
     }
 
     pub fn output_type(&self, pin: &str) -> ValueType {
-        *self.output_types.get(pin).unwrap_or(&ValueType::Any)
+        self.output_types
+            .get(pin)
+            .unwrap_or(&ValueType::Any)
+            .clone()
     }
 }
 
@@ -484,18 +499,20 @@ impl Graph {
             .nodes
             .get(to_node)
             .ok_or_else(|| format!("to node {} not found", to_node))?;
-        let from_ty = *from
+        let from_ty = from
             .output_types
             .get(from_pin)
-            .ok_or_else(|| format!("output pin {from_node}.{from_pin} not found"))?;
-        let to_ty = *to
+            .ok_or_else(|| format!("output pin {from_node}.{from_pin} not found"))?
+            .clone();
+        let to_ty = to
             .input_types
             .get(to_pin)
-            .ok_or_else(|| format!("input pin {to_node}.{to_pin} not found"))?;
+            .ok_or_else(|| format!("input pin {to_node}.{to_pin} not found"))?
+            .clone();
         if !from.outputs.iter().any(|output| output == from_pin) {
             return Err(format!("unsupported value output {from_node}.{from_pin}"));
         }
-        if !to_ty.can_cast_from(from_ty) {
+        if !to_ty.can_cast_from(&from_ty) {
             return Err(format!(
                 "type mismatch: {}.{} ({:?}) -> {}.{} ({:?})",
                 from_node, from_pin, from_ty, to_node, to_pin, to_ty
@@ -542,7 +559,7 @@ impl Graph {
                     .input_types
                     .get(pin)
                     .ok_or_else(|| format!("input pin {id}.{pin} not found"))?;
-                if !to_ty.can_cast_from(*from_ty) || !from.outputs.contains(output) {
+                if !to_ty.can_cast_from(from_ty) || !from.outputs.contains(output) {
                     return Err(format!(
                         "invalid data connection {source}.{output} -> {id}.{pin}"
                     ));
@@ -623,6 +640,9 @@ impl Graph {
 impl NodeKind {
     /// Internal Branch/Return/SetLocal are control and frame state, not external effects.
     pub fn has_external_effect(&self) -> bool {
+        if let Self::LibraryFunction { call } | Self::LibraryTask { call } = self {
+            return call.is_write();
+        }
         matches!(
             self,
             Self::SetVariable { .. }
@@ -637,6 +657,9 @@ impl NodeKind {
     }
 
     pub fn can_suspend(&self) -> bool {
+        if matches!(self, Self::LibraryTask { .. }) {
+            return true;
+        }
         matches!(
             self,
             Self::Delay
@@ -653,6 +676,13 @@ impl NodeKind {
     }
 
     pub fn has_execution_input(&self) -> bool {
+        if let Self::LibraryFunction { call } = self {
+            return call.is_write()
+                || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness;
+        }
+        if matches!(self, Self::LibraryTask { .. }) {
+            return true;
+        }
         matches!(
             self,
             Self::Branch
@@ -680,6 +710,19 @@ impl NodeKind {
 
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
+            Self::LibraryFunction { call } => {
+                (call.is_write()
+                    || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                    && pin == "then"
+                    || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        && pin == "failed"
+            }
+            Self::LibraryTask { call } => {
+                pin == "completed"
+                    || pin == "failed"
+                        && call.error_mode()
+                            == blueprint_definition::LibraryErrorMode::CaptureBusiness
+            }
             Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
             Self::Delay

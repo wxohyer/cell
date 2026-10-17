@@ -126,6 +126,10 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_error_mode"
+            || blueprint_editor::function_library::is_context_request(request)
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA)
     }
@@ -410,13 +414,13 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 )?;
             after.scene.attachment = applied.attachment;
         } else {
-            adapter.edit_document_for_owner_with_source(
+            adapter.edit_document_for_owner_with_sources(
                 asset,
                 &mut after.scene,
                 revision,
                 &translated,
                 true,
-                resolved,
+                descriptors,
             )?;
         }
         after.validate().map_err(prefab_error)?;

@@ -1,0 +1,53 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: function `m6a_fixture_from_bytes` is never used
+   --> app/cell_editor/src/application_runtime_host/function_tasks/buffer_tests.rs:833:15
+    |
+833 | pub(super) fn m6a_fixture_from_bytes(bytes: &[u8]) -> Rig {
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `m6a_success_credit_fixture` is never used
+   --> app/cell_editor/src/application_runtime_host/function_tasks/buffer_tests.rs:866:15
+    |
+866 | pub(super) fn m6a_success_credit_fixture(bytes: &[u8]) -> Rig {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.74s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 1 test
+test application_runtime_host::function_tasks::tests::m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults ... FAILED
+
+failures:
+
+---- application_runtime_host::function_tasks::tests::m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults stdout ----
+
+thread 'application_runtime_host::function_tasks::tests::m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults' (1429500) panicked at app/cell_editor/src/application_runtime_host/function_tasks/tests.rs:699:9:
+assertion `left == right` failed: undeclared/malformed response must not branch as Business
+  left: Output
+ right: Protocol
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    application_runtime_host::function_tasks::tests::m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1216 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p cell_editor --lib`

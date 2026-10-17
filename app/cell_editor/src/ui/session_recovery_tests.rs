@@ -866,6 +866,41 @@ fn reconciliation_request_is_metadata_only_suppresses_duplicates_and_never_retri
 }
 
 #[test]
+fn applied_restore_keeps_reconciliation_visible_and_retryable_until_verified() {
+    let session = fixture(97_265_000);
+    let mut prompt = RecoveryPrompt::new();
+    attach(&mut prompt, &session, 1);
+    ready(&mut prompt);
+    let restore = prompt.actions.unwrap().restore;
+    assert!(click(&mut prompt, restore));
+    until(&mut prompt, |prompt| !prompt.tasks.is_pending());
+    assert!(prompt.dismissed && prompt.candidates.is_empty());
+    assert!(prompt.blocks_authoring());
+    let root = prompt.take_root(&Theme::default()).unwrap();
+    assert!(root.as_any().downcast_ref::<Modal>().unwrap().is_visible());
+    let actions = prompt.actions.unwrap();
+    assert!(click(&mut prompt, actions.later));
+    assert!(
+        !prompt.deferred,
+        "an unresolved restore cannot hide its read retry"
+    );
+    assert!(click(&mut prompt, actions.reconcile));
+    let handle: ProjectSessionHandle = session.clone();
+    assert!(prompt.reconciliation_query_finished(session.manifest.project_id, &handle, 1));
+    let root = prompt.take_root(&Theme::default()).unwrap();
+    assert!(root.as_any().downcast_ref::<Modal>().unwrap().is_visible());
+    let retry = prompt.actions.unwrap().reconcile;
+    assert!(click(&mut prompt, retry));
+    assert_eq!(session.restores.load(Ordering::Acquire), 1);
+    assert!(!prompt.reconcile_after_authorized_refresh(session.manifest.project_id, &handle, 2));
+    assert!(prompt.blocks_authoring());
+    assert!(prompt.reconcile_after_authorized_refresh(session.manifest.project_id, &handle, 1));
+    assert!(!prompt.blocks_authoring());
+    let root = prompt.take_root(&Theme::default()).unwrap();
+    assert!(!root.as_any().downcast_ref::<Modal>().unwrap().is_visible());
+}
+
+#[test]
 fn reconciliation_proof_requires_recovered_session_identity_and_materialized_image_generation() {
     let session = fixture(97_270_000);
     let mut prompt = RecoveryPrompt::new();

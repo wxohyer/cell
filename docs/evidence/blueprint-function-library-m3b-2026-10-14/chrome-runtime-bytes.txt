@@ -1,0 +1,45 @@
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+warning: method `target_for_test` is never used
+  --> runtime/src/public.rs:31:19
+   |
+26 | impl PublicEndpointLease {
+   | ------------------------ method in this implementation
+...
+31 |     pub(crate) fn target_for_test(&self) -> InstanceHandle {
+   |                   ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `begin_public_request` is never used
+   --> runtime/src/public.rs:544:19
+    |
+129 | impl RunSession {
+    | --------------- method in this implementation
+...
+544 |     pub(crate) fn begin_public_request(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_runtime` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.92s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/cell_runtime-f8e9ea51ed7ebc0d.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:62191/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 12 tests
+test bytes_tests::bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver ... ok
+test bytes_tests::bytes_task_output_feeds_next_task_and_clone_last_drop_reclaims ... ok
+test bytes_tests::bytes_staged_two_outputs_second_invalid_is_atomic ... ok
+test bytes_tests::bytes_staged_batch_resident_limit_rejects_without_publishing_first_buffer ... ok
+test bytes_tests::bytes_runtime_limits_and_transient_copy_peak_do_not_borrow_scalar_budget ... ok
+test bytes_tests::bytes_reservation_accounts_for_the_vm_temporarily_outside_scheduler ... ok
+test bytes_tests::bytes_queue_full_retry_keeps_one_candidate_and_never_reexecutes ... ok
+test bytes_tests::bytes_pause_then_stop_revokes_while_actual_execution_pin_keeps_physical_bytes ... ok
+test bytes_tests::bytes_foreign_authority_and_every_receiving_owner_reject ... ok
+test bytes_tests::bytes_eight_mib_works_without_relaxing_scalar_control_budget ... ok
+test bytes_tests::bytes_completed_values_retire_only_the_closed_owner ... ok
+test bytes_tests::bytes_cancellation_discards_unpublished_stage_on_late_delivery ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.13s

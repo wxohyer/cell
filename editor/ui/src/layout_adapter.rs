@@ -475,12 +475,35 @@ pub(super) fn snapshot_with_attachment_source(
     Ok(snapshot)
 }
 
+/// Temporary source-discovery view only. It never allocates author identities,
+/// produces a Diff or replaces a confirmed document.
+pub(super) fn project_resource_sources(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    document: &mut LayoutDocument,
+    request: &SemanticActionRequest,
+) -> Result<(), ProjectCommandError> {
+    cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+    validate_ref(asset, document, &request.target)?;
+    resource_actions::project_sources(adapter, document, request)
+}
+
 pub(super) fn apply(
     adapter: &UiProjectAdapter,
     asset: AssetId,
     bytes: &[u8],
     revision: u64,
     request: &SemanticActionRequest,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    apply_with_sources(adapter, asset, bytes, revision, request, None)
+}
+pub(super) fn apply_with_sources(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    sources: Option<&cell_project::ProjectDomainDescriptors>,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
     if request.expected_revision != Some(revision) {
         return Err(ProjectCommandError::new(
@@ -530,7 +553,15 @@ pub(super) fn apply(
         | "ui.public_slot_remove"
         | "ui.slot_content_attach"
         | "ui.slot_content_detach" => {
-            apply_resource_request(asset, &mut document, request, &registry, budget)?;
+            apply_resource_request(
+                adapter,
+                asset,
+                &mut document,
+                request,
+                &registry,
+                budget,
+                sources,
+            )?;
         }
         "ui.layout_set" => {
             let edits = match request.arguments.get(&name("ui.edits")) {
@@ -1243,9 +1274,10 @@ pub(super) fn json_semantic(
     Ok(match value {
         Value::Null => SemanticValue::Null,
         Value::Bool(v) => SemanticValue::Bool(v),
-        Value::Number(v) => {
-            SemanticValue::Number(v.as_f64().ok_or_else(|| invalid("invalid number"))?)
-        }
+        Value::Number(v) => match v.as_i64() {
+            Some(value) => SemanticValue::Integer(value),
+            None => SemanticValue::Number(v.as_f64().ok_or_else(|| invalid("invalid number"))?),
+        },
         Value::String(v) => SemanticValue::Text(v),
         Value::Array(v) => {
             SemanticValue::List(v.into_iter().map(json_semantic).collect::<Result<_, _>>()?)

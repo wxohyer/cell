@@ -1,0 +1,433 @@
+{
+  "scope_note": "App full v3 precedes final Native Host wake fix; final Host full, wasm, App20 and Nativev4 separately verify that delta. app-frontend-host-full-final is historical red App gate but provides unchanged Frontend267 result. Counts overlap.",
+  "gates": [
+    {
+      "label": "eui-components-full-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "eui",
+        "-p",
+        "eui_components",
+        "--lib"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-15T11:51:30.976738+00:00",
+      "elapsed_seconds": 34.92440008300764,
+      "exit": 0,
+      "head": "f0c7d95b69883f25ba7b121e75c26a8431c91912",
+      "watched_roots": [
+        "eui/src",
+        "eui_components/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "a258920ce472dc0c46832a2029bbb0a43f4d0f033241ac6488b660190040517d",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/eui-components-full-final.json",
+      "record_sha256": "57e39cc6a30912ea26e864ca0011a4fae0f247770e7191f2c79162ee8b7646d2"
+    },
+    {
+      "label": "app-frontend-host-full-final",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "-p",
+        "blueprint_editor_frontend",
+        "-p",
+        "eui_winit",
+        "--lib"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T02:49:52.062821+00:00",
+      "elapsed_seconds": 575.4179885420001,
+      "exit": 101,
+      "head": "f0c7d95b69883f25ba7b121e75c26a8431c91912",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "app/cell_editor/web",
+        "frontend/blueprint/src",
+        "frontend/blueprint/ui",
+        "eui/src",
+        "eui_components/src",
+        "eui_winit/src",
+        "editor/blueprint/src",
+        "project/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "ae5f91a7d08f2a393a34e60aa05f7cc4aed2147eb05061c7cd1df76809f04903",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/app-frontend-host-full-final.json",
+      "record_sha256": "e01932eca209fe8d631f22b0447cd76d4eb150e0f3673cb24c3f9171976307b3",
+      "purpose": "historical combined red gate; only unchanged Frontend 267/0/2 is referenced",
+      "frontend_passed": 267,
+      "frontend_failed": 0,
+      "frontend_ignored": 2
+    },
+    {
+      "label": "app-full-final-v3",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T04:18:10.080437+00:00",
+      "elapsed_seconds": 444.61293187499996,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui/src",
+        "eui_components/src",
+        "frontend/blueprint/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "ce4a5570f58ba0438a084b9cf1d857d8ec0bd3b53a7119234f6828fbfa995e0c",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/app-full-final-v3.json",
+      "record_sha256": "948571f84f1c066aeb0d77874742b60509e5cf67a2602344ab92f97ce379ab2f"
+    },
+    {
+      "label": "editor-ui-host-integration-final-v4",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "editor_ui",
+        "--",
+        "--nocapture"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T04:28:21.198851+00:00",
+      "elapsed_seconds": 43.4826309580003,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui/src",
+        "eui_components/src",
+        "frontend/blueprint/src",
+        "eui_winit/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "3af18c3eab17b60d7e0e0f230904fd30307e7d12310bcd45e0de1991b9d91863",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/editor-ui-host-integration-final-v4.json",
+      "record_sha256": "ac649b6144fed820fd8e7ed427a128c0200879d2521cab395b7de31fce627e05"
+    },
+    {
+      "label": "app-host-wasm-frame-v2",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "-p",
+        "eui_winit",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--all-targets"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T03:58:35.123943+00:00",
+      "elapsed_seconds": 154.78005075000056,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui/src",
+        "eui_components/src",
+        "frontend/blueprint/src",
+        "eui_winit/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "e689fe153c853a529e801b533f44865a2b5bde813a93fb0eb4ed0552b31d0f03",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/app-host-wasm-frame-v2.json",
+      "record_sha256": "524a8f0aa0b050949bc960bbeb628263db38572428b4e9c2e1d74100220a951d"
+    },
+    {
+      "label": "eui-components-wasm-lib-final",
+      "argv": [
+        "cargo",
+        "check",
+        "--locked",
+        "--offline",
+        "-p",
+        "eui",
+        "-p",
+        "eui_components",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--lib"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-15T11:52:33.997344+00:00",
+      "elapsed_seconds": 23.883276124994154,
+      "exit": 0,
+      "head": "f0c7d95b69883f25ba7b121e75c26a8431c91912",
+      "watched_roots": [
+        "eui/src",
+        "eui_components/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "cdd1a739f579ab29d0b80683c4a2eca692338c118d64adfbe313cd7a73803803",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/eui-components-wasm-lib-final.json",
+      "record_sha256": "83ca5822c1d469ded7a8e7e210213dae54291ed2fc55489805f1521f98d81829"
+    },
+    {
+      "label": "frontend-chrome-relocated-frame-v2",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/wasm-bindgen-test-runner",
+        "/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint_editor_frontend-e078dbc6d627b25a.wasm",
+        "library_error_mode_tests",
+        "--include-ignored"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T04:06:47.152412+00:00",
+      "elapsed_seconds": 42.11048245799975,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "frontend/blueprint/src",
+        "eui/src",
+        "eui_components/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp",
+        "CHROMEDRIVER": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/chromedriver-155",
+        "WASM_BINDGEN_USE_CHROME": "1",
+        "WASM_BINDGEN_TEST_TIMEOUT": "120"
+      },
+      "source_equal": true,
+      "log_sha256": "030bd73e0dc08eb12867fbf89ed64e5cc149e6322ae15dec52c936b453df9610",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/frontend-chrome-relocated-frame-v2.json",
+      "record_sha256": "0a2766b789077faa6cb91277c6ccb93ea4b3c0949a22eb52495d796fc64af585"
+    },
+    {
+      "label": "native-bundle-final-v4",
+      "argv": [
+        "python3",
+        "scripts/package_macos_app.py",
+        "cell_editor",
+        "--offline",
+        "--output",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/native-app-v4",
+        "--bundle-id",
+        "dev.cell.blueprint.inspector.m6v4",
+        "--theme",
+        "dark"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T04:26:22.391693+00:00",
+      "elapsed_seconds": 33.732117416999245,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui/src",
+        "eui_components/src",
+        "frontend/blueprint/src",
+        "eui_winit/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "c9cd443db3eeb6095c6dfcb6c5fe800450ed14a7f9a096c41d5db87dbfab9853",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/native-bundle-final-v4.json",
+      "record_sha256": "d7b903bf74ca012ab2e4d01f8b8e1552048ccabdd0a6f64b5ee5576f4a7d4e2e"
+    },
+    {
+      "label": "bridge-cli-final-v4",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--bin",
+        "cell_editor_bridge"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell",
+      "started_utc": "2026-10-16T04:30:44.898069+00:00",
+      "elapsed_seconds": 8.101480792000075,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui_winit/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "f3ed341f01887d78e352ee9ff753da2f79fd53a2e31b983eadc36dc3a30c0db8",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/bridge-cli-final-v4.json",
+      "record_sha256": "097c9d0f86ec141174d4fdcb60c01088e3632bb2a82f8d19a159610e0cef16b5"
+    },
+    {
+      "label": "web-product-frame-v2",
+      "argv": [
+        "/Users/wcr/.cargo/bin/trunk",
+        "build",
+        "--offline",
+        "--locked",
+        "--dist",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/web-dist-v2"
+      ],
+      "cwd": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+      "started_utc": "2026-10-16T04:07:19.424579+00:00",
+      "elapsed_seconds": 233.33743833300014,
+      "exit": 0,
+      "head": "680ecc8689405c35f59394528584b879f558c20c",
+      "watched_roots": [
+        "app/cell_editor/src",
+        "eui/src",
+        "eui_components/src",
+        "frontend/blueprint/src",
+        "eui_winit/src"
+      ],
+      "env": {
+        "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+        "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tmp"
+      },
+      "source_equal": true,
+      "log_sha256": "dc31b2506fa4999da0a3bcab9288d3c127c423e502903bf66f6bfb7008def738",
+      "record_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/web-product-frame-v2.json",
+      "record_sha256": "13c78070475b125e5dd6be3f5adf9be9b67e02417a489c91a7a6ff55f75c548d"
+    },
+    {
+      "label": "native-wake-host-full",
+      "record": {
+        "argv": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "eui_winit",
+          "--lib"
+        ],
+        "started_utc": "2026-10-16T04:23:03.385369+00:00",
+        "elapsed_seconds": 69.96046779199969,
+        "exit": 0,
+        "sources_before": {
+          "eui_winit/src/lib.rs": "e929ed9d784d864a0477986bb517a8dfa4c655d525bec5454f5c4874ddc13790",
+          "eui_winit/src/application_work_tests.rs": "426396bf17bb1a3f313497eec287591faf67ea1a45e003eaab7345e85fb36b99",
+          "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+          "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+        },
+        "sources_after": {
+          "eui_winit/src/lib.rs": "e929ed9d784d864a0477986bb517a8dfa4c655d525bec5454f5c4874ddc13790",
+          "eui_winit/src/application_work_tests.rs": "426396bf17bb1a3f313497eec287591faf67ea1a45e003eaab7345e85fb36b99",
+          "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+          "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+        },
+        "source_equal": true,
+        "log_sha256": "6e48b21c6c59945f12043c34260fb69e4ec60c111add89a0d4ca17cd2587c91b"
+      },
+      "record_sha256": "be281ae2f3ea1dc0d5fbcdf44d4a5f2619ee74de0d0a9005d2228ee564a62032"
+    },
+    {
+      "label": "native-wake-wasm-alltargets",
+      "record": {
+        "argv": [
+          "cargo",
+          "check",
+          "--locked",
+          "--offline",
+          "-p",
+          "eui_winit",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--all-targets"
+        ],
+        "started_utc": "2026-10-16T04:24:13.347331+00:00",
+        "elapsed_seconds": 36.067857625000215,
+        "exit": 0,
+        "sources_before": {
+          "eui_winit/src/lib.rs": "e929ed9d784d864a0477986bb517a8dfa4c655d525bec5454f5c4874ddc13790",
+          "eui_winit/src/application_work_tests.rs": "426396bf17bb1a3f313497eec287591faf67ea1a45e003eaab7345e85fb36b99",
+          "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+          "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+        },
+        "sources_after": {
+          "eui_winit/src/lib.rs": "e929ed9d784d864a0477986bb517a8dfa4c655d525bec5454f5c4874ddc13790",
+          "eui_winit/src/application_work_tests.rs": "426396bf17bb1a3f313497eec287591faf67ea1a45e003eaab7345e85fb36b99",
+          "Cargo.lock": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+          "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+        },
+        "source_equal": true,
+        "log_sha256": "ebcfb679c9b4fac6d4663959a2ff64a8d0d4d62fb41c702b99bce2c0407c1e69"
+      },
+      "record_sha256": "08350a22a121e58f289bc5757a1f23fae608d60517ceb66ed01824f7bcad589e"
+    }
+  ],
+  "checks": {
+    "fmt-final-v4.log": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/fmt-final-v4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0
+    },
+    "docs-final-v4.log": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/docs-final-v4.log",
+      "sha256": "19679d6a0d8c2dd4ed05d06cfed9e4222610d24cb01a1cefdb3bba19248d5f84",
+      "exit": 0
+    },
+    "dependencies-final-v4.log": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/dependencies-final-v4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0
+    },
+    "environment-frame-v2.json": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/logs/environment-frame-v2.json",
+      "sha256": "30f35db8d26697b71be4da68b3427fc59c64b7205a003383cc27944dd1361632",
+      "exit": 0
+    }
+  }
+}

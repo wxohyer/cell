@@ -206,6 +206,18 @@ pub struct BlueprintInspectorChoice {
     pub value: cell_semantics::SemanticValue,
 }
 
+fn library_field_has_override(node: &BlueprintNode, field: Field) -> bool {
+    let blueprint_editor::NodeProperty::LibraryCall(call) = &node.property else {
+        return false;
+    };
+    match field {
+        Field::LibraryContext => call.context_target.is_some(),
+        Field::LibraryInput(port) => call.input_overrides.contains_key(&port),
+        Field::LibraryParameter(parameter) => call.parameter_overrides.contains_key(&parameter),
+        _ => false,
+    }
+}
+
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone)]
 struct PendingMove {
@@ -862,6 +874,19 @@ impl BlueprintViews {
         self.state.borrow().selected_wire.is_some()
     }
 
+    /// Identity-only Inspector admission; no field values or choice payloads
+    /// are constructed. Multi-selection is not represented as its primary node.
+    pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
+        let s = self.state.borrow();
+        let context = s.context?;
+        let node = s.selected?;
+        if s.author_context != Some(context) || s.selected_nodes.as_slice() != [node] {
+            return None;
+        }
+        s.document.as_ref()?.node(node)?;
+        Some((context, node))
+    }
+
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
         let context = s.context?;
@@ -911,6 +936,7 @@ impl BlueprintViews {
                 old.context == new.context
                     && Arc::ptr_eq(&old.definition, &new.definition)
                     && old.host_specs == new.host_specs
+                    && old.library_bindings == new.library_bindings
             }
             (None, None) => true,
             _ => false,
@@ -923,7 +949,8 @@ impl BlueprintViews {
                     metadata.context,
                     metadata.definition,
                     metadata.host_specs,
-                )
+                )?
+                .with_library_bindings(metadata.library_bindings)
             })
             .transpose()?;
         if match (&state.inspector_metadata, &metadata) {
@@ -931,6 +958,7 @@ impl BlueprintViews {
                 old.context == new.context
                     && old.definition == new.definition
                     && old.host_specs == new.host_specs
+                    && old.library_bindings == new.library_bindings
             }
             _ => false,
         } {
@@ -1033,11 +1061,38 @@ impl BlueprintViews {
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
-        if !fields(author).iter().any(|spec| spec.field == field) {
+        let specifications = s.inspector_fields(author);
+        let Some(specification) = specifications.iter().find(|spec| spec.field == field) else {
+            return Ok(false);
+        };
+        // A missing declaration catalog projects a reference field as read-only,
+        // but does not turn its typed identity into an editable UUID string.
+        // Reject that unsupported input shape before the presentation gate.
+        if field_editor_kind(author, field) == FieldEditorKind::Reference {
+            return Err("引用字段必须选择当前声明，不能使用 UUID 文本代替".into());
+        }
+        if specification.editor == FieldEditorKind::ReadOnly {
             return Ok(false);
         }
-        let kind = parse_field(author, field, &value)?;
-        if !field_feedback::unchanged(author, field, &kind) {
+        let declaration_context = s
+            .inspector_metadata
+            .as_ref()
+            .filter(|metadata| metadata.context == context)
+            .map(|metadata| metadata.declaration_context());
+        let parse = |text: &str| match declaration_context.as_ref() {
+            Some(declarations) => blueprint_editor::inspector_schema::parse_field_with_context(
+                author,
+                field,
+                text,
+                declarations,
+            ),
+            None => parse_field(author, field, text),
+        };
+        let kind = parse(&value)?;
+        let unchanged = parse(&specification.value)
+            .ok()
+            .is_some_and(|current| current == kind);
+        if !unchanged {
             s.queue_field(
                 FieldLease {
                     context,
@@ -1048,6 +1103,197 @@ impl BlueprintViews {
                 kind,
             );
         }
+        Ok(true)
+    }
+
+    /// Read-only bounded candidate and actual declaration authority for a local
+    /// structured Draft. This never changes the author graph or grants a Source.
+    pub fn inspector_library_value_editor(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> Result<
+        (
+            blueprint_editor::PinType,
+            Option<blueprint_editor::AuthorValue>,
+            Arc<blueprint_editor::BlueprintDefinition>,
+        ),
+        String,
+    > {
+        let state = self.state.borrow();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+        {
+            return Err("字段来源已变化，原草稿仍可取消".into());
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|d| d.node(node))
+            .ok_or("节点已失效")?;
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|m| m.context == context)
+            .ok_or("完整库声明尚未载入")?;
+        let candidate = blueprint_editor::inspector_schema::library_author_field_with_context(
+            author,
+            field,
+            &metadata.declaration_context(),
+        )?;
+        Ok((candidate.ty, candidate.value, metadata.definition.clone()))
+    }
+    /// The one existing revision-bound field queue also carries structured values.
+    /// Some returns the normalized expected value; None means no write was admitted.
+    pub fn submit_inspector_author_value(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+        value: blueprint_editor::AuthorValue,
+    ) -> Result<Option<blueprint_editor::AuthorValue>, String> {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+            || state.read_only
+            || state.busy
+            || state.pending_field.is_some()
+            || state.pending_wire.is_some()
+            || state.pending_move.is_some()
+        {
+            return Ok(None);
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|d| d.node(node))
+            .ok_or("节点已失效")?;
+        if !state
+            .inspector_fields(author)
+            .iter()
+            .any(|spec| spec.field == field && spec.editor == FieldEditorKind::AuthorValue)
+        {
+            return Ok(None);
+        }
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|m| m.context == context)
+            .ok_or("完整库声明尚未载入")?;
+        let declarations = metadata.declaration_context();
+        let (kind, value) = blueprint_editor::inspector_schema::author_field_edit_with_context(
+            author,
+            field,
+            &value,
+            &declarations,
+        )?;
+        let current = blueprint_editor::inspector_schema::library_author_field_with_context(
+            author,
+            field,
+            &declarations,
+        )?;
+        if current.value.as_ref() != Some(&value) {
+            let summary = match &value {
+                blueprint_editor::AuthorValue::Array { items, .. } => {
+                    format!("列表 · {} 项", items.len())
+                }
+                blueprint_editor::AuthorValue::Struct { fields, .. } => {
+                    format!("记录 · {} 个字段", fields.len())
+                }
+                blueprint_editor::AuthorValue::Enum { .. } => "枚举值".into(),
+                blueprint_editor::AuthorValue::Color(_) => "颜色 · RGBA".into(),
+                blueprint_editor::AuthorValue::Vector(_) => "向量 · XYZ".into(),
+                _ => return Err("此字段请使用原文本或选项编辑器".into()),
+            };
+            state.queue_field(
+                FieldLease {
+                    context,
+                    node,
+                    field,
+                },
+                summary,
+                kind,
+            );
+        }
+        Ok(Some(value))
+    }
+
+    /// Read-only author projection used to enable a library field's reset control.
+    pub fn inspector_field_has_override(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> bool {
+        let state = self.state.borrow();
+        if state.context != Some(context) || state.author_context != Some(context) {
+            return false;
+        }
+        state
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .is_some_and(|node| library_field_has_override(node, field))
+    }
+
+    /// Reset enters the same semantic SetProperty queue as a confirmed text edit.
+    /// No document or local history is mutated by the Inspector button.
+    pub fn reset_inspector_library_field(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+            || state.read_only
+            || state.busy
+            || state.pending_field.is_some()
+            || state.pending_wire.is_some()
+            || state.pending_move.is_some()
+        {
+            return Ok(false);
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .ok_or_else(|| "节点已失效".to_owned())?;
+        if !library_field_has_override(author, field) {
+            return Ok(false);
+        }
+        let fields = state.inspector_fields(author);
+        let Some(spec) = fields
+            .iter()
+            .find(|spec| spec.field == field && spec.editor != FieldEditorKind::ReadOnly)
+        else {
+            return Ok(false);
+        };
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|metadata| metadata.context == context)
+            .ok_or_else(|| "函数库声明已失效".to_owned())?;
+        let kind = blueprint_editor::inspector_schema::reset_field_with_context(
+            author,
+            field,
+            &metadata.declaration_context(),
+        )?;
+        let pending = spec.value.clone();
+        state.queue_field(
+            FieldLease {
+                context,
+                node,
+                field,
+            },
+            pending,
+            kind,
+        );
         Ok(true)
     }
 
@@ -1109,6 +1355,56 @@ impl BlueprintViews {
                 .flatten()
         })
     }
+    /// A bounded, read-only admission check for the current painted canvas.
+    /// Missing geometry, an unsupported ancestry or a retired index blocks
+    /// automation rather than falling back to a whole-scene search.
+    pub fn semantics_interaction_blocked(
+        &self,
+        scene: &eui::UiScene,
+        limits: eui::SemanticsLimits,
+    ) -> bool {
+        let (geometry, context) = {
+            let state = self.state.borrow();
+            (state.geometry, state.context)
+        };
+        let Some(geometry) = geometry.filter(|geometry| Some(geometry.context) == context) else {
+            return true;
+        };
+        scene
+            .with_widget_bounded(geometry.widget, limits, |widget| {
+                let Some(view) = widget.as_any().downcast_ref::<View>() else {
+                    return true;
+                };
+                if !Rc::ptr_eq(&view.state, &self.state) || !matches!(view.kind, Kind::Canvas) {
+                    return true;
+                }
+                let state = self.state.borrow();
+                view.gesture.is_some()
+                    || view.organization_point_draft.is_some()
+                    || view
+                        .organization_region_draft
+                        .as_ref()
+                        .is_some_and(|draft| !draft.submitted)
+                    || state.organization_layout.is_some()
+                    || state.organization_properties.is_some()
+                    || state.pending_move.is_some()
+                    || state.pending_field.is_some()
+                    || state.pending_wire.is_some()
+                    || !state.edits.is_empty()
+                    || !state.actions.is_empty()
+                    || !state.selection_actions.is_empty()
+                    || view.drag.is_some()
+                    || view.field.is_some()
+                    || view.marquee.is_some()
+                    || !view.queued_drags.is_empty()
+                    || view
+                        .deferred_drag
+                        .as_ref()
+                        .is_some_and(|draft| !draft.released)
+            })
+            .unwrap_or(true)
+    }
+
     pub fn has_active_interaction(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
             scene
@@ -2190,12 +2486,15 @@ fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Boolean => "布尔值",
         FieldEditorKind::Reference => "声明引用",
         FieldEditorKind::ReadOnly => "只读",
+        FieldEditorKind::AuthorValue => "结构化值",
     }
 }
 
 fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
     match kind {
-        FieldEditorKind::ReadOnly | FieldEditorKind::Reference => String::new(),
+        FieldEditorKind::ReadOnly | FieldEditorKind::Reference | FieldEditorKind::AuthorValue => {
+            String::new()
+        }
         FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
             source.to_owned()
         }
@@ -2864,7 +3163,8 @@ impl View {
                 | FieldEditorKind::Choice
                 | FieldEditorKind::Boolean
                 | FieldEditorKind::Reference
-                | FieldEditorKind::ReadOnly => 184_f32,
+                | FieldEditorKind::ReadOnly
+                | FieldEditorKind::AuthorValue => 184_f32,
             }
             .min((self.bounds.width() - 32.).max(80.));
             let height = 32.;
@@ -3550,12 +3850,17 @@ impl View {
         }
         // The captured disconnect still needs its original target for release validation.
         // Submitted deletions, unlike press drafts, must no longer be clickable.
-        let preview = self
-            .state
-            .borrow()
-            .pending_wire
-            .as_ref()
-            .and_then(|p| WirePreview::resolve(document, &p.kind));
+        let preview = self.state.borrow().pending_wire.as_ref().and_then(|p| {
+            WirePreview::resolve(
+                document,
+                &p.kind,
+                self.state
+                    .borrow()
+                    .inspector_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.definition.as_ref()),
+            )
+        });
         cache.hit(point - origin, preview)
     }
 
@@ -3599,10 +3904,26 @@ impl View {
                         distance,
                         compatible: match (source.direction, target.direction) {
                             (PinDirection::Output, PinDirection::Input) => {
-                                target.data_type.accepts(source.data_type)
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    target.data_type,
+                                    source.data_type,
+                                )
                             }
                             (PinDirection::Input, PinDirection::Output) => {
-                                source.data_type.accepts(target.data_type)
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    source.data_type,
+                                    target.data_type,
+                                )
                             }
                             _ => false,
                         },
@@ -5224,7 +5545,15 @@ impl Widget for View {
                                             } else {
                                                 (second, other_pin, first, pin)
                                             };
-                                        if !to.pin(tp)?.data_type.accepts(from.pin(fp)?.data_type) {
+                                        if !wire_feedback::pin_types_compatible(
+                                            self.state
+                                                .borrow()
+                                                .inspector_metadata
+                                                .as_ref()
+                                                .map(|metadata| metadata.definition.as_ref()),
+                                            to.pin(tp)?.data_type,
+                                            from.pin(fp)?.data_type,
+                                        ) {
                                             return None;
                                         }
                                         self.released_fusion = Some(ReleasedFusion {
@@ -8338,5 +8667,40 @@ mod canvas_lifecycle_tests {
         assert_eq!(views.state.borrow().view_ids, vec![sidebar.id]);
         views.sync(None, None, String::new());
         assert!(weak.upgrade().is_none());
+    }
+}
+
+#[cfg(test)]
+mod inspector_identity_tests {
+    use super::*;
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn identity_requires_the_single_current_author_selection() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&graph),
+            project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+            asset: db::AssetId::from_bytes([2; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(Arc::new(graph), context, Some(first), String::new());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        views.set_selections(&[first, second], Some(first));
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[], None);
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        let mut next = context;
+        next.document_revision += 1;
+        views.set_edit_context(Some(next), false, false);
+        assert!(views.inspector_identity().is_none());
     }
 }

@@ -1,0 +1,53 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 114, 120-127, 149-150
+~			76 text (settable) 图目录 · 1 张图
++			114 pop up button (settable) main · 6 节点 / 9 连线
+~				115 row (selectable) Event BeginPlay, Secondary Actions: Pick
+~				116 row (selectable) 文本转字节, Secondary Actions: Pick
+~				117 row (selectable) gzip, Secondary Actions: Pick
+~				118 row (selectable) gunzip, Secondary Actions: Pick
+~				119 row (selectable) 字节转文本, Secondary Actions: Pick
++				120 row (selectable) Print String, Secondary Actions: Pick
++			121 container
++				122 button 添加 Event BeginPlay
++				123 button 添加 分支
++				124 button 添加 延迟
++				125 button 添加 Print String
++				126 button 添加 布尔常量
++				127 button 添加 Format Text
+~				100 button 布局
+~			128 button 调试项目
+~			129 button 调试当前图
+~			130 text (settable) 运行已退休
+~			131 pop up button
+~			132 button (disabled) 暂停
+~			133 button (disabled) 继续
+~			134 button 刷新
+~			135 button (disabled) 步入
+~			136 button (disabled) 步过
+~			137 button (disabled) 步出
+~			138 button (disabled) 当前节点断点
+~			139 button (disabled) 实时现场
+~			140 text (settable) 调试会话的项目来源已退休
+~			141 text (settable) 没有已授权的运行现场；个人断点可离线编辑。
+~			142 text (settable) 因果来源 · 与真实调用帧分开展示
+~			143 text (settable) 没有已捕获的公开调用来源。
+~			144 button (disabled) 选择真实调用方
+~			145 text (settable) 等待来源 · 只读
+~			146 text (settable) 当前调用没有已安装的异步等待。
+~			147 text (settable) 调用栈 · 选择帧
+~			148 button (disabled) 定位所选现场源码
++			149 outline
++				150 row (selectable) 选择调用帧以查看参数与局部值。, Secondary Actions: Pick
++			151 text (settable) 实例变量 · 只读
++		152 button 试跑当前图
++		153 button (disabled) 停止试跑
++		154 button (disabled) 保存蓝图
++		155 button 撤销
++		156 button (disabled) 重做
++		157 button 缩小
++		158 button 放大
++		159 button 蓝图全屏 / 恢复
++		160 button 适应视图
++		161 text field (settable) 缩放倍率, Value: 54.1%
+The focused UI element is 37 tab (settable, boolean) 输出, Value: on

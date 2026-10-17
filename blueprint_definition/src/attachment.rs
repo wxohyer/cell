@@ -158,6 +158,51 @@ impl<R> LibraryRequirements<R> {
                 _ => return Err(DefinitionError::InvalidBinding),
             }
         }
+        for node in definition.graphs.iter().flat_map(|graph| &graph.data.nodes) {
+            let NodeProperty::LibraryCall(property) = &node.property else {
+                continue;
+            };
+            if property.is_unselected() {
+                continue;
+            }
+            let (_, function, _) = definition.library_callable(property)?;
+            let Some(context) = function.host_context else {
+                continue;
+            };
+            if let Some(LibraryContextTarget::PublicInterface { import }) = property.context_target
+            {
+                let imported = definition
+                    .imports
+                    .iter()
+                    .find(|i| i.id == import)
+                    .ok_or(DefinitionError::InvalidBinding)?;
+                if !matches!(
+                    self.bindings.get(&imported.binding),
+                    Some(BindingRequirement::Resource {
+                        resource_kind: ResourceKind::Ui,
+                        ..
+                    })
+                ) {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+            }
+            // B2b opens only a Scene receiver. A Prefab's ordinary Animator
+            // requirements do not make its bound library contexts executable.
+            if context.bound_object_kind() == Some(ObjectKind::Animator)
+                && self.host_kind != LibraryHostKind::Scene
+            {
+                return Err(DefinitionError::InvalidBinding);
+            }
+            if let Some(LibraryContextTarget::Binding { binding }) = property.context_target
+                && !matches!(
+                    self.bindings.get(&binding),
+                    Some(BindingRequirement::Local { object_kind })
+                        if Some(*object_kind) == context.bound_object_kind()
+                )
+            {
+                return Err(DefinitionError::InvalidBinding);
+            }
+        }
         Ok(())
     }
 }
@@ -317,7 +362,16 @@ impl<R> BlueprintLibraryDocument<R> {
                             | NodeTemplate::HostTask
                             | NodeTemplate::SelfValue
                             | NodeTemplate::OwnerValue
-                    )
+                    ) || match &node.property {
+                        NodeProperty::LibraryCall(property) => self
+                            .definition
+                            .library_callable(property)
+                            .is_ok_and(|(_, spec, _)| {
+                                spec.effect != function_library::CallableEffect::Compute
+                                    || !spec.capabilities.is_empty()
+                            }),
+                        _ => false,
+                    }
                 })
         {
             return Err(DefinitionError::InvalidDeclaration("Utility Library is host-free; choose an explicit host family for host operations or Self/Owner".into()));

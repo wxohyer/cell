@@ -278,7 +278,7 @@ impl<'a> Executor<'a> {
                 NodeKind::Branch => {
                     let mut inputs = HashMap::new();
                     let condition = self.read_input(node, "condition", ctx, &mut inputs)?;
-                    match condition.cast_to(ValueType::Bool) {
+                    match condition.cast_to(&ValueType::Bool) {
                         Some(Value::Bool(true)) => "true",
                         Some(Value::Bool(false)) => "false",
                         _ => return Err(format!("Branch expects bool on {}.condition", node.id)),
@@ -325,6 +325,11 @@ impl<'a> Executor<'a> {
         ctx: &mut ExecutionContext,
     ) -> Result<Value, String> {
         ctx.budget.step()?;
+        // A Graph-only legacy context has no receiver TypeTable or trusted
+        // library admission. Reject even a Definition container wrapping Library.
+        if ctx.call_stack.is_empty() {
+            validate_legacy_context(self.graph, ctx)?;
+        }
         if ctx.call_stack.is_empty() {
             self.graph.validate()?;
             ctx.cache.clear();
@@ -401,6 +406,7 @@ impl<'a> Executor<'a> {
         ctx.call_stack.pop();
 
         if let Ok(ref val) = result {
+            reject_legacy_library_value(val)?;
             check_value_size(value_bytes(val))?;
             if self.cacheable.contains(node_id) {
                 ctx.budget.retain(
@@ -449,7 +455,7 @@ impl<'a> Executor<'a> {
             NodeKind::Loop => {
                 let count_value = self.read_input(node, "count", ctx, inspected_inputs)?;
                 let iterations = count_value
-                    .cast_to(ValueType::Int)
+                    .cast_to(&ValueType::Int)
                     .and_then(|v| v.as_i64())
                     .ok_or_else(|| "Loop count must be int".to_string())?;
                 let mut last = Value::None;
@@ -537,7 +543,7 @@ impl<'a> Executor<'a> {
                 return Err(format!("unsupported value output {from_node}.{from_pin}"));
             }
             let upstream = self.eval_node(from_node, ctx)?;
-            self.cast_value(upstream, expected).ok_or_else(|| {
+            self.cast_value(upstream, expected.clone()).ok_or_else(|| {
                 format!(
                     "failed to cast value into {:?} for {}.{}",
                     expected, node.id, pin
@@ -556,8 +562,8 @@ impl<'a> Executor<'a> {
     fn cast_value(&self, value: Value, target: ValueType) -> Option<Value> {
         if target == ValueType::Any {
             Some(value)
-        } else if target.can_cast_from(value.value_type()) {
-            value.cast_to(target)
+        } else if target.can_cast_from(&value.value_type()) {
+            value.cast_to(&target)
         } else {
             None
         }
@@ -971,4 +977,54 @@ mod tests {
             .unwrap();
         assert_eq!(value, Value::Str("Hello, Cell!".into()));
     }
+}
+
+#[inline(never)]
+fn reject_legacy_library_value(value: &Value) -> Result<(), String> {
+    if !matches!(value, Value::Array(_) | Value::Struct(_) | Value::Enum(_)) {
+        return Ok(());
+    }
+    crate::visit_value(
+        value,
+        crate::ValueVisitLimits {
+            bytes: usize::MAX,
+            ..Default::default()
+        },
+        |value| {
+            let key = match value {
+                Value::Array(v) => Some(v.ty()),
+                Value::Struct(v) => Some(v.ty()),
+                Value::Enum(v) => Some(v.ty()),
+                _ => None,
+            };
+            if key.is_some_and(|key| key.source.library().is_some()) {
+                return Err(
+                    "legacy Graph-only execution cannot admit Library types; use PreparedProgram"
+                        .into(),
+                );
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
+}
+
+#[inline(never)]
+fn validate_legacy_context(graph: &Graph, ctx: &ExecutionContext) -> Result<(), String> {
+    for value in ctx
+        .inputs
+        .values()
+        .chain(ctx.outputs.values())
+        .chain(ctx.event_inbox.values())
+        .chain(ctx.async_inbox.values())
+        .chain(ctx.cache.values())
+    {
+        reject_legacy_library_value(value)?;
+    }
+    for node in graph.nodes.values() {
+        if let NodeKind::Const { value } = &node.kind {
+            reject_legacy_library_value(value)?;
+        }
+    }
+    Ok(())
 }

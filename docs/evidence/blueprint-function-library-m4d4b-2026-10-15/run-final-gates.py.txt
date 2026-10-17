@@ -1,0 +1,22 @@
+import os,subprocess,json,pathlib,hashlib
+q=pathlib.Path('/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b');root=pathlib.Path('/Volumes/App/worktrees/09ff/Cell');env=os.environ.copy()
+env.update(CARGO_HOME='/Volumes/App/codex/cell/blueprint-function-library/cargo-home',CARGO_TARGET_DIR='/Volumes/App/codex/cell/blueprint-function-library/build',TMPDIR='/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp')
+records=[]
+def run(name,args,extra=None,stdout=None):
+ e=env.copy();e.update(extra or {})
+ with (q/(name+'.log')).open('w') as log:
+  if stdout:
+   with pathlib.Path(stdout).open('w') as out:r=subprocess.run(args,cwd=root,env=e,stdout=out,stderr=log)
+  else:r=subprocess.run(args,cwd=root,env=e,stdout=log,stderr=subprocess.STDOUT)
+ records.append({'name':name,'argv':args,'extra_env':extra,'exit':r.returncode});(q/'final-gate-commands.json').write_text(json.dumps(records,indent=2)+'\n');print(name,r.returncode,flush=True)
+ if r.returncode:raise SystemExit(r.returncode)
+base=['cargo','test','--locked','--offline','-p','blueprint_editor']
+run('editor-bytes-native-final',base+['--lib','inspector_schema::bytes_field_tests','--','--nocapture'])
+run('editor-library-author-native-final',base+['--test','library_author_commands','--test','library_compound_authoring','--','--nocapture'])
+run('frontend-compound-native-final',['cargo','test','--locked','--offline','-p','blueprint_editor_frontend','--lib','inspector_rows::compound_tests','--','--nocapture'])
+run('frontend-chrome-final',['cargo','test','--locked','--offline','-p','blueprint_editor_frontend','--target','wasm32-unknown-unknown','--lib','--','--include-ignored'],{'CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER':'/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/wasm-cli/bin/wasm-bindgen-test-runner','CHROMEDRIVER':'/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/chromedriver-mac-arm64/chromedriver','WASM_BINDGEN_USE_CHROME':'1','WASM_BINDGEN_TEST_TIMEOUT':'120'})
+run('vectors-fresh-final',['cargo','run','--locked','--offline','-p','cell_function_typed_fixture','--features','vectors','--bin','cell-function-typed-vectors'],stdout=q/'vectors-fresh.json')
+v=json.loads((q/'vectors-fresh.json').read_text());old=json.loads((q/'frozen-release/probe-vectors.json').read_text());v['module_digest']=old['module_digest'];assert v==old,'fresh vector source changed; preserve old plan';(q/'frozen-release/probe-vectors.json').write_text(json.dumps(v,indent=2,ensure_ascii=False)+'\n')
+run('native-typed-release-final',['cargo','run','--locked','--offline','-p','cell_blueprint_function_wasm','--example','native_vector_probe','--',str(q/'frozen-release/probe-vectors.json')],stdout=q/'native-typed-release-final.json')
+run('web-validator-release-build',['cargo','build','--locked','--offline','-p','cell_blueprint_function_wasm','--target','wasm32-unknown-unknown','--release','--lib'])
+run('buffer-performance-build',['cargo','build','--locked','--offline','-p','cell_blueprint_function_wasm','--example','native_buffer_vector_probe'])

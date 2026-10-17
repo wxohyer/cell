@@ -6,6 +6,7 @@
 ## 模块结构
 
 - `value.rs`：`Value` 与 `ValueType`；
+- `bytes.rs`：不透明字节 lease、读取 pin、staging 与物理预算机制；正式签发由 Runtime 安装；
 - `graph.rs`：`Graph`、`Node`、`NodeKind` 和连接关系；
 - `execution.rs`：保留真实调用方使用的旧图求值、可恢复控制流与调试适配；
 - `run_support.rs` / `value_compute.rs`：共享预算、取消、值计算与消息生成，不拥有执行控制器；
@@ -18,7 +19,7 @@
 - 只缓存传递依赖全部为纯计算的节点；输入更新、循环迭代和恢复执行开始新缓存阶段；
 - 事件、异步结果、输出、日志和子图不缓存，循环中的副作用按次执行；
 - 同次运行和子图共享 100,000 步、累计 16 MiB 数据记账与取消标志；跨子图求值深度最多 64；
-- 单值上限 1 MiB，日志/诊断列表最多保留 4,096 条；格式替换在分配前检查增长；
+- 普通单值上限 1 MiB，日志/诊断列表最多保留 4,096 条；格式替换在分配前检查增长；
 - BeginPlay、Branch、Delay、PrintString 等执行流；
 - `Format Text`、`Append` 和类型化输入；
 - 可恢复的 `FlowExecution`，由宿主逐帧推进 Delay；
@@ -27,6 +28,15 @@
 - Delay/PrintString 共用可失败的时长转换，超出 Duration 范围返回错误；PrintString 在输出副作用前校验。
 
 ## 边界
+
+M3B 的 `Value::Bytes(BytesLease)` 只携带不透明引用，正文不进入作者默认值、参数或
+序列化。Bytes 只能按精确类型传递，不能隐式转换成 Any、String、Object 或 None。
+普通 retained/control 预算仍为 16 MiB、普通单值仍为 1 MiB；Bytes 单块 8 MiB、集合
+逻辑长度 16 MiB、Invocation 累计处理量 `MAX_BYTES_PROCESSING = 128 MiB` 独立计量。
+实体共享计一次，别名的实际交付按长度收费；普通缓存校验不重复收处理量。
+实体、staging、复制和后台读取保留由唯一 Runtime store 计费，见
+[Runtime Bytes 契约](../docs/architecture/runtime-bytes.md)。M3C 已提供独立 buffer SDK/guest，
+App 的正式 Bytes Task 桥接与作者窗口验收继续在 M3D。
 
 - `blueprint` 拥有运行语义，`blueprint_editor` 负责把可视图编译为运行时图。
 - 执行器不读取 Widget、Shape、窗口或 GPU 状态。
@@ -175,6 +185,26 @@ local_epoch、清本 Frame数据缓存；返回/取消回收局部map，累计�
 真正 StopWorld、active_sync、私有变量授权与生命周期租约由 Runtime/App 拥有；
 Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debugger 保留兼容语义。
 
+## 内置标量函数库运行协议
+
+`library::CompiledLibraryCall` 由已验证的函数库描述、精确实现引用和参数覆盖构造，签名、
+效果与稳定 PortId 映射为只读值。`CompiledProgram.required_library_calls` 拥有共享绑定；
+`NodeKind::LibraryFunction/LibraryTask` 必须引用其中实际注册的 Arc，不能复制一份签名假冒注册。
+同一实现可以注册不同参数覆盖的调用绑定。库输入要求精确运行类型，需要转换时使用明确的 Cast 节点。
+
+Function 通过 `Host::library_function` 调用真实适配器。compute/query 按数据需求求值，
+一次返回的所有结果共同缓存；write 经执行流调用一次，输出读取不重放效果，并遵守 Host 安全点。
+Query 仍使用 Host epoch，不能仅关闭单节点缓存规避父表达式或 Pure 图函数中的旧状态。
+调用结果完整检查类型、约束、有限数值和预算后才发布，Number 负零在函数边界归一为正零。
+
+Task 通过 `begin_library_task` 和既有 HostTask ticket 等待；恢复执行引脚为 `completed`。
+`ResumePayload::LibraryTask` 保留结构化 `LibraryCallError`；`ProgramInvocation::library_error`
+保留错误 code、kind、字段、冻结函数身份与实际调用源位置。业务失败终止当前 invocation，
+没有隐式失败引脚或默认成功结果。纯函数不能写或等待，任何同步 Function 不能挂起 LibraryTask。
+
+本层仅提供运行协议，作者格式和 LibraryCall 编辑节点另行接入。Task 的受控完成测试不代表
+Native 后台执行器、WASM 或浏览器 Worker 已实现。旧 Executor 对新库节点明确拒绝。
+
 验证仍使用 locked/offline 的 blueprint 包测试与 wasm 检查；Core 编译/回归不能代替 GUI 验收。
 
 ## 作者节点调试边界
@@ -285,3 +315,148 @@ CompiledEntry、端口、参数目录、字符串、HashSet／Vec／Arc 都在�
 审计回归保留两项修前失败，并用线程内确定性探针证明零准备／scratch 预算不会进入
 验证器，控制 minimum 不足不会创建预算 Arc，legacy 目录预算不足不会进入目录构造。
 另覆盖 128 图的验证前拒绝、规范输入／返回、子帧及动态目录累计费用不退回。
+
+## 精确库类型来源（M4A Core）
+
+运行名义类型使用同一 `TypeKey` / `TypeTable`。`TypeSource::Definition` 保留真实
+`DefinitionSourceKey`；该定义身份仍为 Copy，不能拿库身份伪造定义资源。
+`TypeSource::Library` 保存共享不可变的完整库 id、namespace、version、当前类型合同版本
+`1` 与摘要、Builtin release／规范化 targets 或 WASM package digest，以及 WASM 的真实
+project／asset／revision provenance。来源按完整内容比较，不按 Arc 地址、裸 TypeId 或仅摘要判等。
+创建 `LibraryTypeSource` 只检查有限元数据形状，不授予目录或项目授权。
+
+`TypeKey` 与 `ValueType` 使用 Clone；`Typed*Value::ty()` 返回借用，类型兼容与转换也借用
+`ValueType`。库闭包限定同一完整来源，List 的 Array 上限至少为 1，禁止递归、跨来源子类型、
+Bytes、Handle、Resource、Object、Any 与 None 成员。原 Definition 类型能力仍保留。
+
+Array／Struct 构造与替换先借用校验完整类型、形状、有限数值和结果成本，再复制内容。
+公开 preflight 只接受稳定引用 slice；VM 先预留有界的引用快照、复制工作和结果控制预算，
+然后 clone 实际输入。不能以任意 iterator 的 Clone 或声称的长度作为复制前校验保证。
+
+来源的 String／Vec 实际容量有硬上限，每个来源 allocation 的保守费用不超过 2 KiB；
+`type_table_source_bytes` 与 `CompiledProgram::type_source_bytes` 用有界的局部 allocation 去重
+计算物理共享费用。相同内容的独立 Arc 类型身份相等，但实际保留两份 backing；普通值的
+`ValueVisitCost.bytes` 只计 key／slot 控制结构，不按列表每元素重复收来源字符串实体。
+Program 的元数据门与 Prepared 的共享 reservation 包含完整来源费用；Prepared 会核对 table
+以外的 pins、NodeKind、entries、默认值与其它运行声明，不把未知 TypeKey 放行。
+
+1 MiB 来源物理费用上限覆盖 frozen Program metadata/source；单个来源 allocation 的
+2 KiB 上限仍独立生效。动态值的 key／slot 成本与来源 backing 费用分开计量，不能把
+`ValueVisitCost.bytes` 当作完整来源实体费用。
+
+M4A 的 Native／浏览器 Core 回归用 synthetic Library 来源验证 Record、List、tag Enum
+经过真实 VM 构造和读取，示例输出为 `2.5`。这不代表 SDK 类型导出、可信 manifest 解析、
+作者控件或库运行授权已接入；这些属于后续阶段。Runtime 在 M4A 明确拒绝尚未可信冻结的
+Library 来源；公开接口仍保持已有真实 Definition 路径。
+
+## 精确库类型接纳（M4B Core）
+
+`CompiledProgram` 使用一个实际 `TypeTable`，并按库 import 与公开接口保存完整来源映射；
+Definition 与 Library 共同遵守同一表的名义身份与闭包校验。`compile_library_type_table`
+只投影有界、无环、同来源的声明，不验证发布者权限。`CompiledLibraryCall::new_typed`
+核对完整库身份、合同摘要、实现 release／targets 或 package／provenance，解析 Named
+端口为实际名义类型；无表的 scalar 调用入口拒绝 Named。SDK 的 typed 执行入口留在 M4C。
+
+动态接纳先通过 `estimate_canonical_cost` 无堆扫描全部实际根值，核验完整来源、成员形状、
+深度、节点数、String 容量、聚合与复制费用；调用方先预约费用，再创建 sealed
+`CanonicalBatch`／`BorrowedCanonicalBatch`，最后 materialize。prepare 重验实际输入，
+candidate 的正文与 recipe 不可替换，借用输入在整个 candidate 生命周期内保持不可变。
+返回成本分别列出 retained、copy、temporary，不把 dry scan 当作 Runtime 的预算授权。
+
+materialize 将所有 Library key 归到接收方实际表中的 source Arc。同内容独立来源按完整
+Eq 匹配，并分别归到各 Program 自己的 backing；Arc 地址只用于物理共享与避免复制，
+不授予库身份或访问权限。已经规范的复合值保留整个 immutable body，无正文复制或
+recipe scratch；独占 owned record 可移动 String，共享 record 重建先按 String 正文与
+控制结构预约费用。只需替换 Array header 时继续共享 items。Definition 外壳中的 Library
+成员也会递归规范化，不用全局 UUID／Source registry。
+
+VM 在根／子入口参数、locals、常量、Host 与 Library 入参／返回、事件与 task resume、
+变量写入、effect 缓存和返回边界使用该接纳。恢复先规范化，再预留结果缓存结构及标量
+字符串副本，最后更新恢复状态。库 scalar 校验复用 owned map；Named／String 正文不
+在校验中复制。无类型表的旧 Graph-only Executor 拒绝 Library 值。
+
+`PreparedProgram::preflight_cost` 在准备前无堆扫描 shared index／scratch 与完整来源费用，
+供 Runtime 在创建目录前预约。`public_signature_retained_bytes` 借用扫描 Raw public
+signature、嵌入 Library 合同、类型与参数实际容量，先拒绝超限，再允许复制公开签名；
+来源 backing 的物理共享另计。以上均是保守逻辑 reservation，不是精确进程 RSS。
+
+Native 与实际 Chrome 回归覆盖两份同内容来源归到各自接收表、规范值零正文复制、
+owned move／shared String 收费、批次末项错误与预算不足在复制前失败、Definition 外壳、
+实际 VM 常量／Host 返回／事件恢复／HostTask 和 LibraryTask 恢复，以及 Prepared dry
+费用一致性。可信目录、项目权限和跨实例存活校验继续由正式 Runtime／App 权威完成。
+
+### M4C1 数值成员
+
+CompiledStructField.numeric 和 Array.element_numeric 保留唯一 Definition NumericContract，
+两类来源编译都携带合同。构造/替换先借用校验；canonical dry scan 对成员 f32 舍入/正零
+变化计入 path rebuild、items/fields复制和recipe临时容量，正式预约后才materialize。
+VM constructor在首次clone前另保守预留完整第二payload与bounded recipe scratch；该费用
+可能高于实际唯一owned重建，不宣称最小物理成本。普通Definition的None成员不加数值规则。
+数值专项实际Native/Chrome与Command codec重开测试不等同typed SDK或GUI冷重开验收。
+
+## M4C2C 外部 typed 候选投影
+
+`CompiledLibraryCall::preflight_input_projection/project_inputs` 与输出同类入口只读真实
+Compiled TypeTable，将已检查运行值投影为 AuthorValue 候选，再按同一实际 binding 为
+完整候选恢复名义类型。它不创建类型表、Runtime issuer 或来源授权；foreign完整Source、
+Type/Field/Variant IDs、Bindings、None、Bytes与动态句柄拒绝。numeric依照既有
+NumericContract归一，Color/Vector保持有限及正零。全tuple在任何builder进入前借用预检，
+限制只能收紧；返回的bytes/nodes是保守物化费用，Named输出另列2MiB constructor临时费用，
+由Runtime在分配前预约。实际Native/Chrome Core专项各8通过不是App/GUI验收。
+
+### M4D 编译参数与库内作者默认
+
+`CompiledLibraryCall` 冻结的参数使用同一 `AuthorValue`，并保存由实际库 Source 解析的
+parameter `ValueType`；这只是编译派生数据，不是新的作者权威。构造器先借用检查完整
+LibrarySpec、默认与覆盖值及所有复制份数，整体通过后才复制。`retained_bytes` 包括结构
+与稀疏 map，而非仅计算字符串；单 binding 仍为 1 MiB，Program 所有 binding 仍为 4 MiB。
+旧 Native/scalar WASM/buffer 适配器通过 `scalar_parameter` 明确拒绝复合值。
+
+`preflight_task_projection/project_task_arguments` 将实际输入与冻结参数作为同一元组
+检查累计 bytes/nodes/depth/string 额度；最后一个参数失败时不会先物化输入 DTO。
+`project_input_default` 只使用实际接收 Program 的 TypeTable 和本 binding Source，
+库内 Named 候选不会得到自由选择的运行来源。输入默认仍由编译器生成 Const，运行输入
+元组必须完整；非法或缺失运行输入不回退合同默认。Runtime manifest/原 ticket 的权限
+检查独立于这些纯 Core API。
+
+## 可信绑定对象函数（M6B2a 实施中）
+
+`CompiledLibraryCall::new_bound` 原子冻结 scalar Builtin Query／Write Function 的 BindingId；
+context不进入业务Pin或ScalarValue。旧new/new_typed只接受无host_context合同，不通过public
+setter暴露半配置call。新target为私有字段，只提供只读getter，参与冻结call全等及retained费用。
+普通与有界program验证都要求它属于required_bindings中的Local UiWidget。作者未配置目标可以
+保存，editor须在编译阶段拒绝；运行时不推断Self、同名对象或首个对象。
+
+对象解析、完整代次、Owner/slot/source、当前执行scope及授权由Runtime/组合Host拥有，Core
+不读取Widget或Project状态。当前实现与验证状态见[本版计划](../docs/development/blueprint-function-library-m6b2-plan.md)；
+此处API说明不代表App/Native/Web已完成验收。
+
+2026-10-16 M6B2a Core层验证：`cargo test --locked --offline -p blueprint -p cell_runtime
+--all-targets`通过，Core212 unit及13 integration，Runtime237；两包wasm32 all-targets检查通过。
+Core保留原有wasm测试fixture.list的dead_code warning。Runtime的13个新增实际plan/VM回归
+包含新constructor完整性和真实plan／冻结程序接入；两条program验证入口均增加目标校验，
+这些结果不代替App和双端作品验收。
+
+## B2c 公开 Number 属性调用（待集中验收）
+
+`CompiledLibraryCall::new_public_property` 原子冻结原 ImportId 与单一 Host context。
+`public_context_import()` 只读返回导入身份；普通与有界 Program 校验均验证 Property Number 签名。
+`input_types()` 包含独立 `public_target: Handle` Host pin，业务 `inputs()` 不包含该 pin。
+VM 只接收真实 Owner/Instance，抽出 receiver 后才验证业务元组，并分别调用
+`Host::library_public_function` / `begin_library_public_task`。默认实现拒绝授权。
+Runtime 继续拥有完整来源、lease、Ready UI、原目标 FIFO 与 typed 回执校验；Core 不读 Widget。
+
+## 同步 Function 的显式业务错误分支
+
+`cell.sync-number-errors.v1` 复用原 `LibrarySyncMeter` 与同步 Number Host 入口。
+默认 `propagate` 保留纯数据求值和缓存；只有显式 `CaptureBusiness` 模式增加执行输入、
+`then` / `failed` 分支及宿主稳定错误端口，属于内部控制流，不属于外部写入或等待。
+Core 在调用 Host 前按冻结错误目录预收有界诊断复制信用，与 Number 成功值的 8 字节信用分开。
+返回错误先核验完整声明 code/field，只有冻结 code/description、无 field 的 Business 可进入失败分支；
+未知错误和技术故障继续终止当前调用。同步 Business 也必须完成真实计费，已记录的首个技术错误优先。
+
+每次执行流重新到达调用节点时退休前次成功与错误结果；同次尝试只发布一组对应分支的数据。
+共享编译/准备校验追踪最近一次调用的 `then` 与 `failed` 支配关系，不能从失败路径读取旧成功值。
+Pure Function 图拒绝显式捕获控制流；普通同步 Function 仍可按数据需求求值。
+具体 profile、静态包与 App 运行门由
+[函数库契约](../docs/architecture/blueprint-function-library-contract-v1.md)及对应阶段证据管理。

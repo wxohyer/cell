@@ -1,0 +1,3 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.96s
+     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/examples/native_vector_probe /Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/probe-vectors.json`

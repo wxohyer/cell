@@ -1,0 +1,45 @@
+# Project lease heartbeat test diagnosis
+
+基线 HEAD `784f2da83e0f7ed6e845f8b82021f088ea1ff118`，共享 M6A 未提交工作树。唯一修改 `project/src/lease.rs` 的 test-only 观察字段/语句及 `heartbeat_worker_updates_sidecar` 测试；没有生产语义修改，未提交。
+
+## 原始失败与最小诊断
+
+原 `project-closure-final-default-lib.log/json` 完整复制为 `original-default-lib.*`，原完整默认 lib 结果203 passed /1 failed /0 ignored，唯一 heartbeat did not advance（旧lease.rs:1146）。原日志source_equal=true说明该次运行自己的来源冻结一致，不等于现在整个lease.rs文件字节未变。
+
+首次不改源码focused：`minimal-before.log` 1/1 passed，0.65s。没有重复执行未修改测试来取通过；未孤立复现原失败。高负载只作上下文，不当成已经证明的原因。
+
+源代码确认原测试以10ms interval启动真实worker，然后在2s deadline内反复fs::read/JSON parse/yield，断言墙钟heartbeat严格大于初值。这个观察同时依赖线程启动/调度、真实fsync/rename完成和墙钟粒度，没有worker完成握手。原失败没有保留worker当时所处步骤，不能声称已证明是CPU负载、文件I/O或时钟中的某一个具体原因。
+
+## Test-only 同步
+
+测试现在先等真实worker进入原Condvar wait；使用原stop mutex与test-only waiting状态取得稳定idle点，处理spurious wake而不丢失通知。持原wait mutex时，通过真实write_heartbeat_if_owner把sidecar写成已知旧marker0；随后notify同一真实worker，等待其实际write完成信号。最后校验实际sidecar version/lease_id、heartbeat等于worker本次真实unix_ms值且>0，以及health_error=None。
+
+手动wake用例interval改为60s，是为了由明确notify驱动本次写入，避免自主tick与测试marker竞争，不是sleep也不等待60s。最终版ready与completion等待共用同一个绝对2s deadline，每次wait只取得remaining，不给两段各2s。Root指出中间v1曾有最长两段各2s的漏洞后已修正，旧lease-final.log的11项通过不冒充最终2s边界证据。
+
+另新增 heartbeat_worker_interval_completes_without_manual_notification：保留原10ms interval，测试不对stop Condvar调用任何notify，只通过worker真实完成Condvar等待至少一次后台写入，再核实际sidecar version/lease_id、timestamp与health。该例总等待也使用绝对2s deadline，无sleep、无tightpoll。生产Condvar允许spurious wake且原实现不检查timed_out；本例证明没有测试手动唤醒的自动worker路径，未新增或伪称timeout来源遥测。
+
+worker真实owner检查、unix_ms、fsync、rename、stickyhealth、stop与Drop join完全保留；测试成功后原Drop仍真实停止并join worker。
+
+## 非测试生产路径保持的逐hunk证明
+
+- lease.rs:453：`LeaseHeartbeatTestProgress` 类型整体 `#[cfg(test)]`。
+- :462：worker新增test_progress字段 `#[cfg(test)]`，非测试布局无新增字段。
+- :478/:483：progress初始化与worker clone变量各 `#[cfg(test)]`。
+- :496：进入wait的ready通知块 `#[cfg(test)]`。
+- :509：持原stop mutex清除waiting块 `#[cfg(test)]`。
+- :515/:518：本次真实timestamp的观察变量与赋值块各 `#[cfg(test)]`。
+- :524：实际write完成计数/timestamp/Condvar通知块 `#[cfg(test)]`。
+- :547：worker初始化test_progress字段 `#[cfg(test)]`。
+- :1168：用例位于原 `#[cfg(test)] mod tests` 内。
+
+`compare-nontest.py` 从前后保存源码剥除上述精确cfg(test)添加和原test模块，再比较去空白正文，结果 `nontest_production_equal_ignoring_whitespace=true`。报告为 `nontest-comparison.json`，归一生产SHA `c9062ef54d885a0cb35d5d94922d1936dc73843d7227a1d470e84b42317519ae`。因此已构建产品的生产路径不因这些测试修改漂移；整个源文件SHA确实改变，不能把它写成整体source_equal。
+
+## 最终验证
+
+```sh
+env CARGO_HOME=/Volumes/App/codex/cell/blueprint-function-library/cargo-home CARGO_TARGET_DIR=/Volumes/App/codex/cell/blueprint-function-library/build TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp cargo test --locked --offline -p cell_project --lib lease::tests -- --nocapture
+```
+
+最终 `lease-final-v2.log`：12 passed /0 failed /0 ignored，0.31s。中间 `lease-final.log`（11/11，0.45s）保留，仅作此前候选。包含本heartbeat、owner替换后heartbeat/drop不覆盖或删除、真实独占释放、死进程回收、PID重用、未知状态/版本和并发回收唯一winner。Owned rustfmt --check、git diff --check均exit0。默认feature原有recovery dead_code warning仍在，未改无关代码。
+
+本轮没有重跑Project全库、没有重建产品、没有GUI操作。Root按最终测试源码执行默认lib全门；此处只宣称最终相关12项通过。完整文件、日志SHA见manifest.json，前后快照均保留。

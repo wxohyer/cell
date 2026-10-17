@@ -1,0 +1,12 @@
+{
+  "before_pid": 26502,
+  "after_pid": 29971,
+  "before_instance": "e1b1749d-bd00-4e37-a328-8ed8621f1b0a",
+  "after_instance": "02596855-0411-44e6-9734-aab1b2084769",
+  "full_author_query_equal": true,
+  "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+  "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+  "dirty": false,
+  "project_revision": 17,
+  "document_revision": 17
+}

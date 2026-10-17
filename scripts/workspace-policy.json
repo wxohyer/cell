@@ -100,7 +100,10 @@
       "cell_project",
       "blueprint",
       "db",
-      "math"
+      "math",
+      "cell_blueprint_function_wasm",
+      "cell_storage",
+      "cell_blueprint_function"
     ],
     "editor_ui_shared": [
       "eui",
@@ -250,6 +253,16 @@
       "cell_3d",
       "cell_id",
       "db"
+    ],
+    "cell_blueprint_function": [
+      "blueprint_definition",
+      "cell_id",
+      "cell_blueprint_function_macros"
+    ],
+    "cell_blueprint_function_macros": [],
+    "cell_blueprint_function_wasm": [
+      "blueprint_definition",
+      "cell_blueprint_function"
     ]
   },
   "exceptions": [
@@ -315,12 +328,39 @@
       "kind": "dev",
       "target": null,
       "reason": "ProjectSession save and reopen integration tests"
+    },
+    {
+      "source": "cell_runtime",
+      "destination": "cell_blueprint_function",
+      "kind": "dev",
+      "target": null,
+      "reason": "RunSession regressions invoke actual SDK-registered Rust functions through the production RuntimeHost bridge; runtime production does not depend on SDK implementations."
+    },
+    {
+      "source": "cell_blueprint_function_wasm",
+      "destination": "cell_id",
+      "kind": "dev",
+      "target": null,
+      "reason": "Static WASM and package adversarial test fixtures use stable typed identity constructors; production WASM execution consumes only the shared definition and SDK contract."
+    },
+    {
+      "source": "scene_editor",
+      "destination": "cell_blueprint_function",
+      "kind": "dev",
+      "target": null,
+      "reason": "Scene binding Project Command tests compute exact callable contract digests with the canonical SDK; test-only edge avoids a parallel hash implementation and does not add a Scene editor production SDK dependency."
     }
   ],
   "edge_reasons": {
     "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
     "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.",
-    "asset_preview -> cell_semantics": "Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer."
+    "asset_preview -> cell_semantics": "Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.",
+    "cell_blueprint_function_wasm -> cell_blueprint_function": "WASM hosts reuse the strict scalar wire and validated SDK invocation contract; the adapter owns profile/package validation and bounded platform execution, without Project or Editor dependencies.",
+    "cell_blueprint_function_wasm -> blueprint_definition": "Static module sections and package manifests consume the single pure LibrarySpec and exact callable identity DTOs; platform execution does not define another function signature schema.",
+    "blueprint_editor -> cell_blueprint_function_wasm": "Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.",
+    "blueprint_editor -> cell_storage": "Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.",
+    "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.",
+    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring."
   },
   "feature_edges": [
     {

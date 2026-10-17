@@ -1,3 +1,17 @@
+pub mod type_source;
+pub use type_source::*;
+#[cfg(all(test, target_arch = "wasm32"))]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+pub mod bytes;
+pub use bytes::*;
+pub mod library;
+mod library_sync;
+pub use library_sync::LibrarySyncMeter;
+mod library_projection;
+#[cfg(test)]
+mod library_projection_tests;
+pub use library::*;
+pub use library_projection::{LibraryProjectionCost, LibraryProjectionLimits};
 pub mod execution;
 pub mod graph;
 pub mod invocation;
@@ -22,5 +36,12 @@ pub use value::{Value, ValueType};
 mod prepared_program;
 pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
 mod run_support;
+pub use run_support::{MAX_BYTES_PROCESSING, MAX_SYNC_INITIALIZATION_WORK};
 mod value_compute;
-pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram};
+pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedProgramCost};
+
+#[cfg(test)]
+mod type_source_tests;
+
+#[cfg(test)]
+mod library_compound_tests;

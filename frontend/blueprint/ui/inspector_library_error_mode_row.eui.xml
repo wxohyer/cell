@@ -1,0 +1,7 @@
+<SizeBox height="116" padding="0"><AnchorPanel>
+  <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 0px)" slot-height="18px"/>
+  <SizeBox slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 20px)" slot-height="26px" padding="0"><Select id="blueprint-row-choice" class="bp-inspector-choice"/></SizeBox>
+  <Button id="blueprint-error-mode-confirm" text="确认模式" class="bp-inspector-reset" slot-x="point(0, 12px)" slot-y="point(0, 50px)" slot-width="76px" slot-height="24px"/>
+  <Button id="blueprint-error-mode-cancel" text="取消" class="bp-inspector-reset" slot-x="point(0, 96px)" slot-y="point(0, 50px)" slot-width="52px" slot-height="24px"/>
+  <Label id="blueprint-error-mode-state" class="bp-inspector-label" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 79px)" slot-height="32px"/>
+</AnchorPanel></SizeBox>

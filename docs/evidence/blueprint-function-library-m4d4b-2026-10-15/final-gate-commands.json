@@ -1,0 +1,144 @@
+[
+  {
+    "name": "editor-bytes-native-final",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "blueprint_editor",
+      "--lib",
+      "inspector_schema::bytes_field_tests",
+      "--",
+      "--nocapture"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "editor-library-author-native-final",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "blueprint_editor",
+      "--test",
+      "library_author_commands",
+      "--test",
+      "library_compound_authoring",
+      "--",
+      "--nocapture"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "frontend-compound-native-final",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "blueprint_editor_frontend",
+      "--lib",
+      "inspector_rows::compound_tests",
+      "--",
+      "--nocapture"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "frontend-chrome-final",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "blueprint_editor_frontend",
+      "--target",
+      "wasm32-unknown-unknown",
+      "--lib",
+      "--",
+      "--include-ignored"
+    ],
+    "extra_env": {
+      "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER": "/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/wasm-cli/bin/wasm-bindgen-test-runner",
+      "CHROMEDRIVER": "/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/chromedriver-mac-arm64/chromedriver",
+      "WASM_BINDGEN_USE_CHROME": "1",
+      "WASM_BINDGEN_TEST_TIMEOUT": "120"
+    },
+    "exit": 0
+  },
+  {
+    "name": "vectors-fresh-final",
+    "argv": [
+      "cargo",
+      "run",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_function_typed_fixture",
+      "--features",
+      "vectors",
+      "--bin",
+      "cell-function-typed-vectors"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "native-typed-release-final",
+    "argv": [
+      "cargo",
+      "run",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--example",
+      "native_vector_probe",
+      "--",
+      "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/probe-vectors.json"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "web-validator-release-build",
+    "argv": [
+      "cargo",
+      "build",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--target",
+      "wasm32-unknown-unknown",
+      "--release",
+      "--lib"
+    ],
+    "extra_env": null,
+    "exit": 0
+  },
+  {
+    "name": "buffer-performance-build",
+    "argv": [
+      "cargo",
+      "build",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--example",
+      "native_buffer_vector_probe"
+    ],
+    "extra_env": null,
+    "exit": 0
+  }
+]

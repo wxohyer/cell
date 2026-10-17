@@ -8,6 +8,27 @@ use std::{collections::BTreeMap, sync::Arc};
 mod camera_controller;
 pub use math::camera_navigation::NavigationIntent as CameraNavigationIntent;
 
+/// Typed failure for the original Animator seek transaction. Callers classify
+/// source/input/budget failures without interpreting a rendered error message.
+#[derive(Debug)]
+pub enum RuntimeAnimatorSeekError {
+    Unavailable,
+    Asset(cell_3d::asset::AssetError),
+    SampleEpoch,
+    Sampling(String),
+}
+impl std::fmt::Display for RuntimeAnimatorSeekError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("Animator未绑定有效动画或不属于当前实例"),
+            Self::Asset(error) => std::fmt::Display::fmt(error, f),
+            Self::SampleEpoch => f.write_str("运行采样代际耗尽"),
+            Self::Sampling(reason) => f.write_str(reason),
+        }
+    }
+}
+impl std::error::Error for RuntimeAnimatorSeekError {}
+
 #[derive(Clone)]
 pub struct RuntimeSceneState {
     source: Arc<SceneResourceSnapshot>,
@@ -287,7 +308,31 @@ impl RuntimeSceneState {
         self.edit_animator(id, AnimatorPlayback::stop)
     }
     pub fn animator_seek(&mut self, id: ProjectedComponentId, value: f64) -> Result<bool, String> {
-        self.edit_animator(id, |a| a.seek(value))
+        self.animator_seek_checked(id, value)
+            .map_err(|error| error.to_string())
+    }
+    /// Same AnimatorPlayback::seek and atomic sampling as the ordinary Host
+    /// operation, retaining the typed cause until the application boundary.
+    pub fn animator_seek_checked(
+        &mut self,
+        id: ProjectedComponentId,
+        value: f64,
+    ) -> Result<bool, RuntimeAnimatorSeekError> {
+        self.transaction_with_error(
+            |candidate| {
+                let animator = candidate
+                    .animators
+                    .get_mut(&id)
+                    .ok_or(RuntimeAnimatorSeekError::Unavailable)?;
+                let old = animator.clone();
+                animator
+                    .seek(value)
+                    .map_err(RuntimeAnimatorSeekError::Asset)?;
+                Ok(*animator != old)
+            },
+            RuntimeAnimatorSeekError::Sampling,
+            || RuntimeAnimatorSeekError::SampleEpoch,
+        )
     }
     pub fn animator_set_speed(
         &mut self,
@@ -399,12 +444,20 @@ impl RuntimeSceneState {
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<bool, String>,
     ) -> Result<bool, String> {
+        self.transaction_with_error(operation, |error| error, || "运行采样代际耗尽".into())
+    }
+    fn transaction_with_error<E>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<bool, E>,
+        sampling_error: impl FnOnce(String) -> E,
+        epoch_error: impl FnOnce() -> E,
+    ) -> Result<bool, E> {
         let mut candidate = self.clone();
         if !operation(&mut candidate)? {
             return Ok(false);
         }
-        candidate.resample()?;
-        candidate.sample_epoch = self.sample_epoch.checked_add(1).ok_or("运行采样代际耗尽")?;
+        candidate.resample().map_err(sampling_error)?;
+        candidate.sample_epoch = self.sample_epoch.checked_add(1).ok_or_else(epoch_error)?;
         *self = candidate;
         Ok(true)
     }
@@ -697,3 +750,7 @@ mod effect_fit_tests {
         assert_eq!(projection, runtime.projection);
     }
 }
+
+#[cfg(test)]
+#[path = "runtime_overrides/library_animator_tests.rs"]
+mod library_animator_tests;

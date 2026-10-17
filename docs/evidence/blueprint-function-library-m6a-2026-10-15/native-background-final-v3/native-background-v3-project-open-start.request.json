@@ -1,0 +1,12 @@
+{
+  "instance": "9d3a9689-7a76-4ec3-a867-ac5c603c1258",
+  "method": "project-open",
+  "body": {
+    "locator": {
+      "kind": "desktop_path",
+      "value": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/NativeM6CaptureQA.cell"
+    },
+    "access": "writable",
+    "expected_session_generation": 0
+  }
+}

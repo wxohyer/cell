@@ -16,88 +16,208 @@ impl ProgramInvocation {
             )
             .map_err(|_| "array index must be nonnegative".into())
         };
+        let charge = |cost: crate::ValueVisitCost,
+                      constructor: Option<&crate::TypeKey>|
+         -> Result<(), String> {
+            for _ in 0..cost.nodes {
+                self.budget.step()?;
+            }
+            // Numeric constructors may rebuild a path after the first owned copy.
+            // Reserve a conservative complete second payload and bounded recipe scratch
+            // before that first clone; the sealed Core scan still validates the exact cost.
+            let scratch = if constructor.is_some_and(|key| crate::type_requires_numeric(table, key))
+            {
+                cost.nodes
+                    .checked_mul(crate::canonical_recipe_scratch_bytes())
+                    .and_then(|n| n.checked_add(cost.bytes))
+                    .and_then(|n| n.checked_add(256))
+                    .filter(|n| *n <= 16 * 1024 * 1024)
+                    .ok_or("numeric constructor scratch budget exceeded")?
+            } else {
+                0
+            };
+            self.budget.retain(
+                cost.bytes
+                    .checked_add(scratch)
+                    .ok_or("numeric constructor capacity overflow")?
+                    .checked_add(node.id.len())
+                    .ok_or("collection copy budget overflow")?,
+            )
+        };
+        let cost_of = |value: &Value| crate::visit_value(value, Default::default(), |_| Ok(()));
+        let reserve_refs = |count: usize, fields: bool| -> Result<(), String> {
+            if count > if fields { 256 } else { 4096 } {
+                return Err("collection snapshot bound exceeded".into());
+            }
+            self.budget.retain(if fields {
+                crate::run_support::private_rows_bytes::<(blueprint_definition::FieldId, &Value)>(
+                    count, 0,
+                )?
+            } else {
+                crate::run_support::private_rows_bytes::<&Value>(count, 0)?
+            })
+        };
         Ok(match &node.kind {
-            NodeKind::ArrayMake { ty, count, .. } => Value::Array(TypedArrayValue::new(
-                table,
-                *ty,
-                (0..*count)
-                    .map(|index| {
-                        inputs
-                            .get(&format!("item{index}"))
-                            .cloned()
-                            .ok_or("array item missing".to_owned())
-                    })
-                    .collect::<Result<_, _>>()?,
-            )?),
+            NodeKind::ArrayMake { ty, count, .. } => {
+                if *count > 256 {
+                    return Err("array make bound exceeded".into());
+                }
+                reserve_refs(*count as usize, false)?;
+                for index in 0..*count {
+                    if !inputs.contains_key(&format!("item{index}")) {
+                        return Err("array item missing".into());
+                    }
+                }
+                let mut items = Vec::new();
+                items
+                    .try_reserve_exact(*count as usize)
+                    .map_err(|_| "array snapshot allocation failed")?;
+                items.extend((0..*count).map(|i| &inputs[&format!("item{i}")]));
+                let cost = TypedArrayValue::preflight(table, ty, &items)?;
+                charge(cost, Some(ty))?;
+                #[cfg(test)]
+                crate::controlled_value::record_composite_copy_attempt();
+                let mut owned = Vec::new();
+                owned
+                    .try_reserve_exact(*count as usize)
+                    .map_err(|_| "array copy allocation failed")?;
+                owned.extend(items.into_iter().cloned());
+                Value::Array(TypedArrayValue::new(table, ty.clone(), owned)?)
+            }
             NodeKind::ArrayGet { ty, .. } => {
                 let Value::Array(array) = &inputs["array"] else {
                     return Err("typed array expected".into());
                 };
-                if array.ty() != *ty {
+                if array.ty() != ty {
                     return Err("array exact type differs".into());
                 }
-                array
+                let item = array
                     .items()
                     .get(index(inputs)?)
-                    .cloned()
-                    .ok_or("array index out of bounds")?
+                    .ok_or("array index out of bounds")?;
+                charge(cost_of(item)?, None)?;
+                item.clone()
             }
             NodeKind::ArraySet { ty, .. } => {
                 let Value::Array(array) = &inputs["array"] else {
                     return Err("typed array expected".into());
                 };
-                if array.ty() != *ty {
+                if array.ty() != ty {
                     return Err("array exact type differs".into());
                 }
-                Value::Array(array.with_item(table, index(inputs)?, inputs["value"].clone())?)
+                let index = index(inputs)?;
+                if index >= array.items().len() {
+                    return Err("array index out of bounds".into());
+                }
+                let replacement = &inputs["value"];
+                reserve_refs(array.items().len(), false)?;
+                let mut items = Vec::new();
+                items
+                    .try_reserve_exact(array.items().len())
+                    .map_err(|_| "array snapshot allocation failed")?;
+                items.extend(
+                    array
+                        .items()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| if i == index { replacement } else { item }),
+                );
+                charge(TypedArrayValue::preflight(table, ty, &items)?, Some(ty))?;
+                Value::Array(array.with_item(table, index, replacement.clone())?)
             }
-            NodeKind::StructMake { ty, fields } => Value::Struct(TypedStructValue::new(
-                table,
-                *ty,
-                fields
-                    .keys()
-                    .map(|field| {
-                        inputs
-                            .get(&field.to_string())
-                            .cloned()
-                            .map(|value| (*field, value))
-                            .ok_or("struct field missing".to_owned())
-                    })
-                    .collect::<Result<_, _>>()?,
-            )?),
+            NodeKind::StructMake { ty, fields } => {
+                reserve_refs(fields.len(), true)?;
+                for field in fields.keys() {
+                    if !inputs.contains_key(&field.to_string()) {
+                        return Err("struct field missing".into());
+                    }
+                }
+                let mut borrowed = Vec::new();
+                borrowed
+                    .try_reserve_exact(fields.len())
+                    .map_err(|_| "struct snapshot allocation failed")?;
+                borrowed.extend(
+                    fields
+                        .keys()
+                        .map(|field| (*field, &inputs[&field.to_string()])),
+                );
+                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
+                #[cfg(test)]
+                crate::controlled_value::record_composite_copy_attempt();
+                Value::Struct(TypedStructValue::new(
+                    table,
+                    ty.clone(),
+                    borrowed
+                        .into_iter()
+                        .map(|(id, value)| (id, value.clone()))
+                        .collect(),
+                )?)
+            }
             NodeKind::StructGet { ty, field, .. } => {
                 let Value::Struct(value) = &inputs["struct"] else {
                     return Err("typed struct expected".into());
                 };
-                if value.ty() != *ty {
+                if value.ty() != ty {
                     return Err("struct exact type differs".into());
                 }
-                value
-                    .fields()
-                    .get(field)
-                    .cloned()
-                    .ok_or("struct field undeclared")?
+                let field = value.fields().get(field).ok_or("struct field undeclared")?;
+                charge(cost_of(field)?, None)?;
+                field.clone()
             }
             NodeKind::StructSet { ty, field, .. } => {
                 let Value::Struct(value) = &inputs["struct"] else {
                     return Err("typed struct expected".into());
                 };
-                if value.ty() != *ty {
+                if value.ty() != ty {
                     return Err("struct exact type differs".into());
                 }
-                Value::Struct(value.with_field(table, *field, inputs["value"].clone())?)
+                if !value.fields().contains_key(field) {
+                    return Err("struct field undeclared".into());
+                }
+                let replacement = &inputs["value"];
+                reserve_refs(value.fields().len(), true)?;
+                let mut borrowed = Vec::new();
+                borrowed
+                    .try_reserve_exact(value.fields().len())
+                    .map_err(|_| "struct snapshot allocation failed")?;
+                borrowed.extend(
+                    value
+                        .fields()
+                        .iter()
+                        .map(|(id, item)| (*id, if id == field { replacement } else { item })),
+                );
+                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
+                Value::Struct(value.with_field(table, *field, replacement.clone())?)
             }
             NodeKind::EnumConst { ty, variant } => {
-                Value::Enum(TypedEnumValue::new(table, *ty, *variant)?)
+                crate::validate_type_table(table)?;
+                if !matches!(table.get(ty), Some(crate::CompiledTypeDeclaration::Enum { variants }) if variants.contains_key(variant))
+                {
+                    return Err("typed value shape/variant differs from declaration".into());
+                }
+                charge(
+                    crate::ValueVisitCost {
+                        bytes: std::mem::size_of::<Value>()
+                            + std::mem::size_of::<crate::TypeKey>()
+                            + std::mem::size_of::<blueprint_definition::VariantId>(),
+                        nodes: 1,
+                        depth: 1,
+                        logical_bytes: 0,
+                    },
+                    None,
+                )?;
+                Value::Enum(TypedEnumValue::new(table, ty.clone(), *variant)?)
             }
             NodeKind::EnumIs { ty, variant } => {
                 let Value::Enum(value) = &inputs["in"] else {
                     return Err("typed enum expected".into());
                 };
-                if value.ty() != *ty {
+                if value.ty() != ty {
                     return Err("enum exact type differs".into());
                 }
-                Value::Bool(value.variant() == *variant)
+                let result = Value::Bool(value.variant() == *variant);
+                charge(cost_of(&result)?, None)?;
+                result
             }
             _ => return Err("not a collection operation".into()),
         })

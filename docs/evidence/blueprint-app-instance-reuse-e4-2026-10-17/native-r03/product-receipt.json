@@ -1,0 +1,118 @@
+{
+  "scope": "E4 r3 Native development candidate with real UI QA; automated7 separate from pending Button author/6click/cold UI acceptance",
+  "source_head": "2743045b37c52617025ef5a396a2ebdeee15ba03",
+  "parent_exact_canonical": "7e1c1ee22a3036701425eb24216f92ded6f27c0d",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/source.json",
+  "source_sha256": "8b7c2f321fe26538dcab40cda7dc6fe16b825b50f802ccc79e200b6dd895bcac",
+  "source_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/source/receipt.json",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/products/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.sync.e4fixv3",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "036b07355d64ae3a16dac03f8b0d625b4fef23f6a3a123011441ad3a3f60293f",
+  "helper": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-r01/pinned-helper/cell-function-runner",
+  "helper_sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d"
+  },
+  "strict_bundle_helper_manifest_verified": true,
+  "original8f_not_rebuilt_not_resigned": true,
+  "Native_effective_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/source/protected-and-helper-scope.json",
+  "later_wasm_only_clock_patch": "queued, not applied to this frozen source; Native effective cfg/App/Fresh/helper unchanged per Root scope, variant must keep independent source/receipt",
+  "App_once_no_run_same_binary": true,
+  "actual_total": [
+    7,
+    0,
+    0
+  ],
+  "actual_groups": [
+    {
+      "name": "E4-options1",
+      "actual": [
+        1,
+        0,
+        0
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-options1.json",
+      "meta_sha256": "2050b80e9ad1abb24d975539050fd10829fa1790c7c41e79943b876955cca10c",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-options1.log",
+      "raw_sha256": "ce3a234a4e4c9c3c5492fce5eaea9a43103336b4bd5a12baf6893d50e722585a",
+      "source_equal": true
+    },
+    {
+      "name": "E4-factory2",
+      "actual": [
+        2,
+        0,
+        0
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-factory2.json",
+      "meta_sha256": "fc987f6c61665fd8f8606574a629dcf73412007f9c66ce0f6821a953c8a72687",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-factory2.log",
+      "raw_sha256": "4e2bf6487f5cb0ffd56148c6b3c8616253d944a9b91eef1556d5181b9b321080",
+      "source_equal": true
+    },
+    {
+      "name": "E4-formal4",
+      "actual": [
+        4,
+        0,
+        0
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-formal4.json",
+      "meta_sha256": "ed42c042d59357666d565fa12c6c872966677d936c763327a87212bebe104319",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/logs/E4-formal4.log",
+      "raw_sha256": "b331c58af2b702549021c0d94a8aca6aacc222145e0dc22797271ca2d4b4fb4d",
+      "source_equal": true
+    }
+  ],
+  "source_equal_all_gates": true,
+  "default_mode": "Fresh; no CELL_SYNC_REUSE in packaged startup env",
+  "qualified_mode": "new process with CELL_SYNC_REUSE=qualified-one-slot before options freeze; never switch within same process",
+  "formal_QA": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/ReuseQA.cell",
+  "formal_QA_files": 37,
+  "formal_QA_manifest": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/QA-file-manifest.json",
+  "formal_report": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/app-native.json",
+  "formal_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/identity.cellfn",
+  "formal_identity": {
+    "archive_sha256": "sha256:05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+    "certificate_binding": "sha256:ab69ab9d19a3bf1f7d0aec28d8c6cd06050959002119cb76fd3fa8af81f048e3",
+    "module_digest": "sha256:3a59d85f9a3529b0424a8e4c2f6459a5a36f93ac4fb8cfd1c99612a229e10575",
+    "oracle": "independent Rust finite identity / canonical zero; compare complete f64 IEEE754 bits",
+    "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+    "profile": "cell.sync-number.v1",
+    "work_unit": "one synchronous numeric call",
+    "work_units": 1
+  },
+  "internal_feature_correctness": "same original release12rows with complete IEEE bits/accounting; Freshcreated6 vs qualifiedcreated1/reused5; not GUI counts or release performance benefit",
+  "author_driver": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/e4_author.py",
+  "next_acceptance": "Static Button author prepare via formal setup/build, preserve original ui.mount; new author baseline/cold. Six real Button events per mode in one Run only after next Root quiet; do not assert GUI internal1+5 due original mount call.",
+  "no_project_direct_launch": {
+    "unset": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE",
+      "CELL_D5_DEBUG_CHILD"
+    ],
+    "set": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    }
+  },
+  "startup_environment": {
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/ReuseQA.cell"
+  },
+  "old_reds_products_source_receipts_preserved": true,
+  "not_run": [
+    "UI/Bridge launch",
+    "13/54/math4 repeats",
+    "release cost",
+    "Main writes",
+    "Web"
+  ],
+  "state": "Native pipeline ended; idle/hold, all source/product frozen, awaiting Root next quiet UI window",
+  "created_utc": "2026-10-17T07:05:40.241608+00:00"
+}

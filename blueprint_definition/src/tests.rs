@@ -131,6 +131,7 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
         handlers: vec![],
         bindings: vec![],
         imports: vec![],
+        library_imports: vec![],
         id: ids.generate(),
         graphs: vec![
             GraphDefinition {

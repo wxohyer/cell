@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "baseline": "4a71c8813a3809c1fff23cd0830d1d1e5775c67a",
+  "scope": "M3C SDK/context/macros/static raw and same-source real buffer algorithms",
+  "status": "SDK passed; Native/Web actual guest gates delegated and pending here",
+  "sdk_test_log": "sdk-fixture-five-functions-tests.log",
+  "sdk_tests_passed": 57,
+  "sdk_tests_failed": 0,
+  "module": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+    "digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+    "bytes": 2211402,
+    "functions": [
+      "gzip",
+      "gunzip",
+      "byte_info",
+      "from_utf8",
+      "to_utf8"
+    ],
+    "build": "guest-build-final-freeze.log",
+    "seal": "seal-five-functions.log"
+  },
+  "vectors": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/probe-vectors.json",
+    "cases": 25,
+    "actual_source": "NativeLibrary::invoke_buffer_task_exact; tagged fixture bodies; workspace flate2 rust_backend",
+    "generator_log": "vectors-generate-final.log"
+  },
+  "package": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn",
+    "digest": "sha256:2ebba84761efa4a00fdcd2d0a65a99860a7c8c68e20b19bdd48fb1cb7210c9e0",
+    "archive_sha256": "91821b8304be1fa4f52b830e612618552ef6ca718a90f1136e8dd0abae9fd5cb",
+    "log": "package.log"
+  },
+  "contract": {
+    "profile": "cell.buffer.v1",
+    "raw_section": "cell.blueprint.functions.raw.buffer.v1",
+    "raw_magic": "CELLBBF1",
+    "Bytes_field_tag": 5,
+    "Bytes_constraint_tag": 4,
+    "schema_version": 1,
+    "abi_statuses": [
+      0,
+      1,
+      2
+    ],
+    "local_sdk_budget_without_observed_host_failure": "ABI2 protocol refusal, no partial outputs; no guest self-asserted Host Budget",
+    "authority": "call-local real marker+slot; no Runtime lease/serde/FromVec/global/TLS",
+    "scalar": "original contract/Wire/raw/profile rejects Bytes and original golden tests passed"
+  },
+  "source_sha256": {
+    "blueprint_function/Cargo.toml": "5e8d3b34c7634e8212052d0e9954e1fa90b25d4af2be68db749a6473199168de",
+    "blueprint_function/README.md": "1d6b96bb8ddf099cd97db3e9310257dd3021044dad80c50665b0b82983d44fb3",
+    "blueprint_function/examples/tagged_library.rs": "884be60d04c5061dc07df4fe971baa3bcd513ba22d7da7ac37aad927f00310e2",
+    "blueprint_function/src/buffer/abi.rs": "156df9d4ec3282089ffdb770aaf4e3287ae283a4c5e85e5b0d85d86c342a63d9",
+    "blueprint_function/src/buffer/context.rs": "9c3c4a2ab2af6462125b666a16abffd57bee5fa4a8626d8427c2d9241bd7a0b7",
+    "blueprint_function/src/buffer/mod.rs": "9167b774e77c50dea10e20d25cd73b4c2c5c2f0199ab4e1263630fb1c8966e53",
+    "blueprint_function/src/buffer/wire.rs": "0b7aa28c823394b9ceccf773cfa2086d2f65f0fc4b8f26d9f5497c29c19df2b0",
+    "blueprint_function/src/canonical.rs": "cf72173ff2a440b9b7476e8551f659b339b3c178a917eb900d3d4b6221aa4b5b",
+    "blueprint_function/src/error.rs": "f5ea29fd078d64ee002847e829f81da2522e7a3971f9ebd7d65723dab07034d5",
+    "blueprint_function/src/guest/abi.rs": "2848eb8282abefc3ab54df23804b63dd23d59d771d9db9f2a5f08c915fa15e8b",
+    "blueprint_function/src/guest/mod.rs": "fd5da8a08356a276a08d984908e4df28e9dcdc73f32ba7a69b0a48ff86185818",
+    "blueprint_function/src/guest/raw.rs": "9317965930c68ad288f570eb54d99a9169da435fdcedf8ba3c649bc1330c58b6",
+    "blueprint_function/src/lib.rs": "02bf8920705b45977bd358bae40b3605bc4f862985f4bd03d30cc763d7bfef82",
+    "blueprint_function/src/native.rs": "5350d318e46c78f4859380988bd44c3700989d231509b77c0408dda871e87b19",
+    "blueprint_function/src/scalar.rs": "cc03c70011472afeb9d32f6753004b41bee60749b446b6ff6c697de60f4eed15",
+    "blueprint_function/src/wire.rs": "1c4a84f1b49ac876d48cb658e8cc959d6a7f9397d978a6d77d9af7429046f519",
+    "blueprint_function/tests/buffer.rs": "beba8aec7e1940bd9071b0132145128f1d44ab89f6eaa3341c1454c37a304870",
+    "blueprint_function/tests/canonical_contract.rs": "21442e70bda93815f663a12e9e0263be3a7ad5f0c9e5d2cf80af6bbc710fa0aa",
+    "blueprint_function/tests/guest.rs": "a26bff244a44d374b4a54eead812eb2fe3748a2acf558413991006e7724400d1",
+    "blueprint_function/tests/macro_compile.rs": "faa76e7f320331cad08a082fbacd61df4dfe538049760a91bed6fad73b505b81",
+    "blueprint_function/tests/native_sdk.rs": "3773b6e719885c6a2644498f033093ae0609e7c8b776bdbdaad8bcf1d8c205c1",
+    "blueprint_function/tests/numeric.rs": "413ae72dccdbacb434f9283238250653c6afe3266196d88ca2876d0534ab7d78",
+    "blueprint_function/tests/wire.rs": "404ebc406b3da43066f0539b1d2b6a892847fe89e1ad55cd00e3112bc6478ac9",
+    "blueprint_function_macros/Cargo.toml": "f70321340583b34336fbbd5eec1a0266a8058a0f943f45d473e3bb75b943c00e",
+    "blueprint_function_macros/README.md": "0622e774f927721e8e13d65acf8c53c6c0ab46f02b31a4ff3149e8884f5d7a4c",
+    "blueprint_function_macros/src/args.rs": "d8c177c928d3fb7a84948a553ba42ee37adfce4d4e09ce499ac9c4e38a1b5603",
+    "blueprint_function_macros/src/expand.rs": "5c719bd58022b54a8834d3c2fd3d1adce8a756a861d09b8aa6652c6a6e977ed2",
+    "blueprint_function_macros/src/lib.rs": "27d8b25b9273bb7e2c9a3bf4c458c8b0456452609058194e8959bddc16510ca2",
+    "blueprint_function_macros/src/signature.rs": "5b65ade7cb9c6f7f8a22376a69bafdea69890d2cd40e9e4673ca062713cdeaca",
+    "blueprint_function_macros/src/tests.rs": "90ee0426b5d13ef2702882e5f2bcfcd4e1d9d1a17909e3ccd28c88df91c2ca8b",
+    "examples/blueprint/buffer_functions/Cargo.toml": "4b9ea7a3d7c29bf3ff72a93d714c4a98b76708efa2d3c40f683583d7713afc26",
+    "examples/blueprint/buffer_functions/LICENSE.txt": "effe9366d2f42027ea369d649a23671fe8190a5b0afda8fd61343e7ccb3d15a2",
+    "examples/blueprint/buffer_functions/README.md": "abf61033fe884fdd1496f85150bca8d0c2f12de2cc3429dddaabcaef1f860c8b",
+    "examples/blueprint/buffer_functions/src/bin/vectors.rs": "9d8a92fcdc1622bcc3ced8f4080fc595cd4258d1282e4824a7db603f8873c896",
+    "examples/blueprint/buffer_functions/src/lib.rs": "aee7e8c00966c81571720cafdcab17935a054b36443a3cf6fa317e0bd11fa2b5",
+    "examples/blueprint/buffer_functions/tests/direct.rs": "1247e9bfcfc3207914e77ef170b9d168492ba42410d87ec98b84e628138c67f8"
+  },
+  "unverified": [
+    "Actual Native/Web guest probes owned by backend agents",
+    "Runtime staging and GUI/package author-run-cold-reopen owned by root"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "argv": [
+    "python3",
+    "scripts/check_docs.py"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "exit": 0,
+  "stdout": "Documentation checks passed (735 Markdown files).\n",
+  "stderr": "",
+  "metadata_only": "official checker cargo metadata --locked --no-deps, CARGO_NET_OFFLINE=true; no build/test",
+  "time": "2026-10-17T03:22:12.573972+00:00"
+}

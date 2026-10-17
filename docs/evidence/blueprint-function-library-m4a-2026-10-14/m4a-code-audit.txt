@@ -1,0 +1,107 @@
+# M4A TypeSource 冻结源码审查
+
+日期：2026-10-14。工作区 `/Volumes/App/worktrees/09ff/Cell`，分支 `codex/blueprint-function-library`，正式基线 `5f07fdd955b55bfcc2bd3ec9787aad45c6b85751`。审查使用用户指定 GPT-6.1 Sol high；只读源码和原始日志，未编辑生产文件、运行Cargo/GUI或提交，只生成本报告。
+
+**结论：按Root已裁决的M4A阶段边界，冻结Core/Runtime与已核读的Editor/App适配没有留下阻止本范围提交的material问题，可通过源码review gate。** 两项公开API问题已修补，动态来源物理账的限制已明确保留，并由Runtime拒绝Library守住产品入口。这不是最终M4、SDK库类型、作者控件或Runtime Library运行已完成的声明。
+
+独立复算 [Core receipt](core/receipt.json) 的20个`files`指纹及 [Runtime receipt](runtime/receipt.json) 的15个`source_sha256`指纹，**35个全部匹配当前工作区**，Root追加fixture修正及fmt后再次复算仍全匹配。Root的Definition身份grammar提取、Editor/App borrow适配与debug投影也已读diff。首轮完整App为1131 pass、6 fail、35 ignored；后续隔离/冻结基线/固定basis验证已补到下文，不把源码review或编译完成等同全量测试通过。
+
+## 已核证的不变量
+
+### 完整来源是身份元数据，不是执行或安装权限
+
+[type_source.rs](/Volumes/App/worktrees/09ff/Cell/blueprint/src/type_source.rs) 使用同一个 `TypeSource::Definition/Library`、TypeKey与TypeTable，没有新增ValueKind、通用类型系统、全局registry、TLS或App类型store。
+
+LibraryTypeSource字段私有，包含完整LibraryIdentity（id/namespace/version）、当前类型合同版本1与canonical digest、Builtin release/targets或WASM package digest、真实project/asset/revision。Builtin禁止package来源，WASM要求provenance，targets排序并拒重复。Identity复用Root [LibraryIdentity::validate](/Volumes/App/worktrees/09ff/Cell/blueprint_definition/src/function_library/validation.rs:536) 的原grammar；没有另一套库id/version parser。Builtin release规则与当前ExactCallableRef一致。String/Vec actual capacity在Arc创建前被检查，单个source allocation保守费用不超过2 KiB。
+
+Eq/Ord/Hash覆盖全部内容；相同内容的独立Arc相等、同裸TypeId不同library/publication/provenance不相等。Arc地址仅用于本地有限物理费用集合，借用期间原Arc仍存活，不成为名义身份或授权。Getter只读；Clone的TypeSource/TypeKey增加Arc引用，不为每个值deep-copy完整来源文本。
+
+构造器只核验元数据形状和容量，**不重算真实Library类型闭包digest、不授予catalog/package/Runtime授权**。M4A尚无LibrarySpec.types或可信manifest，因此拒绝门保留；不能用digest拼写正确或synthetic Source对象表示来源已被真实项目验证。
+
+DefinitionSourceKey、FrozenResourceRef、Owner/Entry/真实持久ID和代码调试source仍Copy。ValueType/TypeKey改Clone，ty()返回&TypeKey，cast/compatibility与typed校验借用类型；必要owned返回显式clone。旧nominal→Any/Object/Str/None后门仍拒，Bytes严格类型/Owner策略保持。
+
+### 唯一有限TypeTable与Library条件闭包
+
+[controlled_value.rs](/Volumes/App/worktrees/09ff/Cell/blueprint/src/controlled_value.rs) 沿同一64条总TypeTable、32层深度、4096 Array元素、256 member/variant门。Library声明的每个Typed孩子必须与父具有同一完整Source；跨Library、跨publication/provenance或Definition孩子拒绝。Library Array声明容量至少1，Bytes/Handle/Resource/Object/Any/None叶子拒绝；tag Enum无payload。
+
+这些规则只针对Library分支；Definition原本受控的Handle/Resource/Bytes复合成员以及空Runtime Array表等政策没有被全局删除。数值有限性、完整Struct字段、Array容量和Enum variant仍逐层校验。声明表与完整TypeKey查找按内容，不以形状或首个TypeId匹配替代。
+
+### frozen Program实际来源费用覆盖表外Arc
+
+[CompiledProgram::type_source_bytes](/Volumes/App/worktrees/09ff/Cell/blueprint/src/type_source.rs:286) 扫描table keys/children、graph Pin maps及NodeKind内的类型、entry/event/local/variable/default、Host specs与public/import签名。对content-equal但独立Arc逐allocation计两份，对同一Arc重复引用计一份；每个key必须在唯一表中有完整内容匹配，未知key拒绝。程序元数据门与Prepared共享reservation纳入此费用，测试确认独立pin source比共享source恰好多出一个backing。
+
+该公开方法现在自带外层结构/成员及总262144 work门，不能只依赖调用方先validate。scalar-only大目录、空graph或额外port/NodeKind/default也不能绕到无界扫描。初始Core实现仅graph节点消耗work的缺口已关闭。
+
+ValueVisitCost/cached value cost继续计key/slot及逻辑树，不把同Source字符串按每个列表元素重复入账。不同语义域的physical allocation、逻辑visit与累计VM复制费用没有混用同一个内容registry。
+
+### 稳定借用快照在payload复制之前
+
+TypedArrayValue/TypedStructValue公开preflight仅接受稳定 `&[&Value]` / `&[(FieldId,&Value)]`。私有标准slice/BTreeMap迭代器可在owned constructor/with_*内部使用；不把外部ExactSizeIterator+Clone或它声称的len当两遍稳定性的保证。
+
+Array/Struct更新先校验index/member、完整type/source/shape、有限数值以及结果bytes/nodes/depth，再clone剩余项；旧immutable值与ForEach输入快照保持。VM [collections.rs](/Volumes/App/worktrees/09ff/Cell/blueprint/src/invocation/collections.rs) 先检查count/member上限，预留有限ref snapshot的行/slack，try_reserve并固定引用，然后做同一快照的完整预检、step/retained费用，最后复制String/Vec/map。Get也在clone选中子值前charge，Enum构造检查variant后才创建值。
+
+原先公开Clone iterator两遍可读出不同结果的风险由Root发现并推动修补，两个compile-fail保证此入口不再接受iterator；本审查核对了最终slice API和VM预约顺序。副本观测回归证明不足预算或类型/来源错误时未进入实际payload复制，不能以构造后的visit当复制前检查。
+
+本阶段仍采用现有逻辑/累计retained费用与allocator slack，不声称精确进程RSS，也没有重建通用分配器。owned constructor收到Vec/map时，该输入已由调用方分配；它的校验不能追溯预约调用方之前的分配，生产VM复制入口的前置顺序才是本次修补的目标。
+
+### Runtime在缓存之前拒绝未冻结Library，递归入值同门
+
+[instance.rs:208](/Volumes/App/worktrees/09ff/Cell/runtime/src/instance.rs:208) 在prepared cache查找之前调用 [type_source_boundary](/Volumes/App/worktrees/09ff/Cell/runtime/src/type_source_boundary.rs)。扫描覆盖types、variables/defaults、locals、entry/event/spec/signature端口以及graph Pin映射和NodeKind；不能把Library藏在scalar Pin projection后面。图Arc的有限pointer集合只避免alias DAG重复工作，不是来源信任registry；32 MiB现Core scratch ceiling与结构/行费用限制扫描。
+
+已有强Arc缓存只证明相同不可变Program对象，不能供应Library来源信任；即使内部测试预填synthetic Core PreparedProgram，安装前拒绝仍发生，未安装实例/未增加cache或live记录。
+
+入值递归visitor对Array/Struct/Enum调用require_definition_type后继续原validate_resource。Library在owner/public/local/resume入口明确拒绝，Definition来源原完整FrozenResource闭包核验、Handle存活、Bytes原Owner/issuer、退休/跨Owner拒绝与有限数值门保留。没有Library→Ok分支，没有伪Blueprint/Definition资源，未开放Runtime Library类型值。
+
+### Editor/App适配保持作品与公开接口权威
+
+Editor resolver、compiler与public literal只将现真实Definition来源包进TypeSource::Definition，未新增PinType::LibraryType、LibrarySpec.types、公共library合同或作者codec。DeclarationSource与type_contract(TypeId)的现歧义拒绝仍保留；代码/debug来源没有改成库身份，也未按同名/相同结构fallback。
+
+App调用方是borrow/owned clone适配；debug投影对Definition保留原JSON `{resource,definition}`，对Library只显示完整identity/contract/publication/provenance元数据，不伪造resource字段。新增真实projection回归检查canonical targets及opaque compound body，敏感正文未随source投影泄露。无Widget读写权威、Project Command旁路或新增作者持久字段。SDK、宏、scalar/buffer profile/包schema和既有公开接口字节没有在此阶段扩张。
+
+## 必须保留的阶段限制与M4B开门前置
+
+**1 MiB physical source总门只覆盖frozen Program metadata，单Source2 KiB单独生效。动态Core入参/返回中的content-equal独立SourceArc backing尚未纳入完整Run共享账。** Program扫描包含code/default里的表外Arc，但不把动态NamedValues自动变成frozen payload；ValueVisitCost的key/slot不是这些backings的费用。本审查已向Root/Core指出，Root明确裁决本版不引入新VM source ledger，README和receipt现均写明。
+
+Runtime完全拒绝Library，故这是M4A明确的阶段边界，不伪称当前产品已经放行却失去预算，也不声称Core所有动态Library heap被1 MiB界定。Core synthetic VM测试只能证明名义类型构造/读取路径。
+
+**M4B启用可信manifest/admission之前必须同时补动态Source delta或正式canonical冻结Source的共享计费。** 只验完整身份后打开Library入值仍不够；还需真实完整声明digest重算、来源/包provenance核验、值与prepared/code独立存活时的费用生命周期。不能靠全局registry/另一个长期App store补账。这是后续开门硬前置，不能在M4B文档里把本版费用称为已完成。
+
+## 冻结验证证据
+
+本审查只独立复算指纹并读取原始日志，没有重复运行Cargo/Chrome。报告数量不是从receipt自述单独推断。
+
+| 范围 | 已核读结果 | 原始证据 |
+| --- | --- | --- |
+| Blueprint Native all-targets | 178 pass（165 unit+13 integration），0 fail | [native log](core/native-tests-final.log) |
+| Blueprint实际Chrome | 25 pass、0 fail、0 ignored；11个M4、14个既有Bytes | [Chrome log](core/chrome-tests-final.log) |
+| Blueprint wasm all-targets | check完成 | [wasm log](core/wasm-check-final.log) |
+| Blueprint rustdoc | 5 compile-fail通过，含2个新iterator边界 | [doc log](core/doc-tests-final.log) |
+| Runtime Native all-targets | 169 pass、0 fail、0 ignored；5个新Source门回归 | [Native log](runtime/tests-final.log) |
+| Runtime实际Chrome | 5 pass、0 fail、0 ignored | [Chrome log](runtime/chrome-type-source-tests.log) |
+| Runtime wasm all-targets | check完成，已有两个native-only helper warning | [wasm log](runtime/wasm-final.log) |
+| Root Editor/frontend调用方 | 已核读完成日志，各目标0 fail；frontend主目标238 pass/2 ignored | [consumer log](root/editor-frontend-tests-second.log) |
+| Root原Byte/Function App Host闭环 | 18 pass、0 fail、0 ignored（M4A consumer复验） | [Host log](root/app-buffer-regression.log) |
+| Root App | Native/wasm与workspace all-targets check完成；首轮1131/6fail/35ignored；受控2threads次轮1136/1fail/35ignored；最新final仍运行，未宣称全量通过 | [App check](root/app-check-fourth.log)、[wasm](root/app-wasm-check.log)、[workspace](root/workspace-all-targets-check.log)、[首轮](root/app-lib-tests.log)、[受控次轮](root/app-lib-tests-controlled.log)、[最新final](root/app-lib-tests-controlled-final.log) |
+
+Core实际synthetic Library Record/List/tagEnum流程：EnumConst→StructMake(amount2.5,state ready)→ArrayMake→ArrayGet→StructGet→Return，在Native与Chrome输出2.5，没有Host query/command。这不是SDK guest、可信库manifest、Runtime Library接纳、GUI或保存冷重开验收。
+
+两项API问题（不稳定公开iterator、公开source estimate无自身完整work门）均已关闭并有最终回归；上述Root明确裁决的后续dynamic source账前置未被隐去或错误升级成本版已开放产品缺陷。
+
+首轮Root完整App测试的六个失败为：`forward_gap_keeps_original_recovery_flight_and_save_ticket` 的edit cursor Busy；`no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_input` 的Author/Draft状态；`effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping` 可见性；`released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff` pose；`titlebar_ui_surface_switch_preserves_a_dispatched_field_write`；`current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages`。最初核读时未作基线归因；Root后续取得的精确基线与fixture证据已追加如下。**只对已有对应复现的项目作判断，不统称六项为M4A回归或旧基线问题。** 本审查没有启动Cargo或扩大为这些GUI路径的故障修复；本报告可用于已冻结Core/Runtime及静态适配源gate，不能替代Root完成全量验证门。
+
+## 追加基线事实与两个fixture修正（只读review）
+
+Root隔离首轮六例得到4 pass/2 fail，并用独立冻结5f源码/fresh binary做基线。已读 [baseline report](baseline/baseline-report.json)、[first exact results](baseline/test-results.json) 与 [UI32 second exact](baseline/ui32-repeat-root.log)：manifest记录6419文件、567实体化LFS、源码构建/测试后无变化；基线gizmo同2445失败，UI32第一次通过，**同一冻结baseline binary第二次也在287以Author/Draft失败**。因此至少这两项失败不能被归因为本次TypeSource代码引入。这里核读的是Root提供的完整基线/原始测试证据，未重复构建基线或重跑6419文件验算。
+
+[临时recipe trace](root/app-ui32-trace-third.log) 明确ProjectRevision1→2、原Draft的author image暂缺/new read pending；[diagnostic diff](root/recipe-inspector-diagnostic.diff)只留Q证据。已直接确认 `frontend/asset_preview/src/render_recipe_inspector.rs` 当前无git diff，trace没有残留生产策略。Root诊断指出普通autosave发布了已accepted的初始化修改，而该测试要比较同一author basis；不是temporary reader获得了作者权威。
+
+两个测试fix review通过，范围准确：
+
+- **UI32 fixed basis：** 仅在初始化真实author request的apply/drain后，通过正式 `controller.save_project()` 与drain发布setup，再read并安装原FrameGate。原32帧无live run/无preview结果/可写、Draft kind+generation不变、foreground query0、worker完成后fresh authority查询>0等断言保留；新增draft version在pending32帧及完成后不变。没有关闭autosave、改reader、缩短循环、放宽kind比较或修改生产。已核读 [exact1 pass](root/app-ui32-fixed-basis.log)（13.20秒）。此例证明固定已发布基线下temporary reader不退休新Draft，不被表述成dirty setup跨autosave发布仍保持旧Draft。
+- **Navigation fixed basis：** 仅在三个资源和两个正式reference创建后，真实 `save_project()`+settle，再capture before snapshots/history/projectRevision。三级路径、按stable key选择ancestor、stale key拒绝、完整author body、history与projectRevision相等原断言全部保留，没有直接写body或替换查询。它隔离的是已保存固定基线的view-only导航，不改产品保存/导航政策。已核读 [exact1 pass](root/app-navigation-fixed-basis.log)（20.87秒）；不以这个saved-basis用例代替另外的未保存作品跨自动发布覆盖。
+
+受控2threads次轮1136 pass/1 fail/35 ignored，唯一navigation失败的body/docRevision相同、dirty变化；上述fixture修补后exact通过。**最新受控final审查时仍在跑，而且其当前日志已有 `visible_disk_hit_is_installed_without_waiting_for_generation_idle` 和 `author_connect_save_and_reopen_keeps_persistent_pin_identity` 两项FAILED，后来gizmo用例也FAILED（与已取得冻结基线同名问题对应），已提醒Root；没有最终总数或基线归因结论，不写成all pass。** 首轮、基线与失败日志都保留，未经证据不能将所有异步失败统称为旧bug或M4A回归。
+
+Root已打包M4A候选到Q/m4/native-app；用户仍在操作旧窗口时，没有拿旧进程作新M4A GUI验收。用户8nodes/10wires按Root报告保留，本审查未操作窗口或作品；新包启动/GUI/保存冷重开仍由Root在用户允许操作时独立验收。
+
+本审查不操作GUI，也未执行M4作者Command、SDK/profile/实际库guest或作品冷重开。最终M4、M4B/C/D仍未完成。若冻结后生产源码变化，需重新核对相关指纹与边界；不能用此报告为新修改自动背书。

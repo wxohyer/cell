@@ -1,0 +1,132 @@
+{
+  "gzip": {
+    "sample_count": 50,
+    "quantile": "nearest rank, exclude named warmup, no trimming",
+    "statistics_after": {
+      "accepted": 51,
+      "failed": 0,
+      "cancelled": 0,
+      "lateMessages": 0,
+      "active": 0,
+      "queued": 0,
+      "preparing": 0,
+      "prepareQueued": 0,
+      "cacheEntries": 1,
+      "cacheBytes": 2211402,
+      "stagingBytes": 0,
+      "typedStagingBytes": 0,
+      "outputTransportBytes": 0,
+      "inputTransportBytes": 0,
+      "outputReservedBytes": 0
+    },
+    "metrics_ms": {
+      "invoke_ms": {
+        "p50": 5.929999999701977,
+        "p95": 8.75,
+        "min": 4.53999999910593,
+        "max": 9.775000005960464
+      },
+      "instantiate_ms": {
+        "p50": 0.4750000014901161,
+        "p95": 0.7749999985098839,
+        "min": 0.28999999910593033,
+        "max": 0.8250000029802322
+      },
+      "host_execution_ms": {
+        "p50": 6.6450000032782555,
+        "p95": 9.484999999403954,
+        "min": 5.054999999701977,
+        "max": 10.615000002086163
+      },
+      "worker_setup_ms": {
+        "p50": 5.1400000005960464,
+        "p95": 7.769999995827675,
+        "min": 3.7150000035762787,
+        "max": 11.315000005066395
+      },
+      "request_validation_ms": {
+        "p50": 0.3049999997019768,
+        "p95": 0.5750000029802322,
+        "min": 0.20499999821186066,
+        "max": 0.7100000008940697
+      },
+      "response_validation_ms": {
+        "p50": 0.13500000536441803,
+        "p95": 0.23499999940395355,
+        "min": 0.07500000298023224,
+        "max": 0.28999999910593033
+      },
+      "elapsed_ms": {
+        "p50": 16.33500000089407,
+        "p95": 19.610000006854534,
+        "min": 11.800000004470348,
+        "max": 22.935000002384186
+      }
+    }
+  },
+  "gunzip": {
+    "sample_count": 50,
+    "quantile": "nearest rank, exclude named warmup, no trimming",
+    "statistics_after": {
+      "accepted": 51,
+      "failed": 0,
+      "cancelled": 0,
+      "lateMessages": 0,
+      "active": 0,
+      "queued": 0,
+      "preparing": 0,
+      "prepareQueued": 0,
+      "cacheEntries": 1,
+      "cacheBytes": 2211402,
+      "stagingBytes": 0,
+      "typedStagingBytes": 0,
+      "outputTransportBytes": 0,
+      "inputTransportBytes": 0,
+      "outputReservedBytes": 0
+    },
+    "metrics_ms": {
+      "invoke_ms": {
+        "p50": 3.4900000020861626,
+        "p95": 4.9849999994039536,
+        "min": 2.0200000032782555,
+        "max": 5.075000002980232
+      },
+      "instantiate_ms": {
+        "p50": 0.6349999979138374,
+        "p95": 0.8900000005960464,
+        "min": 0.3100000023841858,
+        "max": 1.0799999982118607
+      },
+      "host_execution_ms": {
+        "p50": 4.429999999701977,
+        "p95": 6.189999997615814,
+        "min": 2.560000002384186,
+        "max": 6.420000001788139
+      },
+      "worker_setup_ms": {
+        "p50": 6.199999995529652,
+        "p95": 8.099999994039536,
+        "min": 3.6049999967217445,
+        "max": 12.310000002384186
+      },
+      "request_validation_ms": {
+        "p50": 0.20499999821186066,
+        "p95": 0.375,
+        "min": 0.10000000149011612,
+        "max": 0.5349999964237213
+      },
+      "response_validation_ms": {
+        "p50": 0.17999999970197678,
+        "p95": 0.23000000417232513,
+        "min": 0.08500000089406967,
+        "max": 0.39000000059604645
+      },
+      "elapsed_ms": {
+        "p50": 14.590000003576279,
+        "p95": 18.145000003278255,
+        "min": 10.620000004768372,
+        "max": 21.780000001192093
+      }
+    }
+  }
+}

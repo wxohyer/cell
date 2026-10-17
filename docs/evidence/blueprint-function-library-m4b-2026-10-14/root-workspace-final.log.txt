@@ -1,0 +1,12 @@
+    Checking blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Checking blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Checking cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+    Checking scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+    Checking asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.83s

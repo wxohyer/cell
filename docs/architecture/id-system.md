@@ -1,7 +1,7 @@
 # 统一 ID 系统
 
 > 状态：`cell_id` 基础 crate 已实现；权限身份、Core 的 Setting/Command 定义，以及
-> `db` 的工程、资源、版本、迁移后文档、画布和节点，以及 Scene、UI 和 Blueprint
+> `db` 的工程、资源、版本、已保存文档、画布和节点，以及 Scene、UI 和 Blueprint
 > 作者节点/Pin 已接入。运行时索引仍保留紧凑表示。
 
 Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接保持稳定身份。统一 ID
@@ -54,10 +54,16 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 
 - `SystemIdGenerator`：使用 UUID v7，供桌面和 Web 生产环境使用；
 - `SequenceIdGenerator`：使用固定序列，供确定性测试和回放使用；
-- 命名空间派生：供旧数据迁移和内置定义生成稳定 ID。
+- 命名空间派生：为内置定义、函数库端口和其它显式命名空间生成稳定 ID。
 
 生成器由 Repository、服务或应用组合根显式持有，不建立不可替换的全局可变单例。
 持久化存储仍使用唯一约束检测重复，导入器负责冲突重映射。
+
+`SystemIdGenerator` 由默认开启的 `system-generator` feature 提供，统一启用 UUID v7
+及 Web 平台绑定。workspace 依赖关闭默认 feature，实际需要系统生成器的消费包显式启用；
+测试专用使用放在 dev-dependencies。纯身份、序列和命名空间派生不需要时钟、随机或 JS。
+函数库 Core WASM guest 只消费这一静态子集，最终字节仍以严格无 imports 校验为准；
+与应用一起构建时 Cargo feature 可相加，不能将宿主构建图当作独立客体的零导入证明。
 
 ## 生命周期
 
@@ -66,7 +72,7 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 - 删除后撤销恢复原 ID，删除后重新创建不得复用原 ID；
 - 普通复制为被复制对象和其内部身份对象生成新 ID，并重映射内部引用；
 - 版本分支保留逻辑 ID，独立派生作品生成新 ID 并记录来源；
-- 导入旧数据时保存可审计的旧 ID 到新 ID 映射；
+- 导入外部作品时保存可审计的来源 ID 与本地 ID 映射；
 - 路径、名称、数组下标和显示顺序不能替代持久 ID。
 
 ## 领域所有权
@@ -85,17 +91,16 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 `RequestId`、一次执行的 `RunId`、ECS 本地 Entity、渲染 Node Handle 和 Font Atlas
 槽位继续使用运行时句柄。持久化对象可以在加载时建立 `CellId -> RuntimeHandle` 映射。
 
-## 完整性与迁移
+## 完整性与当前格式
 
 `db` 的对象索引负责检查一个工程内的持久 ID 唯一性，并记录对象种类、所属资源和
 位置。同一逻辑对象出现在不同 Revision 中不是冲突；不同逻辑对象共享同一原始 ID
 必须被拒绝或在导入时重映射。
 
-`db::LegacyProjectImporter` 以新工程 ID 为命名空间，把旧 Document、Canvas 和 Node UUID
-确定性派生为类型化 ID，并在映射结果中保留旧 UUID；导入只读访问旧目录。UI/Blueprint schema 1 的本地整数由 AssetId 命名空间确定性迁移；
+当前 Project 与领域 Adapter 使用统一当前格式，并在提交和重开时验证同一组身份不变量。
 Blueprint 持久连线引用 `BlueprintPinId`，加载后再解析为编辑/运行时索引。
-转换仅由项目显式迁移入口发布，保留原字节、映射、Checkpoint 与只读历史备份，
-见[领域格式迁移](project-domain-migration.md)。
+旧版 `LegacyProjectImporter` 与领域迁移入口已退休；历史决策见
+[领域格式迁移记录](project-domain-migration.md)，不作为当前 API 或客体 SDK 接入入口。
 
 ## 验证要求
 
@@ -104,5 +109,6 @@ Blueprint 持久连线引用 `BlueprintPinId`，加载后再解析为编辑/运�
 - UUID v7 生产生成与确定性测试生成；
 - 桌面和 `wasm32` 编译；
 - 跨类型 Rust API 不能互换；
-- 旧 ID 迁移可重复，复制重映射完整；
+- 复制重映射完整、撤销与重开保留已确认身份；
+- 系统生成器 feature 的默认/关闭构建及纯客体零 imports；
 - 批量生成和 Repository 唯一约束回归测试。

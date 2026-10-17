@@ -1,0 +1,21 @@
+{
+  "previous_query_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+  "current_query_sha256": "cfcd34fe4a84d1c5bc2939b8cae90e0a05960eb1f05c72f7e418bd278dceea8b",
+  "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+  "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+  "changed_paths": [],
+  "header_changes": [],
+  "semantic_changes": [],
+  "before_headers": {
+    "project_revision": 23,
+    "document_revision": 17,
+    "read_only": false
+  },
+  "current_headers": {
+    "project_revision": 23,
+    "document_revision": 17,
+    "read_only": false
+  },
+  "before_snapshot_revision": 17,
+  "current_snapshot_revision": 17
+}

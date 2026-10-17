@@ -16,6 +16,10 @@ use ui_editor::{
 #[path = "ui_clipboard_tests.rs"]
 mod clipboard_tests;
 
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "ui_publication_handoff_tests.rs"]
+mod publication_handoff_tests;
+
 #[derive(Clone, Debug)]
 pub struct UiAuthorSnapshot {
     pub project: ProjectId,
@@ -49,6 +53,9 @@ pub(super) struct UiControllerState {
     pub(super) refresh_requested: bool,
     #[cfg(feature = "memory-authoring-test")]
     deferred_projection: Option<UiDeferredProjection>,
+    // Read-projection demand only; ProjectSession remains the author authority.
+    layout_projection_active: bool,
+    layout_projection_deferred: bool,
     pending: Option<UiRequestKey>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
@@ -56,7 +63,19 @@ pub(super) struct UiControllerState {
     pub(super) session_edits: bool,
     resource_pending: Option<UiResourceSubmitSource>,
     resource_receipt: Option<UiResourceSubmitReceipt>,
+    #[cfg(feature = "memory-authoring-test")]
+    publication_read: Option<UiPublicationRead>,
 }
+#[cfg(feature = "memory-authoring-test")]
+#[derive(Clone)]
+struct UiPublicationRead {
+    session: ProjectSessionHandle,
+    binding_generation: u64,
+    key: UiRequestKey,
+    command: cell_project::ProjectCommandId,
+    saved_through: cell_project::ProjectEditCursor,
+}
+
 struct UiCreatedSelection {
     key: UiRequestKey,
     applied: Option<(ProjectRevision, std::collections::BTreeSet<UiNodeId>)>,
@@ -298,11 +317,14 @@ impl ProjectController {
             .is_some_and(|snapshot| snapshot.asset == asset)
         {
             self.invalidate_ui_snapshot();
-            self.ui_author.refresh_requested = false;
             self.ui_author.deferred_projection = self
                 .ui_request_key()
                 .map(UiDeferredProjection::AwaitingActivation);
-            self.ui_author.error = Some("界面待更新".into());
+            self.ui_author.layout_projection_deferred = true;
+            if !self.ui_author.layout_projection_active {
+                self.ui_author.refresh_requested = false;
+                self.ui_author.error = Some("界面待更新".into());
+            }
         }
     }
 
@@ -345,33 +367,84 @@ impl ProjectController {
         let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
             return;
         };
-        if snapshot.project_revision != saved.command.diff.from_revision
-            && snapshot.project_revision != saved.command.revision
+        if snapshot.project_revision > saved.command.revision
+            || self.current_project_id() != Some(snapshot.project)
         {
             return;
         }
-        if self.current_project_id() != Some(snapshot.project) {
-            return;
-        }
-        let metadata = self.current_session_author_metadata(snapshot.asset, saved.command.revision);
-        let snapshot = self
-            .ui_author
-            .snapshot
-            .as_mut()
-            .expect("checked UI snapshot");
-        let next = Arc::make_mut(snapshot);
-        next.project_revision = saved.command.revision;
-        if let Some(metadata) = metadata
-            && metadata.document_revision == next.document_revision
-            && metadata.cursor.session == saved.saved_through.session
-            && next
-                .edit_cursor
-                .is_some_and(|cursor| cursor.session == metadata.cursor.session)
-        {
-            next.dirty = metadata.dirty;
-            next.edit_cursor = Some(metadata.cursor);
+        let asset = snapshot.asset;
+        let document_revision = snapshot.document_revision;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let metadata = publication_handoff_tests::at_ui_metadata(|| {
+            self.checked_session_author_metadata(asset, saved.command.revision)
+        });
+        #[cfg(not(all(test, not(target_arch = "wasm32"))))]
+        let metadata = self.checked_session_author_metadata(asset, saved.command.revision);
+        match metadata {
+            Ok(metadata)
+                if metadata.document_revision == document_revision
+                    && metadata.cursor.session == saved.saved_through.session
+                    && self
+                        .ui_author
+                        .snapshot
+                        .as_ref()
+                        .and_then(|s| s.edit_cursor)
+                        .is_some_and(|cursor| cursor.session == metadata.cursor.session) =>
+            {
+                let next = Arc::make_mut(
+                    self.ui_author
+                        .snapshot
+                        .as_mut()
+                        .expect("checked UI snapshot"),
+                );
+                next.project_revision = saved.command.revision;
+                next.dirty = metadata.dirty;
+                next.edit_cursor = Some(metadata.cursor);
+                self.ui_author.publication_read = None;
+                if self
+                    .ui_author
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.starts_with("保存已完成，UI 回显"))
+                {
+                    self.ui_author.error = None;
+                }
+            }
+            Ok(_) => self.request_ui_publication_read(saved),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    ProjectSessionErrorCode::Busy
+                        | ProjectSessionErrorCode::RevisionConflict
+                        | ProjectSessionErrorCode::Unsupported
+                ) =>
+            {
+                self.request_ui_publication_read(saved)
+            }
+            Err(error) => {
+                self.ui_author.publication_read = None;
+                self.ui_author.error = Some(format!("保存已完成，UI 回显读取失败：{error}"));
+            }
         }
     }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn request_ui_publication_read(&mut self, saved: &cell_project::ProjectSessionSaveResult) {
+        // Retire the old view lease, not the confirmed author edit or save receipt.
+        // Existing bounded UI read admission owns all subsequent IO and identity checks.
+        self.invalidate_ui_snapshot();
+        if let (Some(key), Some(session)) = (self.ui_request_key(), self.session.clone()) {
+            self.ui_author.publication_read = Some(UiPublicationRead {
+                session,
+                binding_generation: self.session_binding_generation,
+                key,
+                command: saved.command.command_id,
+                saved_through: saved.saved_through,
+            });
+            self.ui_author.error = Some("保存已完成，UI 回显待读取".into());
+        }
+    }
+
     #[cfg(all(feature = "memory-authoring-test", test))]
     pub fn enable_ui_session_edits_for_test(&mut self) {
         self.ui_author.session_edits = true;
@@ -1820,6 +1893,10 @@ impl ProjectController {
         };
     }
     pub(super) fn invalidate_ui_snapshot(&mut self) {
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.ui_author.publication_read = None;
+        }
         self.ui_author.font_receipt = None;
         #[cfg(feature = "memory-authoring-test")]
         {
@@ -1833,6 +1910,21 @@ impl ProjectController {
             .refresh_requested
             .then(|| "正在读取 UI…".into());
     }
+    /// Device-independent view demand for the existing immutable UI reader.
+    /// Reactivation never copies the Logic projection into an author document.
+    pub(crate) fn set_ui_layout_projection_active(
+        &mut self,
+        active: bool,
+    ) -> Option<ProjectControllerOutcome> {
+        self.ui_author.layout_projection_active = active;
+        if active && self.ui_author.layout_projection_deferred {
+            self.ui_author.layout_projection_deferred = false;
+            self.ui_author.refresh_requested = true;
+            return self.start_ui_refresh();
+        }
+        None
+    }
+
     pub fn ui_refresh(&mut self) -> ProjectControllerOutcome {
         self.invalidate_ui_snapshot();
         self.start_ui_refresh()
@@ -1850,6 +1942,7 @@ impl ProjectController {
             return None;
         }
         self.ui_author.refresh_requested = false;
+        self.ui_author.layout_projection_deferred = false;
         let key = self.ui_request_key()?;
         let session = self.session.as_ref()?.clone();
         #[cfg(feature = "memory-authoring-test")]
@@ -1883,22 +1976,32 @@ impl ProjectController {
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
+                    let read_context = OperationContext::default();
                     let revision = ProjectRevision::new(current.generation);
                     #[cfg(feature = "memory-authoring-test")]
                     let cursor = if session_edits {
-                        Some(session.edit_cursor()?)
+                        Some(
+                            crate::run_input::read_with_backoff(&read_context, || async {
+                                session.edit_cursor()
+                            })
+                            .await?,
+                        )
                     } else {
                         None
                     };
                     #[cfg(feature = "memory-authoring-test")]
                     if let Some(cursor) = cursor {
-                        match session.session_author_image(
-                            key.project,
-                            key.asset,
-                            revision,
-                            cursor,
-                            LayoutBudget::default().max_bytes as u64,
-                        ) {
+                        match crate::run_input::read_with_backoff(&read_context, || async {
+                            session.session_author_image(
+                                key.project,
+                                key.asset,
+                                revision,
+                                cursor,
+                                LayoutBudget::default().max_bytes as u64,
+                            )
+                        })
+                        .await
+                        {
                             Ok(image) => {
                                 if image.project != key.project
                                     || image.asset != key.asset
@@ -1922,17 +2025,16 @@ impl ProjectController {
                             Err(error) => return Err(error),
                         }
                     }
-                    let author = session
-                        .read_author_document(
-                            ProjectAuthorDocumentRequest {
-                                project: key.project,
-                                asset: key.asset,
-                                expected_project_revision: revision,
-                                max_bytes: LayoutBudget::default().max_bytes as u64,
-                            },
-                            OperationContext::default(),
-                        )
-                        .await?;
+                    let request = ProjectAuthorDocumentRequest {
+                        project: key.project,
+                        asset: key.asset,
+                        expected_project_revision: revision,
+                        max_bytes: LayoutBudget::default().max_bytes as u64,
+                    };
+                    let author = crate::run_input::read_with_backoff(&read_context, || {
+                        session.read_author_document(request.clone(), read_context.clone())
+                    })
+                    .await?;
                     if author.project != key.project
                         || author.asset != key.asset
                         || author.project_revision != revision
@@ -1944,7 +2046,11 @@ impl ProjectController {
                     }
                     #[cfg(feature = "memory-authoring-test")]
                     if let Some(cursor) = cursor
-                        && session.edit_cursor()? != cursor
+                        && crate::run_input::read_with_backoff(&read_context, || async {
+                            session.edit_cursor()
+                        })
+                        .await?
+                            != cursor
                     {
                         return Err(failure(
                             ProjectSessionErrorCode::RevisionConflict,
@@ -2002,6 +2108,23 @@ impl ProjectController {
                 }
                 if self.ui_request_key() != Some(key) {
                     return outcome("已忽略退役来源的 UI 读取回执");
+                }
+                #[cfg(feature = "memory-authoring-test")]
+                let publication = self
+                    .ui_author
+                    .publication_read
+                    .as_ref()
+                    .filter(|read| read.key == key)
+                    .cloned();
+                #[cfg(feature = "memory-authoring-test")]
+                if publication.as_ref().is_some_and(|read| {
+                    read.binding_generation != self.session_binding_generation
+                        || !self.session.as_ref().is_some_and(|current| {
+                            ProjectSessionHandle::ptr_eq(current, &read.session)
+                        })
+                }) {
+                    self.ui_author.publication_read = None;
+                    return outcome("原保存回显来源已退休");
                 }
                 match result {
                     Ok(s) => {
@@ -2083,9 +2206,21 @@ impl ProjectController {
                         {
                             self.ui_author.deferred_projection = None;
                         }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(read) = publication {
+                            log::debug!(target:"cell_editor::ui_publication", "UI publication read completed: command={} saved_through={:?} key={:?}",read.command,read.saved_through,read.key);
+                            self.ui_author.publication_read = None;
+                        }
                         outcome(self.ui_status())
                     }
                     Err(e) => {
+                        #[cfg(feature = "memory-authoring-test")]
+                        if publication.is_some() {
+                            self.ui_author.publication_read = None;
+                            self.ui_author.error =
+                                Some(format!("保存已完成，UI 回显读取失败：{e}"));
+                            return outcome(self.ui_status());
+                        }
                         self.ui_author.error = Some(e.to_string());
                         scene_port_outcome(e)
                     }

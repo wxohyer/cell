@@ -1,0 +1,123 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function_macros v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_macros)
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/09ff/Cell/render)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_winit)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.02s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_editor-f6b23b6b3280240c)
+
+running 10 tests
+test program_compiler::library_tests::library_semantic_gate_rejects_task_in_function_and_write_in_pure_function ... ok
+test extraction::library_tests::pure_library_value_is_not_assumed_total_or_safe_to_move_across_call_boundary ... ok
+test program_compiler::library_tests::library_compile_preserves_sources_and_default_override_connection_precedence ... ok
+test program_compiler::library_tests::retained_contract_can_save_but_missing_changed_or_ambiguous_real_catalog_cannot_compile ... ok
+test program_compiler::library_tests::library_integer_to_number_connection_requires_explicit_conversion ... ok
+test fragment::tests::library_fragment_carries_exact_dependencies_and_remaps_only_local_identities ... ok
+test fragment::tests::library_fragment_rejects_incomplete_or_conflicting_dependencies_atomically ... ok
+test program_compiler::library_tests::wasm_resolution_requires_same_exact_author_package_source ... ok
+test program_adapter::incremental::tests::library_uses_same_delta_and_structural_actions_explicitly_fall_back ... ok
+test program_adapter::incremental::library_incremental_tests::library_override_draft_history_and_reset_never_encode_or_clone_the_library ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_editor_frontend-d85cacca18234b17)
+
+running 9 tests
+test blueprint_palette::tests::drag_overlay_is_pass_through_and_leaves_library_inline ... ok
+test blueprint_palette::tests::real_library_drag_keeps_entry_and_screen_geometry_without_document_write ... ok
+test blueprint_palette::tests::scrolled_library_drag_releases_in_screen_coordinates ... ok
+test inspector_rows::library_tests::real_missing_boolean_text_input_commits_false_only_on_enter ... ok
+test inspector_rows::library_tests::connected_input_displays_its_fallback_without_changing_the_connection_or_pin_inventory ... ok
+test inspector_rows::library_tests::rejected_library_draft_never_rebases_on_a_second_submit_and_cancel_retires_it ... ok
+test inspector_rows::library_tests::real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_input ... ok
+test inspector_rows::library_tests::missing_boolean_is_not_synthesized_and_parameter_text_uses_a_distinct_field_identity ... ok
+test inspector_rows::library_tests::library_text_draft_validates_then_emits_one_exact_field_intent ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 231 filtered out; finished in 12.73s

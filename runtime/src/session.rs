@@ -1,4 +1,5 @@
 use crate::{
+    bytes::bytes_error,
     events::{EventQueue, value_bytes},
     instance::{BehaviorInstance, PreparedProgramRecord, checked_value},
     registry::OwnerRegistry,
@@ -56,9 +57,15 @@ pub(crate) struct ObjectRecord {
 }
 
 pub struct RunSession {
+    pub(crate) library_animator_tasks: crate::library_animator_tasks::AnimatorTasks,
+    pub(crate) library_observations: crate::library_observations::LibraryObservations,
     pub(crate) debug: crate::debug::RuntimeDebug,
     pub(crate) public_slots: crate::public_slot::PublicSlots,
     pub(crate) run: RunId,
+    pub(crate) bytes: BytesIssuer,
+    pub(crate) library_typed_inputs:
+        BTreeMap<HostTaskHandle, crate::typed_tasks::LibraryTypedInputs>,
+    pub(crate) library_bytes_inputs: BTreeMap<HostTaskHandle, crate::bytes::LibraryBytesInputs>,
     pub(crate) state: RunState,
     pub(crate) limits: RunLimits,
     pub(crate) execution_limits: ExecutionLimits,
@@ -77,6 +84,11 @@ pub struct RunSession {
     pub(crate) scheduler: crate::scheduler::Scheduler,
     pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
     pub(crate) resources_frozen: bool,
+    #[cfg(test)]
+    pub(crate) prepared_candidate_build_attempts: usize,
+    #[cfg(test)]
+    pub(crate) public_signature_clone_attempts: usize,
+    pub(crate) library_types: crate::library_types::LibraryTypeManifest,
     pub(crate) cleanup_owner: Option<OwnerHandle>,
     pub(crate) public: crate::public::PublicRegistry,
     pub(crate) query_epoch: u64,
@@ -87,6 +99,21 @@ pub struct RunSession {
 }
 impl RunSession {
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
+        Self::new_with_bytes_limits(limits, execution_limits, BytesLimits::default())
+    }
+    pub fn new_with_bytes_limits(
+        limits: RunLimits,
+        execution_limits: ExecutionLimits,
+        bytes_limits: BytesLimits,
+    ) -> RuntimeResult<Self> {
+        if bytes_limits.block_bytes
+            > blueprint_definition::function_library::MAX_FUNCTION_BYTES as usize
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidLimits,
+                "Bytes block ceiling exceeds contract limit",
+            ));
+        }
         limits
             .validate()
             .map_err(|e| RuntimeError::new(RuntimeErrorKind::InvalidLimits, e))?;
@@ -104,10 +131,25 @@ impl RunSession {
                 "invalid invocation limits",
             ));
         }
+        let run = SystemIdGenerator.generate();
+        let bytes = BytesIssuer::new(run, bytes_limits).map_err(|error| {
+            RuntimeError::new(RuntimeErrorKind::InvalidLimits, error.to_string())
+        })?;
+        if bytes.stats().current_peak_bytes > limits.live_bytes {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidLimits,
+                "Bytes authority metadata exceeds session capacity",
+            ));
+        }
         Ok(Self {
+            library_observations: Default::default(),
+            library_animator_tasks: Default::default(),
+            bytes,
+            library_typed_inputs: Default::default(),
+            library_bytes_inputs: Default::default(),
             debug: Default::default(),
             public_slots: Default::default(),
-            run: SystemIdGenerator.generate(),
+            run,
             state: RunState::Preparing,
             limits,
             execution_limits,
@@ -126,6 +168,11 @@ impl RunSession {
             scheduler: Default::default(),
             resources: Default::default(),
             resources_frozen: false,
+            #[cfg(test)]
+            prepared_candidate_build_attempts: 0,
+            #[cfg(test)]
+            public_signature_clone_attempts: 0,
+            library_types: Default::default(),
             cleanup_owner: None,
             public: Default::default(),
             query_epoch: 0,
@@ -175,8 +222,22 @@ impl RunSession {
         parent: Option<OwnerHandle>,
     ) -> RuntimeResult<OwnerHandle> {
         self.ensure_open()?;
-        self.owners
-            .insert(self.run, kind, parent, self.limits.owners)
+        let owner = self
+            .owners
+            .insert(self.run, kind, parent, self.limits.owners)?;
+        if self
+            .bytes_budget_live()
+            .checked_add(128)
+            .is_none_or(|bytes| bytes > self.limits.live_bytes)
+        {
+            self.owners.records.remove(&owner.owner);
+            return Err(bytes_error("Bytes Owner metadata exceeds session budget"));
+        }
+        if let Err(error) = self.bytes.register_owner(owner) {
+            self.owners.records.remove(&owner.owner);
+            return Err(bytes_error(error));
+        }
+        Ok(owner)
     }
     /// Establish the Host context before static candidates, objects and bindings are built.
     /// Repeated preparation of the same live Owner does not call the Host again.
@@ -332,7 +393,7 @@ impl RunSession {
         host: &dyn HostDispatcher,
     ) -> RuntimeResult<InstanceHandle> {
         self.ensure_open()?;
-        let prepared = self.prepare_program_candidate(program.clone())?;
+        let (prepared, prepared_credit) = self.prepare_program_reserved(owner, program.clone())?;
         self.owners.get(self.run, owner)?;
         if self.instances.len() >= self.limits.instances {
             return Err(RuntimeError::new(
@@ -416,7 +477,10 @@ impl RunSession {
             instance: SystemIdGenerator.generate(),
             generation: 1,
         };
-        let instance = BehaviorInstance::new(
+        let overrides = self.admit_program_map(owner, &program, overrides)?;
+        let bindings = self.admit_program_map(owner, &program, bindings)?;
+        let _initialization_credit = self.instance_initialization_credit(owner, &program)?;
+        let mut instance = BehaviorInstance::new(
             handle,
             prepared,
             overrides,
@@ -424,14 +488,32 @@ impl RunSession {
             self.limits.variables_per_instance,
             self.limits.variable_bytes_per_instance,
         )?;
+        instance.variables =
+            self.admit_program_map(owner, &program, std::mem::take(&mut instance.variables))?;
         for value in instance.variables.values() {
-            self.validate_value_references(value)?;
+            self.validate_value_for_program(owner, &program, value)?;
         }
         self.preflight_inherited_debug_policy(&instance.prepared)?;
+        drop(prepared_credit);
         self.publish_prepared_instance(instance)
     }
     pub fn variable(&self, instance: InstanceHandle, id: VariableId) -> RuntimeResult<Value> {
-        self.instance(instance)?.get(id)
+        let record = self.instance(instance)?;
+        let value = record.get(id)?;
+        if record
+            .program
+            .variables
+            .get(&id)
+            .is_some_and(|(ty, _)| *ty == ValueType::Bytes)
+            && value == Value::None
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "Bytes variable has not been initialized",
+            ));
+        }
+        self.validate_value_for_instance(instance, &value)?;
+        Ok(value)
     }
     pub fn set_variable(
         &mut self,
@@ -439,15 +521,16 @@ impl RunSession {
         id: VariableId,
         value: Value,
     ) -> RuntimeResult<()> {
+        let value = self.admit_single_value(instance, value)?;
         let record = self.instance(instance)?;
-        self.validate_value_references(&value)?;
+        self.validate_value_for_instance(instance, &value)?;
         let old = record.variables.get(&id).ok_or_else(|| {
             RuntimeError::new(
                 RuntimeErrorKind::TypeMismatch,
                 "variable does not belong to this instance",
             )
         })?;
-        let expected = record.program.variables.get(&id).unwrap().0;
+        let expected = &record.program.variables.get(&id).unwrap().0;
         let value = checked_value(expected, value)?;
         let new_bytes = self
             .live_bytes()
@@ -459,8 +542,10 @@ impl RunSession {
                 "session variable storage exceeded",
             ));
         }
-        let epoch = self.query_epoch.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "runtime query epoch exhausted")
+        let epoch = self.next_query_epoch()?;
+        let state_epoch = self.next_host_epoch(instance)?;
+        epoch.checked_add(state_epoch).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "combined Host epoch exhausted")
         })?;
         self.instances.get_mut(&instance.instance).unwrap().set(
             id,
@@ -468,6 +553,12 @@ impl RunSession {
             self.limits.variable_bytes_per_instance,
         )?;
         self.query_epoch = epoch;
+        Ok(())
+    }
+    /// Host adapters call this after externally changing state exposed by library
+    /// queries, before the next VM slice. Library writes invalidate automatically.
+    pub fn notify_library_query_changed(&mut self) -> RuntimeResult<()> {
+        self.query_epoch = self.next_query_epoch()?;
         Ok(())
     }
     pub fn emit(
@@ -517,9 +608,8 @@ impl RunSession {
             )
         })?;
         validate_program_arguments(&record.program, schema, &values, self.value_limits())?;
-        for value in values.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.owner, values.values())?;
+        let values = self.admit_named_values(instance, values)?;
         self.events.enqueue(
             instance,
             event,
@@ -607,6 +697,9 @@ impl RunSession {
                 }
                 Some(ResumePayload::HostTask {
                     result: Ok(values), ..
+                })
+                | Some(ResumePayload::LibraryTask {
+                    result: Ok(values), ..
                 }) => values
                     .iter()
                     .map(|(key, value)| {
@@ -618,6 +711,9 @@ impl RunSession {
                     result: Err(message),
                     ..
                 }) => message.len(),
+                Some(ResumePayload::LibraryTask {
+                    result: Err(error), ..
+                }) => error.retained_bytes(),
                 _ => 0,
             })
             .fold(0usize, usize::saturating_add);
@@ -627,8 +723,16 @@ impl RunSession {
             .iter()
             .map(|completion| crate::events::values_bytes(&completion.values).unwrap_or(usize::MAX))
             .fold(0usize, usize::saturating_add);
+        let bytes = self.bytes.stats();
+
         self.events
             .bytes
+            .saturating_add(self.library_types.bytes)
+            .saturating_add(self.library_observations.bytes())
+            .saturating_add(bytes.resident_bytes)
+            .saturating_add(bytes.staging_bytes)
+            .saturating_add(bytes.copy_bytes)
+            .saturating_add(bytes.metadata_bytes)
             .saturating_add(self.prepared_index_bytes)
             .saturating_add(self.public_bytes())
             .saturating_add(self.service_bytes())
@@ -643,7 +747,14 @@ impl RunSession {
             .saturating_add(
                 self.diagnostics
                     .iter()
-                    .map(|error| error.message.len())
+                    .map(|error| {
+                        error.message.len().saturating_add(
+                            error
+                                .library_error
+                                .as_deref()
+                                .map_or(0, LibraryCallError::retained_bytes),
+                        )
+                    })
                     .fold(0usize, usize::saturating_add),
             )
             .saturating_add(ready_bytes)
@@ -702,6 +813,16 @@ impl RunSession {
     }
 
     pub(crate) fn diagnose(&mut self, mut error: RuntimeError) {
+        if let Some(library) = &mut error.library_error {
+            let mut end = library
+                .message
+                .len()
+                .min(self.limits.diagnostic_message_bytes);
+            while !library.message.is_char_boundary(end) {
+                end -= 1;
+            }
+            library.message.truncate(end);
+        }
         if error.message.len() > self.limits.diagnostic_message_bytes {
             let mut end = self.limits.diagnostic_message_bytes;
             while !error.message.is_char_boundary(end) {
@@ -727,7 +848,7 @@ pub(crate) fn validate_arguments(schema: &[EntryPort], values: &NamedValues) -> 
         let value = values.get(&port.id).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::TypeMismatch, "entry parameter missing")
         })?;
-        checked_value(port.ty, value.clone())?;
+        checked_value(&port.ty, value.clone())?;
     }
     Ok(())
 }
@@ -742,7 +863,7 @@ pub(crate) fn validate_program_arguments(
     validate_arguments(schema, values)?;
     for port in schema {
         if matches!(port.ty, ValueType::Typed(_)) {
-            validate_typed_value(&program.types, port.ty, &values[&port.id], limits)
+            validate_typed_value(&program.types, &port.ty, &values[&port.id], limits)
                 .map_err(|message| RuntimeError::new(RuntimeErrorKind::TypeMismatch, message))?;
         }
     }

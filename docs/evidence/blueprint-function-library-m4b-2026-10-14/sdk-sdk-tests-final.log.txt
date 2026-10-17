@@ -1,0 +1,131 @@
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.72s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_blueprint_function-6ee9a7181da4c32c)
+
+running 1 test
+test native::primitive_callable_with_type_metadata_is_refused_by_legacy_registration_gate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/buffer.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/buffer-c29ad51f46c5a4eb)
+
+running 6 tests
+test shared_completed_control_normalizes_number32_without_changing_buffer_identity ... ok
+test business_failure_drops_partial_buffers_without_requiring_seal_and_never_mints_system_kind ... ok
+test physical_capacity_and_finite_copy_processing_calls_are_enforced ... ok
+test complete_tuple_validation_is_atomic_exact_and_single_use ... ok
+test contexts_reject_foreign_tokens_and_keep_inputs_readonly_outputs_owned_sealed ... ok
+test strict_requests_refuse_aliases_duplicate_fields_nulls_sequences_and_incomplete_groups ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/canonical_contract.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/canonical_contract-20b75dacd406dd43)
+
+running 5 tests
+test rfc8785_number_and_utf16_property_order_vectors_use_real_jcs ... ok
+test capability_and_error_sets_are_canonical_and_integer_boundaries_stay_strings ... ok
+test display_metadata_and_order_do_not_change_execution_contract ... ok
+test canonical_contract_has_an_independent_fixed_byte_and_sha256_vector ... ok
+test default_type_bounds_effect_and_release_change_the_digest ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/guest.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/guest-2258fda7f711c8f1)
+
+running 4 tests
+test untrusted_lengths_and_nonfinite_scalar_bits_cannot_reach_descriptor_acceptance ... ok
+test manually_forged_bytes_raw_type_tag_is_rejected_without_sealing_or_execution ... ok
+test compiler_record_preserves_actual_alias_types_defaults_and_explicit_exports ... ok
+test truncated_oversized_duplicate_tail_and_invalid_utf8_records_are_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/legacy_raw_goldens.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/legacy_raw_goldens-2d7e8ab0dc8454f1)
+
+running 1 test
+test scalar_and_buffer_raw_v1_headers_field_tags_and_byte_vectors_are_unchanged ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library_type_contract.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/library_type_contract-d3b66b952d3fc5b2)
+
+running 5 tests
+test scalar_buffer_native_guest_and_all_wire_directions_refuse_named_fields ... ok
+test independent_type_contract_byte_and_domain_sha256_vector ... ok
+test type_helpers_reject_invalid_closures_before_canonicalization ... ok
+test declaration_member_order_is_canonical_and_whole_closure_is_frozen ... ok
+test every_runtime_name_type_member_and_array_bound_changes_the_contract ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/macro_compile.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/macro_compile-99452458d8122536)
+
+running 1 test
+test real_macro_consumers_accept_aliases_and_reject_contract_violations ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.46s
+
+     Running tests/native_sdk.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/native_sdk-2d3cf752dd7eb957)
+
+running 14 tests
+test current_scalar_sdk_native_guest_and_wire_refuse_bytes_even_without_scalar_values ... ok
+test complete_input_validation_rejects_wrong_groups_unknown_keys_and_invalid_values ... ok
+test immutable_parameters_use_their_own_keys_and_validated_defaults ... ok
+test registration_checks_invoker_contract_and_sync_entry_refuses_task ... ok
+test query_reads_a_real_bound_host_and_observes_epoch_changes ... ok
+test effects_require_actual_grants_and_each_operation_must_be_declared ... ok
+test query_host_transfer_and_return_share_the_same_total_byte_budget ... ok
+test rust_and_registered_calls_use_same_real_algorithm_and_frozen_reference ... ok
+test scalar_aliases_and_negative_zero_follow_the_same_native_boundary ... ok
+test declared_business_errors_preserve_code_and_field_without_default_success ... ok
+test host_transfer_and_call_quotas_are_shared_and_checked_before_effects ... ok
+test output_key_set_type_constraints_and_budget_are_all_checked ... ok
+test scalar_static_field_explicitly_refuses_bytes_before_emission ... ok
+test scalar_and_tuple_outputs_are_complete_and_failure_publishes_no_partial_values ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/numeric.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/numeric-c991fe843a498694)
+
+running 4 tests
+test every_narrow_integer_is_checked_instead_of_wrapped_or_saturated ... ok
+test number32_rounds_before_bounds_and_preserves_number64_semantics ... ok
+test resolved_aliases_defaults_and_tuple_outputs_publish_real_numeric_contracts ... ok
+test wire_defaults_inputs_outputs_and_contract_hash_share_typed_rounding ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/wire.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/wire-a83a846a5622cfea)
+
+running 8 tests
+test guest_cannot_declare_reserved_sdk_errors_as_business_codes ... ok
+test byte_depth_utf8_and_string_limits_are_enforced_before_acceptance ... ok
+test protocol_does_not_reclassify_functions_or_grant_host_capabilities ... ok
+test only_declared_business_codes_cross_the_error_wire_boundary ... ok
+test response_roundtrip_checks_every_output_and_normalizes_negative_zero ... ok
+test duplicate_unknown_sequence_null_and_numeric_aliases_are_rejected_without_value_tree ... ok
+test host_expands_defaults_and_guest_requires_the_exact_complete_grouped_set ... ok
+test malformed_payload_cannot_amplify_unbounded_parser_diagnostics ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests examples/tagged_library.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/examples/tagged_library-4029f7e92a7df596)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_blueprint_function_macros-b2420a45ba7b83e7)
+
+running 9 tests
+test tests::guest_export_mode_is_explicit_boolean_and_defaults_to_native ... ok
+test tests::library_rejects_bad_identity_and_duplicate_export_paths ... ok
+test tests::host_and_task_metadata_keep_call_and_effect_independent ... ok
+test tests::context_is_an_explicit_first_borrow_with_matching_effect ... ok
+test tests::required_semantics_and_effect_combinations_are_checked ... ok
+test tests::signatures_require_exact_business_parameter_coverage ... ok
+test tests::cfg_attr_propagates_existence_without_copying_function_only_attributes ... ok
+test tests::literals_defaults_and_constraints_have_strict_diagnostics ... ok
+test tests::generated_code_parses_for_owned_aliases_multioutput_and_raw_names ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

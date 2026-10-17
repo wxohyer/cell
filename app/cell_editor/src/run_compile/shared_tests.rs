@@ -704,6 +704,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         id: ty,
         name: "Items".into(),
         body: TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::Integer,
             max_items: 4,
         },
@@ -877,7 +878,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
     assert_eq!(
         resolved.outputs[0].ty,
         blueprint::ValueType::Typed(blueprint::TypeKey {
-            source: provider_source,
+            source: blueprint::TypeSource::Definition(provider_source),
             id: ty
         })
     );
@@ -910,7 +911,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
     let blueprint::Value::Array(value) = session.get_public_property(&lease).unwrap() else {
         panic!("nominal array required")
     };
-    assert_eq!(value.ty().source, provider_source);
+    assert_eq!(value.ty().source.definition(), Some(provider_source));
     assert_eq!(
         value.items(),
         &[blueprint::Value::Int(2), blueprint::Value::Int(3)]
@@ -1034,6 +1035,7 @@ fn public_import_resource_cycle_is_bounded_and_context_payload_budget_is_enforce
     assert!(
         shared::signature(
             &input,
+            crate::builtin_function_libraries::catalog(),
             reference,
             QualifiedInterface {
                 project: input.project.into_raw(),
@@ -1404,3 +1406,6 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
         assert_eq!(input.assets[&key].dirty, dirty);
     }
 }
+
+#[path = "shared_library_type_tests.rs"]
+mod library_types;

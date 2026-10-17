@@ -66,6 +66,47 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             adapter.domain()
         )));
     }
+    if adapter.supports_noop_action(request)
+        && merge_key.is_none()
+        && state
+            .working_copies
+            .get(&asset)
+            .is_none_or(|copy| copy.domain == before_copy.domain)
+        && let Some(schema) = adapter.working_state_schema()
+    {
+        // Durable commands already have the complete authorized source image.
+        // Only an explicitly opted-in action opens a typed proof; legacy
+        // adapters retain their original byte/reducer costs and semantics.
+        let body = match before_copy.bytes.working_state() {
+            Some(body) if body.schema() == schema => Some(body.clone()),
+            _ => adapter.open_working_state(asset, &before_copy.bytes)?,
+        };
+        if let Some(body) = body.filter(|body| body.schema() == schema) {
+            validate_domain_reference_list(state, principal, body.referenced_assets())?;
+            if adapter.validate_relations(asset, &before_copy.bytes, descriptors)?
+                == crate::ProjectDomainRelationCheck::Complete
+                && let Some(prepared) = body.prepare_action(asset, before_copy.revision, request)?
+                && crate::domain::verified_noop_action(
+                    body.as_ref(),
+                    asset,
+                    before_copy.revision,
+                    request,
+                    &prepared,
+                )?
+            {
+                return Ok(ProjectChangeSet::from_verified_domain_noop(
+                    ids.generate(),
+                    label,
+                    &state.catalog,
+                    asset,
+                )
+                .with_source_reads(
+                    &state.catalog,
+                    body.referenced_assets().iter().map(|r| r.asset),
+                ));
+            }
+        }
+    }
     let applied = adapter.apply_action_with_context(
         asset,
         &before_copy.bytes,

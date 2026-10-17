@@ -1,0 +1,37 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+error[E0433]: cannot find module or crate `blueprint_definition` in this scope
+ --> app/cell_editor/src/ui/ui_constructor_contract_tests.rs:2:5
+  |
+2 | use blueprint_definition::{function_library::*, *};
+  |     ^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `blueprint_definition`
+  |
+help: there is a crate or module with a similar name
+  |
+2 - use blueprint_definition::{function_library::*, *};
+2 + use blueprint_editor::{function_library::*, *};
+  |
+
+error[E0432]: unresolved import `blueprint_definition`
+ --> app/cell_editor/src/ui/ui_constructor_contract_tests.rs:2:5
+  |
+2 | use blueprint_definition::{function_library::*, *};
+  |     ^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `blueprint_definition`
+  |
+help: there is a crate or module with a similar name
+  |
+2 - use blueprint_definition::{function_library::*, *};
+2 + use blueprint_editor::{function_library::*, *};
+  |
+
+Some errors have detailed explanations: E0432, E0433.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `cell_editor` (lib test) due to 2 previous errors

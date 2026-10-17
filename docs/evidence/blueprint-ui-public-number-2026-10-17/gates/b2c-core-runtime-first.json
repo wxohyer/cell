@@ -1,0 +1,37 @@
+{
+  "label": "b2c-core-runtime-first",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "blueprint",
+    "-p",
+    "cell_runtime",
+    "--lib",
+    "--",
+    "--test-threads=1"
+  ],
+  "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+  "exit": 101,
+  "source_equal": true,
+  "start_utc": "2026-10-16T15:46:48.535848+00:00",
+  "elapsed_seconds": 29.04581445799704,
+  "log_sha256": "ddf4153cac9401cdbaff507de65fad5946163017326e1833e0fcc8ecf94d14ad",
+  "original_metadata_sha256": "5302cf87961c4028ec7604495445bb4a1cacdf768c639986c03b0da9ef177f81",
+  "original_metadata_bytes": 2542718,
+  "watched_source_count": 8758,
+  "watched_before_sha256": "019be7bf106d578840bfb5c1e54051cc1e93edc138cb1c6082e3278ab0fbb653",
+  "watched_after_sha256": "019be7bf106d578840bfb5c1e54051cc1e93edc138cb1c6082e3278ab0fbb653",
+  "selected_sources": {
+    "app/cell_editor/src/ui/library_public_number_tests.rs": "2fd03cecf77f0f82773b1088bddcb2b72150602953fcacfaac6eab0c6a4ed818",
+    "blueprint/src/invocation.rs": "45e27c1b3c7c362b28bf6c37dccd5f9a3b6ad1e15af5d88a0906ec47a821350d",
+    "blueprint/src/invocation_library_tests.rs": "34065bcaf4cef0672f4adbb15a3c8615ab2626eca59cacee562290cf560ae603",
+    "docs/architecture/format-baseline-registry.json": "fc225a7519c6f87906478bf6dfe84b61148a70cca2bba55bb67d9b0714c4e19e",
+    "editor/blueprint/src/library_context_tests.rs": "54acee8e4095055ed8013c01595de22e04204569b7ff130005319791b9495f30",
+    "runtime/src/bridge.rs": "7f9e2c1f09567113757b76536a6b0bce5eca16c9d73446d878f164bfee930b11"
+  },
+  "counts": []
+}

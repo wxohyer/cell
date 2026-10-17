@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_project-802ff63e7fce15c5)
+
+running 9 tests
+test history::session_review::tests::ordinary_gui_hot_typed_accept_still_has_no_body_encode_or_storage_work ... ok
+test history::session_review::tests::review_prepare_rejects_wrong_document_revision_unsupported_commands_and_budget_without_writes ... ok
+test history::session_review::tests::review_source_before_after_and_late_apply_body_budgets_reject_without_encode_or_staging ... ok
+test history::session_review::tests::reviewed_document_save_prepare_is_pure_scope_is_selected_and_noop_keeps_other_dirty_prefix ... ok
+test history::session_review::tests::reviewed_save_original_candidate_survives_real_tail_and_unknown_original_request_reconciliation ... ok
+test history::session_review::tests::reviewed_catalog_freezes_initial_body_preview_ids_and_preserves_other_dirty_history_recovery ... ok
+test history::session_review::tests::reviewed_stale_cursor_document_adapter_source_permission_session_and_reserved_ids_reject_atomically ... ok
+test history::session_review::tests::reviewed_history_freezes_target_multi_asset_requirements_and_recovery_without_reselection ... ok
+test history::session_review::tests::reviewed_typed_and_byte_actions_do_not_rerun_reducers_and_restore_the_same_history ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 276 filtered out; finished in 0.10s

@@ -1,0 +1,32 @@
+{
+  "instance": "37532152-ce07-4dff-a505-c357c088ef6d",
+  "method": "prepare",
+  "body": {
+    "command": {
+      "command": "apply_semantic_action",
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+      "request": {
+        "request_id": "semreq:070e20b2-6e73-46af-a0d0-a0f1064eda37",
+        "target": {
+          "identity": {
+            "document": "01a13e63-ccbb-72c2-b702-616e8aef7908",
+            "identity": "document_path",
+            "path": "behavior/bpdefinition:537bdb82-2c22-5c4f-886c-ab0503671fac/graphs/bpgraph:856843f6-2752-506e-b554-1a5592bb182a/nodes/bpnode:01a13e65-b549-7e93-a42b-9e00341d85b0"
+          },
+          "kind": "blueprint.node"
+        },
+        "operation": "blueprint.library_error_mode",
+        "arguments": {
+          "blueprint.error_mode": {
+            "kind": "text",
+            "value": "capture_business"
+          }
+        },
+        "expected_revision": 9,
+        "dry_run": false
+      }
+    },
+    "label": "native-final-same-mode-prepare",
+    "expected_revision": 15
+  }
+}

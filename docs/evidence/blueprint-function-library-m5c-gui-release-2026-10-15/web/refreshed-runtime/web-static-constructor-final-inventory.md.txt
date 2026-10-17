@@ -1,0 +1,45 @@
+# 最终 constructor 修复后 Web 静态发行身份
+
+结论：**passed**。源码 HEAD `9dbdc9d584386bd74830e20d977b963b2058289a`，当前 `web-dist` 共 11 个文件、230,326,384 bytes。65 项检查全通过；该数字包含原有静态闭包检查及旧证据/归档/transport 不变性检查。未 Cargo、未 UI、未运行 guest、未写 repo/source/static 文件。只在生成物路径写报告/辅助脚本，并补充 OFFLINE-README 最新身份。
+
+## 最终实际静态文件
+
+| web-dist 相对路径 | bytes | SHA-256 |
+| --- | ---: | --- |
+| `app-icons/apple-touch-icon.png` | 37,195 | `sha256:ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780` |
+| `app-icons/favicon.png` | 1,442 | `sha256:fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab` |
+| `app-icons/favicon.svg` | 715 | `sha256:924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761` |
+| `cell-function-wasm/runner.js` | 57,373 | `sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014` |
+| `cell-function-wasm/worker.js` | 16,035 | `sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09` |
+| `cell_editor-aa1dc87845f3f2b1.js` | 216,385 | `sha256:82e320b7cacd3d20ba42bb554599cc3601c2bbf5fad36bc7be6fa088aa4259cf` |
+| `cell_editor-aa1dc87845f3f2b1_bg.wasm` | 227,890,742 | `sha256:3ddb61491c7643504792510b4d1265d0cc41e63872be65a18248b4663ef0b40b` |
+| `index.html` | 13,000 | `sha256:81fa1b41aa7a7c566bee2c1e0edf501e9dcdd51aed7f7266dad66ef11bef6d4f` |
+| `snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js` | 557 | `sha256:e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59` |
+| `snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js` | 15,853 | `sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a` |
+| `web-splash-cosmic-ark-v7.png` | 2,077,087 | `sha256:2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903` |
+
+## 精确闭包及旧证据
+
+HTML 的全部静态资源引用存在，4 个 SRI 与新字节相符；App snippets、主 JS/WASM、runner/worker、图标和启动图都在此目录。主 WASM 的966 imports 无 fetch/XMLHttpRequest/WebSocket/EventSource/sendBeacon 导入；HTML/JS 无固定远程URL/CDN/remoteAPI。源/静态 runner、worker、App bridge 均相同，且这3个transport文件与旧bundle逐字节相同。同源 HTTP(S) 动态导入及 Worker 限制保持。App 注入已链接 Rust validator，不走通用 standalone probe 的默认 pkg 路径。
+
+相对旧总量增加 5,451 bytes。旧主 WASM `sha256:99dff9ce50cc242b711b5686ee30ffd64754b97a71fa8800a600d476ee8d8a4b` 对应 `227,885,295` bytes；最终主 WASM `sha256:3ddb61491c7643504792510b4d1265d0cc41e63872be65a18248b4663ef0b40b` 对应 `227,890,742` bytes；不得套用旧总量/SHA。
+
+旧 `web-static-inventory.json/.md`、`web-static-server-smoke.json/.log` 及两份原helper均未改动，新JSON记录其完整SHA。`web-dist-query-fixed/` 中11份旧静态文件与旧清单逐项长度/SHA相同。旧记录属于历史产品身份。最新README明确区分当前web-dist与该归档目录。
+
+## 实际 HTTP smoke
+
+实际启动原 `start-offline.py --port 0` 于独立空闲 loopback 端口，对新11个文件全部 GET，HTTP200、完整流长度/SHA、JS/WASM MIME、COOP/COEP/CORP/no-store全通过。测试服务已终止并wait回收，未触碰Root18125服务。最新结果见 `web-static-constructor-final-smoke.json/.md`。启动器SHA保持 `ff9650cf5986284cf94a7069d89274730985db73513a8d7fd7ee78bb532476c7`，没有改启动语义。
+
+## 重放与限制
+
+```sh
+python3 /Volumes/App/codex/cell/blueprint-function-library/m5/build-web-static-constructor-final-inventory.py
+python3 /Volumes/App/codex/cell/blueprint-function-library/m5/check-web-static-constructor-final-server.py
+python3 /Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/start-offline.py --port 18125
+```
+
+本地HTTP服务必须持续运行，外部互联网可断但loopback须可达；不支持file://，不宣称ServiceWorker/PWA安装缓存后无HTTP启动。CDPoffline:true阻断loopback后的旧失败原jpg/events保留，新库存不将其改写为成功。没有以本次静态/HTTP核验代替Root的实际UI冷reload、guest执行、保存重开、浏览器/GPU或完整项目离线发行验证。此证据仅描述所测静态字节及同源本地交付。
+
+机器JSON包含源码SHA、每项检查、旧身份及保全哈希、所有实际WASM imports、动态路径与启动限制。
+
+最终机器清单SHA：`sha256:bd5b7b4d68adcf6dd0feb0e0e9b40c3377626d6a4132efe517166a96b28bcefa`。

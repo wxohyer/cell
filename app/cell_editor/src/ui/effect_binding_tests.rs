@@ -663,6 +663,15 @@ fn effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mappin
         .project_controller
         .select_scene_entity(fixture.first);
     settle(&mut fixture.app, Some(selected));
+    // This test observes the complete author envelope through many real input
+    // frames. Publish the imported/drop setup first: background autosave may
+    // otherwise publish those earlier edits inside this confirmation window.
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
+    let (project, source, _, _) = fixture.app.project_controller.recovery_ui_source().unwrap();
+    let cursor = source.edit_cursor().unwrap();
+    assert!(source.session_is_fully_published(project, cursor).unwrap());
+    drop(source);
     open_dialog(&mut fixture.app);
     wait_definition(&mut fixture.app, effect);
     let before = author_state(&fixture.app);

@@ -1,0 +1,11 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "error": {
+      "code": "unsupported",
+      "message": "editor UI request was rejected",
+      "operation": "937aa7ed-2fa0-41e1-8c87-b6735c68b50f"
+    }
+  }
+}

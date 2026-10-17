@@ -1,0 +1,37 @@
+[
+  {
+    "argv": [
+      "git",
+      "--no-optional-locks",
+      "diff",
+      "--check",
+      "--",
+      "app/cell_editor/README.md",
+      "app/cell_editor/docs/sync-number-functions.md",
+      "docs/development/blueprint-function-library-progress.md",
+      "app/cell_editor/docs/function-libraries.md",
+      "docs/evidence/blueprint-sync-number-d3-2026-10-17"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "git",
+      "--no-optional-locks",
+      "diff",
+      "--cached",
+      "--check",
+      "--",
+      "app/cell_editor/README.md",
+      "app/cell_editor/docs/sync-number-functions.md",
+      "docs/development/blueprint-function-library-progress.md",
+      "app/cell_editor/docs/function-libraries.md",
+      "docs/evidence/blueprint-sync-number-d3-2026-10-17"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+]

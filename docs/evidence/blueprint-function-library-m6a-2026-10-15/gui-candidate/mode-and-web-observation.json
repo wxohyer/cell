@@ -1,0 +1,36 @@
+{
+  "status": "candidate_pre_fix_GUI_observations_verified",
+  "phase_commit": null,
+  "observed_utc": "2026-10-15T07:47:33.789509+00:00",
+  "native_mode": {
+    "draft_full_result_equal": true,
+    "after_mixed_cancel_sequence_full_result_equal": true,
+    "cancel_limitation": "Sequence mixed AX Cancel attempts and Escape; does not prove inline Cancel activation or same-selected-row visible refresh. Final regression8/8 covers both production defects but new product GUI rerun pending.",
+    "confirm_doc_delta": 1,
+    "undo_full_snapshot_equal": true,
+    "redo_full_snapshot_equal": true,
+    "does_not_claim_complete_result_equal_for_UndoRedo": true
+  },
+  "web_visual": {
+    "capture_output": "web-capture-run-output.png",
+    "run_visible": "e8edc3c0255",
+    "asset_visible": "6f5f5d41704c",
+    "caption": "Web M6A: 声明业务错误已捕获",
+    "visual_inspection": "Three screenshots independently viewed. Capture image shows actual failed-flow and error-message wire into Print and matching visible Run/caption/start/stop; guard image visibly shows InvalidRequest: NeedsRebind and propagate Draft while wires remain; cancelled image returns capture selection. Entire guard text is clipped at right edge, so screenshot alone does not prove full error string or full author snapshot equality.",
+    "guard": "web-wired-mode-guard.png",
+    "cancelled": "web-mode-guard-cancelled.png",
+    "scope": "Candidate product UI only. No structured Web author Query or settled Runtime record collected here; no final cold-reopen/product-build acceptance."
+  },
+  "Bridge_followup": {
+    "fresh_reproduction": "../product-noop-audit/fresh-reproduction-summary.json",
+    "original_request": "../product-noop-audit/fresh-same-mode-start-request.json",
+    "scope": "Later fresh reproduction includes original request for capture_business at expected doc9/PR15, actual review still proposes doc9to10/dirty with empty semanticdiff; no apply, Query before/after snapshot unchanged. Earlier first start/wait replies still contain no request arguments.",
+    "root_reported_diagnosis": "Root reports actual imported-package source closure was not loaded on production path; forward owner is changing project/src/domain_relations.rs and writing real App imported prepare red/green. Not yet accepted as fixed; no old-product attribution."
+  },
+  "pending": [
+    "New product builds after source-closure and frontend fixes",
+    "Formal Bridge no-op prepare and apply acceptance in rebuilt product",
+    "Native/Web same-selection cancel/confirm and cold reopen acceptance",
+    "Final full App terminal gate/source freeze"
+  ]
+}

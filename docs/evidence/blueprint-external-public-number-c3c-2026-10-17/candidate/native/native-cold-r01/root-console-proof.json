@@ -1,0 +1,10 @@
+{
+  "run": "bprun:01a147d0-137f-7b52-8b90-0f25e86db21d",
+  "console_values": [
+    "42.5",
+    "0"
+  ],
+  "evidence": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-native-driver-prep-r01/runs/native-cold-r01/actual-run-output.jpeg"
+  ]
+}

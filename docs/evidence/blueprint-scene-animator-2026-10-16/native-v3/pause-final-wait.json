@@ -1,0 +1,141 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "24faef69-aa4f-48e1-af6f-b9228a289d4f",
+    "receipt": {
+      "result": {
+        "active_seconds": 51.389644834,
+        "audio": {
+          "device": "Running",
+          "listener_available": true,
+          "sources": []
+        },
+        "author_history_changed": false,
+        "diagnostics": [],
+        "faulted_instances": 0,
+        "instances": [
+          {
+            "faulted": false,
+            "handle": {
+              "generation": 1,
+              "instance": "bpinstance:01a14540-baba-7c62-b042-09cee9318dcc",
+              "owner": {
+                "generation": 1,
+                "owner": "bpowner:01a14540-baae-72c0-be67-46bf5c3434e9",
+                "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a"
+              }
+            },
+            "owner_state": "ready",
+            "queued_events": 0,
+            "source": {
+              "asset": "asset:01a144c0-7aca-77f3-b33d-819d27bd8554",
+              "definition": "bpdefinition:01a144c0-87c8-7582-b331-e61b4d648e4e",
+              "project": "project:01a144c0-799d-7bb3-b998-fa264e573966"
+            },
+            "tasks": 0,
+            "waiting": 0
+          }
+        ],
+        "library_diagnostics": {
+          "enabled": true,
+          "grant_generation": 1
+        },
+        "owners": [
+          {
+            "handle": {
+              "generation": 1,
+              "owner": "bpowner:01a14540-baad-7ab0-98cf-3b61be91b9ef",
+              "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a"
+            },
+            "instances": [],
+            "kind": "application",
+            "parent": null,
+            "state": "ready"
+          },
+          {
+            "handle": {
+              "generation": 1,
+              "owner": "bpowner:01a14540-baae-72c0-be67-46bf5c3434e9",
+              "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a"
+            },
+            "instances": [
+              {
+                "generation": 1,
+                "instance": "bpinstance:01a14540-baba-7c62-b042-09cee9318dcc",
+                "owner": {
+                  "generation": 1,
+                  "owner": "bpowner:01a14540-baae-72c0-be67-46bf5c3434e9",
+                  "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a"
+                }
+              }
+            ],
+            "kind": "scene",
+            "parent": {
+              "generation": 1,
+              "owner": "bpowner:01a14540-baad-7ab0-98cf-3b61be91b9ef",
+              "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a"
+            },
+            "state": "ready"
+          }
+        ],
+        "queued_events": 0,
+        "regions": [
+          {
+            "available": true,
+            "generation": 3,
+            "name": "left",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+            "size": {
+              "height": 581.0,
+              "width": 360.0
+            }
+          },
+          {
+            "available": true,
+            "generation": 2,
+            "name": "main",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+            "size": {
+              "height": 581.0,
+              "width": 1440.0
+            }
+          },
+          {
+            "available": true,
+            "generation": 3,
+            "name": "right",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+            "size": {
+              "height": 581.0,
+              "width": 360.0
+            }
+          }
+        ],
+        "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+        "scene_animator_access": {
+          "grant_generation": 1,
+          "read_enabled": true,
+          "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+          "seek_enabled": true
+        },
+        "service_waits": 0,
+        "source_stale": false,
+        "state": "paused",
+        "tasks": 0,
+        "ui": [],
+        "ui_value_access": null,
+        "waiting": 0
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

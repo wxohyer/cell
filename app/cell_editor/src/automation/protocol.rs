@@ -59,6 +59,24 @@ pub struct Envelope {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    FunctionPackagePrepare {
+        path: String,
+        #[serde(deserialize_with = "super::import_protocol::strict_destination")]
+        destination: cell_project::ProjectEntryRef,
+        resource_path: db::AssetPath,
+        display_name: String,
+        expected_revision: ProjectRevision,
+    },
+    FunctionPackageCancel {
+        prepared: String,
+    },
+    FunctionPackageExecution {
+        intent: crate::function_package_execution::FunctionPackageExecutionIntent,
+    },
+    FunctionPackageCatalog {
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+    },
     Breakpoints {
         intent: super::BreakpointIntent,
     },
@@ -77,6 +95,21 @@ pub enum Request {
     },
     Runtime {
         intent: super::RuntimeIntent,
+    },
+    EditorUiObserve {
+        context: super::editor_ui_protocol::EditorUiContext,
+        expected_generation: Option<String>,
+    },
+    EditorUiPerform {
+        context: super::editor_ui_protocol::EditorUiContext,
+        expected_generation: String,
+        target: uuid::Uuid,
+        action: super::editor_ui_protocol::EditorUiAction,
+    },
+    EditorUiSelectNode {
+        context: super::editor_ui_protocol::EditorUiContext,
+        #[serde(deserialize_with = "super::editor_ui_protocol::strict_node_ref")]
+        target: cell_semantics::SemanticRef,
     },
     Attach,
     State,
@@ -134,6 +167,35 @@ pub enum Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewIntent {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUi {
+        operation: String,
+        source: super::editor_ui_protocol::FrozenEditorUiSource,
+        intent: super::editor_ui_protocol::EditorUiHostIntent,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiPoll {
+        operation: String,
+        sequence: u64,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiRetire {
+        operation: String,
+        sequence: u64,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiReadback {
+        expected_generation: String,
+    },
+    /// Internal verified delivery only; the wire decoder cannot construct a proof.
+    #[serde(skip)]
+    VerifiedFunctionPackageExecution {
+        proof: crate::function_package_execution::VerifiedFunctionPackageExecution,
+    },
     Breakpoints {
         control: super::BreakpointIntent,
     },
@@ -227,6 +289,7 @@ impl PreviewAction {
 pub enum EditorMode {
     Design,
     Preview,
+    Logic,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -353,8 +416,11 @@ pub enum OperationState {
     Unknown,
 }
 pub fn capabilities() -> Value {
-    let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
+    let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.diagnostics.revoke","run.ui_value.revoke","run.scene_animator.revoke","run.public_number.revoke","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
+        for (name, ..) in super::editor_ui_protocol::inputs() {
+            features.push(serde_json::json!(name));
+        }
         for (name, ..) in super::breakpoint_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
@@ -362,6 +428,7 @@ pub fn capabilities() -> Value {
             features.push(serde_json::json!(name));
         }
     }
+    value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
     value["limits"]["debug_inspection"] =
         super::schema::debug_inspection_bundle()["limits"].clone();
     value
@@ -467,6 +534,53 @@ mod tests {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    #[test]
+    fn view_logic_mode_requires_exact_asset_and_rejects_unknown_wire_fields() {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        for mode in ["design", "preview", "logic"] {
+            let wire = serde_json::json!({"method":"view","intent":{"intent":"set_mode","asset":asset,"mode":mode}});
+            let request: Request = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(request).unwrap(), wire);
+        }
+        for intent in [
+            serde_json::json!({"intent":"set_mode","mode":"logic"}),
+            serde_json::json!({"intent":"set_mode","asset":asset,"mode":"layout"}),
+            serde_json::json!({"intent":"set_mode","asset":asset,"mode":"logic","target":"other"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(
+                    serde_json::json!({"method":"view","intent":intent})
+                )
+                .is_err()
+            );
+        }
+        let schema = super::super::schema::view_intent();
+        assert_eq!(schema, super::super::schema::bundle()["view_intent"]);
+        let tools = super::super::mcp::tools();
+        let tool = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "editor.view_intent")
+            .unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["intent"], schema);
+        let mode = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|variant| variant["properties"]["intent"]["const"] == "set_mode")
+            .unwrap();
+        assert_eq!(
+            mode["properties"]["mode"]["enum"],
+            serde_json::json!(["design", "preview", "logic"])
+        );
+        assert_eq!(
+            mode["required"],
+            serde_json::json!(["intent", "asset", "mode"])
+        );
+        assert_eq!(mode["additionalProperties"], false);
+    }
     #[test]
     fn preview_action_debug_redacts_value_and_limits_input() {
         let action = PreviewAction::SetValue {

@@ -1,0 +1,2 @@
+2026-10-15 10:01:48.929 cell_editor_desktop[72595:1036315] Warning: Window move completed without beginning
+[2026-10-15T02:25:31Z WARN  cell_editor::ui::application_run] 运行准备 1 失败：项目运行准备失败：请先批准外部函数包“Typed data conformance”的本项目执行：sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f

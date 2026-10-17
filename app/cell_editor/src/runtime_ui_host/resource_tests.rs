@@ -263,6 +263,9 @@ fn fixture_setup(
         .map(|key| frozen_reference(&frozen, key.asset, key.pinned).unwrap())
         .collect::<Vec<_>>();
     let input = Arc::new(PreparedRunInput {
+        function_libraries: Arc::default(),
+        sync_functions: Default::default(),
+        library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
         trial_graph: None,
         frozen,
         entry: RunEntryKind::Ui,

@@ -47,6 +47,9 @@
 Scene/Prefab 仅使用 `attachment`：Inline 持有定义，Shared 持有真实 Library 资源与宿主 Slot。
 编辑委托 blueprint_editor 的共享 reducer 和来源解析器，以所属 Scene/Prefab 的一条
 `ApplySemanticAction` 提交完整作者候选与正反 Diff。局部目标校验实际 Entity/Component/Animator。
+Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的同一个签名 reducer；
+Scene/Prefab 冻结附件路径与完整 NodeRef 的校验保持不变。同模式经实际合同核验后成功受理，
+保持作者正文、Revision、历史和会话游标；空 Diff 不作为跳过权限或来源验证的依据。
 `behavior.extract_shared` 经 Project 的原子提取入口建立 Library 与替换来源；其 owner 正文仍须明确保存。
 
 Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioSource 局部目标公开
@@ -227,3 +230,17 @@ Scene scalar 回显保留 Core image 的完整作者游标和已有资源 Arc，
 
 [布料光泽作者合同](docs/material-sheen-authoring.md)说明 Sheen 的完整 Definition、Diff、
 Draft/Apply、来源转换与历史保存边界。
+
+## Scene Animator 函数对象作者边界（B2b，待集成验收）
+
+新增上下文复用正式 `behavior.binding_create(local_target)` 与 `behavior.local_bind` 的完整
+ComponentRef；不持久化运行句柄。Scene owning Adapter 校验 LibraryCall 的实际组件类别，
+Animator context 只能绑定同一 Scene 的真实 Animator，普通组件/Entity 拒绝；首版 Prefab 的
+Animator LibraryCall（包括未配置占位）明确拒绝，既有普通 Prefab Animator Host 能力不受此限制。
+
+`library_binding_context(&SceneDocument, is_prefab)` 只投影已校验 slot 的绑定类别，供原 Inspector
+metadata 使用；不读取 Widget、不更改作者正文。稀疏编辑冻结同一 owning Scene 的类别索引，
+准备、确认、inverse 与同选验证遵守相同类别守卫，保存和重开仍由 ProjectSession/原 codec 管理。
+作者测试使用空 clips 仅核验正式绑定与事务，不声称 Animator 可播放；真实 Model/Clip 与运行验收
+另由 App 集成覆盖。测试新增的 SDK dev-dependency 仅复用正式契约 digest，避免在测试平行实现摘要，
+不增加生产依赖边或升级第三方版本。本分支 Cargo 与实际 Native/Web 结果待集成测试中心执行。

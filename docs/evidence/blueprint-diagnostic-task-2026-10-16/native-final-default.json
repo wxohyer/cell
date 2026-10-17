@@ -1,0 +1,123 @@
+{
+  "instance": {
+    "build": "cell_editor 0.1.0:362700176:1792132038439366475",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/b1/native-app-v3/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "688b59bf-7b6f-4382-9400-5829f3eedd96",
+    "pid": 44577,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/688b59bf-7b6f-4382-9400-5829f3eedd96.sock",
+    "started_unix_ms": 1792133566621
+  },
+  "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b",
+  "final": {
+    "active_seconds": 0.332819835,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a1437c-3a76-7381-998a-92fde6bd4d3f",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a1437c-3a76-7381-998a-92ebda3b0633",
+            "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a1433d-a547-76e1-bdd2-a0d0a087bec4",
+          "definition": "bpdefinition:3fe6a55b-50e3-566d-9c92-a6c3d3e51f0f",
+          "project": "project:01a14325-7c7e-7232-aeb7-f9c9aa4557d4"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": false,
+      "grant_generation": 1
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a1437c-3a76-7381-998a-92ebda3b0633",
+          "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a1437c-3a76-7381-998a-92fde6bd4d3f",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a1437c-3a76-7381-998a-92ebda3b0633",
+              "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b"
+            }
+          }
+        ],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      }
+    ],
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 3,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 2,
+        "name": "main",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b",
+        "size": {
+          "height": 581.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 3,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a1437c-3a76-7381-998a-92de27d2de5b",
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "completed",
+    "tasks": 0,
+    "ui": [],
+    "waiting": 0
+  },
+  "complete_author_query_equal": true,
+  "no_CUA_before_terminal": false,
+  "output_digest_requires_actual_Console_visual_check": true
+}

@@ -1,0 +1,124 @@
+{
+  "status": "missing helper product case complete; Root actual UIERR + machine lifecycle/author invariants independently verified",
+  "case": "buffer",
+  "mode": "missing",
+  "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+  "source_identity": {
+    "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+    "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+    "session_generation": 3
+  },
+  "instance_info": {
+    "build": "cell_editor 0.1.0:342719872:1792176272209721903",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+    "pid": 63745,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/1edf15b6-d54e-4095-bc0f-47cb840ba967.sock",
+    "started_unix_ms": 1792191810335
+  },
+  "artifact": {
+    "executable_sha256_on_disk": "71811e80fed841173b6717401673a7930a1d02c502ab1c98aed85012a6f3b32f",
+    "bridge_cli_sha256_on_disk": "99d70a622bf1f3a164b3c8a04f17b2b11adf8288328a10ffbafbcf2a137ba04d"
+  },
+  "original_journal": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing/journal.json",
+    "bytes": 11969369,
+    "sha256": "57b10a743b5baf91f154a5005201812811389ad6293ed78e4dd67136e0b23f8f"
+  },
+  "all_author_Query_checks": [
+    {
+      "key": "read-0004-fault-arm-full",
+      "operation": "c8601eab-9f68-49f3-9ea0-6edc62f00f06",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0013-fault-arm-save-exact",
+      "operation": "996c9a1a-8c5b-45f6-bcaa-294b6dad65e8",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0025-fault-before-run-exact",
+      "operation": "bab3a6e4-8dd9-47de-b917-2e3e706ad742",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0037-fault-terminal-author-exact",
+      "operation": "355e565c-617b-4c4d-b84c-5bc607907f47",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0043-pre-ui-stop-author-exact",
+      "operation": "d3ae0cd2-efba-482b-bd8b-6396725e1a38",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0052-fault-before-stop-exact",
+      "operation": "be81db02-5a99-47c7-a7de-3b597e3c6343",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0055-fault-after-stop-exact",
+      "operation": "6cff9bbb-112c-4011-8076-dc49952b46cc",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    },
+    {
+      "key": "read-0061-fault-final-saved-exact",
+      "operation": "0d8118a3-9fad-4383-88ed-bdd07578b3bf",
+      "canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+      "equal_complete_author_baseline": true,
+      "pagination_complete": true
+    }
+  ],
+  "history_baseline": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a146f9-c282-7860-957a-1fdaf2c1543a"
+    }
+  },
+  "history_cursor_exact_after_Stop_Save": true,
+  "final_save": "validated emptyDiff sameRevision",
+  "machine_runtime_failure_scope": "host diagnostic is redacted; message/code/classification are not read from raw Bridge diagnostics",
+  "actual_UI_failure": {
+    "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+    "classification": "Unavailable",
+    "actual_text": "cell.wasm.helper_unavailable: helper missing/unreadable",
+    "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing/console-after-stop.jpeg",
+    "scope": "Root actual Console after original known Stop; no raw Bridge diagnostic-code claim"
+  },
+  "failure_source": "Root actual Console after originalcompletedStop; retained ownRun label",
+  "wrapper": {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-windows/missing",
+    "fault_window": "Root-controlled transient removal of original helper from same signed bundle; not a newly signed fault build",
+    "finally_original_bytes_restored": true,
+    "digest_before_after": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+    "mode_before_after": 33261,
+    "helper_signature_after_exit": 0,
+    "bundle_signature_after_exit": 0,
+    "no_resign": true
+  },
+  "editor_after_failure": "formal fullQuery/Stop/validatedSave remain available and originalauthor unchanged; no new editing-transaction claim",
+  "remaining_faults": "tamperUI pending; firstcrash notobserved/closednotaccepted, rerun pending",
+  "phase_complete": false
+}

@@ -40,6 +40,74 @@ EditSession 和确认回放显式接收真实图上下文：`BlueprintAuthorPlan
 片段必填新基线身份 `cell.blueprint_fragment`、版本 1。整文档/资源包复制保持精确资源版本，
 重映射所有内部稳定身份以及当前接口/类型/局部声明引用。
 
+函数库节点由 `blueprint.library_call_create` 与定义的 `library_imports` 同事务创建；
+`blueprint.library_input`/`blueprint.library_parameter` 仅覆盖描述中已声明的稳定字段，
+Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的确认投影，
+不重新编码整个作品。输入／参数确认与当前已保留覆盖值完全相同时，仍核验完整目标、字段、
+当前来源、权限与作者基线，经 Project 的临时 no-op proof 返回零历史、零作者版本变化；
+proof 不能回放为历史 delta；Number 覆盖沿用原有有限值校验与负零归一为正零的规则。
+编译按连线、节点覆盖、声明默认值的顺序取输入，连线要求精确类型。
+函数库片段必填 `library_imports` 依赖闭包；复制、克隆、粘贴保留精确实现引用和库端口身份，
+重新分配本地导入/节点/Pin 身份。相同发布身份的不同契约或实现原子拒绝，缺字段载荷不迁移。
+
+`blueprint.library_error_mode` 以完整 Node SemanticRef 和
+`blueprint.error_mode = propagate | capture_business` 设置业务错误模式；Inspector、Agent、CLI
+共享这一个正式 Command。仅有已声明业务错误的 Compute Task 可设置捕获，默认传播省略持久字段。
+捕获保留原有 Pin 身份，增加 `failed` 执行口和稳定 String `code`/`message`/`field` 输出口；
+关闭捕获前须断开这些新增口的全部连线，拒绝不会丢失连线或已确认值。
+模式切换复用稀疏 NodeDelta，确认一次事务，Undo/Redo 复用同一组 Pin 身份；技术错误、
+权限、预算、取消与来源错误仍向上传播。界面选择先留在 Draft，取消不提交作者命令。
+相同模式仍核对完整目标、实际签名与授权，成功受理不增加作者 Revision、历史或会话游标；
+durable Command 返回 `Validated`，memory-first 返回同游标的 `AcceptedInSession`。
+大节点仅为同模式生成不可回放的临时证明，真实切换仍保留完整字节回退路径。
+
+外部函数包的 Project 描述由 `FunctionPackageProjectAdapter` 管理，schema 为
+`cell.blueprint_function_package_document`、版本 1，内部资源扩展名 `.cellfunclib`。
+`prepare_function_package_import` 静态验证原 `.cellfn` 后沿 sealed import 保留原归档；
+领域聚合校验全部分块，Project Core 不执行 guest。来源由 Project/asset/revision 完整身份绑定。
+正式 `query_domain` 返回严格验证后的单个只读包摘要，根身份包含真实 Project/Asset，
+保留原文档 revision；查询不读 blob 或执行 guest，不产生作者历史或写操作。
+`LibraryImportSourceKey` 同时包含库 namespace、版本、来源和实现发布，允许不同精确来源共存。
+跨项目没有来源映射时保留函数节点为不可执行占位，不能静默换到当前同名库。
+编译后的只读调用继续携带原完整来源，外部 Task 的 required set 与运行解析不按相同摘要
+合并不同 Asset/Revision；细节与回归范围见[项目函数库](../../app/cell_editor/docs/function-libraries.md#task-编译与执行的完整来源)。
+
+`blueprint.library_call_rebind` 在原作者基线上恢复精确来源或切换兼容实现，一次更新
+整个所属导入。恢复保持完整 ExactCallableRef，兼容升级要求全部已用 CallableSpec 相同，
+保留 Node/Pin/覆盖/连接/布局；接口变化原子拒绝。应用交互及授权边界见
+[项目函数库](../../app/cell_editor/docs/function-libraries.md)。
+
+## 库类型来源与编译（M4B）
+
+库类型复用唯一 `LibrarySpec.types` 声明；`LibraryType` 的本地库导入和
+`ImportedLibraryType` 的外层公开导入／实际库导入均须完整匹配。相同 `TypeId` 不代表相同来源。
+`ResolvedTypeContext` 只借用已经冻结的输入；类型解析、作者 literal 与端口编译沿同一上下文，
+不新增作者正文、Widget 来源或运行授权。
+
+`resolve_library_type_source` 从组合根提供的可信目录核验实际完整库声明、callable 摘要、
+publication 和精确包来源，并用 SDK 的静态 `library_type_contract_digest` 重算完整 types 摘要。
+只有构造器、变量或局部槽而没有外部函数调用的图，也执行同样的来源校验。
+程序仅将实际引用的有限类型闭包并入唯一 `CompiledProgram.types`，所有来源合计最多 64 声明；
+未引用声明仍参与完整来源摘要，不能裁剪合同后冒充原库。保存作者引用不要求执行实现已安装，
+编译时缺失或不匹配目录明确拒绝。
+
+公开接口携带只读 `required_library_types` 完整来源。`reference_owner` 是 Project 核验的
+真实声明资产，用于复制归属；Shared 端点必须提供实际 declaration source，不能按端点猜测。
+公开属性的构造 literal 保留转发者实际端口上的外层 ImportId／库 ImportId 组合，
+嵌套 Array、Struct 和 Enum 只从该完整合同及已验证的库来源编译；其它调用方地址
+必须提供自己的冻结类型上下文，不能忽略外层导入。实际代码所属的浮动 owner 才规范化为
+当前冻结 pin，foreign owner 与 foreign pin 保持来源并接受完整核验。
+复制只重映射作者所属的库导入和外层导入，库内 Type／Field／Variant ID 保持不变。
+旧 Definition 类型的唯一发现保留明确歧义错误；库类型始终按完整地址解析。
+附件和 Library 只读查询增加 `behavior.library_types`；现有 `behavior.import_types` 的
+`behavior.signature` 携带完整公开库合同。元数据在构造查询树前限制为 16 KiB，超出整字段为
+Null，调用方须拒绝构造类型表；作品正文不会被截断。
+
+Named 函数字段现支持 inputs／outputs，以及使用同一 AuthorValue 的复合默认和参数；
+覆盖值按实际 owning LibraryImportId 验证。scalar／buffer profile 仍拒绝非空类型声明与
+Named 字段，typed profile 的真实 guest 与双宿主执行已有独立证据。M4D 的 Command、
+编译及保存编码回归与 Inspector、实际 Native/Web 窗口验收分别记录，不互相替代。
+
 ## 当前行为和编译
 
 Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定、完整公开接口和受控类型
@@ -118,3 +186,86 @@ Task、公开 setter、Signal 订阅与其他等待继续拒绝。Pure Function 
 Runtime 在 begin 前再次解析真实同步端点，不新增平行的调用节点或执行器。
 真实作者参数依赖保留可见来源，只有已有合成参数绑定使用 `ParameterBinding`。
 契约与分层验收见[跨实例调试](../../docs/architecture/blueprint-debug-calls.md)。
+
+### M4D 库调用作者值编译
+
+函数 input override 与 parameter override 由 owning Definition 中的真实库导入地址
+验证及归一，再经同一个 `blueprint.property_set` Command 修改一个 node property。
+primitive 的旧 SemanticValue 编码保留；复合值使用既有严格 behavior AuthorValue 对象。
+完整与 incremental reducer 共用同一归一入口。仅借 imports 的 confirmed scalar replay
+遇到复合值时返回缺少上下文，由正式作者 snapshot 刷新；不会构造临时 Definition 或绕过
+Command 校验。Delta 校验也拒绝与该 owner 合同归一结果不同的值。
+
+编译发现 inputs、outputs 和 parameters 中所有 Named 根，参数专用类型同样加载实际
+完整库闭包及来源。库 default 是 LibrarySpec 内的本地 Named 地址；作者 override 必须
+保留实际 LibraryImportId，完整验证后才转换为库内候选。Const 默认通过实际 Core binding
+与 Program table 投影；连接仍优先于 override 和合同默认。作者复制仅映射本地 import
+身份，外部库 TypeId、FieldId、VariantId 保持。Inspector 复合表单与产品窗口验收另行记录。
+
+## 复合函数字段 Inspector
+
+`inspector_schema` 以实际 Definition 与 LibrarySpec 校验 Record、List、Enum、Color 和
+Vector 的默认值／override，只读摘要不在每帧复制复合正文。结构化编辑从完整当前合同
+取得有界候选；库内默认值仅在校验和归一后限定到本地 LibraryImport，override 则使用
+所属 Definition 的完整地址。确认前先借用校验整体预算，再生成同一 `SetProperty`；
+临时验证只携带当前 import／function ID 与待改字段，不复制节点的其它复合 override。
+Bytes 仍只接受运行时连线。前端表单、Command、编译及真实应用验收分别记录于
+[阶段进展](../../docs/development/blueprint-function-library-progress.md)。
+
+
+## 函数库对象上下文（M6B2a）
+
+`blueprint.library_context` 是原 `blueprint.property_set` 的窄字段，接受 Null 或唯一的
+`library.binding` typed BindingId 文本。作者只保留 `LibraryCallProperty.context_target`；
+运行对象、Owner、权限和代次不进入作品。Inspector、Agent、CLI 使用同一 reducer。
+缺目标允许保存，编译要求真实 Local UiWidget binding 并原子创建 `CompiledLibraryCall::new_bound`；
+原无上下文构造器和三种 WASM profile 不取得对象能力。
+
+更换目标保留节点、Pin、连线和输入/参数覆盖；同目标经原 Project 无变化核验返回零交易。
+临时 no-op proof 只可由当前 state/source/request/revision 重算接纳，不能作为历史 delta 回放。
+Library 文档的 UiWidget requirements 同时用于完整和稀疏路径验证。嵌入 UI 的固定 shell
+只允许经内层 Working 完整核准的 LibraryCall 属性变化，不能修改外层 Widget/slot/targets。
+本层正式作者/编译回归、App 运行和双端窗口验收按阶段分别记录，不以编译替代产品出口。
+
+## Scene Animator 函数对象上下文（B2b，待集成验收）
+
+Editor 按 `HostContextSpec::bound_object_kind()` 返回的确切类别核验 BoundObject LibraryCall 绑定；Animator 只接受
+Scene 编译端点，Prefab、UI、standalone/utility 不代替 Scene。Library 的抽象 Local requirement
+同样必须是 Animator 且 host 为 Scene；具体 Scene slot 从完整 entity/component 引用核验真实组件类别。
+完整 reducer 与稀疏 action/delta、同选 no-op 继续复用原 Project 路径，不建立新的写入或历史。
+
+Inspector 的可选只读 `LibraryBindingContext` 跟随完整作者 EditContext，携带 owning host kind 和
+经领域校验的 BindingId→ObjectKind。Animator 缺少该来源时仅显示未配置项；仅真实 Scene 的 Animator
+类别可选择，不按名字、普通 Component 或 Entity 猜目标。原 UiWidget 无新投影时保留既有行为。
+类别投影参与原 metadata epoch，换来源后旧 opaque key 失效；显示名消歧不改变真实 BindingId 或选项顺序。
+本分支仅完成实现和静态检查，Cargo、正式 App/Native/Web 验收由集成测试中心执行。
+
+## UI 公开 Number 函数上下文（M6B2c）
+
+`HostContextSpec::UiPublicPropertyNumber` 没有 ObjectKind。作者节点先创建未配置占位，
+仍可保存；正式编译明确拒绝缺少上下文。选定上下文复用 `blueprint.library_context`，值为
+`Null` 或严格单字段 `{library.import: ImportId}`，指向当前 Definition 已声明的 UI Resource
+公开 Property Number 导入。原 `{library.binding: BindingId}` 只服务真实 BoundObject 分支，
+保留 UiWidget 与 Scene Animator 两道类别／来源校验；caller 不因调用 UI 属性而改变宿主类别。
+
+Inspector 的“公开 Number 属性”选项从 owning Adapter 的只读 `public_ui_imports` 投影生成，
+保留完整导入合同与原作者租约。写 Task 不列出只读属性；缺少可信来源时只允许清空，
+不接受 UUID 文本。Project Command、无窗口调用与 GUI 使用同一 reducer、稀疏 delta、
+无变化证明、Diff 和 Undo/Redo，目标切换不改节点 Pin、连线或业务参数。
+UI／Scene embedded working state 在动作与 delta 回放时都检查 immutable shell 的真实 UI
+资源类别；Standalone 和 Library 分别检查实例资源或抽象 ResourceKind::Ui 合同。
+
+编译使用 Core 的 `new_public_property`，只保留准确的 public ImportId。
+`public_target` 是 Definition 保留的 Handle 输入，经原 UiCreate 等接收者数据流连入，
+资源 Binding 只证明公开合同来源，不充当运行实例。完整冻结签名继续走既有 import 归一化、
+精确来源与公开合同核验；Shared UI 的代码来源可为 BlueprintLibrary，不把代码资产类型
+误当实际 UI 端点类别。SDK 的标量输入／参数不会出现接收者 Handle。
+
+作者回归位于 `library_context_tests`：覆盖公共 import 选择、Draft 准备后取消、稀疏 Diff、
+同选零差异、Undo/Redo、新 working state 编解码重开、缺失可信元数据、只读拒写与未配置编译拒绝。
+该代码切片的 Cargo、实际 ProjectSession 端到端与 Native/Web 验收由中心集成统一执行；
+源码回归稿不代表实际应用验收通过。
+
+M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普通Propagate保持纯数据；
+稳定角色Pin、分支支配、成功数据退休、带线切换拒绝和原Project Command共用原作者边界。
+正式说明见[同步业务错误](../../app/cell_editor/docs/sync-number-business-errors.md)，本阶段必要实际已完成，Web冷首软截止与作者核对范围见本版记录。

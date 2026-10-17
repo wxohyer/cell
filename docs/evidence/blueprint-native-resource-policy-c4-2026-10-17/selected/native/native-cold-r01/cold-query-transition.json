@@ -1,0 +1,18 @@
+{
+  "old_headers": {
+    "project_revision": 4,
+    "document_revision": 72,
+    "dirty": false,
+    "read_only": false,
+    "snapshot_revision": 72
+  },
+  "current_headers": {
+    "project_revision": 4,
+    "document_revision": 72,
+    "dirty": false,
+    "read_only": false,
+    "snapshot_revision": 72
+  },
+  "old_query_sha256": "72794f65268a39c512257de534b0ea1f268b3cdde19cd83ffa5b507912e16be1",
+  "current_query_sha256": "72794f65268a39c512257de534b0ea1f268b3cdde19cd83ffa5b507912e16be1"
+}

@@ -1,0 +1,1 @@
+{"schema_id":"cell.automation_cli_reply","schema_version":1,"value":{"operation":"79d95115-4322-4317-8765-350b023005de","receipt":{"error":{"code":"busy","message":"resource session is busy"},"state":"failed"},"runtime_preparation":null,"session_generation":1}}

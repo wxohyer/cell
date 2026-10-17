@@ -1,0 +1,61 @@
+{
+  "status": "passed_missing_source_rejection_cold_reopen_and_restore_author_body",
+  "scope": "Independent full JSON/body comparison plus actual Root AX/GUI originals. Subsequent exact grant and successful run verified separately in restored-run-independent-comparison.json.",
+  "complete_result_before_equals_after_cold_reopen": true,
+  "complete_result_after_file_choose_equals_before": true,
+  "full_snapshot_after_import_equals_missing_before": true,
+  "project_revisions": [
+    7,
+    8,
+    9
+  ],
+  "document_revisions": [
+    12,
+    12,
+    13
+  ],
+  "all_clean": true,
+  "complete_body_changes": [
+    {
+      "path": "/source/definition/library_imports/0/package_source",
+      "before": null,
+      "after": {
+        "project": "01a13dbf-0661-7513-9dc9-6cecc9746d69",
+        "asset": "e1289779-c406-5e48-be0d-a83cbffafbc9",
+        "revision": "4a32b851-46d1-5a93-86be-8072042e3a83"
+      }
+    }
+  ],
+  "all_other_author_body_graph_pins_wires_handlers_typed_overrides_layout_equal": true,
+  "exact_package_digest_stays_af96": "sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447",
+  "source_before_None": true,
+  "new_exact_source": {
+    "project": "01a13dbf-0661-7513-9dc9-6cecc9746d69",
+    "asset": "e1289779-c406-5e48-be0d-a83cbffafbc9",
+    "revision": "4a32b851-46d1-5a93-86be-8072042e3a83"
+  },
+  "cold_lifecycle": {
+    "prior_pid": 83462,
+    "transient_unintended_empty_launch_pid": 88863,
+    "final_pid": 88892,
+    "instance": "abd947a4-e9fc-429c-9ffb-130cf187c8a9",
+    "sequence_provenance": "Root original cold-reopen-proof.json reports normalquit, unintended empty CUA getAX relaunch, quit, instances empty, explicit env-i same-project launch. No separate raw launch argv/empty-instance JSON provided."
+  },
+  "missing_runtime_refusal": {
+    "evidence": "missing-recovery/native-missing-handler-run-reject.txt",
+    "exact_error": "exact library type source is unavailable in trusted catalog",
+    "selected_entry": "blueprint.ready",
+    "screenshot_limit": "Both named reject PNGs show delayed prior zero-arg-entry error and prior upgrade Run368a success, not latest AX Missing refusal."
+  },
+  "compatible_upgrade_runtime_output": {
+    "screenshot": "missing-recovery/native-missing-handler-run-reject.png",
+    "Run": "368a0d3fb65e",
+    "visible_caption": "Native typed：复合参数已生效",
+    "visible_stop": true,
+    "scope": "Global OutputHistory: prior ReleaseQA Run; current MissingQA canvas is not its execution owner."
+  },
+  "restore_GUI_review": "missing-recovery/native-missing-restore-review.png",
+  "collection_limit": "One window zoom forced redraw and exposed dialog; collection limitation only, no source fix",
+  "pending": [],
+  "subsequent_runtime_proof": "restored-run-independent-comparison.json"
+}

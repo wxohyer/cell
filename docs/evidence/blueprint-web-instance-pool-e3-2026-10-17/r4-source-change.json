@@ -1,0 +1,42 @@
+{
+  "scope": "source-only two-file conservative Web admission window; no compiled/runtime/performance success claimed",
+  "base": "b47fb2f9b00d53f57e0247b3effcefcf244c379d",
+  "source_manifest_sha256": "1c0043ade089fa80f664a3ef872cbf0683c0210698b5813ee5c3334e4817168d",
+  "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e3-web-call-window-r01/E3-web-call-window-on-b47.patch",
+  "patch_sha256": "c4de23e0d395185f2486f4095ad8923185445002f8a2341754769e7f0dae8879",
+  "files": {
+    "blueprint_function_wasm/src/sync_execution.rs": {
+      "before_sha256": "daed87de59ed03957b082d16d0f70a6a64f1f0d96c1e29480562ce7a7761cef2",
+      "after_sha256": "90767d182e4678e16fdfdbc63578deaa295588f0bb34b03439bb516f2431e00b"
+    },
+    "blueprint_function_wasm/src/sync_web_pool.rs": {
+      "before_sha256": "44e870508a83f2b1c23b20c44eed38c34e04660e2c349227209059a78a116207",
+      "after_sha256": "4c327642c060f35d2140f8118e886c3bd332ec008119a0c0a2bd15c4bc9a9c27"
+    }
+  },
+  "checks": {
+    "baseline_both_files_equal_frozen_source_manifest": true,
+    "rustfmt_edition2024_skip_children_exit": 0,
+    "git_apply_check_against_before_exit": 0
+  },
+  "not_run": [
+    "Cargo",
+    "rustc",
+    "pure clock tests",
+    "Chrome pool tests",
+    "harness build",
+    "Web Editor actual acceptance",
+    "Native product/runtime",
+    "cost comparison"
+  ],
+  "production_scope": "wasm32-only helper and sync_web_pool; Native production cfg and App/Core/Fresh ownership unchanged",
+  "rounding_policy": "subtract 1ns once; round seconds/ms/addition downward; no longer than original wall; invalid/unrepresentable windows Deadline",
+  "gates_pending": {
+    "pure_clock": 3,
+    "chrome_pool": 5
+  },
+  "Main_base": "c83e2bc06f77c58d6baa74d3970a47cd57951656",
+  "Main_applied": true,
+  "status": "r4 clock3/0, actual ChromePool5/0/0, Web positive/cold/revoke closed; firstRun Deadline retained",
+  "retained_r3_negative": "r3-unaccepted/partial-receipt.json"
+}

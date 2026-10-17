@@ -1,0 +1,7 @@
+{
+  "attachment_projection": "complete_text",
+  "attachment_bytes": 2149,
+  "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+  "slot": "bpslot:01a146cf-0bbc-7d12-9024-82b97d616377",
+  "scope": "complete untruncated query projection; aggregates may be officially omitted; frozen file hashes independently guarded"
+}

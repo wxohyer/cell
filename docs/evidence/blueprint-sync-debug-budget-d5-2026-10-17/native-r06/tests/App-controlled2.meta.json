@@ -1,0 +1,27 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/logs/App-controlled2.json",
+    "sha256": "6e61fed38a6c47c51af0f6ccf5bb57c8496ccf0df1b396dd9ee1e946b0567406",
+    "bytes": 2852302,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "fields": {
+    "label": "App-controlled2",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+      "ui::application_run::sync_debug_budget_tests",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "cargo_build_jobs": "2",
+    "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+    "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "start_utc": "2026-10-17T08:40:37.249530+00:00",
+    "elapsed_seconds": 22.621915165989776,
+    "exit": 0,
+    "head": "ab9cd30b23ecbb036e856c673c39949fc287ac2b",
+    "source_equal": true,
+    "log_sha256": "b7fd6672549eab1af2b744a46f545627a6914a4786ebe9f639ff436617a035d7"
+  }
+}

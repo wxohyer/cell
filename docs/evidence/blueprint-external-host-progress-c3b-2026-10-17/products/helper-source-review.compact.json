@@ -1,0 +1,48 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3b-integration/helper-closure-source-review.json",
+    "bytes": 2201,
+    "sha256": "f52e6fd1e4c658b5b4201704b460603c47bbd93a55c9210ef4c9390b2ff02fde",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "pin": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+    "actual_pin_origin": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/helper-pin.json",
+    "old_recorded_closure_paths": 175,
+    "differences": [
+      {
+        "path": "blueprint_function_wasm/README.md",
+        "pinned": "79a90eabfd36944650082a62e6e0df180215ee9c6806e31de9f67f3c03ed5491",
+        "Main": "df3766a47f90fa80829f44d42d0ef92d2d1e593eea534468e0666021c4b0612a"
+      },
+      {
+        "path": "blueprint_function_wasm/src/web.rs",
+        "pinned": "722deaac1a8a88f74fc697fd1ec98af35c2a35fc6727b174790865f885dde8da",
+        "Main": "d17bdce840dc999a0625085a1f2739c27a6c7b53c75eadd7eb2a0bf040c97ea4"
+      },
+      {
+        "path": "blueprint_function_wasm/web/runner.js",
+        "pinned": "bcde6e911fc20e4a369d04753db77201969bfe53ddf02f301281abf172f5e409",
+        "Main": "4617dd4137515b53f4f10ba69c209dbb6bb2f2148822098e68e862f4c7ad7e65"
+      },
+      {
+        "path": "blueprint_function_wasm/web/runner.test.mjs",
+        "pinned": "07810216b47ad8a76a8ac1a7601653296eeed1ce99f39dc000c6ee6919d60560",
+        "Main": "2c4201cd73408ed1a2cf2f113b52799a83e39e7bc587facec9e0d516c49adb39"
+      }
+    ],
+    "no_binary_cache_or_signature_operation": true,
+    "not_new_Cargo_metadata_proof": true,
+    "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3b-integration/source-snapshot.json",
+    "source_snapshot_sha256": "c15632321e0dfe219bd13c36e0a0745926fa4fc5e0dbb68d76964a0df56f0b45",
+    "Native_production_and_root_lock_manifests_byte_equal_to_recorded_fa53_closure": true,
+    "differences_excluded_from_Native_helper_cfg": {
+      "blueprint_function_wasm/README.md": "documentation",
+      "blueprint_function_wasm/src/web.rs": "lib.rs cfg all(target_arch=wasm32, feature=web-backend)",
+      "blueprint_function_wasm/web/runner.js": "Web copied JS asset, no Native include",
+      "blueprint_function_wasm/web/runner.test.mjs": "Node test"
+    },
+    "reuse_decision": "fa53 may be reused after actual binary SHA/strict signature verification and controlled deployment/pin; old source receipts not claimed as this Main gate",
+    "new_helper_required_by_source_change": false
+  }
+}

@@ -948,6 +948,15 @@ impl CellEditor {
                 let report = {
                     let mut shared = self.application_run_ui.shared.borrow_mut();
                     let live = shared.as_mut().ok_or("运行已退休")?;
+                    if live.run.session().debug_selection().as_ref() != Some(&lease) {
+                        return Err("调试暂停租约已过期".into());
+                    }
+                    let epoch = self
+                        .application_run_ui
+                        .library_advance
+                        .work_epoch()
+                        .ok_or("运行驱动预算代次耗尽")?;
+                    live.host.begin_library_advance_for_epoch(epoch);
                     live.run
                         .session_mut()
                         .debug_advance(&lease, &mut live.host)
@@ -1093,6 +1102,20 @@ impl CellEditor {
             } else {
                 lease
             };
+            if live.run.session().debug_selection().as_ref() != Some(lease) {
+                return Err("调试暂停租约已过期".into());
+            }
+            if !matches!(
+                command,
+                ::blueprint::DebugCommand::Cancel | ::blueprint::DebugCommand::Continue
+            ) {
+                let epoch = self
+                    .application_run_ui
+                    .library_advance
+                    .work_epoch()
+                    .ok_or("运行驱动预算代次耗尽")?;
+                live.host.begin_library_advance_for_epoch(epoch);
+            }
             match granularity {
                 Some(granularity) => live.run.session_mut().debug_control_with_granularity(
                     lease,

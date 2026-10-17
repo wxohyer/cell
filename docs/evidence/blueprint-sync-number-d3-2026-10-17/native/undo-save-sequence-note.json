@@ -1,0 +1,18 @@
+{
+  "utc": "2026-10-17T04:59:03.964549+00:00",
+  "classification": "acceptance sequence confused explicit manual-save checkpoint with author edit",
+  "design_source": "project/README.md: manual Checkpoint preserves UndoSave; autosave Preserve does not add checkpoint",
+  "observed": {
+    "apply_change4": {
+      "cursor": "0->1",
+      "undo_len": 1,
+      "body": 4
+    },
+    "save4": "adds manual save checkpoint",
+    "undo4_redo4_restore3": "saved asset revision/dirty and save checkpoint move; body remains4",
+    "final_save": "new checkpoint; not proof body3"
+  },
+  "recovery": "explicit Undo final save checkpoint (body4), Undo original author delta (body3), Redo author (4), Undo author (3), Save then cold reopen; every step query exact value",
+  "production_change_required": false,
+  "scope": "original operations retained; no blind replay, no changed author bytes outside formal commands"
+}

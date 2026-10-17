@@ -1,0 +1,91 @@
+{
+  "status": "formal_handler_saved_baseline_ready_for_gui_missing_source_trial",
+  "project_revision": 7,
+  "document_revision": 12,
+  "dirty": false,
+  "node_count": 3,
+  "wire_count": 3,
+  "handler": {
+    "id": "bphandler:01a13dd8-1302-7fc0-8d1e-e620ed7372b9",
+    "event": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "graph": "bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "target": null,
+    "host_event": "blueprint.ready"
+  },
+  "event": {
+    "host_event": "blueprint.ready",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "id": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "name": "blueprint.ready",
+    "parameters": []
+  },
+  "actual_pin_relations": [
+    {
+      "kind": "blueprint.connected_to",
+      "label": null,
+      "source": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862/pin/bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a"
+        },
+        "kind": "blueprint.pin"
+      },
+      "target": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:d67feab2-3658-5c03-a840-9c9a929e1333"
+        },
+        "kind": "blueprint.pin"
+      }
+    },
+    {
+      "kind": "blueprint.connected_to",
+      "label": null,
+      "source": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862/pin/bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459"
+        },
+        "kind": "blueprint.pin"
+      },
+      "target": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69"
+        },
+        "kind": "blueprint.pin"
+      }
+    },
+    {
+      "kind": "blueprint.connected_to",
+      "label": null,
+      "source": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3/pin/bppin:97df694f-9748-55f9-b6b9-7f9c8d519a2c"
+        },
+        "kind": "blueprint.pin"
+      },
+      "target": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862/pin/bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3"
+        },
+        "kind": "blueprint.pin"
+      }
+    }
+  ],
+  "library_import_and_exact_callable_and_typed_overrides_unchanged": true,
+  "package_source": null,
+  "save": "Query15 still dirty; fresh Query16 before attempting Save was already clean, so no Save prepare/apply was issued. Actual autosave completed.",
+  "original_28_baseline_unchanged": true,
+  "no_run_attempt_by_this_agent": true,
+  "baseline_sha256": "bf1c4ebfb9ec03d6a1252e0c13fed162202f493f424e78bfb002edc4d48aa184"
+}

@@ -1,0 +1,23 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/actual-original-C3b-QA-guest.json",
+    "bytes": 2650188,
+    "sha256": "1d3f80e3f788251119b1a66296722b0e3dcf41eed577df7625eef96e5791e012",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "actual-original-C3b-QA-guest",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell",
+    "argv": [
+      "node",
+      "--test",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/original-C3b-QA-actual.test.mjs"
+    ],
+    "start_utc": "2026-10-17T01:40:44.701014+00:00",
+    "elapsed_seconds": 5.251549792010337,
+    "exit": 0,
+    "head": "a5b7f59b2b7dbfeaf76ea9afd9dfac932354dc6a",
+    "source_equal": true,
+    "log_sha256": "e00f2ded994b58bb2dff014d351502a267669e2d51ef44ba8ed3f16c87c961bc"
+  }
+}

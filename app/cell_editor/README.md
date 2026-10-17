@@ -5,6 +5,18 @@ Linux提供“在文件管理器中显示”。支持资源、目录与项目根
 Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。
 语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
 
+项目外部函数包的导入、Task 使用、来源恢复、升级和本次执行授权见
+[项目函数库](docs/function-libraries.md)。
+Native 三 profile 外部 Task 使用专用子进程，可信 helper 构建/发行、失败关闭与验收配方见
+[Native 函数 helper](docs/native-function-helper.md)。C3a 已通过正式 App 自动门、Native/Bridge/Web
+产品构建与 macOS 签名检查；Main cfgtest 清理版在独立缓存官方 clean 后重验 Task38/0、
+正式 source2/0，9084项源在测试窗口不变。v1 生产闭包等价与 wasm r05 继承分列记录；
+Scalar/Typed/Buffer Web 已分别通过实际运行与同项目冷重开复跑；Native 三类首轮及
+新进程冷开已完成；missing/tamper拒绝及精确child crash的实际UI、原作者与Stop/Save已核对，
+故障后两次正式作者事务/标题恢复、逻辑reopen及清洁PATH/已知源码根read-deny新进程
+三profile也已实际验证。Linux/UX及完整OS边界单列，不代表C3b或整个M6C完成，见
+[本版证据](../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md)。
+
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 复用的树组件，不能作为
@@ -25,6 +37,67 @@ Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，�
 格式边界见[当前格式基线](../../docs/architecture/format-baseline.md)，本次自动验证与窗口验收限制见
 [格式与相机实施记录](../../docs/development/evidence/format-baseline-camera-2026-10-04/README.md)。
 2026-09-27 的审查阶段见[历史修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
+
+## 内置蓝图函数库
+
+组合根在 `builtin_function_libraries.rs` 使用函数标签注册 `org.cell.standard`，实现发布为
+`cell-standard-1`。第一组包含线性插值、限制范围、映射范围、字符串字符数、字符串拼接、
+最小值与最大值；最后一个函数一次计算提供两个输出。字符串字符数按 Unicode scalar 计数，
+并非 UTF-8 字节数或视觉字形数。范围错误使用已声明业务错误，非有限结果由共同函数边界拒绝。
+
+Palette 的函数条目与自动化能力查询中的 `builtin_function_libraries` 来自同一只读目录。
+点击/拖入条目转为 `CreateLibraryCall` 作者意图，再经 `blueprint.library_call_create` Project Command；
+Agent/CLI 使用相同操作和当前图完整 SemanticRef。作者保存精确发布引用、签名、引脚及参数，
+编译器从组合根冻结目录核验真实实现；运行使用实际 SDK wrapper，不执行节点保存的描述文本。
+`PreparedRunInput` 保存此次运行的函数目录，编译 fingerprint 纳入精确引用，活动运行不追随作者升级。
+
+生产目录另提供 `org.cell.diagnostic` / `cell-diagnostic-1` 的“分片 SHA-256 迭代”compute Task。
+seed 最多 4096 UTF-8 字节，迭代轮数 1..1,000,000，默认 65,536；先计算 seed 的 SHA-256，
+再对固定 32 字节摘要迭代，输出 64 字符 hex。进度来自实际迭代次数，“计算完成，等待输出接纳”
+与 Runtime 的“输出已接纳”分开显示。首条进度打开现有输出面板一次，最多 8 行、每秒 10 次投影；
+暂停不运行工厂或分片，停止、Owner 退休及本次运行撤权取消工作。独立调试取消保留原完成计数并
+显示“已取消”，不终结同次 invocation 中其他已接纳调用。输出面板“撤销诊断授权”
+及 Bridge `run.diagnostics.revoke` 共用当前 Run 和授权代次检查，不写作品或持久权限。
+诊断能力只授权此确切可信内置发行，不开放旧外包 profile 的 imports。Rust 分片是可信协作计算，
+不提供任意 Rust 回调的抢占或堆内存沙箱。实施范围与验收门见
+[M6B1 方案](../../docs/development/blueprint-function-library-m6b1-plan.md)及
+[双端验收](../../docs/evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
+
+M6B2a 在组合根接入 `org.cell.ui_value` / `cell-ui-value-1` 的“读取控件数值”和
+“设置控件数值”。LibraryCall Inspector 的“对象绑定”选择正式 LocalTarget BindingId，
+与输入值分开保存；编译冻结目标要求，Runtime 从真实实例 plan/对象/来源签发短借用上下文。
+读写使用原 Runtime UI 模型，敏感值和非 Number 拒绝；设置沿原控件规则归一化，后继读取
+取得实际值。中央策略只批准这个确切发行及当前真实 Run，read/write 分别检查。
+输出面板“撤销对象函数权限”和 Bridge `run.ui_value.revoke` 使用同一 Run/授权代次 helper；
+停止或新 Run 不继承旧授权状态，运行值不写入作品或 Undo。该版已完成Native/Web v2实际验收；完整App原红与修后模块结果、feature-off限制见
+[本版证据](../../docs/evidence/blueprint-ui-value-2026-10-16/README.md)。范围、字段映射及后继对象能力见[M6B2 方案](../../docs/development/blueprint-function-library-m6b2-plan.md)。
+
+M6B2b 组合根接入 `org.cell.scene_animator` / `cell-scene-animator-1` 的“读取动画秒数”与
+“定位动画秒数”。首版只批准 Scene Owner 的 Scene endpoint，Inspector 从同一作者版本的
+真实 Animator LocalTarget 中选目标；Prefab endpoint 明确拒绝。函数值是当前 Clip 的局部秒数，
+读写均使用原 Scene 动画驱动，普通帧采样提交后在下一 VM slice 前使全局 Query 缓存失效。
+输出面板分别提供动画读取与定位撤权按钮，Bridge `run.scene_animator.revoke` 使用同一
+当前 Run/授权代次 helper，`access` 必须为 `read` 或 `seek`。App 正式来源回归与可选 QA 项目导出
+配方见[Scene Animator 对象函数](docs/scene-animator-library.md)；编译、测试与双端实际验收待中心集成记录。
+
+M6B2c 组合根接入 `org.cell.ui_public_property` / `cell-ui-public-property-1` 的“读取公开数值”与
+“设置公开数值”。作者选择正式 UI Resource 的完整公开 Property import，`public_target` 接真实
+Owner/Instance Handle；上下文为独立 `UiPublicPropertyNumber`。读取使用实际 SDK Query wrapper，
+设置使用真实 SDK Task 工厂、原 Runtime 目标 FIFO、类型化回执和原 continuation。输出面板与
+Bridge 分别撤销本次 Run 的 read/write 权限，运行变量不写作者或 Undo。正式作者流程、边界、
+回归与可选 QA 导出见[UI 公开 Number 函数库](docs/ui-public-property-library.md)；中心编译与双端
+实际验收仍单独记录。
+
+蓝图 Self 仍是行为 Instance handle；对象上下文要求真实 UiWidget 或 Animator，不按名字、整数
+或 Self 推断对象。公开属性上下文保留原完整接口身份与真实 receiver，不构造 ObjectKind。
+项目外部函数包已支持 scalar、buffer、
+typed 三种正式 Task profile，导入、精确来源、复合参数编辑与执行授权见
+[项目函数库](docs/function-libraries.md)。
+
+无窗口回归从正式 Command 创建节点，检查 Undo/Redo、冻结运行输出和保存重开；它不能代替
+真实 Native/Web 窗口的节点面板、连线与视觉验收。当前阶段证据见
+[函数库实施进度](../../docs/development/blueprint-function-library-progress.md)，完整边界见
+[函数库设计](../../docs/architecture/blueprint-function-library-design.md)。
 
 ## 项目入口与运行目标
 
@@ -92,6 +165,32 @@ scalar 修改时解码完整 UI。切回 Layout（包括跨表面晚到 Accepted
 作者页签切换或作者版本变化保留当前冻结运行，新的运行再读取当前作者状态。
 相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
 `project_controller/entrypoints.rs`；运行冻结和实际 Host 仍由 `ui/application_run.rs` 组合。
+
+## 导出已保存运行包
+
+“文件 → 导出已保存运行包 → Native… / Web…”通过统一 `CellEditorCommand` 请求当前项目 main。
+导出沿 `SavedPublished` 冻结最后保存正文、正式编译并核完整保存依赖；现有 dirty 作者状态保留，
+不自动 Save，也不改变 PR、历史或作者游标。必须先有可用的已保存入口；缺包、坏包、目标未注册
+profile、来源或修订变化均明确拒绝。
+
+两个目标均只接受当前正式 Task 适配器精确注册的 `cell.scalar.v1`、`cell.buffer.v1`、
+`cell.typed.v1`；静态核验不会运行 guest 或创建执行授权。旧项目或已替换 Session 的迟到结果
+不交给当前项目保存。成功字节复用已有资源包保存器，Native 选择项目外 `.cellpack` 位置，Web
+走浏览器资源包下载。交付包仍是 CELLPKB1/schema 1；`cell.run_release_report` schema 1 是有界
+派生核验报告，当前 GUI 仅交付包字节。
+
+Native 静态 publisher 7 项、真实 Controller 3 项通过；两个 target 在同一 Native 测试进程核验。
+正式菜单路由已接入；后续实际GUI导出两包、Native新项目导入/批准/隔离冷缓存复跑与Web导入编辑/
+冷reload复跑有独立证据。最新constructor修补后完整 App为1159 passed、0 failed、50 ignored，367.14s、exit0；
+先前1157快照、随后recipe-worker fixture失败与修正完整保留；wasm all-targets也exit0、12.73s，
+警告保留。UI构造参数的实际Native表单与完整保存冷重开见
+[D4F](../../docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)；
+兼容重绑定的完整Undo/Redo、缺来源拒绝、冷重开和GUI精确恢复后授权运行见
+[M5D](../../docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md)。
+各轮失败与测试修正保留。Native冷缓存不等于OS断网；Web采用完整本地静态服务形态，
+不宣称禁用loopback或airplane时可reload；constructor新构建完整本地静态库存65项与11文件HTTP重放通过，旧库存保留，recipe另列。
+GUI原件见 [M5C](../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
+源码、原始失败与精确范围见 [M5B 证据草稿](../../docs/evidence/blueprint-function-library-m5b-2026-10-15/README.md)。
 
 ## 渲染配方作者编辑
 
@@ -748,6 +847,18 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
+Trunk 的 Web 开发默认使用继承 `dev` 的独立 `web-dev` profile，整体 `opt-level=2`，
+`cell_blueprint_function_wasm` 与 `blueprint` 两包显式设为 3，保留 debug assertions
+和 overflow checks，并继承既有 dev 包级配置。Native `dev` 配置不变，原调用预算与
+Fresh 默认也不变。显式开发构建可用
+`trunk build --locked --offline --cargo-profile web-dev`。Rust 入口的
+`data-cargo-profile-release="release"` 在 release 模式中覆盖开发默认值，因此
+`trunk build --release` 与 `TRUNK_BUILD_RELEASE=true trunk build` 均继续使用 release；
+显式发布配方也可写为 `trunk build --release --cargo-profile release --locked`。
+Trunk 的 release 专用 HTML 属性优先于配置和 CLI 的 profile 字段；release 模式按此入口
+固定选择 release。自定义 profile 使用独立的 Web 产物目录，首次构建需准备依赖缓存，
+后续版本沿该目录增量构建。
+
 默认 feature `memory-first-authoring` 为生产 GUI 与无窗口 Command 共同启用真实
 Blueprint/UI/Scene、Material、RenderRecipe 与 HDR 导入的内存接受、统一历史、独立保存发布与恢复。
 `memory-authoring-test` 是现有集成调用方和 cfg 的兼容别名，不是运行时测试开关。
@@ -1089,3 +1200,64 @@ Native/wasm 全目标编译已通过，不代替浏览器交互、GPU 像素或 
 正式冻结输入中，每个行为程序必须具有同键的 `InstanceBindingPlan` 和匹配的精确代码来源；
 缺失计划直接拒绝，不再回退到具体绑定登记。静态 UI/Scene/Prefab 没有行为程序时仍可准备、
 绑定对象和公开 UI slots。构造公开属性只消费已登记的类型化签名；不猜测标量兼容类型。
+
+M6C3b 显式外部 Host Task 进度接入原 Run 诊断授权、原 Runtime 观测许可与 completion FIFO。
+Main 本版129项实际测试通过（合同21、平台19、App16、JS73，0 failed/ignored），
+真正 Main Web r2 产品已构建；冻结 Native 产品经 Main 生产闭包等价及实际文件/签名复核后复用，
+原实际首轮及正常 Quit 后新进程冷开均显示8390656、4096/4096 Accepted，作者Query、
+history/cursor、Stop及空Save保持。真正Main r2已实际完成Web首轮与冷开：每轮8390656一次、4096/4096 Accepted、项目完成，
+Stop/Save已做，冷开footer无更改。最新C4组合反馈与旧红仍单列，不扩写Web机器作者查询。协议见
+[外部进度接入](docs/external-host-progress.md)，本轮来源、实际门、历史红与产品边界见
+[本版证据](../../docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
+
+M6C3c 进一步将原公开Property Number接到独立外部Task profile，读取原公开变量、写入原
+目标FIFO并等待typed ACK，包执行和读/写grant分别核验。源码、实际门与QA导出见
+[公开Number外部Host](docs/external-public-number.md)。冻结候选Native/Web首轮和冷开已取得
+各自原源实证。本轮Main已完成Node80、原HostQA真实guest接新Rust validator/生产JS链2项，
+shared validator、bindgen及真正Web r2构建均通过。Native2870项完整输入经仅cfgtest模块
+声明顺序正规化等价，保留原组件结果和1bba产物身份，不制造Main新App19。
+真正Main r2现已实际完成首轮/冷开：同Run42.5/0与三按钮，每轮一次RootActivate；
+第三新Run先撤write再首次Activate，确切写路径被拒，StopSave无更改。该负向不宣称guest已执行、
+回滚/读取撤权/中途race或Web机器模型值。候选窗口和自动负向仍分源。见
+[本版证据](../../docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
+
+M6C3d 的[Scene Animator外部Task](docs/external-animator.md)沿原BindingId/Scene来源，由
+Runtime owned身份许可在safe point重建短借用proof，读sample.seconds、严格seek并保持
+原epoch与授权规则。Main现按最终同版80路径接入，Native2890与有效Wasm9059输入严格等价，
+保留原30e产品及App19/Scene2/export/Console/Actor各自实际scope，不制造Main新App24。
+本轮复用已修Host wrapper的固定Web产品及原JS87/Rust链2；其全局C4+fix身份保留，Native
+C4代码不进入Main或Wasm。Root须将18135切向该字节产品，重新核14HTTP资产后做同ActorQA
+first/cold及五值/StopSave，现已完成实际收证：新Run79bd5a5cbd4b/0873d266f5dc，
+同ActorQA两模型、各五Print、未授权拒绝与确切7cb授权、Stop/无更改Save。每轮仅一runtime帧，
+不称时序运动或新Main构建。原Native诊断r03与普通cold均complete/
+监督exit0、原作者/StopSave精确；旧02c68窗口与r02呈现异常保持原来源，未定因，不据后继
+成功宣称修复。当前身份、组件scope和待补字段见
+[本版证据](../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
+
+M6C4已最小接入可信Native helper资源策略：Job前降低并回读CORE/CPU/FD，macOS非root另限NPROC；原deadline、授权、FIFO和reap信用不变。原88产品经Native2891源码等价保留身份，原组件/controls及两轮Native实际首冷/StopSave/正常exit0分别继承；GUI父RLIMIT与失败71未实测，不称完整OS沙箱。Web按9059有效输入继承C3d同14产品及其新字节Actorfirst/cold，无变化不新Trunk。最终Main review/commit仍待Root，D/E未因此关闭。见[资源策略](../../blueprint_function_wasm/docs/native-process-resource-policy.md)和[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
+
+
+M6D3 [同步Number Function](docs/sync-number-functions.md)可用数据口计算Number结果，沿用包导入、
+Inspector、Undo/Redo、保存和本次执行授权。r3受影响17项及Native/Web实际7/9/冷开、作者操作、
+撤权流程已完成；同advance首次真实工作才开始2ms、不续期，空队列不计时、8192不变。
+实际仍有一次saved0截止拒绝，唯一新Run输出1不抹掉原红，也不保证每次Run及时成功。
+来源与限制见[本阶段证据](../../docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
+
+M6D4 新增独立 `cell.sync-number-errors.v1` 与显式同步错误捕获；普通传播仍为纯数据，
+只有用户选择 Capture Business 才出现同步成功/失败流。trap/预算/权限/取消不可捕获，
+规则与本阶段验收状态见[同步业务错误](docs/sync-number-business-errors.md)。
+
+
+M6D5 [同步Function调试](docs/sync-debug-budget.md)沿用现有暂停/步入/继续/停止，
+同driver epoch共享原预算和完整调用身份，不因同帧两次normal推进或每Function续费。
+旧Native r03完整Debug/13项与新r06普通7/父2项分别留源；Webr10规范高层4步单7/手动Stop、
+独立Continue Run7、Save冷开普通7已取得实际证据。原Deadline与unknown3不改绿、不猜因果；
+Web无机器clock/完整作者查询，原空白Runtime图不称可见7。见[本阶段证据](../../docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
+
+
+M6E4 [App同步实例复用](docs/sync-instance-reuse.md)默认Fresh，显式qualified-one-slot按完整身份保留单槽。
+Native r06两模式/保存冷开与Web r11v1首两模式七0、Save冷开/重授/撤权均已实际完成，内部1+5只引组件1。
+共享Console修复保独立Output选择及Activity初始化，v2双端无作者页Output真实选择/Copy及唯一mount0已验，不改挂旧后端结果。
+平台政策Native2ms/Web4ms跨builtin+sync共享advance，8192/poll256/epoch/onceanchor保持，无call续期或性能收益。
+原Web2ms typed拒绝保历史；37为最初无Button导出，当前保存Button源61文件。见
+[E4证据](../../docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。

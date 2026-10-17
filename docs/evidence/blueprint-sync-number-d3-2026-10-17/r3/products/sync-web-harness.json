@@ -1,0 +1,22 @@
+{
+  "scope": "New r3 exact SDK/browser artifact compiled after coordinate fix; actual Chrome3 pending, wait compiler-idle window",
+  "wasm": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/harness/sync-web.wasm",
+  "sha256": "e2116fa933261dfe047733b1ab22c3cf064a681615601a0e563a2d0f648986a5",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/source.json",
+  "serve_recipe": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/wasm-bindgen-test-runner",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/harness/sync-web.wasm",
+      "--nocapture"
+    ],
+    "env": {
+      "NO_HEADLESS": "1",
+      "WASM_BINDGEN_TEST_ADDRESS": "127.0.0.1:18211",
+      "WASM_BINDGEN_TEST_TIMEOUT": "120",
+      "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/tmp",
+      "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home"
+    }
+  },
+  "no_Browser_UI_operated": true,
+  "original_target_wasm": "/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/sync_web-54bcbfaeb3d7b67a.wasm"
+}

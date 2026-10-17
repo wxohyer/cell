@@ -1,5 +1,6 @@
 use crate::events::value_bytes;
 use crate::{RunSession, RuntimeError, RuntimeErrorKind, RuntimeResult};
+use blueprint::BytesCopyReservation;
 use blueprint::*;
 use blueprint_definition::{BindingId, VariableId};
 use std::{collections::BTreeMap, sync::Arc};
@@ -76,17 +77,17 @@ impl BehaviorInstance {
                     "binding initializer variable is undeclared",
                 )
             })?;
-            variables.insert(*variable, checked_value(*expected, value)?);
+            variables.insert(*variable, checked_value(expected, value)?);
         }
         for (id, value) in overrides {
             let (expected, _) = program.variables.get(&id).ok_or_else(|| {
                 RuntimeError::new(RuntimeErrorKind::TypeMismatch, "unknown variable override")
             })?;
-            let value = checked_value(*expected, value)?;
+            let value = checked_value(expected, value)?;
             variables.insert(id, value);
         }
         for (id, value) in &variables {
-            let expected = program.variables[id].0;
+            let expected = &program.variables[id].0;
             if matches!(expected, ValueType::Typed(_)) {
                 blueprint::validate_typed_value(
                     &program.types,
@@ -156,11 +157,11 @@ impl BehaviorInstance {
                 "variable does not belong to this instance",
             )
         })?;
-        let value = checked_value(*expected, value)?;
+        let value = checked_value(expected, value)?;
         if matches!(expected, ValueType::Typed(_)) {
             blueprint::validate_typed_value(
                 &self.program.types,
-                *expected,
+                expected,
                 &value,
                 Default::default(),
             )
@@ -200,49 +201,61 @@ pub(crate) struct PreparedProgramRecord {
 }
 
 impl RunSession {
-    // Pointer identity is safe only while the cached prepared program strongly
-    // owns the exact immutable program. Asset and definition IDs are not keys.
-    pub(crate) fn prepare_program_candidate(
-        &self,
+    pub(crate) fn prepare_program_reserved(
+        &mut self,
+        owner: OwnerHandle,
         program: Arc<CompiledProgram>,
-    ) -> RuntimeResult<Arc<PreparedProgram>> {
-        let key = Arc::as_ptr(&program) as usize;
-        if let Some(record) = self.prepared_programs.get(&key) {
+    ) -> RuntimeResult<(Arc<PreparedProgram>, Option<BytesCopyReservation>)> {
+        crate::type_source_boundary::validate_program_type_sources(&program, &self.library_types)?;
+        let pointer = Arc::as_ptr(&program) as usize;
+        if let Some(record) = self.prepared_programs.get(&pointer) {
             if !Arc::ptr_eq(record.prepared.program(), &program) {
                 return Err(RuntimeError::new(
                     RuntimeErrorKind::Protocol,
                     "prepared program identity differs from its registry key",
                 ));
             }
-            return Ok(record.prepared.clone());
+            return Ok((record.prepared.clone(), None));
         }
-        let index_limit = self
+        let available = self
             .limits
             .live_bytes
-            .checked_sub(self.live_bytes())
-            .and_then(|bytes| bytes.checked_sub(Self::prepared_record_overhead()))
+            .checked_sub(self.bytes_budget_live())
             .ok_or_else(|| {
                 RuntimeError::new(
                     RuntimeErrorKind::Budget,
-                    "prepared program registry exceeds session capacity",
+                    "prepared candidate exceeds session capacity",
                 )
             })?;
-        let prepared = PreparedProgram::prepare_with_index_budget(program, index_limit)
+        let cost = PreparedProgram::preflight_cost(&program, available, MAX_PREPARED_SCRATCH_BYTES)
             .map_err(prepared_program_error)?;
-        let bytes = Self::prepared_record_bytes(&prepared)?;
-        if self
-            .live_bytes()
-            .checked_add(bytes)
-            .is_none_or(|total| total > self.limits.live_bytes)
+        let bytes = cost
+            .index_bytes
+            .checked_add(cost.scratch_bytes)
+            .and_then(|bytes| bytes.checked_add(Self::prepared_record_overhead()))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "prepared candidate reservation overflow",
+                )
+            })?;
+        let credit = self.reserve_bytes_copy(owner, bytes)?;
+        #[cfg(test)]
         {
+            self.prepared_candidate_build_attempts += 1;
+        }
+        // preflight and preparation inspect the same immutable Arc. The guard
+        // remains through variable/source canonicalization until cache publish.
+        let prepared = PreparedProgram::prepare_with_index_budget(program, cost.index_bytes)
+            .map_err(prepared_program_error)?;
+        if prepared.index_bytes() > cost.index_bytes {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
-                "prepared program index exceeds session capacity",
+                "prepared candidate exceeded reserved cost",
             ));
         }
-        Ok(prepared)
+        Ok((prepared, Some(credit)))
     }
-
     fn prepared_record_overhead() -> usize {
         std::mem::size_of::<(usize, PreparedProgramRecord)>() + 3 * std::mem::size_of::<usize>()
     }
@@ -314,7 +327,12 @@ pub(crate) fn prepared_program_error(message: String) -> RuntimeError {
         "prepared program index budget exhausted"
         | "prepared graph node budget exhausted"
         | "prepared graph pin budget exhausted"
-        | "prepared validation scratch budget exhausted" => RuntimeErrorKind::Budget,
+        | "prepared validation scratch budget exhausted"
+        | "library capture validation exceeds structure budget"
+        | "library capture validation exceeds work budget"
+        | "library capture validation exceeds graph depth"
+        | "library capture validation scratch overflow"
+        | "library capture validation exceeds scratch/graph budget" => RuntimeErrorKind::Budget,
         _ => RuntimeErrorKind::Protocol,
     };
     RuntimeError::new(kind, message)
@@ -324,17 +342,22 @@ pub(crate) fn invocation_constructor_error(message: String) -> RuntimeError {
     let kind = match message.as_str() {
         "invocation private control budget exhausted"
         | "execution retained data budget exhausted"
-        | "execution value size budget exhausted" => RuntimeErrorKind::Budget,
+        | "execution value size budget exhausted"
+        | "execution Bytes processing budget exhausted" => RuntimeErrorKind::Budget,
         _ => RuntimeErrorKind::Protocol,
     };
     RuntimeError::new(kind, message)
 }
 
-pub(crate) fn checked_value(expected: ValueType, value: Value) -> RuntimeResult<Value> {
+pub(crate) fn checked_value(expected: &ValueType, value: Value) -> RuntimeResult<Value> {
     if value == Value::None
         && matches!(
             expected,
-            ValueType::Object | ValueType::Any | ValueType::Handle | ValueType::Resource
+            ValueType::Object
+                | ValueType::Any
+                | ValueType::Handle
+                | ValueType::Resource
+                | ValueType::Bytes
         )
     {
         return Ok(Value::None);
@@ -345,11 +368,15 @@ pub(crate) fn checked_value(expected: ValueType, value: Value) -> RuntimeResult<
         Value::Color(v) => v.iter().all(|v| v.is_finite()),
         _ => true,
     };
-    if !finite || !expected.can_cast_from(value.value_type()) {
+    if !finite || !expected.can_cast_from(&value.value_type()) {
         return Err(RuntimeError::new(
             RuntimeErrorKind::TypeMismatch,
             "invalid runtime variable value",
         ));
+    }
+    // An owned value already in its target type needs no backing copy.
+    if value.value_type() == *expected || *expected == ValueType::Any {
+        return Ok(value);
     }
     value.cast_to(expected).ok_or_else(|| {
         RuntimeError::new(

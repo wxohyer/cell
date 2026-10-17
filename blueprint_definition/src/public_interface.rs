@@ -24,6 +24,8 @@ pub struct DeclarationSource {
 #[serde(deny_unknown_fields)]
 pub struct PublicInterfaceSignature {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_library_types: Vec<LibraryImport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_import_types: Vec<ImportedTypeContract>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declaration_source: Option<DeclarationSource>,
@@ -57,6 +59,43 @@ pub struct PublicInterfaceProperty {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<EventId>,
 }
+/// A precise public contract address, never a bare TypeId fallback.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublicTypeAddress {
+    Definition {
+        source: DeclarationSource,
+        type_id: TypeId,
+    },
+    Library {
+        import: LibraryImportId,
+        type_id: TypeId,
+    },
+}
+impl PublicTypeAddress {
+    pub fn type_id(self) -> TypeId {
+        match self {
+            Self::Definition { type_id, .. } | Self::Library { type_id, .. } => type_id,
+        }
+    }
+}
+pub enum PublicTypeContract<'a> {
+    Definition {
+        source: DeclarationSource,
+        declarations: &'a [TypeDeclaration],
+    },
+    Library {
+        import: &'a LibraryImport,
+    },
+}
+impl<'a> PublicTypeContract<'a> {
+    pub fn declarations(&self) -> &'a [TypeDeclaration] {
+        match self {
+            Self::Definition { declarations, .. } => declarations,
+            Self::Library { import } => &import.library.types,
+        }
+    }
+}
+
 fn invalid(message: &str) -> DefinitionError {
     DefinitionError::InvalidDeclaration(message.into())
 }
@@ -88,6 +127,33 @@ impl PublicInterfaceSignature {
                     ));
                 }
             }
+        }
+        let mut library_ids = BTreeSet::new();
+        let mut library_namespaces = std::collections::BTreeMap::new();
+        let mut library_logical_ids = std::collections::BTreeMap::new();
+        for import in &self.required_library_types {
+            if !library_ids.insert(import.id) {
+                return Err(DefinitionError::DuplicateIdentity);
+            }
+            import.validate(Default::default())?;
+            let owner = import.reference_owner.ok_or_else(|| {
+                invalid("readonly library type contract requires actual reference owner")
+            })?;
+            if owner.project != self.qualified.project {
+                return Err(invalid(
+                    "library reference owner belongs to another project",
+                ));
+            }
+            if library_namespaces
+                .insert(import.library.namespace, &import.library.id)
+                .is_some_and(|old| old != &import.library.id)
+                || library_logical_ids
+                    .insert(&import.library.id, import.library.namespace)
+                    .is_some_and(|old| old != import.library.namespace)
+            {
+                return Err(invalid("library identity/namespace relationship changed"));
+            }
+            total = total.saturating_add(import.library.types.len());
         }
         if total > 64 {
             return Err(DefinitionError::Budget);
@@ -130,6 +196,15 @@ impl PublicInterfaceSignature {
                         .required_import_types
                         .iter()
                         .any(|c| c.import == import && c.types.iter().any(|t| t.id == type_id)),
+                    PinType::LibraryType { import, type_id }
+                    | PinType::ImportedLibraryType {
+                        library: import,
+                        type_id,
+                        ..
+                    } => self
+                        .required_library_types
+                        .iter()
+                        .any(|i| i.id == import && i.library.types.iter().any(|t| t.id == type_id)),
                     _ => true,
                 };
                 if !nominal_valid
@@ -169,17 +244,43 @@ impl PublicInterfaceSignature {
     }
 
     pub fn text_bytes(&self) -> usize {
-        self.inputs
+        self.required_library_types
             .iter()
-            .chain(&self.outputs)
-            .map(|p| p.name.len())
-            .sum()
+            .map(LibraryImport::text_bytes)
+            .sum::<usize>()
+            .saturating_add(
+                self.inputs
+                    .iter()
+                    .chain(&self.outputs)
+                    .map(|p| p.name.len())
+                    .sum::<usize>(),
+            )
     }
 }
 /// Produces a signature only from the target's actual declaration. Caller projections are never authority.
 pub fn public_interface_signature(
     definition: &BlueprintDefinition,
     qualified: QualifiedInterface,
+) -> Result<PublicInterfaceSignature, DefinitionError> {
+    public_interface_signature_impl(definition, qualified, None)
+}
+/// Actual readers provide the real code owner; a Shared endpoint is not that owner.
+pub fn public_interface_signature_with_source(
+    definition: &BlueprintDefinition,
+    qualified: QualifiedInterface,
+    source: DeclarationSource,
+) -> Result<PublicInterfaceSignature, DefinitionError> {
+    if source.project != qualified.project || source.definition != definition.id {
+        return Err(invalid(
+            "actual declaration source identity differs from public target",
+        ));
+    }
+    public_interface_signature_impl(definition, qualified, Some(source))
+}
+fn public_interface_signature_impl(
+    definition: &BlueprintDefinition,
+    qualified: QualifiedInterface,
+    source: Option<DeclarationSource>,
 ) -> Result<PublicInterfaceSignature, DefinitionError> {
     if definition.id != qualified.definition {
         return Err(invalid("qualified definition mismatch"));
@@ -229,11 +330,16 @@ pub fn public_interface_signature(
         )?;
     }
     let signature = PublicInterfaceSignature {
+        required_library_types: public_library_type_contracts(
+            definition,
+            source,
+            inputs.iter().chain(&export.outputs).map(|p| p.data_type),
+        )?,
         required_import_types: public_import_type_contracts(
             definition,
             inputs.iter().chain(&export.outputs).map(|p| p.data_type),
         )?,
-        declaration_source: None,
+        declaration_source: source,
         required_types: public_type_closure(
             definition,
             inputs.iter().chain(&export.outputs).map(|p| p.data_type),
@@ -285,7 +391,15 @@ fn public_import_type_contracts(
             Vec<TypeDeclaration>,
         > = Default::default();
         for id in roots {
-            let (source, table) = signature.type_contract(id)?;
+            let contract =
+                signature.type_contract(signature.unique_definition_type_address(id)?)?;
+            let PublicTypeContract::Definition {
+                source,
+                declarations: table,
+            } = contract
+            else {
+                return Err(invalid("Definition contract required"));
+            };
             let mut pending = vec![id];
             let mut visited = BTreeSet::new();
             while let Some(id) = pending.pop() {
@@ -344,29 +458,124 @@ fn public_import_type_contracts(
     Ok(result)
 }
 impl PublicInterfaceSignature {
-    pub fn type_contract(
+    /// Only the existing Definition forwarding representation uses this discovery.
+    /// Multiple Definition sources remain explicitly ambiguous; Library never uses bare ID discovery.
+    pub fn unique_definition_type_address(
         &self,
         id: TypeId,
-    ) -> Result<(DeclarationSource, &[TypeDeclaration]), DefinitionError> {
+    ) -> Result<PublicTypeAddress, DefinitionError> {
         let mut matches = Vec::new();
         if self.required_types.iter().any(|t| t.id == id) {
-            matches.push((
+            matches.push(
                 self.declaration_source
-                    .ok_or_else(|| invalid("nominal public type source missing"))?,
-                self.required_types.as_slice(),
-            ));
+                    .ok_or_else(|| invalid("nominal public Definition source missing"))?,
+            );
         }
         for contract in &self.required_import_types {
             if contract.types.iter().any(|t| t.id == id) {
-                matches.push((contract.source, contract.types.as_slice()));
+                matches.push(contract.source);
             }
         }
         if matches.len() != 1 {
-            return Err(invalid("Ambiguous or missing public type source"));
+            return Err(invalid("Ambiguous or missing Definition type source"));
         }
-        Ok(matches.remove(0))
+        Ok(PublicTypeAddress::Definition {
+            source: matches[0],
+            type_id: id,
+        })
+    }
+    pub fn type_contract(
+        &self,
+        address: PublicTypeAddress,
+    ) -> Result<PublicTypeContract<'_>, DefinitionError> {
+        match address {
+            PublicTypeAddress::Definition { source, type_id } => {
+                if self.unique_definition_type_address(type_id)? != address {
+                    return Err(invalid(
+                        "exact Definition source address differs from validated unique context",
+                    ));
+                }
+                let mut matches = Vec::new();
+                if self.declaration_source == Some(source)
+                    && self.required_types.iter().any(|t| t.id == type_id)
+                {
+                    matches.push(self.required_types.as_slice());
+                }
+                for contract in &self.required_import_types {
+                    if contract.source == source && contract.types.iter().any(|t| t.id == type_id) {
+                        matches.push(contract.types.as_slice());
+                    }
+                }
+                if matches.len() != 1 {
+                    return Err(invalid(
+                        "Ambiguous or missing exact Definition type contract",
+                    ));
+                }
+                Ok(PublicTypeContract::Definition {
+                    source,
+                    declarations: matches[0],
+                })
+            }
+            PublicTypeAddress::Library { import, type_id } => {
+                let mut matches = self
+                    .required_library_types
+                    .iter()
+                    .filter(|i| i.id == import && i.library.types.iter().any(|t| t.id == type_id));
+                let value = matches
+                    .next()
+                    .ok_or_else(|| invalid("exact public Library type contract missing"))?;
+                if matches.next().is_some() {
+                    return Err(invalid("Ambiguous exact Library type contract"));
+                }
+                value.validate(Default::default())?;
+                if value
+                    .reference_owner
+                    .is_none_or(|owner| owner.project != self.qualified.project)
+                {
+                    return Err(invalid(
+                        "public Library type contract has no actual owner context",
+                    ));
+                }
+                Ok(PublicTypeContract::Library { import: value })
+            }
+        }
     }
 }
+fn public_library_type_contracts(
+    definition: &BlueprintDefinition,
+    source: Option<DeclarationSource>,
+    ports: impl Iterator<Item = PinType>,
+) -> Result<Vec<LibraryImport>, DefinitionError> {
+    let mut imports = std::collections::BTreeMap::<LibraryImportId, LibraryImport>::new();
+    for ty in ports {
+        if matches!(
+            ty,
+            PinType::LibraryType { .. } | PinType::ImportedLibraryType { .. }
+        ) {
+            let (import, _) = definition.library_type_import(ty)?;
+            let mut import = import.clone();
+            if matches!(ty, PinType::LibraryType { .. }) {
+                import.reference_owner = Some(source.ok_or_else(|| {
+                    invalid("direct library public projection requires actual code owner")
+                })?);
+            }
+            if import.reference_owner.is_none() {
+                return Err(invalid("forwarded library type reference owner is missing"));
+            }
+            if let Some(old) = imports.get(&import.id) {
+                if old != &import {
+                    return Err(invalid(
+                        "conflicting readonly library type contract identity",
+                    ));
+                }
+            } else {
+                imports.insert(import.id, import.clone());
+            }
+        }
+    }
+    Ok(imports.into_values().collect())
+}
+
 fn public_type_closure(
     definition: &BlueprintDefinition,
     ports: impl Iterator<Item = PinType>,
@@ -463,6 +672,14 @@ fn validate_public_sync_graph(
             && matches!(&node.property, NodeProperty::PublicInterface(property)
                 if property.import.and_then(|id| definition.imports.iter().find(|import| import.id == id))
                     .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
+
+        if node.template == NodeTemplate::LibraryCall
+            && node_semantics(definition, node)?.may_suspend
+        {
+            return Err(invalid(
+                "public synchronous entry cannot call a library Task",
+            ));
+        }
         if matches!(
             node.template,
             NodeTemplate::Delay

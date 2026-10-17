@@ -366,9 +366,13 @@ pub(super) fn dispatch_capture_phase(
     }
 
     let child_translation = translation + widget.children_translation();
-    if let Some(stopped) = with_event_child_mut(widget, path[depth + 1], event, |child| {
-        dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation)
-    }) {
+    if let Some(stopped) = with_semantics_event_child_mut(
+        widget,
+        path[depth + 1],
+        event,
+        bounded_edge(frame, path[depth], path[depth + 1]),
+        |child| dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation),
+    ) {
         return stopped;
     }
 
@@ -390,9 +394,13 @@ pub(super) fn dispatch_target_phase(
 
     if depth + 1 < path.len() {
         let child_translation = translation + widget.children_translation();
-        if let Some(halted) = with_event_child_mut(widget, path[depth + 1], event, |child| {
-            dispatch_target_phase(child, path, depth + 1, event, frame, child_translation)
-        }) && halted
+        if let Some(halted) = with_semantics_event_child_mut(
+            widget,
+            path[depth + 1],
+            event,
+            bounded_edge(frame, path[depth], path[depth + 1]),
+            |child| dispatch_target_phase(child, path, depth + 1, event, frame, child_translation),
+        ) && halted
         {
             return true;
         }
@@ -448,9 +456,13 @@ pub(super) fn dispatch_bubble_phase(
     let mut halted = false;
     if depth + 1 < path.len() {
         let child_translation = translation + widget.children_translation();
-        halted = with_event_child_mut(widget, path[depth + 1], event, |child| {
-            dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation)
-        })
+        halted = with_semantics_event_child_mut(
+            widget,
+            path[depth + 1],
+            event,
+            bounded_edge(frame, path[depth], path[depth + 1]),
+            |child| dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation),
+        )
         .unwrap_or(false);
     }
 
@@ -774,5 +786,29 @@ fn hit_result(
         HitResult::Miss
     } else {
         HitResult::Target(vec![widget.id()])
+    }
+}
+
+fn bounded_edge(frame: &UiFrame, parent: WidgetId, child: WidgetId) -> Option<Option<usize>> {
+    frame.bounded_semantics_edges.as_ref().map(|edges| {
+        edges
+            .iter()
+            .find(|(p, c, _)| *p == parent && *c == child)
+            .map(|(_, _, slot)| *slot)
+    })
+}
+fn with_semantics_event_child_mut<R>(
+    widget: &mut dyn Widget,
+    child_id: WidgetId,
+    event: &UiEvent,
+    bounded: Option<Option<usize>>,
+    f: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    match bounded {
+        None => with_event_child_mut(widget, child_id, event, f),
+        Some(slot) => {
+            let child = widget.bounded_semantics_child_mut(slot?)?;
+            (child.id() == child_id).then(|| f(child))
+        }
     }
 }

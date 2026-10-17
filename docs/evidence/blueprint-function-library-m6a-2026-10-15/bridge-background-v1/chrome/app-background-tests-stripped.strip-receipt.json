@@ -1,0 +1,137 @@
+{
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/cell_editor-0baad3a881fcfc43.wasm",
+  "source_bytes": 1463288006,
+  "source_sha256": "4468f5cceea680070eb09e2f11e4a7bfb87a19257d5da00165dfbbf8926c6eb7",
+  "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/app-background-tests-stripped.wasm",
+  "copy_bytes": 170961198,
+  "copy_sha256": "43da203a3364fe848cb9ff7dcce04abbfed0f3f5cbcc9aaaade3838183c7d499",
+  "sections": [
+    {
+      "section": 1,
+      "name": null,
+      "bytes": 4746,
+      "removed": false
+    },
+    {
+      "section": 2,
+      "name": null,
+      "bytes": 11249,
+      "removed": false
+    },
+    {
+      "section": 3,
+      "name": null,
+      "bytes": 316232,
+      "removed": false
+    },
+    {
+      "section": 4,
+      "name": null,
+      "bytes": 9,
+      "removed": false
+    },
+    {
+      "section": 5,
+      "name": null,
+      "bytes": 4,
+      "removed": false
+    },
+    {
+      "section": 6,
+      "name": null,
+      "bytes": 33,
+      "removed": false
+    },
+    {
+      "section": 7,
+      "name": null,
+      "bytes": 349690,
+      "removed": false
+    },
+    {
+      "section": 9,
+      "name": null,
+      "bytes": 54678,
+      "removed": false
+    },
+    {
+      "section": 10,
+      "name": null,
+      "bytes": 80649333,
+      "removed": false
+    },
+    {
+      "section": 11,
+      "name": null,
+      "bytes": 16228289,
+      "removed": false
+    },
+    {
+      "section": 0,
+      "name": ".debug_abbrev",
+      "bytes": 3877473,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": ".debug_info",
+      "bytes": 404051208,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": ".debug_ranges",
+      "bytes": 19673718,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": ".debug_str",
+      "bytes": 798863785,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": ".debug_line",
+      "bytes": 53803199,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": ".debug_loc",
+      "bytes": 12057393,
+      "removed": true
+    },
+    {
+      "section": 0,
+      "name": "__wasm_bindgen_unstable",
+      "bytes": 889294,
+      "removed": false
+    },
+    {
+      "section": 0,
+      "name": "__wasm_bindgen_test_unstable",
+      "bytes": 30,
+      "removed": false
+    },
+    {
+      "section": 0,
+      "name": "name",
+      "bytes": 72457328,
+      "removed": false
+    },
+    {
+      "section": 0,
+      "name": "producers",
+      "bytes": 77,
+      "removed": false
+    },
+    {
+      "section": 0,
+      "name": "target_features",
+      "bytes": 148,
+      "removed": false
+    }
+  ],
+  "note": "Only debug custom sections removed; code/imports/data/test records preserved. This is the App test binary, never a resealed guest."
+}

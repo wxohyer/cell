@@ -35,6 +35,9 @@ def build_environment(release, inherited=None):
             environment.setdefault(key, value)
     return environment
 
+FUNCTION_HELPER = Path('Contents/Helpers/cell-function-runner')
+FUNCTION_MANIFEST = Path('Contents/Resources/cell-function-helper.json')
+
 
 class PackagingError(ValueError):
     """A bundle cannot safely be created or updated."""
@@ -111,6 +114,25 @@ def verify_signature(bundle):
     subprocess.run(['codesign', '--verify', '--strict', str(bundle)], check=True)
 
 
+def prepare_function_helper(target, profile, *, offline=False):
+    """Sign the nested helper BEFORE hashing it and building the App that pins it."""
+    command = ['cargo', 'build', '--locked', '-p', 'cell_blueprint_function_wasm',
+               '--no-default-features', '--features', 'native-process-profiles',
+               '--bin', 'cell-function-runner']
+    if offline:
+        command.append('--offline')
+    if profile == 'release':
+        command.append('--release')
+    subprocess.run(command, cwd=ROOT, check=True, env=build_environment(profile == 'release'))
+    directory = target / 'function-helper-signed' / profile
+    directory.mkdir(parents=True, exist_ok=True)
+    helper = directory / 'cell-function-runner'
+    shutil.copy2(target / profile / 'cell-function-runner', helper)
+    subprocess.run(['codesign', '--force', '--sign', '-', str(helper)], check=True)
+    verify_signature(helper)
+    return helper, digest(helper)
+
+
 def sign_bundle(bundle):
     subprocess.run(['codesign', '--force', '--sign', '-', str(bundle)], check=True)
 
@@ -122,7 +144,21 @@ def verify_previous_signature(bundle):
     envelope = plistlib.loads((bundle / 'Contents/_CodeSignature/CodeResources').read_bytes())
     if not isinstance(envelope, dict) or not isinstance(envelope.get('files2'), dict):
         raise PackagingError('bundle has an invalid resource signature envelope')
-    for relative in ['Resources/Cell.icns', str(BUILD_METADATA.relative_to('Contents'))]:
+    managed = ['Resources/Cell.icns', str(BUILD_METADATA.relative_to('Contents'))]
+    build = json.loads((bundle / BUILD_METADATA).read_text())
+    expects_helper = 'native_function_helper' in build
+    if expects_helper or (bundle / FUNCTION_MANIFEST).exists() or (bundle / FUNCTION_HELPER).exists():
+        if not (bundle / FUNCTION_MANIFEST).is_file() or not (bundle / FUNCTION_HELPER).is_file():
+            raise PackagingError('managed Native helper or manifest is missing')
+        managed.append(str(FUNCTION_MANIFEST.relative_to('Contents')))
+        verify_signature(bundle / FUNCTION_HELPER)
+        manifest = json.loads((bundle / FUNCTION_MANIFEST).read_text())
+        if (manifest.get('policy') != 1
+                or manifest.get('relative_path') != '../Helpers/cell-function-runner'
+                or manifest.get('sha256') != digest(bundle / FUNCTION_HELPER)
+                or (expects_helper and build['native_function_helper'] != manifest)):
+            raise PackagingError('managed Native helper differs from signed manifest')
+    for relative in managed:
         record = envelope.get('files2', {}).get(relative, {})
         if not isinstance(record, dict) or record.get('hash2') != bytes.fromhex(digest(bundle / 'Contents' / relative)):
             raise PackagingError(f'managed resource differs from its signature: {relative}')
@@ -159,7 +195,7 @@ def validate_bundle(bundle, bundle_id, binary, source_root, verifier=verify_prev
 def managed_path(relative, binary):
     return relative in {
         Path('Contents/Info.plist'), Path('Contents/MacOS') / binary,
-        Path('Contents/Resources/Cell.icns'), BUILD_METADATA,
+        Path('Contents/Resources/Cell.icns'), BUILD_METADATA, FUNCTION_HELPER, FUNCTION_MANIFEST,
     } or relative.parts[:2] == ('Contents', '_CodeSignature')
 
 
@@ -198,7 +234,8 @@ def rename_bundle(source, destination, *, swap=False):
 
 def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=False,
                    source_root=ROOT, signer=sign_bundle, verifier=verify_signature,
-                   previous_verifier=verify_previous_signature):
+                   previous_verifier=verify_previous_signature,
+                   helper_source=None, helper_sha256=None, helper_verifier=verify_signature):
     """Stage all managed files; failure before publication leaves the old app intact."""
     bundle = Path(bundle).absolute()
     parent = bundle.parent
@@ -225,6 +262,17 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
         macos, resources = stage / 'Contents/MacOS', stage / 'Contents/Resources'
         macos.mkdir(parents=True, exist_ok=True)
         resources.mkdir(parents=True, exist_ok=True)
+        if helper_source is not None:
+            helper = stage / FUNCTION_HELPER
+            helper.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(helper_source, helper)
+            helper_verifier(helper)
+            if digest(helper) != helper_sha256:
+                raise PackagingError('signed helper changed after App build manifest was pinned')
+            manifest = {'policy': 1, 'relative_path': '../Helpers/cell-function-runner',
+                        'sha256': helper_sha256}
+            (stage / FUNCTION_MANIFEST).write_text(json.dumps(manifest, indent=2) + '\n')
+            build = {**build, 'native_function_helper': manifest}
         shutil.copy2(binary_source, macos / binary)
         shutil.copy2(icon_source, resources / 'Cell.icns')
         (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
@@ -267,6 +315,7 @@ def main(argv=None):
         p.error('macOS packaging must run on macOS')
     try:
         bundle_id, environment = validate_options(args)
+        os.environ.setdefault('CARGO_TARGET_DIR', '/Volumes/App/codex/cell/build-cache')
         metadata_command = ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1']
         command = ['cargo', 'build', '--locked', '-p', args.package, '--bin', APPS[args.package][1]]
         if args.offline:
@@ -278,7 +327,7 @@ def main(argv=None):
         metadata = json.loads(subprocess.check_output(metadata_command, cwd=ROOT, env=cargo_environment))
         target = Path(metadata['target_directory'])
         name, binary = APPS[args.package]
-        output = args.output.expanduser() if args.output else target / 'app-bundles'
+        output = args.output.expanduser() if args.output else Path('/Volumes/App/codex/cell/app-bundles')
         if output.is_symlink():
             raise PackagingError('--output must not be a symlink')
         bundle = output.resolve() / f'{name}.app'
@@ -286,7 +335,10 @@ def main(argv=None):
             if not args.update:
                 raise PackagingError(f'{bundle} already exists; use --update for a managed bundle')
             validate_bundle(bundle, bundle_id, binary, ROOT)
-        subprocess.run(command, cwd=ROOT, check=True, env=cargo_environment)
+        profile = 'release' if args.release else 'debug'
+        helper, helper_sha256 = prepare_function_helper(target, profile, offline=args.offline)
+        app_environment = {**cargo_environment, 'CELL_FUNCTION_HELPER_SHA256': helper_sha256}
+        subprocess.run(command, cwd=ROOT, check=True, env=app_environment)
         version = next(item['version'] for item in metadata['packages'] if item['name'] == args.package)
         info = {'CFBundleName': name, 'CFBundleDisplayName': name,
                 'CFBundleIdentifier': bundle_id, 'CFBundleExecutable': binary,
@@ -307,7 +359,8 @@ def main(argv=None):
                 key: cargo_environment[key] for key in RELEASE_PROFILE_DEFAULTS}
         bundle = publish_bundle(bundle, binary_source=target / build['profile'] / binary,
                                 icon_source=ROOT / f'icons/assets/app/generated/cell-icon-app-{args.theme}.icns',
-                                info=info, build=build, update=args.update)
+                                info=info, build=build, update=args.update,
+                                helper_source=helper, helper_sha256=helper_sha256)
         print(bundle)
         return 0
     except (PackagingError, OSError, subprocess.CalledProcessError, ValueError) as error:

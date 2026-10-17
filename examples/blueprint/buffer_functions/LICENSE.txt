@@ -1,0 +1,7 @@
+Cell buffer-functions development fixture
+Copyright (c) 2026 Cell contributors. All rights reserved.
+
+This original fixture source is supplied for development, integration, and
+acceptance testing of the Cell project. It does not alter the licensing of the
+Cell project or grant a separate license to third-party dependencies. flate2,
+miniz_oxide, and other compiled dependencies retain their upstream licenses.

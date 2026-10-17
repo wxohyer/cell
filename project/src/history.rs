@@ -850,6 +850,12 @@ where
             ));
         }
         self.validate_request(request)?;
+        if self.prepared_outcomes.noop_result(request).is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "command ID was already accepted as a no-op; read its original receipt",
+            ));
+        }
         if request.dry_run
             || matches!(
                 request.command,
@@ -984,11 +990,26 @@ where
         if let Err(error) = self.authorize_change_set(&request.principal, &prepared.change, false) {
             return self.failure(request, error);
         }
-        // An empty Save All is a successful observation, not another publication or Undo item.
-        if matches!(request.command, ProjectCommand::SaveAll)
-            && prepared.change.operations().is_empty()
+        if let Some(previous) = self.prepared_outcomes.noop_result(request) {
+            return match previous {
+                Ok((receipt, _)) => receipt,
+                Err(error) => self.failure(request, error),
+            };
+        }
+        // An empty Save All or a domain-proven semantic no-op is a successful
+        // observation, not another publication or Undo item. Semantic byte and
+        // delta edits always retain operations even when their Diff is empty.
+        if prepared.change.operations().is_empty()
+            && (matches!(request.command, ProjectCommand::SaveAll)
+                || matches!(request.command, ProjectCommand::ApplySemanticAction { .. })
+                    && prepared.change.is_verified_domain_noop())
         {
-            return self.validated(request);
+            let receipt = self.validated(request);
+            if matches!(request.command, ProjectCommand::ApplySemanticAction { .. }) {
+                self.prepared_outcomes
+                    .remember_noop(request, &receipt, self.edit_cursor());
+            }
+            return receipt;
         }
         if matches!(request.command, ProjectCommand::ImportResourceGraph { .. })
             != prepared.import.is_some()
@@ -1065,6 +1086,12 @@ where
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        if let Some(previous) = self.prepared_outcomes.noop_result(request) {
+            return match previous {
+                Ok((receipt, _)) => receipt,
+                Err(error) => self.failure(request, error),
+            };
+        }
         if self.has_unpublished_edits() {
             return self.failure(
                 request,

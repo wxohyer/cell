@@ -22,6 +22,10 @@ fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
                         | crate::automation::DebugIntent::AuthorizeReadback { .. }
                 }
         ),
+        // Even read-only Inspector capture is staged for one normal frame.
+        // Polling and cached readback below must remain frame-independent.
+        crate::automation::ViewIntent::EditorUiPoll { .. }
+        | crate::automation::ViewIntent::EditorUiReadback { .. } => true,
         _ => false,
     }
 }
@@ -53,6 +57,7 @@ impl CellEditor {
         }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         {
+            self.editor_ui_retire_observation_if_needed();
             use crate::automation::HostContext;
             let Some(mut server) = self.automation.take() else {
                 return changed;
@@ -157,7 +162,8 @@ impl CellEditor {
                     "project":project,"asset":asset,"editor_kind":format!("{kind:?}"),
                     "view_root":root,"group":group,
                     "mode":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| format!("{:?}",views.mode())) } else { None },
-                    "zoom_factor":match kind { EditorKind::Ui => self.editor_documents.active_ui_views().map(|views|views.zoom_factor()), EditorKind::Blueprint => Some(self.blueprint_views.zoom_factor()), _ => None },
+                    "surface":match kind { EditorKind::Ui => self.ui_author_surface().map(|surface|format!("{surface:?}")), EditorKind::Scene | EditorKind::Prefab => self.editor_documents.spatial_author_surface().map(|surface|format!("{surface:?}")), _ => None },
+                    "zoom_factor":if self.author_surface_is_blueprint() { Some(self.blueprint_views.zoom_factor()) } else if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views|views.zoom_factor()) } else { None },
                 })
             });
         serde_json::json!({
@@ -300,6 +306,38 @@ impl CellEditor {
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
         match &intent {
+            ViewIntent::EditorUi {
+                operation,
+                source,
+                intent,
+            } => {
+                return self.editor_ui_intent(operation.clone(), source.clone(), intent.clone());
+            }
+            ViewIntent::EditorUiPoll {
+                operation,
+                sequence,
+            } => {
+                return self.editor_ui_poll(operation, *sequence);
+            }
+            ViewIntent::EditorUiRetire {
+                operation,
+                sequence,
+            } => {
+                return self.editor_ui_retire(operation, *sequence);
+            }
+            ViewIntent::EditorUiReadback {
+                expected_generation,
+            } => {
+                return self.editor_ui_readback(expected_generation);
+            }
+            ViewIntent::VerifiedFunctionPackageExecution { proof } => {
+                let status = self
+                    .apply_verified_function_package_execution(proof.clone())
+                    .map_err(|message| BridgeError::new("invalid_request", message))?;
+                return Ok(
+                    serde_json::json!({"status":"completed","message":status,"project":proof.intent().project,"source":proof.intent().source,"package_digest":proof.intent().package_digest,"action":proof.intent().action}),
+                );
+            }
             ViewIntent::Breakpoints { control } => {
                 return self.automation_breakpoint_intent(control.clone());
             }
@@ -314,22 +352,40 @@ impl CellEditor {
             _ => {}
         }
         let unsupported = || BridgeError::unsupported("当前编辑器不支持该视图意图");
-        if !matches!(intent, ViewIntent::PreviewObserve { .. })
-            && !self
-                .declarative
-                .runtime()
-                .scene()
-                .overlay_manager()
-                .entries()
-                .is_empty()
-        {
+        let surface_navigation = matches!(
+            intent,
+            ViewIntent::SetMode {
+                mode: EditorMode::Design | EditorMode::Logic,
+                ..
+            }
+        );
+        let overlays = self.declarative.runtime().scene().overlay_manager();
+        let overlay_blocked = if surface_navigation {
+            // Match the existing face navigation helpers: the active UI test
+            // window keeps running while its author moves between Layout/Logic.
+            overlays.focus_scopes().any(|owner| {
+                self.project_controller
+                    .active_document()
+                    .map(|(_, kind)| kind)
+                    != Some(EditorKind::Ui)
+                    || owner != self.ids.ui_test_layer
+            })
+        } else {
+            !overlays.entries().is_empty()
+        };
+        if !matches!(intent, ViewIntent::PreviewObserve { .. }) && overlay_blocked {
             return Err(BridgeError::new(
                 "view_blocked",
                 "工作台浮层正在接收输入，请关闭后再操作预览",
             ));
         }
         match intent {
-            ViewIntent::Breakpoints { .. }
+            ViewIntent::VerifiedFunctionPackageExecution { .. }
+            | ViewIntent::EditorUi { .. }
+            | ViewIntent::EditorUiPoll { .. }
+            | ViewIntent::EditorUiRetire { .. }
+            | ViewIntent::EditorUiReadback { .. }
+            | ViewIntent::Breakpoints { .. }
             | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. }
             | ViewIntent::Runtime { .. }
@@ -348,20 +404,50 @@ impl CellEditor {
                 self.apply_project_outcome(outcome);
             }
             ViewIntent::SetMode { asset, mode } => {
-                if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
+                let Some((current, kind)) = self.project_controller.active_document() else {
+                    return Err(unsupported());
+                };
+                if current != asset {
                     return Err(unsupported());
                 }
-                let views = self
-                    .editor_documents
-                    .active_ui_views()
-                    .ok_or_else(unsupported)?;
-                views.activate_titlebar_mode(match mode {
-                    EditorMode::Design => ui_editor_frontend::author_view::UiAuthorMode::Design,
-                    EditorMode::Preview => ui_editor_frontend::author_view::UiAuthorMode::Preview,
-                });
-                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                use crate::spatial_author_document::SceneAuthorSurface;
+                use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface};
+                let result = match (kind, mode) {
+                    (EditorKind::Ui, EditorMode::Logic) => {
+                        self.set_ui_author_surface(UiAuthorSurface::Logic)
+                    }
+                    (EditorKind::Ui, EditorMode::Design) => {
+                        if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
+                            self.set_ui_author_surface(UiAuthorSurface::Layout)
+                        } else {
+                            let views = self
+                                .editor_documents
+                                .active_ui_views()
+                                .ok_or_else(unsupported)?;
+                            views.activate_titlebar_mode(UiAuthorMode::Design);
+                            views.invalidate_changed_views(
+                                self.declarative.runtime_mut().scene_mut(),
+                            );
+                            Ok(())
+                        }
+                    }
+                    (EditorKind::Ui, EditorMode::Preview) => self.preview_current_resource(),
+                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Logic) => {
+                        self.set_spatial_author_surface(SceneAuthorSurface::Logic)
+                    }
+                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Design) => {
+                        self.set_spatial_author_surface(SceneAuthorSurface::Layout)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                result.map_err(|message| BridgeError::new("view_blocked", message))?;
+                self.sync_editor_titlebar();
             }
             ViewIntent::Fit { asset } => match self.project_controller.active_document() {
+                Some((current, _)) if current == asset && self.author_surface_is_blueprint() => {
+                    self.blueprint_views
+                        .fit_canvas(self.declarative.runtime_mut().scene_mut());
+                }
                 Some((current, EditorKind::Ui)) if current == asset => {
                     let views = self
                         .editor_documents
@@ -370,10 +456,6 @@ impl CellEditor {
                     views.fit_canvas();
                     views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 }
-                Some((current, EditorKind::Blueprint)) if current == asset => {
-                    self.blueprint_views
-                        .fit_canvas(self.declarative.runtime_mut().scene_mut());
-                }
                 _ => return Err(unsupported()),
             },
             ViewIntent::SetZoom { asset, factor } => {
@@ -381,6 +463,13 @@ impl CellEditor {
                     return Err(BridgeError::new("invalid_parameter", "缩放范围为10%–800%"));
                 }
                 match self.project_controller.active_document() {
+                    Some((current, _))
+                        if current == asset && self.author_surface_is_blueprint() =>
+                    {
+                        self.blueprint_views.set_zoom_factor(factor);
+                        self.blueprint_views
+                            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                    }
                     Some((current, EditorKind::Ui)) if current == asset => {
                         let views = self
                             .editor_documents
@@ -388,11 +477,6 @@ impl CellEditor {
                             .ok_or_else(unsupported)?;
                         views.set_zoom_factor(factor);
                         views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
-                    }
-                    Some((current, EditorKind::Blueprint)) if current == asset => {
-                        self.blueprint_views.set_zoom_factor(factor);
-                        self.blueprint_views
-                            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                     }
                     _ => return Err(unsupported()),
                 }
@@ -472,7 +556,7 @@ impl CellEditor {
 /// The local grant is a capability subset of the existing session, not a new Principal.
 /// ProjectSession independently authorizes the prepared command again at application time.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-fn authorize_host_operation(
+pub(super) fn authorize_host_operation(
     operation: &str,
     requirements: &[cell_project::AuthorizationRequirement],
     project_scope: Option<&cell_permission::ScopePath>,
@@ -502,6 +586,23 @@ fn authorize_delegation(
     project_scope: Option<&cell_permission::ScopePath>,
     writable: bool,
 ) -> bool {
+    if matches!(operation, "editor.ui.observe" | "editor.ui.select_node") {
+        return project_scope.is_some_and(|scope| {
+            requirements.iter().all(|requirement| {
+                scope.is_ancestor_of(&requirement.scope)
+                    && requirement.capability.as_str() == "asset.view"
+            })
+        });
+    }
+    if operation == "editor.ui.perform" {
+        return writable
+            && project_scope.is_some_and(|scope| {
+                requirements.iter().all(|requirement| {
+                    scope.is_ancestor_of(&requirement.scope)
+                        && requirement.capability.as_str() == "asset.view"
+                })
+            });
+    }
     if matches!(
         operation,
         "run.observe" | "run.ui.observe" | "run.interfaces" | "run.poll"
@@ -516,6 +617,7 @@ fn authorize_delegation(
     if matches!(
         operation,
         "project.catalog"
+            | "function_package.catalog"
             | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"
@@ -561,8 +663,16 @@ fn authorize_delegation(
                 | "run.pause"
                 | "run.resume"
                 | "run.stop"
+                | "run.diagnostics.revoke"
+                | "run.ui_value.revoke"
+                | "run.scene_animator.revoke"
+                | "run.public_number.revoke"
                 | "run.cancel_start"
                 | "run.ui.perform"
+                | "resource.function_package.prepare"
+                | "resource.function_package.cancel"
+                | "function_package.execution.grant"
+                | "function_package.execution.revoke"
                 | "resource.import3d.prepare"
                 | "resource.import3d.cancel"
         )
@@ -586,8 +696,10 @@ fn authorize_delegation(
                     | "project.resource.duplicate"
                     | "project.resource.restore"
                     | "project.resource.set_entrypoint"
-            ) || (matches!(operation, "resource.import3d.prepare" | "command.apply")
-                && requirement.capability.as_str() == "project.resource.import"))
+            ) || (matches!(
+                operation,
+                "resource.import3d.prepare" | "resource.function_package.prepare" | "command.apply"
+            ) && requirement.capability.as_str() == "project.resource.import"))
     })
 }
 
@@ -602,6 +714,188 @@ mod delegation_tests {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
         }
+    }
+
+    #[test]
+    fn object_function_revocation_is_delegated_only_to_current_write_enabled_project() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        let view = [requirement("asset.view", "project/p1/asset/scene")];
+        for operation in [
+            "run.ui_value.revoke",
+            "run.scene_animator.revoke",
+            "run.public_number.revoke",
+        ] {
+            assert!(
+                crate::automation::runtime_schema::inputs()
+                    .iter()
+                    .any(|(name, _, _, readonly)| *name == operation && !readonly),
+                "revocation must remain an explicit runtime write operation"
+            );
+            for (writes_granted, project_writable) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let expected = writes_granted && project_writable;
+                // The attach capability projection asks with empty requirements;
+                // original runtime preflight repeats the current Host policy.
+                for requirements in [&[][..], view.as_slice()] {
+                    assert_eq!(
+                        authorize_host_operation(
+                            operation,
+                            requirements,
+                            Some(&scope),
+                            writes_granted,
+                            project_writable
+                        ),
+                        expected,
+                        "{operation}: writes={writes_granted}, writer={project_writable}"
+                    );
+                }
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[],
+                    None,
+                    writes_granted,
+                    project_writable
+                ));
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[requirement("asset.view", "project/p2/asset/other")],
+                    Some(&scope),
+                    writes_granted,
+                    project_writable
+                ));
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[requirement("policy.write", "project/p1")],
+                    Some(&scope),
+                    writes_granted,
+                    project_writable
+                ));
+            }
+        }
+        for unknown in [
+            "run.scene_animator.grant",
+            "run.scene_animator.seek",
+            "run.ui_value.grant",
+            "run.object.revoke",
+        ] {
+            assert!(!authorize_host_operation(
+                unknown,
+                &[],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+    }
+
+    #[test]
+    fn inspector_delegation_keeps_readonly_selection_and_separate_write_admission() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        let view = [requirement("asset.view", "project/p1/asset/a1")];
+        for operation in ["editor.ui.observe", "editor.ui.select_node"] {
+            assert!(authorize_host_operation(
+                operation,
+                &view,
+                Some(&scope),
+                false,
+                false
+            ));
+            assert!(!authorize_host_operation(
+                operation, &view, None, true, true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[requirement("asset.view", "project/p2/asset/a1")],
+                Some(&scope),
+                true,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[requirement("project.domain.edit", "project/p1/asset/a1")],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        for (grant, writer, accepted) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                authorize_host_operation("editor.ui.perform", &view, Some(&scope), grant, writer),
+                accepted
+            );
+        }
+    }
+
+    #[test]
+    fn function_operations_require_explicit_writes_and_complete_project_scope() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        for operation in [
+            "resource.function_package.prepare",
+            "resource.function_package.cancel",
+            "function_package.execution.grant",
+            "function_package.execution.revoke",
+        ] {
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                false,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                false
+            ));
+            assert!(!authorize_host_operation(operation, &[], None, true, true));
+            assert!(authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        assert!(authorize_host_operation(
+            "function_package.catalog",
+            &[],
+            Some(&scope),
+            false,
+            false
+        ));
+        let required = [
+            requirement("project.resource.import", "project/p1"),
+            requirement("project.resource.create", "project/p1"),
+        ];
+        assert!(authorize_host_operation(
+            "resource.function_package.prepare",
+            &required,
+            Some(&scope),
+            true,
+            true
+        ));
+        assert!(!authorize_host_operation(
+            "resource.function_package.prepare",
+            &[requirement("project.resource.import", "project/p2")],
+            Some(&scope),
+            true,
+            true
+        ));
+        assert!(!authorize_host_operation(
+            "resource.function_package.prepare",
+            &[requirement("policy.write", "project/p1")],
+            Some(&scope),
+            true,
+            true
+        ));
     }
 
     #[test]

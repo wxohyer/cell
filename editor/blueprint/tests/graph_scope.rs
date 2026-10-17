@@ -172,6 +172,7 @@ fn current_program_roundtrip_and_compile_facade_keep_identity() {
         handlers: vec![],
         bindings: vec![],
         imports: vec![],
+        library_imports: vec![],
         id: ids.generate(),
         graphs: vec![GraphDefinition {
             locals: Vec::new(),

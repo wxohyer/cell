@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "status": "draft",
+  "phase_commit": null,
+  "head_verified": false,
+  "observed_head": "054a5c511a0a64316e246d6e7a363bc82100b33a",
+  "observed_head_role": "Context only. Dirty-worktree evidence; no claim that HEAD contains or verifies this fix.",
+  "scope": "M5 narrow UI Save publication metadata handoff",
+  "original_Q": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save",
+  "original_closeout_report": "/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save-closeout.md",
+  "source_manifest": "source-manifest.json",
+  "commands": "commands.json",
+  "original_execution_receipt": "original-records/receipt.json",
+  "copy_manifest": "copy-manifest.json",
+  "controlled_red": {
+    "passed": 0,
+    "failed": 1,
+    "seconds": 2.8,
+    "stdout": "logs/red.stdout.txt",
+    "stderr": "logs/red.stderr.txt",
+    "receipt_status": "Applied",
+    "command_id": "projectcmd:01a13d0e-83c6-73e0-a625-e69b16f382a4",
+    "asset_id": "asset:01a13d0e-83af-7ff1-bc6d-4b8cfa997c3d",
+    "project_revision": 2,
+    "saved_through_seq": 2,
+    "exact_callpoint_reads": 1,
+    "injected_busy": 1
+  },
+  "final_handoff": {
+    "passed": 7,
+    "failed": 0,
+    "ignored": 0,
+    "filtered": 1190,
+    "seconds": 3.27,
+    "stdout": "logs/green-handoff-final.stdout.txt",
+    "stderr": "logs/green-handoff-final.stderr.txt"
+  },
+  "related": {
+    "passed": 11,
+    "failed": 0,
+    "counts": {
+      "logic": 1,
+      "switch-reopen": 1,
+      "accepted-field": 1,
+      "save-all": 6,
+      "scoped-ui": 1,
+      "scoped-embedded": 1
+    }
+  },
+  "unique_final_passed": 18,
+  "fixture_history": {
+    "compile": "Initial E0282 AssetId inference failure; only test annotation corrected. Original stderr retained; separate stdout was not retained.",
+    "negative_command_status": "Two 6/1 attempts incorrectly assumed a known failed save must be Result::Err. Result::Ok(receipt) does not prove Applied. Final fixture checks Command status and rejection; raw attempts retained.",
+    "red_source_snapshot": "Preparation snapshot predates type annotation compile repair; not claimed as exact runtime-red fixture bytes."
+  },
+  "limitations": [
+    "Does not establish the historical full-suite UiSave failure was this injected branch.",
+    "No full App or GUI/native-window acceptance by this agent; no claim full gate closed.",
+    "Read failure projection never infers clean; metadata Permission failure and read retry exhaustion preserve actual Applied and a visible stale projection/error.",
+    "Fixture negative-save tests initially incorrectly assumed failure must be Err; Core may return an Ok receipt with a known failed command status. Raw first attempts retained; final strict failed-status test passes.",
+    "No new Cargo/source modifications/commit during evidence drafting. No whole-tree source digest or frozen test-binary digest was retained for these runs; selected source SHA and original logs are the identity evidence.",
+    "No Web/wasm build or actual GUI/window visual acceptance from this narrow verification."
+  ]
+}

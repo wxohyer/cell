@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "purpose": "QA packaging-only license revision; algorithm unchanged",
+  "status": "artifact_prepared_gui_compatible_rebind_not_yet_verified",
+  "created_utc": "2026-10-15T02:57:59.869571+00:00",
+  "tool": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack",
+    "physical_sha256": "955ee3cd8874cd1d8e17297be512246aa50f7c07e7c7e9f7012dc3fc7c0787e8",
+    "verification_command": "inspect",
+    "help_note": "CLI has no standalone verify/--help command. --help intentionally exits 1 with usage; inspect and pack exit 0."
+  },
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn",
+    "canonical_package_digest": "sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f",
+    "physical_sha256": "220576c36b8e721eb477934bf2dad1832b1a757306f7d254f21c0f950639fff7",
+    "bytes": 206036,
+    "unchanged_after_pack": true
+  },
+  "revised": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade/typed-author-license-revision.cellfn",
+    "canonical_package_digest": "sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447",
+    "physical_sha256": "848674fc6a7e218036b44a085be191983ec4fbf3335d4466b09893f43f1e5393",
+    "bytes": 206071
+  },
+  "module": {
+    "input_path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/cell_function_typed_fixture.wasm",
+    "package_member": "code/typed.wasm",
+    "canonical_module_digest": "sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+    "physical_sha256": "5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+    "bytes": 704190,
+    "original_revised_and_input_byte_equal": true
+  },
+  "library_identity": {
+    "id": "test.typed",
+    "namespace": "51419c36-9808-45d2-a76d-83bfda45b3d5",
+    "version": "1.0.0"
+  },
+  "license": {
+    "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/fixture-license.txt",
+    "original_sha256": "b5715c34bbdd83787808dad9d2ddcea6b92c4aa7a5004cf740750abe5368a95d",
+    "revised_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade/license-revision.txt",
+    "revised_sha256": "6968daf62093cf4200badec81b85a43ce92690bebda91388ba65d1c5a8d66690",
+    "appended_statement": "QA packaging-only license revision; algorithm unchanged",
+    "base_prefix_preserved": true
+  },
+  "contract_verification": {
+    "full_library_spec_equal": true,
+    "nodes_json_byte_equal": true,
+    "nodes_json_sha256": "4574faa26959dc08b84b81bbfd0026f17b9b11aca3e2979d94016be8fdb98ea1",
+    "types_equal": true,
+    "function_count": 2,
+    "functions": [
+      {
+        "id": "author_demo",
+        "version": "1.0.0",
+        "call_kind": "task",
+        "complete_descriptor_equal": true,
+        "descriptor_sorted_json_sha256": "391f9e34aab89f4b150acca3e4ed057fb772a738ce6b35143da339555facba26",
+        "note": "Audit hash of the full callable JSON; not represented as the SDK canonical contract_digest. The complete nodes.json, shared type closure, and module bytes are byte-identical."
+      },
+      {
+        "id": "transform",
+        "version": "1.0.0",
+        "call_kind": "task",
+        "complete_descriptor_equal": true,
+        "descriptor_sorted_json_sha256": "4e07771405e7c402ff856c99bed1e1503cd34b07f370a31f5a102f743500dbef",
+        "note": "Audit hash of the full callable JSON; not represented as the SDK canonical contract_digest. The complete nodes.json, shared type closure, and module bytes are byte-identical."
+      }
+    ],
+    "review_copy": "nodes-full-contracts.json",
+    "manifest_byte_equal": true,
+    "manifest_sha256": "0e7d35498c41050c071906606c8a3cf5a01c045ed9a03a8885877de0a4f3c52b",
+    "library_id_namespace_version_equal": true
+  },
+  "package_differences": {
+    "archive_member_differences": [
+      "index.json",
+      "license.txt"
+    ],
+    "index_row_differences": [
+      "license.txt"
+    ],
+    "canonical_package_digest_changed": true,
+    "physical_package_sha256_changed": true
+  },
+  "commands": [
+    {
+      "label": "packer-help",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack",
+        "--help"
+      ],
+      "exit_code": 1,
+      "expected_exit_code": 1,
+      "stdout": "packer-help.stdout.txt",
+      "stderr": "packer-help.stderr.txt",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "ef237183cd1fb3d9c4f3044e00ecf2aaa37ce369cc05b42232ecb92565be5a05"
+    },
+    {
+      "label": "original-inspect",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack",
+        "inspect",
+        "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn"
+      ],
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "stdout": "original-inspect.stdout.txt",
+      "stderr": "original-inspect.stderr.txt",
+      "stdout_sha256": "465222c6a11952f21565d5d5c11cd6256dabcd2087e279cde03eadea9f01805b",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "pack",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack",
+        "pack",
+        "/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade/typed-author-license-revision.cellfn",
+        "--license",
+        "license.txt=/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade/license-revision.txt",
+        "--module",
+        "code/typed.wasm=/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/cell_function_typed_fixture.wasm"
+      ],
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "stdout": "pack.stdout.txt",
+      "stderr": "pack.stderr.txt",
+      "stdout_sha256": "41b113bc6fc2239b77e94a58b4efe1d2e15e300f08394c29b47f72c137c523f7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "label": "revised-inspect",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack",
+        "inspect",
+        "/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade/typed-author-license-revision.cellfn"
+      ],
+      "exit_code": 0,
+      "expected_exit_code": 0,
+      "stdout": "revised-inspect.stdout.txt",
+      "stderr": "revised-inspect.stderr.txt",
+      "stdout_sha256": "41b113bc6fc2239b77e94a58b4efe1d2e15e300f08394c29b47f72c137c523f7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "limitations": [
+    "This is a same-module, same-contract license reissue, not an algorithm upgrade.",
+    "Packer inspect validates the package; no new guest execution, GUI import/compatible rebind or save/reopen was performed by this preparation task.",
+    "No source edits, Cargo or UI operations. Original frozen package and module were not overwritten."
+  ]
+}

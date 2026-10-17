@@ -661,7 +661,7 @@ impl RecoveryPrompt {
         }
     }
     fn later(&mut self) {
-        if self.restore_pending() {
+        if self.blocks_authoring() {
             return;
         }
         if self.origin.is_some() {
@@ -730,7 +730,6 @@ impl RecoveryPrompt {
         }
         self.dirty_view = false;
         let pending = self.tasks.is_pending();
-        let restoring = self.restore_pending();
         let uncertain = self
             .origin
             .as_ref()
@@ -738,17 +737,25 @@ impl RecoveryPrompt {
         // A read failure may leave dismissed=false before any candidate exists.
         // Discovery itself must never become a modal input/focus fence. An unknown
         // issued restore remains explicit even if a later discovery finds no logs.
-        let visible = self.origin.is_some()
-            && !self.deferred
-            && (uncertain || (!self.dismissed && !self.candidates.is_empty()));
+        // Applied retires the chooser, but not the reconciliation fence or its read retry.
         let blocked = self.blocks_authoring();
+        let visible = self.origin.is_some()
+            && (!self.deferred || blocked)
+            && (blocked || uncertain || (!self.dismissed && !self.candidates.is_empty()));
         let mut content = VBox::new();
         content.set_padding(math::Vec2::splat(20.));
         content.set_gap(12.).expect("finite recovery spacing");
-        for text in [
-            "发现未保存的会话",
-            "请选择一个会话恢复，或稍后处理。原始恢复记录会保留。",
-        ] {
+        for text in if blocked {
+            [
+                "核对恢复结果",
+                "恢复结果尚未完成核对；原始记录已保留，不会重复恢复写入。",
+            ]
+        } else {
+            [
+                "发现未保存的会话",
+                "请选择一个会话恢复，或稍后处理。原始恢复记录会保留。",
+            ]
+        } {
             let mut label = Label::new(text);
             label.apply_theme(theme);
             content.push(label);
@@ -772,6 +779,8 @@ impl RecoveryPrompt {
             "当前项目只读，不能恢复。恢复记录将保留。"
         } else if uncertain {
             "恢复结果尚未确认，需要先核对项目会话。"
+        } else if blocked {
+            "请等待当前核对完成；核对失败时可再次点击“核对恢复结果”。"
         } else if !self.status.is_empty() {
             self.status
         } else if self.candidates.is_empty() {
@@ -792,7 +801,7 @@ impl RecoveryPrompt {
         buttons.push(refresh);
         let mut later = Button::new("稍后");
         later.apply_theme(theme);
-        later.set_enabled(!restoring);
+        later.set_enabled(!blocked);
         let later_id = later.id();
         buttons.push(later);
         let mut restore = Button::new("恢复所选会话");
@@ -834,7 +843,7 @@ impl RecoveryPrompt {
         let mut modal = Modal::new(Box::new(sized));
         modal.apply_theme(theme);
         modal.set_dismiss_on_background(false);
-        modal.set_dismiss_on_escape(!restoring);
+        modal.set_dismiss_on_escape(!blocked);
         modal.set_visible(visible);
         self.actions = visible.then_some(Actions {
             modal: modal.id(),

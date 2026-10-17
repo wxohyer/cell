@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "observed_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "collected_at_utc": "2026-10-15T02:41:21.459415+00:00",
+  "artifact_root": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c",
+  "entries": [
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-samples-draft.png",
+      "evidence": "native-samples-draft.png",
+      "source_sha256": "eac9a9f3413d843da2f3bcddb484c84a28445ec49f823ca56dc72d271fbb6223",
+      "evidence_sha256": "eac9a9f3413d843da2f3bcddb484c84a28445ec49f823ca56dc72d271fbb6223",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-typed-output.png",
+      "evidence": "native-typed-output.png",
+      "source_sha256": "55617839d7c39026f3b3de7fa9fd849c0108a75cb066a8b0d471d79832df032c",
+      "evidence_sha256": "55617839d7c39026f3b3de7fa9fd849c0108a75cb066a8b0d471d79832df032c",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-cold-reopen-output.png",
+      "evidence": "native-cold-reopen-output.png",
+      "source_sha256": "78b5e80bfb845944e2ab077d710118a70aac1d3ee5dc56d5598f08c7ad56096b",
+      "evidence_sha256": "78b5e80bfb845944e2ab077d710118a70aac1d3ee5dc56d5598f08c7ad56096b",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-author-before-samples-confirm.json",
+      "evidence": "native-author-before-samples-confirm.json",
+      "source_sha256": "74e9a579487d3eb75de94b8d2cf5e798a2813c45a1c1606c8a7be55375ae8b39",
+      "evidence_sha256": "74e9a579487d3eb75de94b8d2cf5e798a2813c45a1c1606c8a7be55375ae8b39",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-author-with-print.json",
+      "evidence": "native-author-with-print.json",
+      "source_sha256": "deee8f2b88a1ed5427f2fccb84bb5a2277f9934bfc9cbfadf7bcba1194ffd8ab",
+      "evidence_sha256": "deee8f2b88a1ed5427f2fccb84bb5a2277f9934bfc9cbfadf7bcba1194ffd8ab",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-author-before-cold-reopen.json",
+      "evidence": "native-author-before-cold-reopen.json",
+      "source_sha256": "c2a89ce2946ab8dcaa1e86793c2453052912737d0ee1da3300ff5a2cc08bf69b",
+      "evidence_sha256": "c2a89ce2946ab8dcaa1e86793c2453052912737d0ee1da3300ff5a2cc08bf69b",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-author-after-cold-reopen.json",
+      "evidence": "native-author-after-cold-reopen.json",
+      "source_sha256": "b3170d202847bf598551282332f449d6c274e837c831af4307111700626c00e9",
+      "evidence_sha256": "b3170d202847bf598551282332f449d6c274e837c831af4307111700626c00e9",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-cold-reopen-proof.json",
+      "evidence": "native-cold-reopen-proof.json",
+      "source_sha256": "3ee239a0ca19ad120f7b9b0c82e4565fef47f5ab063c0f2021ecb51843774542",
+      "evidence_sha256": "3ee239a0ca19ad120f7b9b0c82e4565fef47f5ab063c0f2021ecb51843774542",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-cold-reopen-requires-grant.txt",
+      "evidence": "native-cold-reopen-requires-grant.txt",
+      "source_sha256": "d1ee86ff34d16a91816e9f0685b5a04811300ad670065f488a6a8d70cebb79e9",
+      "evidence_sha256": "d1ee86ff34d16a91816e9f0685b5a04811300ad670065f488a6a8d70cebb79e9",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-runtime-cold-reopen.log",
+      "evidence": "native-runtime-cold-reopen.log.txt",
+      "source_sha256": "c0c99737b4be29652d4d64b00d2c3ec3f3aed05eb5ddafdb7e526866548aa776",
+      "evidence_sha256": "c0c99737b4be29652d4d64b00d2c3ec3f3aed05eb5ddafdb7e526866548aa776",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-typed-output-ax.txt",
+      "evidence": "native-typed-output-ax.txt",
+      "source_sha256": "26302b4c35ead2a6188c93cc2ac8bd6aecbe7af4b498f5f997a177b00d142e00",
+      "evidence_sha256": "26302b4c35ead2a6188c93cc2ac8bd6aecbe7af4b498f5f997a177b00d142e00",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-typed-settings-draft.jpg",
+      "evidence": "web-typed-settings-draft.jpg",
+      "source_sha256": "af7755b8811d9a5065e9ffb83cd0c7e5add5d2b6aa68cc97b332f2767b1b9ff6",
+      "evidence_sha256": "af7755b8811d9a5065e9ffb83cd0c7e5add5d2b6aa68cc97b332f2767b1b9ff6",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-typed-output.jpg",
+      "evidence": "web-typed-output.jpg",
+      "source_sha256": "c61a7c30ee25ebeba1d703d26f7d82c22ba06a9b90a7eaf844d6e0698bf68f8c",
+      "evidence_sha256": "c61a7c30ee25ebeba1d703d26f7d82c22ba06a9b90a7eaf844d6e0698bf68f8c",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-import-needs-grant.jpg",
+      "evidence": "web-import-needs-grant.jpg",
+      "source_sha256": "9db3c25675e22fd103e9894f75bf19803841875853de8df24f757d5e7d856c3b",
+      "evidence_sha256": "9db3c25675e22fd103e9894f75bf19803841875853de8df24f757d5e7d856c3b",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-settings-open.png",
+      "evidence": "native-settings-open.png",
+      "source_sha256": "02cdb182d40058ce06bc2a4d85bfd82e855e3975f5e16d4329ae4c5731d99f09",
+      "evidence_sha256": "02cdb182d40058ce06bc2a4d85bfd82e855e3975f5e16d4329ae4c5731d99f09",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-settings-before-confirm.png",
+      "evidence": "native-settings-before-confirm.png",
+      "source_sha256": "2ae7fcf377586355f30432d9e1e3182529cb10e465d5ccb7eb323d6af811ba4e",
+      "evidence_sha256": "2ae7fcf377586355f30432d9e1e3182529cb10e465d5ccb7eb323d6af811ba4e",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-cancel-draft.png",
+      "evidence": "native-cancel-draft.png",
+      "source_sha256": "b21908e95f79ed033b25e237081fe2eef8473fd972a72968716fd72b95c644c6",
+      "evidence_sha256": "b21908e95f79ed033b25e237081fe2eef8473fd972a72968716fd72b95c644c6",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-cold-reopen-needs-grant.jpg",
+      "evidence": "web-cold-reopen-needs-grant.jpg",
+      "source_sha256": "1c925f9e1170ce75f28a1972a70639b0309b1f83bf8e3196259c059de32305fd",
+      "evidence_sha256": "1c925f9e1170ce75f28a1972a70639b0309b1f83bf8e3196259c059de32305fd",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-cold-reopen-output.jpg",
+      "evidence": "web-cold-reopen-output.jpg",
+      "source_sha256": "4cd44e249392171d845f40be6c0ffb31100dca8fb00f72b6b705e4de34b8716f",
+      "evidence_sha256": "4cd44e249392171d845f40be6c0ffb31100dca8fb00f72b6b705e4de34b8716f",
+      "normalization": "none; exact byte copy"
+    }
+  ],
+  "external_artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/NativeTypedRun.cellpack",
+      "bytes": 260601,
+      "sha256": "482801deee6870236dcc05f8b97d00380b2be084ce9d7951240fe182b9f71def",
+      "note": "Observed current artifact; no copy or alternate decoder added by evidence collector."
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/WebTypedRun.cellpack",
+      "bytes": 260601,
+      "sha256": "482801deee6870236dcc05f8b97d00380b2be084ce9d7951240fe182b9f71def",
+      "note": "Observed current artifact; no copy or alternate decoder added by evidence collector."
+    }
+  ],
+  "source_references": [
+    "../blueprint-function-library-m4d4b-2026-10-15/source-sha256.json",
+    "../blueprint-function-library-m4d4c-query-2026-10-15/source-sha256.json"
+  ],
+  "authored_evidence": [
+    {
+      "evidence": "README.md",
+      "sha256": "199110c293eca2cfba6c7d7570334eb864360e0f45052235141260848398c158"
+    },
+    {
+      "evidence": "receipt.json",
+      "sha256": "9873775d46ac578dd6623b4bc41801d24118ff41892edc5ecad893481a07f511"
+    },
+    {
+      "evidence": "independent-comparison.json",
+      "sha256": "94b9eae55b4d44c396c6d02f5f75fe6d47a1fbcdddc35b860c702604e94ec225"
+    },
+    {
+      "evidence": "evidence-verification.json",
+      "sha256": "e80b1f8b84944eb52b05aafd7826313171df474523c0add3461adf2e96179442"
+    }
+  ]
+}

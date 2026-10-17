@@ -1,0 +1,29 @@
+{
+  "command": {
+    "command_id": "projectcmd:01a146f4-59b5-7a01-be0f-c1aeec54abc6",
+    "diagnostics": [],
+    "diff": {
+      "changes": [],
+      "from_revision": 30,
+      "history": {
+        "can_redo": false,
+        "can_undo": true,
+        "redo_len": 0,
+        "undo_len": 1
+      },
+      "to_revision": 30
+    },
+    "history": {
+      "can_redo": false,
+      "can_undo": true,
+      "redo_len": 0,
+      "undo_len": 1
+    },
+    "revision": 30,
+    "status": "validated"
+  },
+  "saved_through": {
+    "seq": 1,
+    "session": "projectedit:01a146f3-4fff-7661-91e1-c3e95c8b506b"
+  }
+}

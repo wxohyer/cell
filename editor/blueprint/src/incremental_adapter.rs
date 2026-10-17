@@ -54,6 +54,66 @@ impl Document {
             Self::Definition(definition) => definition,
         }
     }
+    fn validate_library_context(&self, property: &NodeProperty) -> Result<(), ProjectCommandError> {
+        let NodeProperty::LibraryCall(call) = property else {
+            return Ok(());
+        };
+        self.definition()
+            .validate_library_context_target(call)
+            .map_err(|error| invalid(error.to_string()))?;
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            call.context_target
+        {
+            let binding = self
+                .definition()
+                .imports
+                .iter()
+                .find(|candidate| candidate.id == import)
+                .ok_or_else(|| invalid("public library context import missing"))?
+                .binding;
+            let valid = match self {
+                Self::Program(document) => document.attachment.slot.resources.get(&binding).is_some_and(|resource|
+                    matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui")),
+                Self::Library(document) => matches!(document.requirements.bindings.get(&binding), Some(blueprint_definition::BindingRequirement::Resource { resource_kind: blueprint_definition::ResourceKind::Ui, .. })),
+                // Embedded shell verifies its immutable resource metadata independently.
+                Self::Definition(_) => true,
+            };
+            if !valid {
+                return Err(invalid(
+                    "public library context requires a UI resource declaration",
+                ));
+            }
+        }
+        if let Self::Library(document) = self {
+            let (_, spec, _) = self
+                .definition()
+                .library_callable(call)
+                .map_err(|error| invalid(error.to_string()))?;
+            if let Some(expected) = spec
+                .host_context
+                .and_then(|context| context.bound_object_kind())
+            {
+                if expected == blueprint_definition::ObjectKind::Animator
+                    && document.requirements.host_kind
+                        != blueprint_definition::LibraryHostKind::Scene
+                {
+                    return Err(invalid("Animator library context requires a Scene host"));
+                }
+                if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+                    call.context_target
+                    && document.requirements.bindings.get(&binding)
+                        != Some(&blueprint_definition::BindingRequirement::Local {
+                            object_kind: expected,
+                        })
+                {
+                    return Err(invalid(
+                        "library object context requires the exact abstract target category",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
     fn with_definition(&self, edit: impl FnOnce(&mut BlueprintDefinition)) -> Vec<u8> {
         match self {
             Self::Program(document) => {
@@ -184,6 +244,12 @@ enum FieldDelta {
         before: NodeProperty,
         after: NodeProperty,
     },
+    LibraryErrorMode {
+        before: Box<NodeData>,
+        after: Box<NodeData>,
+        before_presentation: Option<NodePresentation>,
+        after_presentation: Option<NodePresentation>,
+    },
     Presentation {
         before: Option<NodePresentation>,
         after: Option<NodePresentation>,
@@ -276,6 +342,15 @@ fn node_text(node: &NodeData) -> usize {
         + match &node.property {
             NodeProperty::Text(text) | NodeProperty::Object(text) => text.len(),
             NodeProperty::PrintString(settings) => settings.text.len() + settings.key.len(),
+            NodeProperty::LibraryCall(call) => {
+                call.function_id.len()
+                    + call
+                        .input_overrides
+                        .values()
+                        .chain(call.parameter_overrides.values())
+                        .map(blueprint_definition::AuthorValue::text_bytes)
+                        .sum::<usize>()
+            }
             _ => 0,
         }
 }
@@ -459,6 +534,65 @@ impl Working {
             }};
         }
         match &delta.edit {
+            FieldDelta::LibraryErrorMode {
+                before,
+                after,
+                before_presentation,
+                after_presentation,
+            } => {
+                let (_, target, _) = parse_node_target(&delta.target)
+                    .ok_or_else(|| invalid("complete mode target required"))?;
+                let GraphTarget::Definition { graph, .. } = target;
+                let NodeProperty::LibraryCall(call) = &after.property else {
+                    return Err(invalid("library mode delta requires a call node"));
+                };
+                let (expected, appearance) = crate::library_error_authoring::mode_candidate(
+                    self.base.document.definition(),
+                    graph,
+                    before,
+                    before_presentation.as_ref(),
+                    call.error_mode,
+                    Some(&after.pins),
+                )?;
+                if &expected != after.as_ref() || &appearance != after_presentation {
+                    return Err(invalid(
+                        "library mode delta differs from the actual signature transition",
+                    ));
+                }
+                let (expected, replacement, expected_presentation, replacement_presentation) =
+                    if reverse {
+                        (after, before, after_presentation, before_presentation)
+                    } else {
+                        (before, after, before_presentation, after_presentation)
+                    };
+                if image.node.as_ref() != expected.as_ref()
+                    || &image.presentation != expected_presentation
+                {
+                    return Err(invalid("library mode delta old image differs"));
+                }
+                // The only signature-changing overlay keeps the base topology.
+                // Validate identities against every current overlay, not just the
+                // cold document, so hostile deltas cannot alias another new Pin.
+                let mut pins = std::collections::BTreeSet::new();
+                for reference in self.base.index.keys() {
+                    let (_, current) = self.image(reference)?;
+                    let node = if reference == &delta.target {
+                        replacement.as_ref()
+                    } else {
+                        current.node.as_ref()
+                    };
+                    if node.pins.iter().any(|pin| !pins.insert(*pin)) {
+                        return Err(invalid(
+                            "library mode delta duplicates a persistent Pin identity",
+                        ));
+                    }
+                }
+                if pins.len() > DefinitionLimits::default().ports {
+                    return Err(invalid("library mode exceeds definition port budget"));
+                }
+                image.node = Arc::new(replacement.as_ref().clone());
+                image.presentation = replacement_presentation.clone();
+            }
             FieldDelta::Title { before, after } => {
                 assign!(Arc::make_mut(&mut image.node).title, before, after)
             }
@@ -466,7 +600,19 @@ impl Working {
                 assign!(Arc::make_mut(&mut image.node).enabled, before, after)
             }
             FieldDelta::Property { before, after } => {
-                if !scalar(before)
+                if matches!(before, NodeProperty::LibraryCall(_)) {
+                    let (old, new) = if reverse {
+                        (after, before)
+                    } else {
+                        (before, after)
+                    };
+                    crate::function_library::validate_override_delta(
+                        self.base.document.definition(),
+                        old,
+                        new,
+                    )?;
+                    self.base.document.validate_library_context(new)?;
+                } else if !scalar(before)
                     || !scalar(after)
                     || std::mem::discriminant(before) != std::mem::discriminant(after)
                 {
@@ -516,10 +662,26 @@ impl Working {
             .filter(|bytes| *bytes <= DefinitionLimits::default().text_bytes)
             .ok_or_else(|| invalid("incremental text budget exceeded"))?;
         let node_changed = !Arc::ptr_eq(&old.node, &image.node);
-        let old_len = if node_changed { json_len(&old.node) } else { 0 }
+        let mode_change = matches!(delta.edit, FieldDelta::LibraryErrorMode { .. });
+        let node_len = |node: &NodeData| {
+            if mode_change {
+                // A signature changes JSON shape. Account for the actual pretty
+                // encoding and its containing indentation, not compact byte growth.
+                let text = serde_json::to_string_pretty(node).expect("validated node");
+                let indent = match &self.base.document {
+                    Document::Program(_) => 16,
+                    Document::Library(_) => 12,
+                    Document::Definition(_) => 10,
+                };
+                text.len() + text.bytes().filter(|byte| *byte == b'\n').count() * indent
+            } else {
+                json_len(node)
+            }
+        };
+        let old_len = if node_changed { node_len(&old.node) } else { 0 }
             + old.presentation.as_ref().map_or(0, json_len);
         let new_len = if node_changed {
-            json_len(&image.node)
+            node_len(&image.node)
         } else {
             0
         } + image.presentation.as_ref().map_or(0, json_len);
@@ -1440,6 +1602,240 @@ impl Working {
     }
 }
 
+impl Working {
+    fn prepare_override_noop(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !crate::function_library::is_override_request(request) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "library override author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library override owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let SemanticValue::Text(property) =
+            crate::project_adapter::argument(request, "blueprint.property_name")?
+        else {
+            return Err(invalid("property name must be text"));
+        };
+        let mut candidate = before.node.property.clone();
+        crate::function_library::apply_override(
+            self.base.document.definition(),
+            &mut candidate,
+            property,
+            crate::project_adapter::argument(request, "blueprint.property_value")?,
+        )?;
+        self.base.document.validate_library_context(&candidate)?;
+        // Compare the actual normalized author encoding. Canonical Number
+        // normalization belongs to the owning reducer, not this proof hook.
+        let encode_property = |property: &NodeProperty| {
+            serde_json::to_vec(property).map_err(|error| invalid(error.to_string()))
+        };
+        if encode_property(&candidate)? != encode_property(&before.node.property)? {
+            return Ok(None);
+        }
+        // The owning reducer validated the complete field address and value.
+        // Recompute this proof against the authorized current body; it must
+        // never become a transition/history delta, including for large nodes.
+        let arguments =
+            serde_json::to_vec(&request.arguments).map_err(|error| invalid(error.to_string()))?;
+        let arguments_digest = db::BlobId::for_bytes(&arguments).hex();
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: serde_json::json!({"library_override_noop": {
+                "schema_version":1,"asset":asset,"revision":revision,
+                "request_id":request.request_id,"target":request.target,"property":property,
+                "arguments_digest":arguments_digest,
+            }}),
+            diff: SemanticDiff::default(),
+            reverse_diff: SemanticDiff::default(),
+        }))
+    }
+    fn prepare_context_noop(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !crate::function_library::is_context_request(request) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "library context author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library context owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let NodeProperty::LibraryCall(call) = &before.node.property else {
+            return Err(invalid("library context requires LibraryCall"));
+        };
+        crate::function_library::validate_context_edit_target(
+            self.base.document.definition(),
+            call,
+        )?;
+        let target = crate::function_library::parse_context_target(
+            crate::project_adapter::argument(request, "blueprint.property_value")?,
+        )?;
+        if target != call.context_target {
+            return Ok(None);
+        }
+        self.base
+            .document
+            .validate_library_context(&before.node.property)?;
+        // Ephemeral exact proof: Project must recompute it after complete source,
+        // permission and CAS checks; it is never an applicable history delta.
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: serde_json::json!({"library_context_noop": {
+                "schema_version":1,"asset":asset,"revision":revision,
+                "request_id":request.request_id,"target":request.target,"context_target":target,
+            }}),
+            diff: SemanticDiff::default(),
+            reverse_diff: SemanticDiff::default(),
+        }))
+    }
+    fn prepare_error_mode(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "incremental author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library mode owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let (_, target, id) = parse_node_target(&request.target)
+            .ok_or_else(|| invalid("complete library mode node required"))?;
+        let GraphTarget::Definition { graph, .. } = target;
+        let mode = crate::library_error_authoring::parse_error_mode(
+            crate::project_adapter::argument(request, "blueprint.error_mode")?,
+        )?;
+        if matches!(&before.node.property, NodeProperty::LibraryCall(call) if call.error_mode == mode)
+        {
+            crate::library_error_authoring::validate_mode_target(
+                self.base.document.definition(),
+                graph,
+                &before.node,
+            )?;
+            // An ephemeral proof, never a journal/recovery delta. Large existing
+            // overrides need no encoding/copy just to prove the same mode. Only
+            // is_noop_action may accept this exact proof, after recomputing it.
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: serde_json::json!({"library_error_mode_noop": {
+                    "schema_version": 1,
+                    "asset": asset,
+                    "revision": revision,
+                    "request_id": request.request_id,
+                    "target": &request.target,
+                    "mode": crate::library_error_authoring::error_mode_name(mode),
+                }}),
+                diff: SemanticDiff::default(),
+                reverse_diff: SemanticDiff::default(),
+            }));
+        }
+        if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
+            return Ok(None);
+        }
+        let (after_node, after_presentation) = crate::library_error_authoring::mode_candidate(
+            self.base.document.definition(),
+            graph,
+            &before.node,
+            before.presentation.as_ref(),
+            mode,
+            None,
+        )?;
+        let delta = NodeDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            edit: FieldDelta::LibraryErrorMode {
+                before: Box::new(before.node.as_ref().clone()),
+                after: Box::new(after_node),
+                before_presentation: before.presentation.clone(),
+                after_presentation,
+            },
+        };
+        if json_len(&delta) > MAX_DELTA_BYTES {
+            return Ok(None);
+        }
+        let applied = self.apply(&delta, false)?;
+        let (_, after) = applied.image(&request.target)?;
+        let before_editor = self.editor(&before);
+        let after_editor = applied.editor(&after);
+        let mut old_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision,
+            &before_editor,
+            &self.base.registry,
+        )
+        .node_family_snapshot(id)
+        .expect("indexed mode node");
+        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?,
+            &after_editor,
+            &self.base.registry,
+        )
+        .node_family_snapshot(id)
+        .expect("mode retains node");
+        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
+            behavior::normalize_graph_node(node);
+        }
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        if before != after {
+            let record = |image: &NodeImage| json(&(&image.node, &image.presentation));
+            let old =
+                SemanticValue::Text(serde_json::to_string(&record(&before)?).expect("mode image"));
+            let new =
+                SemanticValue::Text(serde_json::to_string(&record(&after)?).expect("mode image"));
+            let change = |before, after| SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name("behavior.library_error_mode_record"),
+                before: Some(before),
+                after: Some(after),
+            };
+            diff.changes.insert(0, change(old.clone(), new.clone()));
+            reverse_diff.changes.insert(0, change(new, old));
+        }
+        if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
+            return Ok(None);
+        }
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+}
+
 impl ProjectDomainWorkingState for Working {
     fn schema(&self) -> &str {
         self.schema
@@ -1453,12 +1849,75 @@ impl ProjectDomainWorkingState for Working {
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
         &self.base.references
     }
+    fn is_noop_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        prepared: &ProjectDomainDeltaResult,
+    ) -> Result<bool, ProjectCommandError> {
+        if crate::function_library::is_override_request(request) {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            return Ok(self
+                .prepare_override_noop(asset, revision, request)?
+                .is_some_and(|verified| {
+                    verified.delta == prepared.delta
+                        && verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && verified.delta.get("library_override_noop").is_some()
+                }));
+        }
+        if crate::function_library::is_context_request(request) {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            return Ok(self
+                .prepare_context_noop(asset, revision, request)?
+                .is_some_and(|verified| {
+                    verified.delta == prepared.delta
+                        && verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && verified.delta.get("library_context_noop").is_some()
+                }));
+        }
+        if request.operation.as_str() != "blueprint.library_error_mode"
+            || !prepared.diff.changes.is_empty()
+            || !prepared.reverse_diff.changes.is_empty()
+        {
+            return Ok(false);
+        }
+        // Re-run the same bounded author reducer against this immutable state.
+        // Empty presentation Diff alone cannot establish that authorship is
+        // unchanged: the exact node, Pin inventory and appearance must agree.
+        let Some(verified) = self.prepare_error_mode(asset, revision, request)? else {
+            return Ok(false);
+        };
+        if prepared.delta != verified.delta
+            || !verified.diff.changes.is_empty()
+            || !verified.reverse_diff.changes.is_empty()
+        {
+            return Ok(false);
+        }
+        Ok(verified.delta.get("library_error_mode_noop").is_some())
+    }
     fn prepare_action(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.library_error_mode" {
+            return self.prepare_error_mode(asset, revision, request);
+        }
+        if let Some(proof) = self.prepare_override_noop(asset, revision, request)? {
+            return Ok(Some(proof));
+        }
+        if let Some(proof) = self.prepare_context_noop(asset, revision, request)? {
+            return Ok(Some(proof));
+        }
+
         if matches!(
             request.operation.as_str(),
             "behavior.variable_set" | "behavior.interface_set"
@@ -1486,6 +1945,7 @@ impl ProjectDomainWorkingState for Working {
         if asset != self.base.asset || request.dry_run {
             return Err(invalid("incremental action owner or dry-run differs"));
         }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
         let (_, before) = self.image(&request.target)?;
         let (_, target, id) = parse_node_target(&request.target)
             .ok_or_else(|| invalid("complete node target required"))?;
@@ -1497,7 +1957,12 @@ impl ProjectDomainWorkingState for Working {
             };
             if !matches!(
                 property.as_str(),
-                "blueprint.title" | "blueprint.enabled" | "blueprint.value"
+                "blueprint.title"
+                    | "blueprint.enabled"
+                    | "blueprint.value"
+                    | "blueprint.library_input"
+                    | "blueprint.library_parameter"
+                    | "blueprint.library_context"
             ) || (property == "blueprint.value"
                 && (!scalar(&before.node.property)
                     || before.node.template.requires_definition_context()))
@@ -1523,14 +1988,40 @@ impl ProjectDomainWorkingState for Working {
         )
         .node_family_snapshot(id)
         .expect("indexed node");
-        crate::apply_semantic_request_for_graph(
-            &mut editor,
-            registry,
-            asset.into_raw(),
-            target,
-            request,
-        )?;
+        if let Some(
+            property @ ("blueprint.library_input"
+            | "blueprint.library_parameter"
+            | "blueprint.library_context"),
+        ) = property
+        {
+            let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
+            if property == "blueprint.library_context" {
+                crate::function_library::apply_context(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    value,
+                )?;
+            } else {
+                crate::function_library::apply_override(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    property,
+                    value,
+                )?;
+            }
+        } else {
+            crate::apply_semantic_request_for_graph(
+                &mut editor,
+                registry,
+                asset.into_raw(),
+                target,
+                request,
+            )?;
+        }
         let edited = editor.node(id).expect("scalar reducer retains node");
+        self.base
+            .document
+            .validate_library_context(&edited.property)?;
         let edit = match property {
             Some("blueprint.title") => FieldDelta::Title {
                 before: before.node.title.clone(),
@@ -1591,6 +2082,9 @@ impl ProjectDomainWorkingState for Working {
             }
             FieldDelta::Property { before, after } => {
                 ("behavior.node_property", json(before)?, json(after)?)
+            }
+            FieldDelta::LibraryErrorMode { .. } => {
+                unreachable!("mode has its own complete receipt")
             }
             FieldDelta::Presentation { before, after } => {
                 ("behavior.node_presentation", json(before)?, json(after)?)
@@ -1750,6 +2244,10 @@ pub fn project_working_graph(
 }
 
 impl BlueprintWorkingDefinition {
+    /// Borrow the immutable import snapshot for local field views/replay.
+    pub fn library_imports(&self) -> &[blueprint_definition::LibraryImport] {
+        &self.state.base.document.definition().library_imports
+    }
     pub fn asset(&self) -> AssetId {
         self.state.base.asset
     }
@@ -2079,3 +2577,7 @@ fn count_encode() {
 #[cfg(test)]
 #[path = "incremental_adapter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_incremental_tests.rs"]
+mod library_incremental_tests;

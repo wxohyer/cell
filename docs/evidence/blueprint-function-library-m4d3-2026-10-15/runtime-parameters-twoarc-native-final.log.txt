@@ -1,0 +1,23 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 10s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_runtime-a06ba2d515eb306b)
+
+running 11 tests
+old metadata gate repro: library value source is not canonical to receiving Program table
+test typed_parameter_tests::parameter_only_missing_manifest_or_weakened_layout_cannot_capture ... ok
+test typed_parameter_tests::parameter_only_expired_proof_fails_before_host_dispatch_or_capture_credit ... ok
+test typed_parameter_tests::parameter_capture_credit_refusal_never_calls_dispatcher_or_retains_candidate ... ok
+test typed_parameter_tests::legacy_input_take_also_consumes_parameter_group_without_second_claim ... ok
+test typed_parameter_tests::one_take_moves_original_inputs_and_parameters_after_dispatcher_discards_copy ... ok
+test typed_parameter_tests::parameter_permit_and_staged_completion_survive_full_fifo_once ... ok
+test typed_parameter_tests::duplicate_task_ticket_cannot_replace_frozen_parameter_groups ... ok
+test typed_parameter_tests::parameter_only_named_task_captures_and_resumes_with_actual_source ... ok
+test typed_parameter_tests::equal_full_source_metadata_and_distinct_receiver_arc_capture_both_groups_and_resume ... ok
+test typed_parameter_tests::parameter_permit_owner_close_and_run_stop_retire_both_groups ... ok
+test typed_parameter_tests::parameter_proof_is_rechecked_at_take_and_both_groups_remain_unclaimed ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 193 filtered out; finished in 0.02s

@@ -1,0 +1,40 @@
+{
+  "label": "b2b-web-v1-build",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+  "argv": [
+    "/Users/wcr/.cargo/bin/trunk",
+    "build",
+    "--offline",
+    "--locked",
+    "--dist",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/b2b/web-dist-v1"
+  ],
+  "head": "30b274d9b7a679e1333d6a7b0c7a9530832579d5",
+  "start_utc": "2026-10-16T12:54:50.276395+00:00",
+  "elapsed_seconds": 654.9170159579953,
+  "exit": 0,
+  "source_equal": true,
+  "log_sha256": "ab352dfb6b848c6a7bd6948602a07a01639a03a0b00165569f06553a9687875f",
+  "original_meta_sha256": "a3b66fac549b75b9157a17de5d2d1cbc5c09dfa173a7dac727425e513e2e9115",
+  "source_hashes": {
+    "watch_count": 398,
+    "before_manifest_sha256": "4c9cec0c1c4b483b15aaee9f7e396453ac0f91e84ebc071c4c4f47a96d7864d3",
+    "after_manifest_sha256": "4c9cec0c1c4b483b15aaee9f7e396453ac0f91e84ebc071c4c4f47a96d7864d3",
+    "selected_sources_before": {
+      "app/cell_editor/src/application_runtime_host/library_scene_animator.rs": "ee2b00c26d8cbd244e0cf0ea2f78fc3c8d27d6ca321979e62f60378390a154ce",
+      "app/cell_editor/src/automation/engine.rs": "4b922dee6f61edb45d3c76a89af2d0bcfbb4d1200e058f7fc6c45f6dfbb00dbc",
+      "app/cell_editor/src/automation/mcp.rs": "a7c42c254264a6b4409100cc848037e1fd1d4c22f654b657ae21abbc2cee7b8b",
+      "app/cell_editor/src/automation/protocol.rs": "e552d6f0b8ee7eaca33d54d0f70ea901378b355dc7c0ba3b3a627a21655198bc",
+      "app/cell_editor/src/automation/schema.rs": "95b7b128e975040315983d82a415857cc2088896db3dec9296a9392be3eb183a",
+      "app/cell_editor/src/builtin_function_libraries/scene_animator.rs": "1233ccfb179a21606632479c1538a9fe82662c0104a109530bc3c0abad402e50",
+      "app/cell_editor/src/editor_documents.rs": "44c993dde8811dad7d3023fe6a89a35780bea6e5a818a7824a53baaf0e662e20",
+      "app/cell_editor/src/project_controller/author_graph.rs": "cdf2876d0d397cedf048fec7e372734b3cf7b46a1e97c7e88fd8d2023bf42600",
+      "app/cell_editor/src/project_controller/blueprint_author.rs": "d66db98cee7137d61adac2f708bf81a6c5f56756eefdcbdaa479886e79d73b3c",
+      "app/cell_editor/src/runtime_scene_host/library_animator.rs": "4dd8ea11d255911cbce9c929c44ef3ac8667ce304d54d4148522e99da2d3b05a",
+      "app/cell_editor/src/runtime_scene_host/library_animator/tests.rs": "f5fb32bb65b13a538a1571134ae653c60b841752db886f090dc8e8cc5713f023",
+      "app/cell_editor/src/spatial_author_document.rs": "c811e77f05c4961118b94dabb47597878b553dc3adfd89dee5fa5ba2c75c4cef",
+      "app/cell_editor/src/ui/library_scene_animator_tests.rs": "b973fa7bc3ca1982ae1b144ce1528762bd589cac3b63555c396ef5528a9a7b91"
+    },
+    "changed_during_gate": []
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "scope": "D3 first-actual-work window fix r03 independent development product; automated results separate from pending Native/Web UI acceptance",
+  "created_utc": "2026-10-17T06:12:44.570976+00:00",
+  "source_head": "d832c7994912b555a2094971f7c4fa397f0c089b",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/source.json",
+  "source_sha256": "382464ba9ae3c9f302d9a2e0fb929d0797c17581bf94289c07a0746d5fbed745",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/products/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.sync.d3v3",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "404dc95dc7fb754e7f4786a24544e347cf7b68459d748a20fa257e405e10a778",
+  "helper": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "helper_sha256": "81c57a7a13162c0916e8c17edec241f639e3201149db40a625bf4640d8b5f795",
+  "bridge": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+  "bridge_sha256": "ccd261866fe65215a24a787c310770b78058100eab29b269a857d0106588dde3",
+  "bridge_scope": "existing unchanged protocol CLI reused, no new Bridge product",
+  "signed_helper_not_resigned": true,
+  "startup_environment": {
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/qa/NativeSyncNumberQA.cell"
+  },
+  "direct_no_project_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1",
+      "CELL_FUNCTION_HELPER_SHA256": "81c57a7a13162c0916e8c17edec241f639e3201149db40a625bf4640d8b5f795"
+    },
+    "followup": "formal Open independent D3 QA copy via existing author driver; Fresh default"
+  },
+  "formal_export": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/qa/NativeSyncNumberQA.cell",
+  "expected": "input3 -> Console7; Function no exec/context pins; author binding/Draft cancel/confirm/UndoRedo/save/cold via dedicated acceptance",
+  "automated_gates": [
+    {
+      "name": "App-no-run",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/App-no-run.json",
+      "exit": 0
+    },
+    {
+      "name": "Budget5-empty1",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Budget5-empty1.json",
+      "exit": 0
+    },
+    {
+      "name": "Diagnostic-module",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Diagnostic-module.json",
+      "exit": 0
+    },
+    {
+      "name": "App-formal-QA2",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/App-formal-QA2.json",
+      "exit": 0
+    },
+    {
+      "name": "Native-product",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Native-product.json",
+      "exit": 0
+    }
+  ],
+  "runtime_visual_acceptance": "pending dedicated acceptance_test"
+}

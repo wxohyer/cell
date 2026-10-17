@@ -1,0 +1,78 @@
+{
+  "status": "actual same signedApp/helper in cleanPATH+emptycwd+codexTMPDIR+known-source-read-deny newprocess complete",
+  "case": "typed",
+  "run": "bprun:01a1477f-1116-7d70-a219-deaba4fe85cc",
+  "instance": "3fa76e71-73e6-4021-8d1c-1ed7db32f0ca",
+  "pid": 85011,
+  "source_identity": {
+    "project": "project:01a13d71-20f4-7551-a426-a76339b9d179",
+    "asset": "asset:faeef034-c93d-51a1-8f73-650a1072550b",
+    "session_generation": 2,
+    "project_revision": 20,
+    "document_revision": 3
+  },
+  "package_source": {
+    "asset": "0c97e15a-94b0-53d3-9fa0-2683e5705268",
+    "project": "01a13d71-20f4-7551-a426-a76339b9d179",
+    "revision": "43f83bb6-8e27-5b6b-a08b-e9354ab6a198"
+  },
+  "expected_package_digest": "sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447",
+  "expected_Console_Root_attested": "Native typed：复合参数已生效",
+  "Console_not_machineUnicode_readback": true,
+  "original_journal": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-runs/typed/journal.json",
+    "sha256": "7a56bb56149fe724b815af36f0f13a45bbef8cc012079f7bcdf1c76701a676c7",
+    "bytes": 10380863
+  },
+  "five_exact_Query_checks": [
+    {
+      "key": "read-0034-cold-before-run-exact",
+      "operation": "b67b81bf-361c-450c-8d33-e620eaa21704",
+      "baseline_exact": true,
+      "canonical_sha256": "ff2d8c562993dc6b157c3a329e7613a521070b9bbb7a2f3765cb19a809d8c7d9"
+    },
+    {
+      "key": "read-0061-natural-terminal-author-exact",
+      "operation": "a64bb84b-d91d-4749-ab92-c6dbd798c519",
+      "baseline_exact": true,
+      "canonical_sha256": "ff2d8c562993dc6b157c3a329e7613a521070b9bbb7a2f3765cb19a809d8c7d9"
+    },
+    {
+      "key": "read-0076-before-stop-author-exact",
+      "operation": "9a67debd-f216-4bb5-b98f-670d860e7e15",
+      "baseline_exact": true,
+      "canonical_sha256": "ff2d8c562993dc6b157c3a329e7613a521070b9bbb7a2f3765cb19a809d8c7d9"
+    },
+    {
+      "key": "read-0079-after-stop-author-exact",
+      "operation": "fafbd792-728b-43a1-8322-02206768a270",
+      "baseline_exact": true,
+      "canonical_sha256": "ff2d8c562993dc6b157c3a329e7613a521070b9bbb7a2f3765cb19a809d8c7d9"
+    },
+    {
+      "key": "read-0085-final-saved-author-exact",
+      "operation": "11741ac7-4aa3-4b60-bdb5-b0c24f3d75b2",
+      "baseline_exact": true,
+      "canonical_sha256": "ff2d8c562993dc6b157c3a329e7613a521070b9bbb7a2f3765cb19a809d8c7d9"
+    }
+  ],
+  "history_baseline": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a1477f-06a8-75f1-b9c6-2cc9543d3378"
+    }
+  },
+  "within_current_session_history_cursor_Stop_Save_exact": true,
+  "cross_previous_session_cursor_UUID_equal_not_claimed": true,
+  "original_header_review": null,
+  "approved_header_changes": [],
+  "semantic_changes": [],
+  "old_known_failed_open": null,
+  "same_launcher_pid_no_ordinary_restart_substitution": true
+}

@@ -25,6 +25,7 @@ use std::{
 };
 #[path = "runtime_scene_host/audio.rs"]
 mod audio;
+mod library_animator;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeSceneHostError {
@@ -238,6 +239,7 @@ pub(crate) struct RuntimeSceneHost {
     closing_prefabs: VecDeque<RuntimePrefabClosePlan>,
     next_sequence: u64,
     paused: bool,
+    library_closing: bool,
     pub(crate) gate_effect_presentation: bool,
     debug_scope: Option<InvocationScope>,
     candidate: bool,
@@ -261,6 +263,7 @@ impl RuntimeSceneHost {
             closing_prefabs: VecDeque::new(),
             next_sequence: 0,
             paused: false,
+            library_closing: false,
             gate_effect_presentation: false,
             debug_scope: None,
             candidate: false,
@@ -789,8 +792,20 @@ impl RuntimeSceneHost {
         owner: OwnerHandle,
         operation: impl FnOnce(&mut RuntimeSceneState) -> std::result::Result<bool, String>,
     ) -> Result<()> {
-        let mut candidate = self.state(owner)?.clone();
-        if !operation(&mut candidate).map_err(preparation)? {
+        self.mutate_state_with_error(
+            owner,
+            |state| operation(state).map_err(preparation),
+            |error| error,
+        )
+    }
+    fn mutate_state_with_error<E>(
+        &mut self,
+        owner: OwnerHandle,
+        operation: impl FnOnce(&mut RuntimeSceneState) -> std::result::Result<bool, E>,
+        host_error: impl Fn(RuntimeSceneHostError) -> E,
+    ) -> std::result::Result<(), E> {
+        let mut candidate = self.state(owner).map_err(&host_error)?.clone();
+        if !operation(&mut candidate)? {
             return Ok(());
         }
         let previous = self
@@ -801,7 +816,7 @@ impl RuntimeSceneHost {
             .replace(candidate);
         if let Err(error) = self.refresh_projection() {
             self.records.get_mut(&owner).unwrap().state = previous;
-            return Err(error);
+            return Err(host_error(error));
         }
         Ok(())
     }
@@ -1278,7 +1293,12 @@ impl RuntimeSceneHost {
         Ok(())
     }
     pub(crate) fn advance(&mut self, session: &RunSession, dt: f64) -> Result<bool> {
-        let active = session.observe().state == RunState::Running;
+        let run_state = session.observe().state;
+        self.library_closing = matches!(
+            run_state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        );
+        let active = run_state == RunState::Running;
         self.paused = !active;
         if !active {
             for record in self.records.values_mut() {
@@ -1560,6 +1580,39 @@ impl ApplicationHost for RuntimeSceneHost {
     }
 }
 impl HostDispatcher for RuntimeSceneHost {
+    fn authorize_library_call(
+        &self,
+        scope: &InvocationScope,
+        binding: &blueprint::CompiledLibraryCall,
+    ) -> std::result::Result<(), blueprint::LibraryCallError> {
+        self.caller(scope).map_err(|e| {
+            blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Permission,
+                "cell.library.scope",
+                e.to_string(),
+            )
+        })?;
+        crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+    }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &blueprint::CompiledLibraryCall,
+        arguments: blueprint::NamedValues,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> std::result::Result<blueprint::NamedValues, blueprint::LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if call.invocation != scope.invocation {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                "library effect identity differs from caller",
+            ));
+        }
+        crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> std::result::Result<(), String> {
         if self.debug_scope.is_some() {
             return Err("重复Scene调试步作用域".into());
@@ -2156,6 +2209,10 @@ impl RuntimeSceneHost {
         self.candidate = value;
     }
     pub(crate) fn synchronize_gate(&mut self, state: RunState) {
+        self.library_closing = matches!(
+            state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        );
         self.paused = state != RunState::Running;
         if let Some(engine) = self.audio.device.borrow_mut().existing() {
             engine.set_run_paused(self.paused);
@@ -2209,7 +2266,7 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
         let value = args
             .get(&parameter.name)
             .ok_or(RuntimeSceneHostError::InvalidValue)?;
-        if !parameter.ty.can_cast_from(value.value_type())
+        if !parameter.ty.can_cast_from(&value.value_type())
             || matches!(parameter.ty, ValueType::Handle) && !matches!(value, Value::Handle(_))
             || matches!(parameter.ty, ValueType::Resource) && !matches!(value, Value::Resource(_))
         {

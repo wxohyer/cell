@@ -65,7 +65,12 @@ fn validate_interface_imports_parts_checked<R, L>(
     reference: impl Fn(&R) -> ProjectDomainAssetReference,
     template: bool,
 ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    let mut saved = Vec::new();
+    let libraries =
+        crate::function_library::definition_source_requirements(definition, descriptors)?;
+    let mut saved = match libraries {
+        ProjectDomainRelationCheck::Require(refs) => refs,
+        _ => Vec::new(),
+    };
     let mut author = Vec::new();
     for import in &definition.imports {
         let resource = slot
@@ -131,8 +136,8 @@ fn validate_interface_imports_parts_checked<R, L>(
         }
         let mut qualified = import.signature.qualified;
         qualified.owner_asset = resource.asset.into_raw();
-        let mut actual =
-            public_interface_signature(&source, qualified).map_err(|e| invalid(e.to_string()))?;
+        let mut actual = public_interface_signature_with_source(&source, qualified, origin)
+            .map_err(|e| invalid(e.to_string()))?;
         if import.signature.declaration_source.is_some() {
             actual.declaration_source = Some(origin);
         }
@@ -163,6 +168,7 @@ pub fn remap_interface_imports(
     definition: &mut BlueprintDefinition,
     identities: &ProjectDocumentIdentityMap,
 ) -> Result<(), ProjectCommandError> {
+    crate::function_library::remap_package_sources(definition, identities);
     remap_imported_definition_symbols(definition, identities)?;
     for import in &mut definition.imports {
         remap_public_signature(&mut import.signature, identities)?;
@@ -198,9 +204,18 @@ pub fn public_interface_catalog(
                 definition: definition.id,
                 export: export.id,
             };
-            public_interface_signature(definition, qualified)
-                .ok()
-                .map(|s| (qualified, s))
+            public_interface_signature_with_source(
+                definition,
+                qualified,
+                DeclarationSource {
+                    project,
+                    asset,
+                    definition: definition.id,
+                    pinned_revision: None,
+                },
+            )
+            .ok()
+            .map(|s| (qualified, s))
         })
         .collect()
 }
@@ -292,6 +307,15 @@ pub fn signature_value(signature: &PublicInterfaceSignature) -> SemanticValue {
             ),
         );
     }
+    if !signature.required_library_types.is_empty() {
+        object.insert(
+            name("behavior.required_library_types"),
+            semantic_json(
+                &serde_json::to_value(&signature.required_library_types)
+                    .expect("library contracts"),
+            ),
+        );
+    }
     if !signature.required_import_types.is_empty() {
         object.insert(
             name("behavior.required_import_types"),
@@ -333,6 +357,7 @@ pub fn parse_signature_value(
                     "behavior.declaration_source",
                     "behavior.required_types",
                     "behavior.required_import_types",
+                    "behavior.required_library_types",
                 ]
                 .contains(&k.as_str())
         })
@@ -385,6 +410,13 @@ pub fn parse_signature_value(
             .collect()
     };
     let signature = PublicInterfaceSignature {
+        required_library_types: fields
+            .get(&name("behavior.required_library_types"))
+            .map(|v| {
+                serde_json::from_value(semantic_to_json(v)?).map_err(|e| invalid(e.to_string()))
+            })
+            .transpose()?
+            .unwrap_or_default(),
         required_import_types: fields
             .get(&name("behavior.required_import_types"))
             .map(|v| {
@@ -483,7 +515,16 @@ pub fn enrich_public_interface_query(
             definition: definition.id,
             export: export.id,
         };
-        match public_interface_signature(definition, qualified) {
+        match public_interface_signature_with_source(
+            definition,
+            qualified,
+            DeclarationSource {
+                project,
+                asset,
+                definition: definition.id,
+                pinned_revision: None,
+            },
+        ) {
             Ok(signature) => {
                 node.properties.insert(
                     name("behavior.public_state"),
@@ -546,6 +587,12 @@ pub fn enrich_attachment_public_interface_query<R, L>(
     {
         return;
     }
+    crate::attachment_authoring::enrich_attachment_slot_types(
+        snapshot,
+        endpoint,
+        attachment.slot_id,
+        definition,
+    );
     let parent = crate::attachment_authoring::attachment_ref(endpoint, attachment.slot_id);
     for export in &definition.interfaces {
         let reference =
@@ -593,7 +640,9 @@ pub fn enrich_attachment_public_interface_query<R, L>(
             definition: definition.id,
             export: export.id,
         };
-        if let Ok(mut signature) = public_interface_signature(definition, qualified) {
+        if let Ok(mut signature) =
+            public_interface_signature_with_source(definition, qualified, declaration_source)
+        {
             signature.declaration_source = Some(declaration_source);
             node.properties.insert(
                 name("behavior.public_state"),
@@ -633,6 +682,76 @@ pub fn remap_public_signature(
 ) -> Result<(), ProjectCommandError> {
     let original_decl = signature.declaration_source;
     let original_signature = signature.clone();
+    for retained in &mut signature.required_library_types {
+        let owner = retained
+            .reference_owner
+            .ok_or_else(|| invalid("library reference copy needs verified declaration owner"))?;
+        let asset = db::AssetId::from_raw(owner.asset);
+        if let Some(destination) = identities.assets.get(&asset) {
+            retained.id = blueprint_definition::copied_behavior_identity(
+                destination.into_raw(),
+                "library_import",
+                retained.id,
+            );
+            let mapped = identities.remap(cell_project::ImportAssetIdentity {
+                asset,
+                revision: owner.pinned_revision.map(db::AssetRevisionId::from_raw),
+            })?;
+            retained.reference_owner = Some(DeclarationSource {
+                project: identities
+                    .destination_project
+                    .map(|p| p.into_raw())
+                    .unwrap_or(owner.project),
+                asset: mapped.asset.into_raw(),
+                definition: blueprint_definition::copied_behavior_identity(
+                    destination.into_raw(),
+                    "definition",
+                    owner.definition,
+                ),
+                pinned_revision: mapped.revision.map(|r| r.into_raw()),
+            });
+        } else if identities
+            .destination_project
+            .is_some_and(|p| p.into_raw() != owner.project)
+        {
+            return Err(invalid(
+                "foreign library reference owner is outside copy closure",
+            ));
+        }
+        if let Some(source) = retained.package_source {
+            let mapped = identities.remap(cell_project::ImportAssetIdentity {
+                asset: db::AssetId::from_raw(source.asset),
+                revision: Some(db::AssetRevisionId::from_raw(source.revision)),
+            })?;
+            retained.package_source = Some(crate::LibraryPackageSource {
+                project: identities
+                    .destination_project
+                    .map(|p| p.into_raw())
+                    .unwrap_or(source.project),
+                asset: mapped.asset.into_raw(),
+                revision: mapped
+                    .revision
+                    .ok_or_else(|| invalid("library package copy lost exact revision"))?
+                    .into_raw(),
+            });
+        }
+    }
+
+    for port in signature.inputs.iter_mut().chain(&mut signature.outputs) {
+        match &mut port.data_type {
+            PinType::LibraryType { import, type_id } => {
+                *import =
+                    remap_public_library_id(&original_signature, *import, *type_id, identities)?
+            }
+            PinType::ImportedLibraryType {
+                library, type_id, ..
+            } => {
+                *library =
+                    remap_public_library_id(&original_signature, *library, *type_id, identities)?
+            }
+            _ => {}
+        }
+    }
     for contract in &mut signature.required_import_types {
         if let Some(namespace) = original_decl
             .and_then(|d| identities.assets.get(&db::AssetId::from_raw(d.asset)))
@@ -689,8 +808,8 @@ pub fn remap_public_signature(
     let source = db::AssetId::from_raw(declaration.asset);
     if let Some(destination) = identities.assets.get(&source) {
         let namespace = destination.into_raw();
-        let map_type = |ty: PinType| -> PinType {
-            match ty {
+        let map_type = |ty: PinType| -> Result<PinType, ProjectCommandError> {
+            Ok(match ty {
                 PinType::NamedType(id) => PinType::NamedType(
                     blueprint_definition::copied_behavior_identity(namespace, "type", id),
                 ),
@@ -698,12 +817,13 @@ pub fn remap_public_signature(
                     import: blueprint_definition::copied_behavior_identity(
                         namespace, "import", import,
                     ),
-                    type_id: original_signature
-                        .type_contract(type_id)
-                        .ok()
-                        .and_then(|(source, _)| {
-                            identities.assets.get(&db::AssetId::from_raw(source.asset))
-                        })
+                    type_id: identities
+                        .assets
+                        .get(&db::AssetId::from_raw(
+                            definition_type_contract(&original_signature, type_id)?
+                                .0
+                                .asset,
+                        ))
                         .map(|asset| {
                             blueprint_definition::copied_behavior_identity(
                                 asset.into_raw(),
@@ -713,8 +833,19 @@ pub fn remap_public_signature(
                         })
                         .unwrap_or(type_id),
                 },
+                PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } => PinType::ImportedLibraryType {
+                    import: blueprint_definition::copied_behavior_identity(
+                        namespace, "import", import,
+                    ),
+                    library,
+                    type_id,
+                },
                 _ => ty,
-            }
+            })
         };
         signature.qualified.definition = blueprint_definition::copied_behavior_identity(
             namespace,
@@ -728,18 +859,18 @@ pub fn remap_public_signature(
         );
         for p in signature.inputs.iter_mut().chain(&mut signature.outputs) {
             p.id = blueprint_definition::copied_behavior_identity(namespace, "port", p.id);
-            p.data_type = map_type(p.data_type);
+            p.data_type = map_type(p.data_type)?;
         }
         for t in &mut signature.required_types {
             t.id = blueprint_definition::copied_behavior_identity(namespace, "type", t.id);
             match &mut t.body {
-                TypeDeclarationKind::Array { element, .. } => *element = map_type(*element),
+                TypeDeclarationKind::Array { element, .. } => *element = map_type(*element)?,
                 TypeDeclarationKind::Struct { fields } => {
                     for f in fields {
                         f.id = blueprint_definition::copied_behavior_identity(
                             namespace, "field", f.id,
                         );
-                        f.data_type = map_type(f.data_type);
+                        f.data_type = map_type(f.data_type)?;
                     }
                 }
                 TypeDeclarationKind::Enum { variants } => {
@@ -788,21 +919,22 @@ pub fn remap_public_value(
         .declaration_source
         .map(|s| s.asset)
         .unwrap_or(signature.qualified.owner_asset);
-    let Some(destination) = identities.assets.get(&db::AssetId::from_raw(source)) else {
-        return Ok(());
-    };
+    let destination = identities
+        .assets
+        .get(&db::AssetId::from_raw(source))
+        .map(|a| a.into_raw());
     if matches!(value, AuthorValue::Binding(_)) {
         return Err(invalid(
             "constructor binding requires its actual caller binding owner map",
         ));
     }
-    remap_public_literal_value(value, signature, destination.into_raw(), identities)
+    remap_public_literal_value(value, signature, destination, identities)
 }
 
 fn remap_public_literal_value(
     value: &mut AuthorValue,
     signature: &PublicInterfaceSignature,
-    namespace: CellId,
+    namespace: Option<CellId>,
     identities: &ProjectDocumentIdentityMap,
 ) -> Result<(), ProjectCommandError> {
     let mut work = vec![value];
@@ -814,37 +946,60 @@ fn remap_public_literal_value(
         }
         let type_namespace = match value.data_type() {
             Some(PinType::ImportedType { type_id, .. }) => {
-                let (source, _) = signature
-                    .type_contract(type_id)
-                    .map_err(|e| invalid(e.to_string()))?;
+                let (source, _) = definition_type_contract(signature, type_id)?;
                 identities
                     .assets
                     .get(&db::AssetId::from_raw(source.asset))
                     .map(|a| a.into_raw())
             }
-            Some(PinType::NamedType(_)) => Some(namespace),
+            Some(PinType::NamedType(_)) => namespace,
             _ => None,
         };
-        let map = |ty: &mut PinType| match ty {
-            PinType::NamedType(id) => {
-                *id = blueprint_definition::copied_behavior_identity(namespace, "type", *id)
-            }
-            PinType::ImportedType { import, type_id } => {
-                *import =
-                    blueprint_definition::copied_behavior_identity(namespace, "import", *import);
-                if let Some(n) = type_namespace {
-                    *type_id = blueprint_definition::copied_behavior_identity(n, "type", *type_id);
+        let map = |ty: &mut PinType| -> Result<(), ProjectCommandError> {
+            match ty {
+                PinType::NamedType(id) => {
+                    if let Some(namespace) = namespace {
+                        *id =
+                            blueprint_definition::copied_behavior_identity(namespace, "type", *id);
+                    }
                 }
+                PinType::ImportedType { import, type_id } => {
+                    if let Some(namespace) = namespace {
+                        *import = blueprint_definition::copied_behavior_identity(
+                            namespace, "import", *import,
+                        );
+                    }
+                    if let Some(n) = type_namespace {
+                        *type_id =
+                            blueprint_definition::copied_behavior_identity(n, "type", *type_id);
+                    }
+                }
+                PinType::LibraryType { import, type_id } => {
+                    *import = remap_public_library_id(signature, *import, *type_id, identities)?
+                }
+                PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } => {
+                    *library = remap_public_library_id(signature, *library, *type_id, identities)?;
+                    if let Some(namespace) = namespace {
+                        *import = blueprint_definition::copied_behavior_identity(
+                            namespace, "import", *import,
+                        );
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+            Ok(())
         };
         match value {
             AuthorValue::Array { ty, items } => {
-                map(ty);
+                map(ty)?;
                 work.extend(items.iter_mut());
             }
             AuthorValue::Struct { ty, fields } => {
-                map(ty);
+                map(ty)?;
                 if let Some(n) = type_namespace {
                     *fields = std::mem::take(fields)
                         .into_iter()
@@ -859,7 +1014,7 @@ fn remap_public_literal_value(
                 work.extend(fields.values_mut());
             }
             AuthorValue::Enum { ty, variant } => {
-                map(ty);
+                map(ty)?;
                 if let Some(n) = type_namespace {
                     *variant =
                         blueprint_definition::copied_behavior_identity(n, "variant", *variant);
@@ -976,6 +1131,59 @@ pub fn pin_type_semantic(ty: PinType) -> SemanticValue {
 pub fn parse_pin_type_semantic(value: &SemanticValue) -> Result<PinType, ProjectCommandError> {
     serde_json::from_value(semantic_to_json(value)?).map_err(|e| invalid(e.to_string()))
 }
+// JSON map keys include typed IDs (':'/'-'), Unicode and empty strings. Keep
+// ordinary metadata names readable, reserving one injective escape namespace.
+// This is a query/argument projection; persistent author JSON is unchanged.
+const JSON_KEY_ESCAPE: &str = "json_";
+fn semantic_json_key(key: &str) -> SemanticName {
+    let ordinary = format!("behavior.{key}");
+    if !key.starts_with(JSON_KEY_ESCAPE)
+        && let Ok(name) = ordinary.parse()
+    {
+        return name;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::from("behavior.json_");
+    for byte in key.as_bytes() {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    encoded
+        .parse()
+        .expect("ASCII JSON key escape is a SemanticName")
+}
+fn semantic_json_key_decode(name: &SemanticName) -> Result<String, ProjectCommandError> {
+    let key = name
+        .as_str()
+        .strip_prefix("behavior.")
+        .ok_or_else(|| invalid("typed contract object namespace required"))?;
+    let decoded = if let Some(hex) = key.strip_prefix(JSON_KEY_ESCAPE) {
+        if hex.len() % 2 != 0 {
+            return Err(invalid("typed contract key escape requires whole bytes"));
+        }
+        let nibble = |byte| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        };
+        let mut bytes = Vec::with_capacity(hex.len() / 2);
+        for pair in hex.as_bytes().chunks_exact(2) {
+            let high =
+                nibble(pair[0]).ok_or_else(|| invalid("invalid typed contract key escape"))?;
+            let low =
+                nibble(pair[1]).ok_or_else(|| invalid("invalid typed contract key escape"))?;
+            bytes.push(high * 16 + low);
+        }
+        String::from_utf8(bytes).map_err(|_| invalid("typed contract key escape must be UTF-8"))?
+    } else {
+        key.to_owned()
+    };
+    if semantic_json_key(&decoded) != *name {
+        return Err(invalid("typed contract key escape is not canonical"));
+    }
+    Ok(decoded)
+}
+
 pub(crate) fn semantic_json(value: &serde_json::Value) -> SemanticValue {
     match value {
         serde_json::Value::Null => SemanticValue::Null,
@@ -988,7 +1196,7 @@ pub(crate) fn semantic_json(value: &serde_json::Value) -> SemanticValue {
         serde_json::Value::Array(v) => SemanticValue::List(v.iter().map(semantic_json).collect()),
         serde_json::Value::Object(v) => SemanticValue::Object(
             v.iter()
-                .map(|(key, value)| (name(&format!("behavior.{key}")), semantic_json(value)))
+                .map(|(key, value)| (semantic_json_key(key), semantic_json(value)))
                 .collect(),
         ),
     }
@@ -1007,17 +1215,16 @@ pub(crate) fn semantic_to_json(
         SemanticValue::List(v) => {
             serde_json::Value::Array(v.iter().map(semantic_to_json).collect::<Result<_, _>>()?)
         }
-        SemanticValue::Object(v) => serde_json::Value::Object(
-            v.iter()
-                .map(|(key, value)| {
-                    let key = key
-                        .as_str()
-                        .strip_prefix("behavior.")
-                        .ok_or_else(|| invalid("typed contract object namespace required"))?;
-                    Ok((key.into(), semantic_to_json(value)?))
-                })
-                .collect::<Result<_, ProjectCommandError>>()?,
-        ),
+        SemanticValue::Object(v) => {
+            let mut object = serde_json::Map::new();
+            for (key, value) in v {
+                let key = semantic_json_key_decode(key)?;
+                if object.insert(key, semantic_to_json(value)?).is_some() {
+                    return Err(invalid("typed contract object has duplicate decoded keys"));
+                }
+            }
+            serde_json::Value::Object(object)
+        }
         _ => return Err(invalid("typed contract value kind unsupported")),
     })
 }
@@ -1065,6 +1272,16 @@ pub fn definition_referenced_assets(
     definition: &BlueprintDefinition,
 ) -> Vec<cell_project::ProjectDomainAssetReference> {
     let mut refs = Vec::new();
+    for source in definition
+        .library_imports
+        .iter()
+        .filter_map(|import| import.package_source)
+    {
+        let reference = crate::function_library::package_source_reference(source);
+        if !refs.contains(&reference) {
+            refs.push(reference);
+        }
+    }
     for import in &definition.imports {
         if let Some(source) = import.signature.declaration_source {
             let reference = cell_project::ProjectDomainAssetReference {
@@ -1091,6 +1308,28 @@ pub fn definition_referenced_assets(
             refs.push(reference);
         }
     }
+    for import in definition
+        .imports
+        .iter()
+        .flat_map(|i| &i.signature.required_library_types)
+    {
+        if let Some(source) = import.package_source {
+            let reference = crate::function_library::package_source_reference(source);
+            if !refs.contains(&reference) {
+                refs.push(reference);
+            }
+        }
+        if let Some(source) = import.reference_owner {
+            let reference = cell_project::ProjectDomainAssetReference {
+                asset: db::AssetId::from_raw(source.asset),
+                pinned_revision: source.pinned_revision.map(db::AssetRevisionId::from_raw),
+                expected_kind: None,
+            };
+            if !refs.contains(&reference) {
+                refs.push(reference);
+            }
+        }
+    }
     refs
 }
 
@@ -1115,9 +1354,7 @@ pub fn remap_imported_literal(
                 .find(|i| i.id == import)
                 .ok_or_else(|| invalid("copied import context missing"))?
                 .signature;
-            let (source, _) = signature
-                .type_contract(type_id)
-                .map_err(|e| invalid(e.to_string()))?;
+            let (source, _) = definition_type_contract(signature, type_id)?;
             identities
                 .assets
                 .get(&db::AssetId::from_raw(source.asset))
@@ -1125,18 +1362,34 @@ pub fn remap_imported_literal(
         } else {
             None
         };
-        let map_type = |ty: &mut PinType| {
+        let map_type = |ty: &mut PinType| -> Result<(), ProjectCommandError> {
+            if let PinType::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } = ty
+            {
+                let signature = &definition
+                    .imports
+                    .iter()
+                    .find(|i| i.id == *import)
+                    .ok_or_else(|| invalid("copied outer library context missing"))?
+                    .signature;
+                *library = remap_public_library_id(signature, *library, *type_id, identities)?;
+                return Ok(());
+            }
             if let (Some(n), PinType::ImportedType { type_id, .. }) = (namespace, ty) {
                 *type_id = blueprint_definition::copied_behavior_identity(n, "type", *type_id);
             }
+            Ok(())
         };
         match value {
             AuthorValue::Array { ty, items } => {
-                map_type(ty);
+                map_type(ty)?;
                 work.extend(items.iter_mut());
             }
             AuthorValue::Struct { ty, fields } => {
-                map_type(ty);
+                map_type(ty)?;
                 if let Some(n) = namespace {
                     *fields = std::mem::take(fields)
                         .into_iter()
@@ -1151,7 +1404,7 @@ pub fn remap_imported_literal(
                 work.extend(fields.values_mut());
             }
             AuthorValue::Enum { ty, variant } => {
-                map_type(ty);
+                map_type(ty)?;
                 if let Some(n) = namespace {
                     *variant =
                         blueprint_definition::copied_behavior_identity(n, "variant", *variant);
@@ -1175,9 +1428,7 @@ fn remap_imported_definition_symbols(
                 .find(|i| i.id == import)
                 .ok_or_else(|| invalid("copied import context missing"))?
                 .signature;
-            let (source, _) = signature
-                .type_contract(type_id)
-                .map_err(|e| invalid(e.to_string()))?;
+            let (source, _) = definition_type_contract(signature, type_id)?;
             Ok(identities
                 .assets
                 .get(&db::AssetId::from_raw(source.asset))
@@ -1187,6 +1438,21 @@ fn remap_imported_definition_symbols(
         }
     };
     let map_type = |ty: &mut PinType| -> Result<(), ProjectCommandError> {
+        if let PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        } = ty
+        {
+            let signature = &original
+                .imports
+                .iter()
+                .find(|i| i.id == *import)
+                .ok_or_else(|| invalid("copied outer library context missing"))?
+                .signature;
+            *library = remap_public_library_id(signature, *library, *type_id, identities)?;
+            return Ok(());
+        }
         if let Some(n) = namespace(*ty)?
             && let PinType::ImportedType { type_id, .. } = ty
         {
@@ -1241,4 +1507,173 @@ fn remap_imported_definition_symbols(
         }
     }
     Ok(())
+}
+
+/// Compatibility discovery is reserved for the old Definition-only address.
+/// Every Library caller must supply its actual import identity instead.
+pub(crate) fn definition_type_contract(
+    signature: &PublicInterfaceSignature,
+    id: crate::TypeId,
+) -> Result<(DeclarationSource, &[TypeDeclaration]), ProjectCommandError> {
+    let address = signature
+        .unique_definition_type_address(id)
+        .map_err(|e| invalid(e.to_string()))?;
+    match signature
+        .type_contract(address)
+        .map_err(|e| invalid(e.to_string()))?
+    {
+        blueprint_definition::PublicTypeContract::Definition {
+            source,
+            declarations,
+        } => Ok((source, declarations)),
+        _ => Err(invalid(
+            "Definition-only discovery resolved a library contract",
+        )),
+    }
+}
+
+pub(crate) fn remap_public_library_id(
+    signature: &PublicInterfaceSignature,
+    id: crate::LibraryImportId,
+    type_id: crate::TypeId,
+    identities: &ProjectDocumentIdentityMap,
+) -> Result<crate::LibraryImportId, ProjectCommandError> {
+    let blueprint_definition::PublicTypeContract::Library { import } = signature
+        .type_contract(blueprint_definition::PublicTypeAddress::Library {
+            import: id,
+            type_id,
+        })
+        .map_err(|e| invalid(e.to_string()))?
+    else {
+        return Err(invalid("library copy requires exact library address"));
+    };
+    let owner = import
+        .reference_owner
+        .ok_or_else(|| invalid("library copy requires verified reference owner"))?;
+    if let Some(asset) = identities.assets.get(&db::AssetId::from_raw(owner.asset)) {
+        Ok(blueprint_definition::copied_behavior_identity(
+            asset.into_raw(),
+            "library_import",
+            id,
+        ))
+    } else if identities
+        .destination_project
+        .is_some_and(|p| p.into_raw() != owner.project)
+    {
+        Err(invalid("library owner outside cross-project copy closure"))
+    } else {
+        Ok(id)
+    }
+}
+
+/// Serialize before building the readonly semantic tree. An oversized complete
+/// contract is omitted as Null; a partial type source is never published.
+pub(crate) fn bounded_readonly_metadata(value: &impl serde::Serialize) -> SemanticValue {
+    struct Writer(Vec<u8>);
+    impl std::io::Write for Writer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > (16 * 1024usize).saturating_sub(self.0.len()) {
+                return Err(std::io::Error::other(
+                    "readonly metadata exceeds query budget",
+                ));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Writer(Vec::new());
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        return SemanticValue::Null;
+    }
+    serde_json::from_slice(&writer.0)
+        .map(|json| semantic_json(&json))
+        .unwrap_or(SemanticValue::Null)
+}
+pub(crate) fn readonly_import_type_metadata(definition: &BlueprintDefinition) -> SemanticValue {
+    #[derive(serde::Serialize)]
+    struct Projection<'a> {
+        import: ImportId,
+        signature: &'a PublicInterfaceSignature,
+    }
+    let imports: Vec<_> = definition
+        .imports
+        .iter()
+        .filter(|i| {
+            !i.signature.required_types.is_empty()
+                || !i.signature.required_import_types.is_empty()
+                || !i.signature.required_library_types.is_empty()
+        })
+        .map(|i| Projection {
+            import: i.id,
+            signature: &i.signature,
+        })
+        .collect();
+    if matches!(bounded_readonly_metadata(&imports), SemanticValue::Null) {
+        return SemanticValue::Null;
+    }
+    SemanticValue::List(
+        imports
+            .iter()
+            .map(|i| {
+                SemanticValue::Object(BTreeMap::from([
+                    (
+                        name("behavior.import"),
+                        SemanticValue::Text(i.import.to_string()),
+                    ),
+                    (name("behavior.signature"), signature_value(i.signature)),
+                ]))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod query_json_key_tests {
+    use super::*;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn json_projection_preserves_typed_id_unicode_empty_and_reserved_keys_without_collision() {
+        let value = serde_json::json!({"kind":"struct", "fields":{
+            "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95":{"kind":"integer","value": "9223372036854775807"},
+            "json_62706669656c64": 1, "json_": 2, "": 3, "颜色.值": 4,
+            "field.name": 5, "f0": 6, "json_6b696e64":7
+        }});
+        let projected = semantic_json(&value);
+        assert_eq!(semantic_to_json(&projected).unwrap(), value);
+        let SemanticValue::Object(fields) = projected else {
+            panic!()
+        };
+        assert!(fields.contains_key(&name("behavior.kind")));
+        assert!(fields.contains_key(&name("behavior.fields")));
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn json_projection_rejects_noncanonical_aliases_malformed_hex_and_invalid_utf8() {
+        for key in [
+            "behavior.json_6b696e64",
+            "behavior.json_f",
+            "behavior.json_gg",
+            "behavior.json_ff",
+            "foreign.kind",
+        ] {
+            let projected = SemanticValue::Object([(name(key), SemanticValue::Null)].into());
+            assert!(semantic_to_json(&projected).is_err(), "{key}");
+        }
+        let alias = SemanticValue::Object(
+            [
+                (name("behavior.kind"), SemanticValue::Text("number".into())),
+                (
+                    name("behavior.json_6b696e64"),
+                    SemanticValue::Text("string".into()),
+                ),
+            ]
+            .into(),
+        );
+        assert!(semantic_to_json(&alias).is_err());
+    }
 }

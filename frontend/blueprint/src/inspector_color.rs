@@ -135,6 +135,10 @@ impl BlueprintInspectorRows {
             if matches!(action.kind, UiActionKind::Opened | UiActionKind::Activated)
                 && snapshot.editable
             {
+                if self.library_value_has_unconfirmed_draft(ui.runtime().scene()) {
+                    return Some(true);
+                }
+                self.cancel_library_value_draft(ui);
                 self.cancel_color_draft(ui);
                 let draft = ColorDraft {
                     key: key.clone(),

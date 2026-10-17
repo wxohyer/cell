@@ -1,0 +1,30 @@
+{
+  "label": "b2c-web-v1-build",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor",
+  "argv": [
+    "env",
+    "PATH=/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/wcr/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Users/wcr/.codex/tmp/arg0-macos/codex-arg0AxurUd:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/Users/wcr/.local/bin:/Users/wcr/.unity/bin:/Users/wcr/.cargo/bin:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+    "NO_COLOR=true",
+    "/Users/wcr/.cargo/bin/trunk",
+    "build",
+    "--offline",
+    "--locked",
+    "--dist",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/b2c/web-dist-v1"
+  ],
+  "head": "e14b555e0a73c67ea67b332db3e3a0f294c3ceff",
+  "exit": 0,
+  "source_equal": true,
+  "start_utc": "2026-10-16T16:17:48.046414+00:00",
+  "elapsed_seconds": 288.5193108329986,
+  "log_sha256": "cb077cdd7c1b72f13e6d275bc0b95a1f4a8c32aef88e5d3eabc771757cf4e940",
+  "original_metadata_sha256": "e3a5b7063084a495ceb9e2dc243fdb2ab78119ddddea365d415981c4f028d0a3",
+  "original_metadata_bytes": 90682,
+  "watched_source_count": 404,
+  "watched_before_sha256": "445e08c20c996ace90e897f26a4ab0a59315887137b7140231928c91a30d379e",
+  "watched_after_sha256": "445e08c20c996ace90e897f26a4ab0a59315887137b7140231928c91a30d379e",
+  "selected_sources": {
+    "src/ui/library_public_number_tests.rs": "e7bbdaef8290cb578f9ca8b7a89e3e3c16c3f31856ffda870d0c68ddcedc5982"
+  },
+  "counts": []
+}

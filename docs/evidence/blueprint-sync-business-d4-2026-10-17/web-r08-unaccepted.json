@@ -1,0 +1,46 @@
+{
+  "status": "first-run-deadline-stopped-no-retry",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-web-optimized-dev-r08/web-product-receipt.json",
+  "origin": "http://127.0.0.1:18210/",
+  "tab": "1849945172",
+  "loaded_public_module": "cell_editor-c78183a70c1dc9ac_bg.wasm",
+  "project": "project:01a14752-c817-7d53-8664-3bf9ea7b22de",
+  "input": -3,
+  "mode": "capture_business",
+  "run_display": "f670a38b2631",
+  "error": "Deadline: expired business signal",
+  "host_timing_us": {
+    "wall": 1915,
+    "admission_elapsed": 2215,
+    "sdk_pre_instance": 135,
+    "instance": 950,
+    "guest": 760
+  },
+  "normal_stop": true,
+  "author_edits_sent": 0,
+  "visible_author_after": {
+    "input": -3,
+    "mode": "capture_business",
+    "nodes": 4,
+    "wires": 5
+  },
+  "runtime_source_display": {
+    "code": "43d97e3c",
+    "project_revision": 6,
+    "document_revision": 17
+  },
+  "full_author_query": false,
+  "pending": [
+    "business CODE",
+    "3→7",
+    "4→9",
+    "connected Propagate rejection",
+    "Save/cold",
+    "revoke"
+  ],
+  "files_sha256": {
+    "stopped-negative-author.png": "d5a92a7cdef3958be8ad96647d3a9707858e2cf3515d77ea5220e8075c458dec",
+    "first-run-raw.txt": "7d86eaa21ca6d48ca662d77c22e738c68812794b652c0c823b70bf1b184dd60c",
+    "first-negative-deadline.png": "68039c65a33eca29cc3edf0d926c3180a29a9a20d61b9896a6ab8b1d65b45512"
+  }
+}

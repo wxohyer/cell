@@ -1,0 +1,6 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Checking blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.54s

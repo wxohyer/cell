@@ -1,0 +1,34 @@
+{
+  "tree": "main",
+  "root": "/Volumes/App/worktrees/09ff/Cell",
+  "before_head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+  "after_head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+  "committed": false,
+  "staged_only": true,
+  "files_changed": [
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs",
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs"
+  ],
+  "before_sha256": {
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "7e1606bb9869862ca91fef392a9eec2432cf33b2af8e3399e56282edb74dee9b",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "7a3ea296c98b6b498e9f5f9b1f3479ad11e7949efb1f7aff5dcb45243d1fc6fe"
+  },
+  "after_sha256": {
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "ceee1963f4fd819002d2b7c702e801c8193727482c09451a5475fe236dc07f84",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "cf7c518dd5cd59fc1cf0abec746c336ecf928cd76c50d39a14260945a8fe1423"
+  },
+  "native_non_test_bytes_sha256": "7a3ea296c98b6b498e9f5f9b1f3479ad11e7949efb1f7aff5dcb45243d1fc6fe",
+  "native_before_bytes_sha256": "7a3ea296c98b6b498e9f5f9b1f3479ad11e7949efb1f7aff5dcb45243d1fc6fe",
+  "native_normal_build_bytes_equivalent": true,
+  "whole_tests_file_guard": "#[cfg(all(test, not(target_arch = \"wasm32\")))]\nmod tests;",
+  "only_changed_index_or_commit_entries_owned": true,
+  "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/fixes/scalar-slot-retirement-forward/main/incremental.patch",
+  "patch_sha256": "9ea39719fb234bc1220396a088153ee1d605d62b6a6d5f906ce49f3a9c158521",
+  "static_checks": [
+    "targeted rustfmt",
+    "scoped diff --check"
+  ],
+  "forward_cargo_tests": "not_run",
+  "ui_or_products_modified": false,
+  "source_validation_scope": "C3b after-retirement-r02 scalar12/0 only; no Main/C3/DE runtime claim"
+}

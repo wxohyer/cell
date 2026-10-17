@@ -1,0 +1,36 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+warning: field `list` is never read
+  --> blueprint/src/library_compound_tests.rs:20:5
+   |
+14 | struct Fixture {
+   |        ------- field in this struct
+...
+20 |     list: TypeId,
+   |     ^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `blueprint` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.07s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint-f34122337a4aa125.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:54390/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 11 tests
+test library_compound_tests::shared_deep_singleton_lists_pay_for_each_owned_candidate_and_fail_atomically ... ok
+test library_compound_tests::scalar_parameter_adapter_is_explicit_and_rejects_compound_color_and_vector ... ok
+test library_compound_tests::same_content_separate_program_tables_receive_their_own_canonical_source_arc ... ok
+test library_compound_tests::parameter_only_projection_cannot_skip_missing_foreign_or_wrong_layout_tables ... ok
+test library_compound_tests::missing_runtime_input_does_not_fall_back_to_a_descriptor_default ... ok
+test library_compound_tests::input_default_failure_is_atomic_for_late_invalid_members_and_budget ... ok
+test library_compound_tests::compound_parameter_only_requires_actual_source_and_resolves_real_parameter_types ... ok
+test library_compound_tests::compound_input_default_and_parameters_project_as_one_normalized_complete_tuple ... ok
+test library_compound_tests::compiled_binding_budget_counts_structure_even_when_default_text_is_small ... ok
+test library_compound_tests::author_parameter_overrides_are_validated_not_silently_replaced_with_defaults ... ok
+test library_compound_tests::aggregate_task_budget_includes_parameters_before_the_first_input_projection ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 51 filtered out; finished in 0.10s

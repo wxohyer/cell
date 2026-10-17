@@ -1,0 +1,2 @@
+    Checking blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.58s

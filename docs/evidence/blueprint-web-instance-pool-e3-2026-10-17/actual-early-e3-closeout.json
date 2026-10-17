@@ -1,0 +1,43 @@
+{
+  "scope": "early E3 component only before D4 policy",
+  "native_rows": 12,
+  "actual_chrome": {
+    "passed": 5,
+    "failed": 0,
+    "ignored": 0,
+    "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e3-early-component-r01/browser/actual-chrome"
+  },
+  "same_release_comparator_and_negative_controls": [
+    {
+      "name": "compare-actual-native-chrome",
+      "exit": 0,
+      "expected_success": true,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "negative-oracle",
+      "exit": 1,
+      "expected_success": false,
+      "log_sha256": "bcb120b63ffb842525cd627c9b80af0712297cc19d026e91c94be112cfd753e1"
+    },
+    {
+      "name": "negative-reused",
+      "exit": 1,
+      "expected_success": false,
+      "log_sha256": "b283101fdab4dc0bb593a83405573f21c3114e118da916462290c9f4f995220f"
+    },
+    {
+      "name": "negative-archive",
+      "exit": 1,
+      "expected_success": false,
+      "log_sha256": "1d7cc55a717d50843554dc0b159f283c8ed46c8c2cc81e45d3890e6cd09c2c43"
+    }
+  ],
+  "source_manifest_sha256": "9ca554089aeeeb8960e1df1f64e0ad141288ad5822f0501aec89c53fe0b3f3d9",
+  "not_claimed": [
+    "App performance",
+    "qualified benefit",
+    "D4 final policy pair",
+    "Main acceptance"
+  ]
+}

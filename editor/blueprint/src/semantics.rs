@@ -209,6 +209,7 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
             &["开始", "程序启动"],
         ),
         NodeTemplate::FunctionEntry => ("blueprint.function.entry", NodeIntent::Trigger, &[]),
+        NodeTemplate::LibraryCall => ("blueprint.library.call", NodeIntent::Transform, &[]),
         NodeTemplate::Branch => (
             "blueprint.flow.branch",
             NodeIntent::Decide,
@@ -900,6 +901,17 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 },
             );
         }
+        if let NodeProperty::LibraryCall(call) = &node.property {
+            properties.insert(
+                semantic_name("blueprint.library_error_mode"),
+                property(
+                    "blueprint.library_error_mode",
+                    crate::library_error_authoring::error_mode_name(call.error_mode).to_owned(),
+                    true,
+                )
+                .1,
+            );
+        }
         SemanticNode {
             reference: reference.clone(),
             kind: definition.kind.clone(),
@@ -917,13 +929,20 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 target: graph_ref,
                 label: None,
             }],
-            affordances: vec![
-                explain_node_action(),
-                move_node_action(),
-                clone_node_action(),
-                set_property_action(),
-                delete_node_action(),
-            ],
+            affordances: {
+                let mut actions = vec![
+                    explain_node_action(),
+                    move_node_action(),
+                    clone_node_action(),
+                    set_property_action(),
+                    delete_node_action(),
+                ];
+                if node.template == NodeTemplate::LibraryCall {
+                    actions.push(rebind_library_call_action());
+                    actions.push(library_error_mode_action());
+                }
+                actions
+            },
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_node"),
                 document: Some(self.document),
@@ -1282,6 +1301,101 @@ fn clone_node_action() -> SemanticActionDescriptor {
     )
 }
 
+fn create_library_call_action() -> SemanticActionDescriptor {
+    let mut spec = parameter(
+        "blueprint.library_spec",
+        "函数库描述",
+        SemanticValueKind::Text,
+    );
+    spec.description = Some("Complete validated LibrarySpec JSON; at most 1 MiB. Retained author metadata never supplies an executable implementation.".into());
+    let mut reference = parameter(
+        "blueprint.callable_ref",
+        "精确函数引用",
+        SemanticValueKind::Text,
+    );
+    reference.description =
+        Some("ExactCallableRef JSON, at most 4096 bytes; must match the supplied library.".into());
+    let mut source = parameter(
+        "blueprint.package_source",
+        "精确函数包来源",
+        SemanticValueKind::Text,
+    );
+    source.schema.required = false;
+    source.description = Some("Optional LibraryPackageSource JSON (project, asset, revision), at most 512 bytes; Project authorizes the exact descriptor. Omitted WASM source retains a non-executable placeholder.".into());
+    action(
+        "blueprint.library_call_create",
+        "创建函数库节点",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            spec,
+            reference,
+            source,
+            fragment_offset_parameter("blueprint.position_x", "X"),
+            fragment_offset_parameter("blueprint.position_y", "Y"),
+        ],
+    )
+}
+
+fn library_error_mode_action() -> SemanticActionDescriptor {
+    let mut mode = parameter(
+        "blueprint.error_mode",
+        "业务错误模式",
+        SemanticValueKind::Text,
+    );
+    mode.schema.allowed = vec![
+        SemanticValue::Text("propagate".into()),
+        SemanticValue::Text("capture_business".into()),
+    ];
+    let mut result = action(
+        "blueprint.library_error_mode",
+        "设置函数库业务错误模式",
+        ActionRisk::Reversible,
+        true,
+        vec![mode],
+    );
+    result.description = Some("A declared-error compute Task or exact sync Number error Function can capture business errors. ABI/source/budget/cancellation failures still propagate. Existing Pin identities are retained; disconnect all added flow/error output wires before disabling capture.".into());
+    result
+}
+
+fn rebind_library_call_action() -> SemanticActionDescriptor {
+    let mut mode = parameter(
+        "blueprint.rebind_mode",
+        "重绑定方式",
+        SemanticValueKind::Text,
+    );
+    mode.schema.allowed = vec![
+        SemanticValue::Text("restore_exact".into()),
+        SemanticValue::Text("compatible_upgrade".into()),
+    ];
+    let mut result = action(
+        "blueprint.library_call_rebind",
+        "重绑定精确函数包来源",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter(
+                "blueprint.previous_callable_ref",
+                "预期旧函数引用 JSON",
+                SemanticValueKind::Text,
+            ),
+            parameter(
+                "blueprint.previous_package_source",
+                "预期旧来源 JSON 或 null",
+                SemanticValueKind::Text,
+            ),
+            parameter(
+                "blueprint.package_source",
+                "目标精确包来源 JSON",
+                SemanticValueKind::Text,
+            ),
+            mode,
+        ],
+    );
+    result.description=Some("Atomically rebind every node using the selected node's import. Restore requires the original exact implementation; compatible upgrade preserves every used function specification, NodeId, PinId, override and connection. Interface changes require a separate explicit migration plan. Project validates the exact target descriptor and frozen old baseline.".into());
+    result
+}
+
 fn set_property_action() -> SemanticActionDescriptor {
     action(
         "blueprint.property_set",
@@ -1293,7 +1407,7 @@ fn set_property_action() -> SemanticActionDescriptor {
             SemanticParameter {
                 name: semantic_name("blueprint.property_value"),
                 label: "值".into(),
-                description: None,
+                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null, exactly {library.binding: existing LocalTarget BindingId text}, or exactly {library.import: existing UI Resource public Number Property ImportId text}; the owning definition and host validate the complete retained declaration.".into()),
                 schema: SemanticValueSchema {
                     required: true,
                     ..SemanticValueSchema::default()
@@ -1536,9 +1650,12 @@ fn pin_kind(pin: PinType) -> SemanticName {
         PinType::Object => "blueprint.pin.object",
         PinType::Handle => "blueprint.pin.handle",
         PinType::Resource => "blueprint.pin.resource",
+        PinType::Bytes => "blueprint.pin.bytes",
         PinType::Any => "blueprint.pin.any",
         PinType::NamedType(_) => "blueprint.pin.named",
         PinType::ImportedType { .. } => "blueprint.pin.imported",
+        PinType::LibraryType { .. } => "blueprint.pin.library",
+        PinType::ImportedLibraryType { .. } => "blueprint.pin.imported_library",
     })
 }
 
@@ -1593,7 +1710,8 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
                 SemanticValue::Number(settings.duration),
             ),
         ])),
-        NodeProperty::Collection(_)
+        NodeProperty::LibraryCall(_)
+        | NodeProperty::Collection(_)
         | NodeProperty::Local(_)
         | NodeProperty::Variable(_)
         | NodeProperty::Event(_)
@@ -1649,14 +1767,14 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(create_library_call_action(), "blueprint.graph"), (rebind_library_call_action(), "blueprint.node"), (library_error_mode_action(), "blueprint.node"), (extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {
                 if parameter.name.as_str() == "blueprint.node_kind" {
                     parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
                 } else if parameter.name.as_str() == "blueprint.property_name" {
-                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event","blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event","blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count","blueprint.library_input","blueprint.library_parameter","blueprint.library_context"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
                 }
             }
             action.permission = Some(semantic_name("project.domain.edit"));

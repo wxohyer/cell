@@ -1,0 +1,11 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "error": {
+      "code": "authentication_required",
+      "message": "attach grant missing or expired",
+      "operation": "099b524f-12e7-4143-be35-9a1c482a440e"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "status": "Web_final_candidate_observed_Native_pending",
+  "phase_commit": null,
+  "same_origin": "http://127.0.0.1:18127/",
+  "server_cutover": "web-final-server-cutover.json",
+  "cold_reopen": "web-final-cold-reopened.png",
+  "visual_inspection": "Independently viewed five PNGs. Cold-opened image visibly retains WebM6CaptureQA, three nodes/three wires, CaptureBusiness and Web M6A message. Escape sequence shows propagate Draft then CaptureBusiness again while same node remains highlighted and graph wiring retained. This is visual state plus Root sequence report, not an independent author snapshot/WidgetId query.",
+  "grant": {
+    "warning_record": "web-final-new-session-grant-diagnostics.json",
+    "new_warning_timestamp": "2026-10-15T08:10:07.264Z",
+    "original_earlier_warning_preserved": "2026-10-15T07:33:42.280Z",
+    "screenshot": "web-final-reopen-needs-new-grant.png",
+    "post_grant_run_screenshot": "web-final-cold-reopen-run-output.png",
+    "visible_run": "2634eb45ac3d",
+    "visible_caption": "Web M6A: 声明业务错误已捕获",
+    "asset_visible": "6f5f5d41704c"
+  },
+  "native_final": {
+    "instances_record": "native-final-instances.json",
+    "instances_count": 0,
+    "source_of_locked_state": "Root coordination report: Mac locked and user unlock prompt pending. No final Native run/Bridge acceptance claimed.",
+    "historical_sampling_only": true,
+    "latest_status": "Actual new instance/cold open/Noop apply has since passed via Bridge; Run progression stalled and explicit Stop was separate. See later verification."
+  },
+  "limits": [
+    "No claim of OS network disconnection, empty browser HTTP cache, or new guest module digest from screenshots.",
+    "Full author snapshot equality and exact transaction counts use separate structured evidence; screenshots show visible state only.",
+    "Phase remains open for Native final product and phase/commit confirmation."
+  ],
+  "native_later_followup": "../native-final-followup/verification.json"
+}

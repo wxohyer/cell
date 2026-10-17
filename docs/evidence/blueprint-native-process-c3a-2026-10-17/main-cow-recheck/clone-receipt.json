@@ -1,0 +1,15 @@
+{
+  "scope": "APFS CoW debug cache clone only; workspace artifacts must be cleaned before Main validation",
+  "source_target": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "destination_target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "argv": [
+    "/bin/cp",
+    "-cR",
+    "/Volumes/App/codex/cell/blueprint-function-library/build/debug",
+    "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug"
+  ],
+  "exit": 0,
+  "elapsed_seconds": 299.93501704100345,
+  "utc": "2026-10-16T20:43:35.365838+00:00",
+  "source_stable_window": "Root and C3b diagnostic owner paused Cargo; no Source change or original cache write by clone"
+}

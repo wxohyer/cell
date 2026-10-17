@@ -26,6 +26,7 @@ use ui_editor_frontend::{
     },
 };
 
+mod library_number;
 mod resource_input;
 mod resource_mount;
 mod resource_navigation;
@@ -740,7 +741,7 @@ impl RuntimeUiHost {
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
                 let value = from_ui_value(value.clone());
                 let value = value
-                    .cast_to(parameter.ty)
+                    .cast_to(&parameter.ty)
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
                 values.insert(parameter.id, value);
             }
@@ -1096,7 +1097,7 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
     if args.len() != spec.inputs.len()
         || spec.inputs.iter().any(|p| {
             args.get(&p.name).is_none_or(|v| {
-                !p.ty.can_cast_from(v.value_type())
+                !p.ty.can_cast_from(&v.value_type())
                     || matches!(p.ty, ValueType::Handle) && !matches!(v, Value::Handle(_))
                     || matches!(p.ty, ValueType::Resource) && !matches!(v, Value::Resource(_))
             })
@@ -1330,6 +1331,39 @@ impl ApplicationHost for RuntimeUiHost {
     }
 }
 impl HostDispatcher for RuntimeUiHost {
+    fn authorize_library_call(
+        &self,
+        scope: &InvocationScope,
+        binding: &blueprint::CompiledLibraryCall,
+    ) -> std::result::Result<(), blueprint::LibraryCallError> {
+        self.caller(scope).map_err(|e| {
+            blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Permission,
+                "cell.library.scope",
+                e.to_string(),
+            )
+        })?;
+        crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+    }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &blueprint::CompiledLibraryCall,
+        arguments: blueprint::NamedValues,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> std::result::Result<blueprint::NamedValues, blueprint::LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if call.invocation != scope.invocation {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                "library effect identity differs from caller",
+            ));
+        }
+        crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> std::result::Result<(), String> {
         if self.debug_scope.is_some()
             || scope.validate().is_err()

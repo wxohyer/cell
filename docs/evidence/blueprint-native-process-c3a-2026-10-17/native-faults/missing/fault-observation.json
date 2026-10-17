@@ -1,0 +1,115 @@
+{
+  "active_seconds": 0.016507667,
+  "audio": {
+    "device": "Running",
+    "listener_available": true,
+    "sources": []
+  },
+  "author_history_changed": false,
+  "diagnostics": [
+    {
+      "kind": "host",
+      "message_redacted": true
+    }
+  ],
+  "faulted_instances": 0,
+  "instances": [
+    {
+      "faulted": false,
+      "handle": {
+        "generation": 1,
+        "instance": "bpinstance:01a146fb-7a40-7761-8cc6-8d7afa20c87a",
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a146fb-7a3f-7d32-a473-c05f4a5825f1",
+          "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af"
+        }
+      },
+      "owner_state": "ready",
+      "queued_events": 0,
+      "source": {
+        "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+        "definition": "bpdefinition:6c01e788-d4ef-52b1-98b9-39bce9298513",
+        "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d"
+      },
+      "tasks": 0,
+      "waiting": 0
+    }
+  ],
+  "library_diagnostics": {
+    "enabled": false,
+    "grant_generation": 1
+  },
+  "owners": [
+    {
+      "handle": {
+        "generation": 1,
+        "owner": "bpowner:01a146fb-7a3f-7d32-a473-c05f4a5825f1",
+        "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af"
+      },
+      "instances": [
+        {
+          "generation": 1,
+          "instance": "bpinstance:01a146fb-7a40-7761-8cc6-8d7afa20c87a",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a146fb-7a3f-7d32-a473-c05f4a5825f1",
+            "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af"
+          }
+        }
+      ],
+      "kind": "application",
+      "parent": null,
+      "state": "ready"
+    }
+  ],
+  "public_number_access": null,
+  "queued_events": 0,
+  "regions": [
+    {
+      "available": true,
+      "generation": 3,
+      "name": "left",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+      "size": {
+        "height": 1038.0,
+        "width": 703.0
+      }
+    },
+    {
+      "available": true,
+      "generation": 2,
+      "name": "main",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+      "size": {
+        "height": 1038.0,
+        "width": 1406.0
+      }
+    },
+    {
+      "available": true,
+      "generation": 3,
+      "name": "right",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+      "size": {
+        "height": 1038.0,
+        "width": 703.0
+      }
+    }
+  ],
+  "run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af",
+  "scene_animator_access": null,
+  "service_waits": 0,
+  "source_stale": false,
+  "state": "completed",
+  "tasks": 0,
+  "ui": [],
+  "ui_value_access": null,
+  "waiting": 0
+}

@@ -1,0 +1,70 @@
+{
+  "active": null,
+  "completed": [
+    {
+      "label": "c3a-shared-wasm-all-targets-r05",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 337.48945295799786
+    },
+    {
+      "label": "c3a-public-native-api-regression-r05",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [
+        [
+          8,
+          0,
+          0
+        ],
+        [
+          6,
+          0,
+          0
+        ],
+        [
+          4,
+          0,
+          0
+        ]
+      ],
+      "elapsed_seconds": 55.30658483300067
+    },
+    {
+      "label": "c3a-native-v1-automation-build",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 110.2135777500007
+    },
+    {
+      "label": "c3a-native-v1-manifest-check",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 0.884715291998873
+    },
+    {
+      "label": "c3a-bridge-v1-build-and-freeze",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 13.421842999996443
+    },
+    {
+      "label": "c3a-web-v1-build",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 339.119609207999
+    },
+    {
+      "label": "c3a-web-v1-dist-check",
+      "exit": 0,
+      "source_equal": true,
+      "counts": [],
+      "elapsed_seconds": 1.1667499999966822
+    }
+  ]
+}

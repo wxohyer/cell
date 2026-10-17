@@ -1,0 +1,281 @@
+{
+  "kind": "C3a-Web-buffer-actual-and-refresh-reopen-observation-receipt",
+  "assessment": "Root actual first and refresh-reopen runtime observations complete for current Buffer graph; no whole C3a acceptance declaration; Unicode punctuation exactness is separately qualified",
+  "created_utc": "2026-10-16T21:27:43.894063+00:00",
+  "execution_ownership": {
+    "Root": "Chrome CUA actual UI/AX/DOM, Run/Stop/Save and screenshots",
+    "this_agent": "Read existing screenshots/local files/ps and hash comparison only; no Bridge/UI/Cargo/HTTP"
+  },
+  "origin": "http://127.0.0.1:18089/",
+  "browser": {
+    "id": "3",
+    "tab": "1849945015"
+  },
+  "project": {
+    "visible_name": "WebBufferQA",
+    "project_id": "project:01a139a5-dac9-7852-964f-0dc9a6b661e3",
+    "project_id_source": "Actual first/cold project-picker screenshots and Root actual dialog observation",
+    "visible_asset_name": "New Blueprint.bp",
+    "author_asset_id": null,
+    "native_qa_identity_not_inherited": true
+  },
+  "package": {
+    "visible_name": "有限字节流",
+    "visible_version": "1.0.0",
+    "visible_source": "buffer.cellfunclib",
+    "visible_digest_prefix": "2ebba84761ef",
+    "visible_functions": 5,
+    "full_digest_from_screenshot": null
+  },
+  "current_author_baseline": {
+    "visible_nodes": 8,
+    "visible_edges": 9,
+    "preserve_user_changes": true,
+    "not_old_six_node_fixture": true,
+    "additional_disconnected_nodes": [
+      "Print String",
+      "Format Text"
+    ],
+    "active_chain": [
+      "Event BeginPlay",
+      "文本转字节",
+      "gzip",
+      "gunzip",
+      "字节转文本",
+      "Print String"
+    ],
+    "formal_intentional_baseline_change": "Root formal SetMain+Save after known noMain; no graph/text edits in this acceptance"
+  },
+  "console_observation": {
+    "root_reported_exact": "Cell Bytes wxohyer: 你好，世界！1234567890",
+    "image_visual_transcription": "Cell Bytes wxohyer: 你好, 世界! 1234567890",
+    "current_prefix_confirmed": "Cell Bytes wxohyer",
+    "punctuation_unicode_exactness": "PNG visually appears comma+space/exclamation+space, differing from Root prose fullwidth; no clipboard/raw text available to this agent. Preserve both provenance entries, do not claim codepoint/byte equivalence."
+  },
+  "first_run": {
+    "run_short": "c0089f242b04",
+    "owner_short": "de8aaf552fea/1",
+    "asset_short": "b5d6b6535ed6",
+    "completed": true,
+    "stop_visible": true,
+    "console_before_stop_rows": 3,
+    "console_after_stop_rows": 4,
+    "historical_not_found_retained": true,
+    "save_feedback": "no changes to save"
+  },
+  "refresh_reopen": {
+    "source": "Root actual reload/reopen; same full project ID picker/current graph/grantreset screenshots",
+    "run_short": "ccc5da1345ea",
+    "owner_short": "8b46f4e264df/1",
+    "asset_short": "b5d6b6535ed6",
+    "completed": true,
+    "console_before_stop_rows": 2,
+    "old_not_found_absent": true,
+    "grant_reset_visible": true,
+    "stop_visible": true,
+    "console_after_stop_rows": 3,
+    "save_feedback": "no changes to save",
+    "visible_nodes": 8,
+    "visible_edges": 9
+  },
+  "product_binding": {
+    "server_pid": 44972,
+    "server_script": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-server/start-offline.py",
+      "bytes": 2350,
+      "sha256": "ff9650cf5986284cf94a7069d89274730985db73513a8d7fd7ee78bb532476c7"
+    },
+    "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1",
+    "build": {
+      "label": "c3a-web-v1-build",
+      "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+      "start_utc": "2026-10-16T18:44:50.343348+00:00",
+      "elapsed_seconds": 339.119609207999,
+      "exit": 0,
+      "source_equal": true,
+      "log_sha256": "5b608b386b0c982970d5ef8b7088e2da374827508cbee4e6739fe3e4184c8483"
+    },
+    "dist_check": {
+      "label": "c3a-web-v1-dist-check",
+      "head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+      "start_utc": "2026-10-16T18:50:30.872240+00:00",
+      "elapsed_seconds": 1.1667499999966822,
+      "exit": 0,
+      "source_equal": true,
+      "log_sha256": "91d13c3d3b64e46d321324e37a85738e068f94bbd7d44b2174abd6b7e04da331"
+    },
+    "formal_inventory": {
+      "path": "/Volumes/App/worktrees/09ff/Cell/docs/evidence/blueprint-native-process-c3a-2026-10-17/products/web-dist-inventory.json",
+      "sha256": "91d13c3d3b64e46d321324e37a85738e068f94bbd7d44b2174abd6b7e04da331",
+      "six_recorded_digests_match_dist_check_and_current_local_files": true
+    },
+    "dom_reference_file_checks": [
+      {
+        "dom_reference": "/cell_editor-1b8f15222385f2d5.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/cell_editor-1b8f15222385f2d5.js",
+        "sha256": "6a58875b38d36964c91d77e680226608a199a7ff61f3a820467a6d7ebc735736",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-AkyrtQsb2jX61WE6vcSKT06D3y3RJRjsF+ANtcerM/nzwk7dVZeIylvo1IuiNnAS"
+      },
+      {
+        "dom_reference": "/cell_editor-1b8f15222385f2d5_bg.wasm",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/cell_editor-1b8f15222385f2d5_bg.wasm",
+        "sha256": "d0049da0b05cab43617ff706263252bd926d1c9308c7fdbe8bdcad8ce910e370",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-vS1S9kOf/9I4chwnqNAYy6L3rFxG13z18dPXBCYgL9NGIyJxlHzoIn8DybHhrPRl"
+      },
+      {
+        "dom_reference": "/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+        "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-V/0tpT3MwpTIbJY+dArOk0tt2fyqUErXtxtVrh3EOkRS5BIjbftrQjOfypZDyUTo"
+      },
+      {
+        "dom_reference": "/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+        "local_file": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-dist-v1/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+        "sha256": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+        "reference_in_v1_index": true,
+        "actual_sha384_matches_v1_index_integrity": true,
+        "sha384": "sha384-ZXQvCrX9xdXGjgcO6f8CCHKkB/fkY3pdUKIkdbgTgtgjt8pO8BXM26XHpFTtclyc"
+      }
+    ],
+    "six_original_inventory_files_match_current_local_bytes": true,
+    "limitation": "Root actual Buffer DOM references at origin18089 + current C3a server local bytes established; this agent did not hash browser HTTP response bodies"
+  },
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/project-picker.png",
+      "bytes": 37029,
+      "sha256": "575e2704d2403a65daaa9a370a9a058a3a02e5fbb5aee604f0f0025b50d1f4a6",
+      "visible_observations": [
+        "Actual Web project picker WebBufferQA, project:01a139a5-dac9-7852-964f-0dc9a6b661e3"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/baseline-8-nodes-9-wires.png",
+      "bytes": 115001,
+      "sha256": "4b9630b3c03d3b1a6507b8d855af550ada75c2bb8b9d80041afe23d548303cf2",
+      "visible_observations": [
+        "main8nodes9edges; existing active chain BeginPlay -> text to bytes -> gzip -> gunzip -> bytes to text -> Print String",
+        "Existing disconnected additional Print String and Format Text retained"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/exact-package-before-grant.png",
+      "bytes": 78234,
+      "sha256": "138e0213aa74ba430ce170acadd710f3dbcea91f4f7a6e249aa69c0949b985e2",
+      "visible_observations": [
+        "有限字节流1.0.0, source buffer.cellfunclib, visible digest prefix2ebba84761ef,5functions",
+        "Button允许本次执行"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/exact-package-granted.png",
+      "bytes": 78943,
+      "sha256": "5d3ddbf0555e675bd320e7cec41bb67f1b4ac097aa0594bce555abe2046e7f80",
+      "visible_observations": [
+        "Same visible package;button撤销执行授权"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/initial-global-run-no-main.png",
+      "bytes": 116788,
+      "sha256": "e1d29ed066371dd57a1a19af10830fd614384bf1aa92f87cc21fee93d6301d63",
+      "visible_observations": [
+        "Known initial project session resolve run input failed(NotFound):项目没有main入口;8nodes9edges preserved"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/baseline-main-set-saved.png",
+      "bytes": 115099,
+      "sha256": "bf5763054d137496ff1289153f843827f6fe20a4ea0aea3f72ae97de3a6da8ad",
+      "visible_observations": [
+        "Root reports formal SetMain+Save intentional baseline;footer保存项目:no changes to save;8nodes9edges",
+        "Screenshot alone does not expose canonical entrypoint/history"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/actual-run-output.png",
+      "bytes": 43181,
+      "sha256": "44ddf4169a7a851d17cfff177e0734f623c7e4fdc0090c1ceefc014d1a519660",
+      "visible_observations": [
+        "项目运行已完成;3Console rows include known initial noMain,start,current text INFO",
+        "Run c0089f242b04 Ownerde8aaf552fea/1 Assetb5d6b6535ed6 short labels only"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/current-author-input-and-output.png",
+      "bytes": 140801,
+      "sha256": "ea6257bae7b3e1d5e2492b92c65aefcb45ea8cab5f53d4edee49f943d34d44a4",
+      "visible_observations": [
+        "Read-only selected text-to-bytes Inspector input visibly carries Cell Bytes wxohyer prefix; Console same prefix/current text; no text edits by this observation",
+        "8nodes9edges; stopped; initial noMain retained"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/stopped-save-no-changes.png",
+      "bytes": 141647,
+      "sha256": "12547d5cd7e103d961672d2e23f1c3340ece21e2aa73bf4c19a4c0f4f1495bda",
+      "visible_observations": [
+        "8nodes9edges;项目运行已终止;4Console rows initial noMain/start/INFO/Stop;footer保存项目:no changes to save"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/cold-reopen-project-picker.png",
+      "bytes": 37029,
+      "sha256": "575e2704d2403a65daaa9a370a9a058a3a02e5fbb5aee604f0f0025b50d1f4a6",
+      "visible_observations": [
+        "Actual same WebBufferQA/full project ID picker"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/cold-reopen-original-graph.png",
+      "bytes": 114993,
+      "sha256": "40c7093acf45118bb431e21431f84ccb6f6614a671fd8c24badda9332d143b77",
+      "visible_observations": [
+        "Same visible8nodes9edges and existing disconnected nodes retained"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/cold-reopen-exact-package-needs-grant.png",
+      "bytes": 78234,
+      "sha256": "138e0213aa74ba430ce170acadd710f3dbcea91f4f7a6e249aa69c0949b985e2",
+      "visible_observations": [
+        "Same visible package name/version/digest prefix5functions;button允许本次执行"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/cold-reopen-actual-run-output.png",
+      "bytes": 37063,
+      "sha256": "be251091214d6b0f6e0aa661113881d52b8e309e4d52c709e597c3322648d415",
+      "visible_observations": [
+        "项目运行已完成;2Console rows OK start/INFO current text,without old noMain",
+        "Cold Run ccc5da1345ea (12 characters) Owner8b46f4e264df/1 Assetb5d6b6535ed6"
+      ]
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/cold-reopen-stopped-save-no-changes.png",
+      "bytes": 127916,
+      "sha256": "3a444443bc18ab2dc0053cc76dc23197273532662688739a4c61b27280822e9b",
+      "visible_observations": [
+        "Same8nodes9edges;项目运行已终止;3Console rows start/INFO/Stop",
+        "Same cold Runccc5da1345ea;footer保存项目:no changes to save"
+      ]
+    }
+  ],
+  "details": {
+    "root_page_observation": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/root-page-observation.json",
+    "root_page_observation_sha256": "485a5e5f350e5a12a047a2cf9340a26d84485937472175b30d47cd560dbf6947",
+    "earlier_nonfinal_author_observation": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/current-author-observation.json"
+  },
+  "limits": [
+    "PNG visible text/punctuation is not underlying Unicode bytes; Root prose and image transcription retained separately pending actual copied text if exact codepoints needed",
+    "Full author AssetId and package digest unobserved; never expand short labels/digest prefix",
+    "No authority fullQuery/history receipts; no changes to save supports visible UI feedback only",
+    "Native/helper-failure/Scalar/Typed outside this Buffer receipt scope"
+  ]
+}

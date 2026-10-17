@@ -53,11 +53,10 @@ fn fixture(
         blueprint_editor::LibraryErrorMode::Propagate,
     )
 }
-fn fixture_module(
+fn prepared_module_fixture(
     module: Arc<ValidatedModule>,
-    limits: RunLimits,
     mode: blueprint_editor::LibraryErrorMode,
-) -> (RunSession, Host, InstanceHandle, EntryKey, PortId) {
+) -> (Arc<CompiledLibraryCall>, Arc<PreparedFunctionLibraries>) {
     let library = Arc::new(module.section().library.clone());
     let entry = &module.section().entries[0];
     let reference = ExactCallableRef {
@@ -75,6 +74,11 @@ fn fixture_module(
             profile: "cell.scalar.v1".into(),
         },
     };
+    let package_source = blueprint_editor::LibraryPackageSource {
+        project: cell_id::CellId::from_bytes([1; 16]).unwrap(),
+        asset: cell_id::CellId::from_bytes([2; 16]).unwrap(),
+        revision: cell_id::CellId::from_bytes([3; 16]).unwrap(),
+    };
     let binding = Arc::new(
         CompiledLibraryCall::new(
             reference.clone(),
@@ -84,6 +88,8 @@ fn fixture_module(
         )
         .unwrap()
         .with_error_mode(mode)
+        .unwrap()
+        .with_package_source(Some(package_source))
         .unwrap(),
     );
     let libraries = Arc::new(PreparedFunctionLibraries {
@@ -91,12 +97,20 @@ fn fixture_module(
             entry: blueprint_editor::LibraryCatalogEntry {
                 library,
                 reference,
-                package_source: None,
+                package_source: Some(package_source),
             },
             module,
             grant: FunctionExecutionGrant::approved(),
         }],
     });
+    (binding, libraries)
+}
+fn fixture_module(
+    module: Arc<ValidatedModule>,
+    limits: RunLimits,
+    mode: blueprint_editor::LibraryErrorMode,
+) -> (RunSession, Host, InstanceHandle, EntryKey, PortId) {
+    let (binding, libraries) = prepared_module_fixture(module, mode);
     let mut host = Host {
         tasks: FunctionTaskHost::new(libraries),
         calls: 0,
@@ -209,7 +223,15 @@ fn fixture_module(
     session.start(instance, key, Default::default()).unwrap();
     session.tick(Duration::ZERO, &mut host).unwrap();
     assert_eq!(host.calls, 1);
-    assert_eq!(host.tasks.len(), 1);
+    assert_eq!(
+        host.tasks.len(),
+        1,
+        "fixture admission after initial tick: observe={:?}; calls={}; retained={}; pending_keys={:?}",
+        session.observe(),
+        host.calls,
+        host.tasks.retained,
+        host.tasks.pending.keys().collect::<Vec<_>>()
+    );
     (session, host, instance, key, result)
 }
 fn until(mut predicate: impl FnMut() -> bool) {
@@ -336,6 +358,13 @@ fn full_runtime_queue_retains_exact_result_without_resubmitting_guest() {
 }
 #[test]
 fn slot_reservation_cancel_scope_and_owner_retirement_are_bounded() {
+    // Cancelled work in other Runs can still own physical credits until reap.
+    // Observe the existing ledger; never reset it or retry a failed invocation.
+    #[cfg(unix)]
+    let scalar_baseline = {
+        until(|| super::native::scalar_retention_slots_for_test() == 0);
+        super::native::scalar_retention_slots_for_test()
+    };
     let (mut session, mut host, instance, _, _) = fixture(faults::Fault::None, Default::default());
     let (ticket, pending) = host.tasks.pending.iter().next().unwrap();
     let ticket = *ticket;
@@ -380,9 +409,32 @@ fn slot_reservation_cancel_scope_and_owner_retirement_are_bounded() {
     host.tasks
         .cancel(&scope, ticket, CancelDisposition::DetachReceipt);
     assert_eq!(host.tasks.len(), TASK_LIMIT);
+    #[cfg(unix)]
+    let reaped = {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let observed = Arc::new(AtomicUsize::new(0));
+        for pending in host.tasks.pending.values_mut() {
+            let observed = observed.clone();
+            pending
+                .task
+                .as_mut()
+                .unwrap()
+                .set_completion_waker(Some(Arc::new(move || {
+                    observed.fetch_add(1, Ordering::Release);
+                })));
+        }
+        observed
+    };
     session.destroy_owner(instance.owner, &mut host).unwrap();
     assert_eq!(host.tasks.len(), 0);
     assert_eq!(host.tasks.retained, 0);
+    // A terminal wake follows actual reap and Supervisor job-slot refund.
+    // The original ledger separately proves all output/execution credits left.
+    #[cfg(unix)]
+    until(|| {
+        reaped.load(std::sync::atomic::Ordering::Acquire) == TASK_LIMIT
+            && super::native::scalar_retention_slots_for_test() == scalar_baseline
+    });
 }
 #[test]
 fn revoked_grant_becomes_permission_failure_and_tiny_queue_never_retries_forever() {
@@ -708,5 +760,76 @@ fn m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults(
         assert_eq!(error.code, code);
         assert_eq!(host.calls, 1);
         assert_eq!(host.tasks.retained, 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn real_process_idle_completion_wakes_host_once_and_paused_receipt_never_steps_vm() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut session, mut host, _, _, _) = fixture(faults::Fault::None, Default::default());
+    session.pause().unwrap();
+    host.tasks.synchronize_gate(RunState::Paused);
+    let clock = session.observe().active_time;
+    let count = Arc::new(AtomicUsize::new(0));
+    let changed = count.clone();
+    host.tasks
+        .pending
+        .values_mut()
+        .next()
+        .unwrap()
+        .task
+        .as_mut()
+        .unwrap()
+        .set_completion_waker(Some(Arc::new(move || {
+            changed.fetch_add(1, Ordering::AcqRel);
+        })));
+    // No drain/tick while the UI is idle. Actual helper reap must wake it.
+    until(|| count.load(Ordering::Acquire) > 0);
+    assert!(host.tasks.scalar_receipt_ready_for_test());
+    assert_eq!(count.load(Ordering::Acquire), 1);
+    assert_eq!(session.observe().ready_items, 0);
+    host.tasks.drain(&mut session).unwrap();
+    assert_eq!(host.calls, 1);
+    assert_eq!(session.observe().ready_items, 1);
+    assert_eq!(session.observe().state, RunState::Paused);
+    assert_eq!(session.observe().active_time, clock);
+    assert!(session.take_completed().is_empty());
+}
+
+#[test]
+fn scalar_manual_fixture_keeps_exact_package_source_and_rejects_missing_or_foreign_source() {
+    let module =
+        Arc::new(ValidatedModule::validate(faults::build(faults::Fault::None).into()).unwrap());
+    let (binding, libraries) =
+        prepared_module_fixture(module, blueprint_editor::LibraryErrorMode::Propagate);
+    let source = binding
+        .package_source()
+        .expect("fixture preserves its prepared catalog source");
+    assert_eq!(
+        libraries.resolve(&binding).unwrap().entry.package_source,
+        Some(source)
+    );
+    let missing = (*binding).clone().with_package_source(None).unwrap();
+    let missing_error = libraries.resolve(&missing).err().unwrap();
+    assert_eq!(missing_error.kind, LibraryCallErrorKind::Protocol);
+    assert_eq!(missing_error.code, "cell.library.package_source");
+    for field in ["project", "asset", "revision"] {
+        let mut foreign = source;
+        match field {
+            "project" => foreign.project = cell_id::CellId::from_bytes([4; 16]).unwrap(),
+            "asset" => foreign.asset = cell_id::CellId::from_bytes([4; 16]).unwrap(),
+            _ => foreign.revision = cell_id::CellId::from_bytes([4; 16]).unwrap(),
+        }
+        let wrong = (*binding)
+            .clone()
+            .with_package_source(Some(foreign))
+            .unwrap();
+        let error = libraries.resolve(&wrong).err().unwrap();
+        assert_eq!(
+            error.kind,
+            LibraryCallErrorKind::Unavailable,
+            "foreign {field} must not select a same-digest package"
+        );
     }
 }

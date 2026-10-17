@@ -1,0 +1,2 @@
+There has been no change in the accessibility tree for Window: "Cell Editor".
+The focused UI element is 37 tab (settable, boolean) 输出, Value: on

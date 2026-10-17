@@ -1,0 +1,20 @@
+{
+  "checks": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+      "strict_signature_exit": 0,
+      "stdout": "",
+      "stderr": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner: valid on disk\n/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Helpers/cell-function-runner: satisfies its Designated Requirement\n"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/Helpers/cell-function-runner",
+      "sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+      "strict_signature_exit": 0,
+      "stdout": "",
+      "stderr": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/Helpers/cell-function-runner: valid on disk\n/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/Helpers/cell-function-runner: satisfies its Designated Requirement\n"
+    }
+  ],
+  "compiled_helper_sha256": "d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135",
+  "shadow_used": false
+}

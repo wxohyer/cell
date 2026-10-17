@@ -2,7 +2,7 @@
 use super::*;
 use cell_blueprint_function::{CallablePortRole, derive_port_id};
 
-fn static_pin(
+pub(super) fn static_pin(
     controller: &ProjectController,
     node: NodeId,
     key: &str,
@@ -334,7 +334,7 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
     );
 }
 
-fn prepare_external_program(
+pub(super) fn prepare_external_program(
     controller: &ProjectController,
     asset: AssetId,
     approved: bool,

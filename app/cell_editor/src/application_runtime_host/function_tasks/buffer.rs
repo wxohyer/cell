@@ -140,7 +140,7 @@ fn start(
         })?;
     let capacity = output_capacity(&pending.binding)?;
     #[cfg(not(target_arch = "wasm32"))]
-    let (copies, module_copies) = (1usize, 0usize);
+    let (copies, module_copies) = (2usize, 1usize);
     #[cfg(target_arch = "wasm32")]
     let (copies, module_copies) = (2usize, 4usize);
     let execution_bytes = 32usize * 1024 * 1024
@@ -219,6 +219,13 @@ fn start(
     if backend.is_none() {
         *backend = Some(platform::Backend::new()?);
     }
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    backend.as_mut().unwrap().set_launch(
+        pending
+            .launch
+            .take()
+            .ok_or_else(LibraryCallError::unavailable)?,
+    );
     let mut task = backend.as_mut().unwrap().submit_buffer(
         work.module.clone(),
         work.entry,
@@ -326,7 +333,10 @@ pub(super) fn drain(
         }) {
             Ok(()) => {
                 work.frozen = true;
-                work.output = None;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    work.output = None;
+                }
             }
             Err(error) => work.reject(error),
         }

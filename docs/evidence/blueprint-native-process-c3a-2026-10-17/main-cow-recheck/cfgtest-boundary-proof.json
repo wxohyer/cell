@@ -1,0 +1,36 @@
+{
+  "before_sha256": {
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "7e1606bb9869862ca91fef392a9eec2432cf33b2af8e3399e56282edb74dee9b",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "e0c78ea5bc672ef42fcb37378280497c93a7b369c594b1fa704974109e9dda2a"
+  },
+  "after_sha256": {
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs": "ceee1963f4fd819002d2b7c702e801c8193727482c09451a5475fe236dc07f84",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "2dc14d127aef3fee140ee9731c2f33f0d1b29ddcfc5e7566ccba16903ec57679"
+  },
+  "patch_sha256": "c366ecc6dde43da610e22dcd29c6a695031117fd7e982a9c2eaff0db4dd08c82",
+  "scope": "test cleanup of the saturating predecessor only + cfg(test) read-only existing scalar ledger getter",
+  "native_non_cfgtest_bytes_identical": true,
+  "all_original_capacity_cancel_owner_assertions_retained": true,
+  "all_other_test_function_bytes_identical": true,
+  "limits_clock_worker_or_guest_code_changed": false,
+  "callback_authority": "scalar profile host-free; ProcessTask terminal callback follows original job-slot drop/actual reap",
+  "cleanup": "existing bounded15s until requires all8 original terminal notifications AND original scalar ledger baseline; no new calls/retries/global reset",
+  "initial_baseline": "test setup observes quiescent zero using same existing bounded until; no logical Run tick/clock or budget is advanced",
+  "cargo_run": false,
+  "ui_run": false,
+  "main_modified": false,
+  "staged": true,
+  "commit_created": false,
+  "only_owned_index_entries_changed": [
+    "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs"
+  ],
+  "original_failure_evidence": {
+    "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/logs/native-app--original-app-scalar-helper.log",
+    "log_sha256": "b46ac9829aed57e23baa3be95bdf3c2d28b15c500f355518aa6c0903599d50b3",
+    "meta_sha256": "809cd6f6e40bb6930e9d0c14756eca213b2c2f5d50d4d3ccfcbf53158bcb648d",
+    "source_equal": true,
+    "exit": 101,
+    "diagnostic": "Budget / cell.wasm.staging / native scalar retention slots are full"
+  }
+}

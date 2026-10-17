@@ -798,6 +798,12 @@ fn library_projection_wasm_package_project_asset_revision_are_part_of_the_exact_
         source.clone(),
     )
     .unwrap();
+    assert_eq!(f.call.package_source(), Some(package));
+    assert!(f.call.clone().with_package_source(None).is_err());
+    assert_eq!(
+        f.call.clone().with_package_source(Some(package)).unwrap(),
+        f.call
+    );
     f.source = source;
     f.table = compile_library_type_table(&f.source, &f.library.types).unwrap();
     let row = record_value(&f, &f.source, &f.table, i64::MAX);
@@ -820,6 +826,12 @@ fn library_projection_wasm_package_project_asset_revision_are_part_of_the_exact_
             "asset" => foreign_package.asset = ids.next_raw(),
             _ => foreign_package.revision = ids.next_raw(),
         }
+        assert!(
+            f.call
+                .clone()
+                .with_package_source(Some(foreign_package))
+                .is_err()
+        );
         let foreign = LibraryTypeSource::new(
             f.library.identity(),
             "1".into(),

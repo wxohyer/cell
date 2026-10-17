@@ -1,0 +1,7 @@
+{
+  "run": "bprun:01a14781-3eb2-7202-a3cf-f972f683e5f4",
+  "text": "Cell Bytes：你好，世界！1234567890",
+  "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-runs/buffer/console-after-stop.jpeg",
+  "visible_run_suffix": "f972f683e5f4",
+  "scope": "Root visually verified retained Console after original Stop. Full author input Unicode proven by fullQuery; rendered Console is not raw Unicode byte readback."
+}

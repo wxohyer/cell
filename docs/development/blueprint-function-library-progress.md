@@ -855,3 +855,118 @@ exit0/source_equal=true。[范围与证据](../evidence/blueprint-native-process
 重叠 fault6 相加。原独立整合未调用 Cargo 的记录保留为历史，不替代本次新依赖闭包验证。
 C2 执行器切片完成；App 默认后端未切换，App 发行/GUI/Linux/OS sandbox 与完整 M6C
 收口仍未验收。最终文档/依赖/格式静态门由 Root 随提交源另行记录。
+
+## 2026-10-17 M6C3a App 子进程本机验收闭环，平台与UX边界保留
+
+主树 `35d85b7a` 加当前 staged 变更接入正式 App 外部 scalar/buffer/typed Task helper，
+保留原完整来源、授权、ticket/permit、FIFO 与回收边界。中心父端 SDK 错误身份专项 **1/0**、r05 正式 source **2/0**、
+全部 Task 适配 **38/0/0 ignored**、共享 wasm32 all-targets check、原 Native API **18/0**
+（backend8、buffer6、typed4）和 packager Python **13/0** 均通过。
+Native 构建及 manifest/签名检查、Bridge 构建冻结、实际 Trunk Web 构建和 dist 检查五门
+全部 exit0；签后 helper、签后主程序与 Cargo 签前字节身份各自保留。
+[精选证据](../evidence/blueprint-native-process-c3a-2026-10-17/README.md)收录 compact 来源元数据、
+原日志无损压缩、QA 原字节复制收据和产品库存，不复制巨大 source 清单或二进制。
+
+原失败保持独立：r02 scalar10/2且Stop通过；r04 APFS clone scalar sequence11/1、
+同 artifact 隔离 Stop1/0；r04全适配36/2、r05新编译38/0。Buffer FIFO 的实际 Budget
+由夹具双链资源竞争触发，新 idle 夹具保持原预算、期限、三次同候选、两输出和八调用。
+Stop 旧失败根因仍未证实，外部 cleanup 未应用，不将新组绿写成全局槽问题已修复。
+
+后继 Main cfgtest 清理版使用独立 `build-main`，APFS CoW 复制后对全部56个 workspace
+包执行官方 `cargo clean --locked --offline`；原共享 `build` 未被重验任务写入。实际全部
+Task **38/0/0 ignored**、正式 source **2/0/0 ignored**。首轮 `-vv` 的39个
+Compiling/Running workspace root 均为 Main，无 workspace Fresh/错误 root；9084项源
+在完整窗口相等。签后 v1 helper 原件与新缓存副本同为 d9fefbe5…4135，strict 签名均 exit0。
+
+新 C3b 实际满槽 `Budget / cell.wasm.staging` 与原 r04 未证原因分列；修补仅 cfgtest
+有界等待自己8个 jobs 实际终态/reap 与原槽账本归位，C3b scalar12/0 后静态 forward 到
+Main，再由上述独立门验证。去掉只读 cfgtest getter 后，native.rs 与 v1 构建输入字节相等；
+tests.rs 整模块不参与正常产品与 wasm，其他差异只有文档/证据，因此无需仅为该修补重建
+v1 产品。wasm 按 not-wasm 整模块守卫继承 r05 all-targets 绿，未新跑 wasm；精选证据保留
+原 source 摘要与压缩日志，不复制9084项大清单。
+
+fmt、依赖、格式登记及环境 r05 门已绿；本轮新增文档与证据的最终静态检查另记。
+Scalar Web 实际运行与冷重开复跑已通过：18127的 C3a v1 新 dist 正式打开原
+WebM6CaptureQA，同 ProjectId `01a13e57-d2ef-7543-8961-2ddbf2b8cde0`。首轮无 main
+的 NotFound 保留；正式 SetMain＋保存建立基线后，全局 Run 输出
+`Web M6A：声明业务错误已捕获`。Root reload 后正式重开同项目，授权重置后重新授权，
+再次全局 Run 完成；新 Run 可见短标识 `8a8ed62f914b`。两轮 Stop＋Save 均显示原3节点/
+3连线与 `no changes to save`；页面 DOM 精确引用本版 JS/WASM，截图及产品绑定收录于
+上述精选证据。可见图数/clean-save 不扩写为完整作者/history/cursor 精确相等。
+
+Typed Web 首轮与冷重开复跑亦通过：18125的同版产品正式打开 WebTypedReleaseQA，完整
+ProjectId `01a13d69-1dc0-7a01-87bf-5cb28e519e67`，原包可见摘要9155be816ce1、2函数。
+原 main 已存在，本次未 SetMain 或修改作品；两轮实际输出均为
+`Web typed：发行包导入后编辑成功`，Run 短标识分别46714b9dc761、6fadc3bb2455，同
+Asset d83581c88d98。两轮 Stop＋Save 均显示原3节点/3连线与 no changes to save；
+独立 Typed DOM 及精确 v1 库存核验与截图已收录，不扩称完整历史精确相等。
+
+Buffer Web 首轮与冷重开复跑亦通过，同 ProjectId
+`01a139a5-dac9-7852-964f-0dc9a6b661e3`。当前作者基线为8节点/9连线，额外 Print/Format
+节点和当前图文本保留；旧6节点历史不适用。首 KnownRun 无 main 错误保留，正式
+SetMain＋Save 建立运行基线属有意作者变更；Inspector 当前输入前缀 `Cell Bytes wxohyer`
+与 Console 对应，标点转录不冒称 Unicode 字节等价。两次全局 Run 输出当前文本并完成，
+冷 Run 短标识 `ccc5da1345ea`、同 Asset `b5d6b6535ed6`，两次 Stop＋Save 均为原8/9与
+无更改。输入输出同屏、首轮与冷重开终态及独立产品绑定已收录。
+
+三类Native首轮亦已完成，仍是原签后v1产品/Bridge身份。Scalar、Typed、Buffer各自自然
+completed、无task/wait/fault，完整Query在运行前/终态/Stop前后/Save后五点精确相等，
+本session history/cursor与最终validated空Diff Save也精确。Native实际Console分别为
+`Native M6A：声明业务错误已捕获`、`Native typed：复合参数已生效`、
+`Cell Bytes：你好，世界！1234567890`，由Root实际截图/proof确认。Buffer机器FullQuery
+证明的是blueprint.value中的作者输入精确字符串，不是机器Console字节读取。Typed/Buffer
+正式SetMain后才建运行基线，P19→20和P29→30的有意作者变更分列。
+
+Scalar还完成正常退出旧PID16301后同bundle的新进程冷开，instance1edf15b6…/PID63745，
+Run `bprun:01a146f6-4788-7110-a889-86a8b8ef9d84`；完整Query/PackageSource与首轮相等。
+旧/新session的saved-through.session不同，各session内部运行历史/cursor分别精确保持，
+不声称跨session游标UUID相同。全部收录于上述精选证据。
+
+Typed与Buffer在同新进程也完成正式冷开、重新授权、新Run及Stop/validated Save；其
+完整Query/PackageSource对照首轮精确，session内历史/cursor不变。新Run分别以
+4e6677843ca5、cd8f8591f054结尾，完整来源与转换收据独立保存。Stop前自然终态来自
+run-observe；Root先queryexact再完成唯一Stop，之后截图查看原Run日志，finish不重发。
+Typed两次菜单show未显示面板、Stop后恢复的UX仍pending，不归因丢注册。另有Run为空的
+AudioXrun INFO，不写成全应用无任何日志。
+
+Missing helper故障也已完整验证：Buffer Run c0401ed6f8af的实际UI ERR为
+`cell.wasm.helper_unavailable: helper missing/unreadable`，机器仅脱敏host diagnostic；
+原作者Query/history/cursor、Stop和最终validated空Diff Save精确。受控缺失窗口finally恢复
+原signed helper bytes/d9摘要/模式，helper及bundle签名verify均0、未重签。继续Query/Save
+可用不扩写成已提交新的作者编辑事务。
+
+Tamper机器failure＋Stop及helper恢复已证，但Mac再锁、缺实际UI原文/截图，仍pending。
+Crash首轮ps watcher未捕获短child、未发信号，实际正常完成且无diagnostic；已Stop并核
+作者/history/noopSave，closed_not_accepted，不算crash验收通过，等待更精确观察后独立重验。
+
+后继libproc实际核定child67519/PPID63745/startidentity、一SIGKILL，原Run6056228e5bde
+机器host诊断1、0tasks/wait、source不stale；Stop/Query/history/finalSave精确，原child消失、
+App仍在且原d9双签0。tamper机器终态也补齐；两项仍缺实际UI proof/继续编辑，不增加完整
+Native接受数量。旧pswatch未观察到child的negative不被覆盖，guest预算/产品未改。
+指定两源码README deny及两个可读manifest的4项实际对照通过，profile38cef…；旧脚本/proof
+hash和仅改TMPDIR后的未跑新脚本分列，不称App已在该环境运行或物理无checkout。
+
+Root后继在原63745实际解锁并展开保留Console，tamper与crash-libproc原journal都complete。
+实际UI分别是helper_unavailable/helper digest differs与process_protocol/input transport failed；
+child crash归因还依赖原67519精确SIGKILL receipt，不改成Unavailable。两项Query/history/
+cursor/Stop/finalvalidatedSave精确且原Stop未重发，旧pending/psnegative不覆盖。
+继续编辑recovery7phase及cleanPATH/source-deny新进程三profile由Root后续实际完成再收口。
+
+过去TCC/锁屏/pending未覆盖，tamper锁屏及原进程后继解锁读取原日志分别保留。当前已接受三类Web运行/冷重开、
+三类Native首轮/新进程冷开及missing故障；tamper/crash原RunUI与Query/Save证据也已闭合，
+后继Root完成故障后7phase作者恢复：唯一标题改名/恢复恰好两正式Command，完整review/
+accepted Diff一致、history/cursor推进0→1→2、最终语义恢复，逻辑reopen不称冷进程。初生成
+脚本漏aggregate投影首红与修补、draft_active已知失败/Escape新operation全部保留，未重发
+已接受作者事务。Buffer PR30→32/D53→55为有意变化，不再套用旧header。
+
+清洁PATH=/usr/bin:/bin、emptycwd、codexTMPDIR、同38cef已知两source根read-deny的受监督
+新PID85011/instance3fa76e71…实际跑三profile均complete，launcher/inspection/Runtime身份
+相等，最后正常Quit/exit0，helper无直系残留、d9及双签0。r02读取脚本真实4/4；r01启动
+无活instance/无exitcode及r01原读取门分别保留，不能把r02绿重标旧源。Buffer新旧Query仅
+Root批准的PR/Doc/snapshot三header差异，无semantic，当前Run内Query/history/Stop/Save精确。
+
+本机macOS/Web运行/冷开、故障及作者恢复、指定源码不可读环境实际运行已有闭环证据。
+源码物理仍在/profile其它allow default，不称物理无checkout或完整OSsandbox；Console截图
+不称机器Unicode字节读回，跨session cursor UUID不同分列。Linux实机未跑、Typed面板UX及
+无Run AudioXrun观察未做生产修复/根因确认。最终9010-source生产闭包复核只是旧v1字节等价
+与Main38确切cfgtest来源，不是新重建/重测；C3b与整个M6C/M6继续开放。

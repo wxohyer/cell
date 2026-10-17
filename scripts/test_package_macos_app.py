@@ -69,9 +69,12 @@ class OptionsTests(unittest.TestCase):
                  mock.patch.object(package.subprocess, 'check_output', side_effect=[
                      json.dumps(metadata).encode(), 'a' * 40, b'']) as metadata_query, \
                  mock.patch.object(package.subprocess, 'run') as build, \
+                 mock.patch.object(package, 'prepare_function_helper', return_value=(Path(temporary) / 'helper', 'b' * 64)) as helper, \
                  mock.patch.object(package, 'publish_bundle', return_value=Path(temporary) / 'Cell Editor.app') as publish, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(package.main(['--offline', '--update', '--output', temporary]), 0)
+                helper.assert_called_once_with(Path(temporary), 'debug', offline=True)
+                self.assertEqual(build.call_args.kwargs['env']['CELL_FUNCTION_HELPER_SHA256'], 'b' * 64)
                 self.assertIn('--locked', build.call_args.args[0])
                 self.assertIn('--offline', build.call_args.args[0])
                 self.assertIn('--locked', metadata_query.call_args_list[0].args[0])
@@ -109,6 +112,20 @@ class PublisherTests(unittest.TestCase):
                    'previous_verifier': lambda path: None}
         options.update(overrides)
         return package.publish_bundle(self.bundle, **options)
+
+    def test_signed_helper_is_copied_unchanged_and_recorded_before_outer_sign(self):
+        helper = self.root / 'signed-helper'
+        helper.write_bytes(b'already signed helper')
+        expected = package.digest(helper)
+        def sign(stage):
+            self.assertEqual((stage / package.FUNCTION_HELPER).read_bytes(), helper.read_bytes())
+            self.assertEqual(json.loads((stage / package.FUNCTION_MANIFEST).read_text())['sha256'], expected)
+            self.fake_sign(stage)
+        self.publish(helper_source=helper, helper_sha256=expected, helper_verifier=lambda p: None, signer=sign)
+        self.assertEqual(json.loads((self.bundle / package.BUILD_METADATA).read_text())['native_function_helper']['sha256'], expected)
+        with self.assertRaisesRegex(package.PackagingError, 'helper changed'):
+            self.publish(update=True, helper_source=helper, helper_sha256='0' * 64, helper_verifier=lambda p: None)
+        self.assertEqual(package.digest(self.bundle / package.FUNCTION_HELPER), expected)
 
     def test_repeated_update_replaces_managed_files_and_preserves_user_inode(self):
         self.publish()

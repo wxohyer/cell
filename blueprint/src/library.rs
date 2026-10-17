@@ -115,6 +115,8 @@ pub struct CompiledLibraryCall {
     parameters: BTreeMap<FieldId, blueprint_definition::AuthorValue>,
     resolved_parameters: BTreeMap<FieldId, ValueType>,
     retained: usize,
+    // Runtime projection of the exact package already resolved by the compiler.
+    package_source: Option<blueprint_definition::LibraryPackageSource>,
     type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
     resolved_inputs: BTreeMap<PortId, ValueType>,
     resolved_outputs: BTreeMap<PortId, ValueType>,
@@ -318,7 +320,9 @@ impl CompiledLibraryCall {
             }
         };
         let context = blueprint_definition::AuthorTypeContext::Library(&library.types);
-        let mut retained = binding_spec_bytes(spec)?;
+        let mut retained = binding_spec_bytes(spec)?.saturating_add(std::mem::size_of::<
+            Option<blueprint_definition::LibraryPackageSource>,
+        >());
         if context_target.is_some() || public_context_import.is_some() {
             retained = retained.saturating_add(
                 std::mem::size_of::<blueprint_definition::BindingId>()
@@ -410,6 +414,9 @@ impl CompiledLibraryCall {
             parameters,
             resolved_parameters,
             retained,
+            package_source: type_source
+                .as_ref()
+                .and_then(|source| source.package_source()),
             type_source,
             resolved_inputs,
             resolved_outputs,
@@ -424,6 +431,33 @@ impl CompiledLibraryCall {
     }
     pub fn spec(&self) -> &CallableSpec {
         &self.spec
+    }
+    /// Preserve the compiler's exact Project/asset/revision resolution without
+    /// adding author authority. CellId already enforces non-nil identity.
+    pub fn with_package_source(
+        mut self,
+        source: Option<blueprint_definition::LibraryPackageSource>,
+    ) -> Result<Self, LibraryCallError> {
+        if (matches!(
+            self.reference.implementation,
+            ImplementationRef::Builtin { .. }
+        ) && source.is_some())
+            || self
+                .type_source
+                .as_ref()
+                .is_some_and(|types| types.package_source() != source)
+        {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.package_source",
+                "call package source differs from its implementation or nominal type source",
+            ));
+        }
+        self.package_source = source;
+        Ok(self)
+    }
+    pub fn package_source(&self) -> Option<blueprint_definition::LibraryPackageSource> {
+        self.package_source
     }
     /// Capture is a checked calling mode, not part of the external success ABI.
     pub fn with_error_mode(mut self, mode: LibraryErrorMode) -> Result<Self, LibraryCallError> {

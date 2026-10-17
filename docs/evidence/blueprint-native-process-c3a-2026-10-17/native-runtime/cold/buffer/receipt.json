@@ -1,0 +1,155 @@
+{
+  "case": "buffer",
+  "cycle": "cold",
+  "status": "Root actualNative complete; independent saved evidence verification only",
+  "original_journal": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/buffer/journal.json",
+    "bytes": 12164591,
+    "sha256": "b2a42ebb67acd29063ea230da2ab44b6320f42c2fccb1088a957b172389a34d0"
+  },
+  "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+  "instance_info": {
+    "build": "cell_editor 0.1.0:342719872:1792176272209721903",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+    "pid": 63745,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/1edf15b6-d54e-4095-bc0f-47cb840ba967.sock",
+    "started_unix_ms": 1792191810335
+  },
+  "artifact": {
+    "executable_sha256_on_disk": "71811e80fed841173b6717401673a7930a1d02c502ab1c98aed85012a6f3b32f",
+    "bridge_cli_sha256_on_disk": "99d70a622bf1f3a164b3c8a04f17b2b11adf8288328a10ffbafbcf2a137ba04d"
+  },
+  "source_identity": {
+    "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+    "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+    "session_generation": 3,
+    "project_revision": 30,
+    "document_revision": 53
+  },
+  "package_source": {
+    "asset": "c4397e9d-8761-5341-9c74-1d0fd4709bfb",
+    "project": "01a13967-d95f-7f02-95c8-ebff2d36711d",
+    "revision": "26842e80-e869-51d5-9d1d-31b80222396b"
+  },
+  "package_digest": "sha256:2ebba84761efa4a00fdcd2d0a65a99860a7c8c68e20b19bdd48fb1cb7210c9e0",
+  "run": "bprun:01a146f9-d36a-7a70-b259-cd8f8591f054",
+  "expected_console_Root_attested": "Cell Bytes：你好，世界！1234567890",
+  "console_proof": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/buffer/console-proof.json",
+    "sha256": "329783bbd5211758084ac26858d11e0fe8ac652f14ece71ff4e0ef9b566edb89",
+    "actual_evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/cold-runs/buffer/console-after-stop.jpeg",
+    "actual_evidence_sha256": "809fe5673a2651a1ac3d9ba1abf59c7214c32290e1c9c21455817fab913d757d",
+    "verification": "Root-attested UI Console evidence, not a machine-readable Bridge output"
+  },
+  "Console_not_machine_Bridge_readback": true,
+  "query": {
+    "canonical_encoding": "UTF8JSON sortedkeys compact comma/colon ensure_ascii=false",
+    "baseline_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+    "baseline_headers": {
+      "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+      "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+      "project_revision": 30,
+      "document_revision": 53,
+      "dirty": false,
+      "read_only": false
+    },
+    "semantic_snapshot_node_count": 38,
+    "not_graph_node_count": true,
+    "pagination_next_cursor": null,
+    "five_checks": [
+      {
+        "key": "read-0034-cold-before-run-exact",
+        "operation": "db253e67-6005-4290-b3dc-6d399dab5db4",
+        "query_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0106-natural-terminal-author-exact",
+        "operation": "869769ef-7e82-45a4-bbd2-01e5a94f3c9e",
+        "query_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0121-before-stop-author-exact",
+        "operation": "fd850da9-e2f7-41e2-93aa-622d38bc672d",
+        "query_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0124-after-stop-author-exact",
+        "operation": "8ff26d61-bedd-4787-9a39-e2c56394a9c3",
+        "query_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      },
+      {
+        "key": "read-0130-final-saved-author-exact",
+        "operation": "885a3c4b-6351-4dd1-8a92-3219fe27854f",
+        "query_canonical_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+        "equals_baseline": true,
+        "pagination_next_cursor": null
+      }
+    ]
+  },
+  "history_baseline": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a146f9-c282-7860-957a-1fdaf2c1543a"
+    }
+  },
+  "final_history_cursor_exact": true,
+  "stop_author_exact": true,
+  "final_save_validated_emptyDiff_sameRev": true,
+  "intentional_setmain_before_runtime_baseline": false,
+  "previous_driver_halt_preserved": null,
+  "process_restart_operator_report": "Root normal super+q oldPID16301 exited then samebundle relaunched newinstance/PID63745",
+  "cold_reopen": {
+    "full_query_exact_previous_first_baseline": true,
+    "old_instance": "0386183a-167e-4e76-822e-11c57256edcd",
+    "new_instance": "1edf15b6-d54e-4095-bc0f-47cb840ba967",
+    "old_PID": 16301,
+    "new_PID": 63745,
+    "package_source_exact": true,
+    "cross_session_cursor_identity_preserved": false,
+    "history_rule": "old/new session baseline separately recorded; within each Run/Stop/Save history+cursor exact, never assert cross-session UUID equality"
+  },
+  "author_input_exact": {
+    "authority": "machine-readable complete author Query blueprint.value library_call.from_utf8 input override; not Console machine readback",
+    "node_ref": {
+      "identity": {
+        "document": "01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+        "identity": "document_path",
+        "path": "behavior/bpdefinition:6c01e788-d4ef-52b1-98b9-39bce9298513/graphs/bpgraph:1b39cbb2-0ad8-55bf-9124-01ad92596d6a/nodes/bpnode:01a13981-8961-76d1-a9ff-f0fc2f613a21"
+      },
+      "kind": "blueprint.node"
+    },
+    "port": "bpport:79aeba3e-695f-5d22-835f-d0ca2ce0c8eb",
+    "input": "Cell Bytes：你好，世界！1234567890",
+    "utf8_sha256": "7bd453734daa3fa82f067afb5439cee0abfa4c76b8fb81e6728067528234cb56",
+    "non_ascii_codepoints": [
+      "U+FF1A",
+      "U+4F60",
+      "U+597D",
+      "U+FF0C",
+      "U+4E16",
+      "U+754C",
+      "U+FF01"
+    ]
+  },
+  "selected_console_image": "console-after-stop.jpeg",
+  "Console_capture_timing": "Root captured original Run logs after one completed Stop; natural-observation proves earlier completed state",
+  "completed_Stop_reused_by_finish_not_resent": true,
+  "Stop_operation": "44101e0f-239b-4523-986d-ff274d182542"
+}

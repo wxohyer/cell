@@ -1,0 +1,67 @@
+{
+  "build_meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3a-native-v1-automation-build.json",
+  "build_meta_sha256": "9da5cf98f147e3ff4fb2897f7fa46f3007ad92248d1ba720dccdbff0c455c724",
+  "build_exit": 0,
+  "build_source_equal": true,
+  "watched_files": 9010,
+  "rehashed_files": 9010,
+  "seconds": 2.637460124999052,
+  "changed_existing": [
+    {
+      "path": "app/cell_editor/README.md",
+      "build_sha256": "6cdf751e4082b00cf307c914e1d34f2230af83ff39a3bcf9a9779fbf246b16b6",
+      "current_sha256": "eed34dfe05d093e3ab51d4d1579f3937d8438725d09d2507bf9963357ed50034"
+    },
+    {
+      "path": "app/cell_editor/docs/native-function-helper.md",
+      "build_sha256": "925b20cc286f3e6e43d96534c1db75b3acfb53de8961d855af4b344715f39928",
+      "current_sha256": "61b6dd6479134bd580522b3a6bf28957d3dec6233eaf8cff5c69f5fd4fbe9426"
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/native.rs",
+      "build_sha256": "7a3ea296c98b6b498e9f5f9b1f3479ad11e7949efb1f7aff5dcb45243d1fc6fe",
+      "current_sha256": "cf7c518dd5cd59fc1cf0abec746c336ecf928cd76c50d39a14260945a8fe1423"
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs",
+      "build_sha256": "7e1606bb9869862ca91fef392a9eec2432cf33b2af8e3399e56282edb74dee9b",
+      "current_sha256": "ceee1963f4fd819002d2b7c702e801c8193727482c09451a5475fe236dc07f84"
+    },
+    {
+      "path": "blueprint_function_wasm/docs/native-process-profiles.md",
+      "build_sha256": "221b65db286bbb6035d2b57bdbfa3c927499c705f7bf86ccee9b5810bacbf152",
+      "current_sha256": "6e6c8b4d18f5272dd13ad37ad6a71fd8cb748022ae4559dbe691d1f9f0d71243"
+    },
+    {
+      "path": "docs/development/blueprint-function-library-progress.md",
+      "build_sha256": "ed16cd8daa6d8111ccdb72c19937f92ac9b694b32dcf88ffa28565a392e4b2a9",
+      "current_sha256": "ac69847badc270b91304af036247005e783150a198fcad1495a45a0628a9f304"
+    }
+  ],
+  "source_read_only": true,
+  "production_closure_conclusion": {
+    "all_9010_build_watched_files_rehashed": true,
+    "normal_build_native_after_removing_only_cfg_test_getter_matches_build_hash": true,
+    "other_rust_manifests_lock_registry_and_watched_assets_unchanged": true,
+    "changed_docs_only_paths": [
+      "app/cell_editor/README.md",
+      "app/cell_editor/docs/native-function-helper.md",
+      "blueprint_function_wasm/docs/native-process-profiles.md",
+      "docs/development/blueprint-function-library-progress.md"
+    ],
+    "new_tracked_paths_all_docs": true,
+    "new_tracked_docs_count": 74,
+    "executable_helpers_and_signatures_not_modified": true,
+    "product_claim_scope": "No normal-build input delta from this cfgtest forward; v1 remains same frozen product. Not a new Main test result or proof of GUI acceptance.",
+    "changed_markdown_runtime_include_reference_scan": "No include_str!/include_bytes! references matching changed Markdown basenames in workspace Rust/build/Python; broader app scan only found unrelated generated evidence README names and docs/README command text."
+  },
+  "new_tracked_paths_since_build_summary": {
+    "count": 74,
+    "all_evidence_only": true,
+    "canonical_list_sha256": "faaa709895fa555b18dd4001f997da4b3a88f5837137286d903fe662ab65ed0d"
+  },
+  "original_receipt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/fixes/scalar-slot-retirement-forward/main-vs-native-v1-watch.json",
+    "sha256": "d6e467aa2dd410b0748638892639a3d620b2ff4388668cf13c707a5641a61425"
+  }
+}

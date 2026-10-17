@@ -1,0 +1,9 @@
+{
+  "status": "notaccepted",
+  "source": "Root actual absence observation; originalr01 launcher receipt is spawn intent only",
+  "spawn_pid_recorded": 84659,
+  "live_expected_instance_observed": false,
+  "exit_code": null,
+  "reason_not_inferred": true,
+  "not_substituted_for_r02": true
+}

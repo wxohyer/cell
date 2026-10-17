@@ -673,3 +673,79 @@ fn real_buffer_sixteen_mib_sparse_inputs_preserve_slot_identity() {
     drop(candidate);
     assert_eq!(out.load(Ordering::Acquire), 1);
 }
+
+#[test]
+fn actual_helper_completion_notifies_once_after_reap_even_with_late_waker() {
+    for late in [false, true] {
+        let backend = backend();
+        let module = scalar(faults::Fault::None);
+        let (call, execution, output) =
+            submit(&backend, module.clone(), request(&module), BTreeMap::new());
+        let count = Arc::new(AtomicUsize::new(0));
+        let changed = count.clone();
+        let exec_at_notification = execution.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            assert_eq!(
+                exec_at_notification.load(Ordering::Acquire),
+                1,
+                "wake must follow actual reap/input retirement"
+            );
+            changed.fetch_add(1, Ordering::AcqRel);
+        });
+        if !late {
+            call.set_completion_waker(Some(wake.clone()));
+        }
+        let end = Instant::now() + Duration::from_secs(18);
+        while call.phase() != Phase::Deliverable {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if late {
+            call.set_completion_waker(Some(wake));
+        }
+        while count.load(Ordering::Acquire) == 0 {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let result = wait(&call).unwrap();
+        assert_eq!(count.load(Ordering::Acquire), 1);
+        assert_eq!(output.load(Ordering::Acquire), 0);
+        drop(result);
+        assert_eq!(output.load(Ordering::Acquire), 1);
+    }
+}
+
+#[test]
+fn original_small_buffer_contract_rejects_guest_capacity_before_allocation() {
+    use cell_blueprint_function::buffer::{BufferLimits, CallArguments, HostCall, InputValue};
+    let module = buffer_faults::module("bytes_small_capacity");
+    let spec = &module.section().library.functions[0];
+    let make_host = || {
+        HostCall::prepare(
+            spec,
+            CallArguments {
+                inputs: BTreeMap::from([("input".into(), InputValue::Bytes(vec![7]))]),
+                parameters: Default::default(),
+            },
+            BufferLimits {
+                output_bytes: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    // The exact HostCall primitive used inside the real helper refuses before reserve.
+    let mut host = make_host();
+    assert!(host.create_output(3).is_err());
+    assert_eq!(host.observation().2, 0);
+    let host = make_host();
+    let (call, execution, output) = submit(
+        &backend(),
+        module.clone(),
+        host.control().to_vec(),
+        host.inputs().clone(),
+    );
+    assert_eq!(wait(&call).err().unwrap().kind, ErrorKind::Budget);
+    assert_eq!(execution.load(Ordering::Acquire), 1);
+    assert_eq!(output.load(Ordering::Acquire), 1);
+}

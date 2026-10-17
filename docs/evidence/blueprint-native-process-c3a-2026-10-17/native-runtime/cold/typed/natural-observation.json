@@ -1,0 +1,110 @@
+{
+  "active_seconds": 2.932321796,
+  "audio": {
+    "device": "Running",
+    "listener_available": true,
+    "sources": []
+  },
+  "author_history_changed": false,
+  "diagnostics": [],
+  "faulted_instances": 0,
+  "instances": [
+    {
+      "faulted": false,
+      "handle": {
+        "generation": 1,
+        "instance": "bpinstance:01a146f7-16be-7df3-b5e6-550c5249668e",
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a146f7-16bd-7160-a664-e99dd0dc17dc",
+          "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5"
+        }
+      },
+      "owner_state": "ready",
+      "queued_events": 0,
+      "source": {
+        "asset": "asset:faeef034-c93d-51a1-8f73-650a1072550b",
+        "definition": "bpdefinition:2969ce8a-614f-58e2-b7a8-e5a5c863df86",
+        "project": "project:01a13d71-20f4-7551-a426-a76339b9d179"
+      },
+      "tasks": 0,
+      "waiting": 0
+    }
+  ],
+  "library_diagnostics": {
+    "enabled": false,
+    "grant_generation": 1
+  },
+  "owners": [
+    {
+      "handle": {
+        "generation": 1,
+        "owner": "bpowner:01a146f7-16bd-7160-a664-e99dd0dc17dc",
+        "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5"
+      },
+      "instances": [
+        {
+          "generation": 1,
+          "instance": "bpinstance:01a146f7-16be-7df3-b5e6-550c5249668e",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a146f7-16bd-7160-a664-e99dd0dc17dc",
+            "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5"
+          }
+        }
+      ],
+      "kind": "application",
+      "parent": null,
+      "state": "ready"
+    }
+  ],
+  "public_number_access": null,
+  "queued_events": 0,
+  "regions": [
+    {
+      "available": true,
+      "generation": 2,
+      "name": "left",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5",
+      "size": {
+        "height": 865.0,
+        "width": 720.0
+      }
+    },
+    {
+      "available": true,
+      "generation": 1,
+      "name": "main",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5",
+      "size": {
+        "height": 865.0,
+        "width": 1440.0
+      }
+    },
+    {
+      "available": true,
+      "generation": 2,
+      "name": "right",
+      "occupant": null,
+      "reserved": null,
+      "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5",
+      "size": {
+        "height": 865.0,
+        "width": 720.0
+      }
+    }
+  ],
+  "run": "bprun:01a146f7-16ba-78d1-87f0-4e6677843ca5",
+  "scene_animator_access": null,
+  "service_waits": 0,
+  "source_stale": false,
+  "state": "completed",
+  "tasks": 0,
+  "ui": [],
+  "ui_value_access": null,
+  "waiting": 0
+}

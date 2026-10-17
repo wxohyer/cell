@@ -1,0 +1,57 @@
+{
+  "stage": "helper-smoke",
+  "step": {
+    "name": "real-real_process_profiles",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--no-default-features",
+      "--features",
+      "native-process-profiles",
+      "--test",
+      "real_process_profiles",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "expected_passed": 10,
+    "expected_ignored": 0,
+    "env": {},
+    "stdout": null,
+    "outputs": []
+  },
+  "source_head": "35d85b7a04c48decd7eb3c614034068edf0e07f0",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "started_utc": "2026-10-16T18:06:01.807601+00:00",
+  "passed": true,
+  "effective_env_overrides": {},
+  "exit": 0,
+  "log_sha256": "c2b30f16cec3944fa0b780e785b41fc19737e4fac5e67971c567a56ca1d94f2f",
+  "test_counts": {
+    "passed": 10,
+    "failed": 0,
+    "ignored": 0
+  },
+  "outputs": {},
+  "source_equal": true,
+  "elapsed_seconds": 116.54878387499775,
+  "original_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r03/logs/helper-smoke--real-real_process_profiles.json",
+  "original_receipt_sha256": "3b6c45b82be79be372bc8082c0ddfaa381a8b63ee231b1f189149311b1b42634",
+  "log_evidence": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r03/logs/helper-smoke--real-real_process_profiles.log",
+    "raw_sha256": "c2b30f16cec3944fa0b780e785b41fc19737e4fac5e67971c567a56ca1d94f2f",
+    "gzip": "main-r03/helper-smoke--real-real_process_profiles.log.gz",
+    "gzip_sha256": "4262bbaff2d5cd1bc081bb4bd5c57c8f67b6763fd77b81e41e4751bcc59a2c26"
+  },
+  "observed_log_test_summaries": [
+    {
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0
+    }
+  ]
+}

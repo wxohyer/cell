@@ -1,0 +1,28 @@
+{
+  "old": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a146e8-eb18-7561-967e-1e743363bfc5"
+    }
+  },
+  "new": {
+    "history": {
+      "can_redo": false,
+      "can_undo": false,
+      "redo_len": 0,
+      "undo_len": 0
+    },
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a1477d-82ee-7fa3-a3ac-320aec8e7bf8"
+    }
+  },
+  "equal": false,
+  "scope": "Old and new session full history/cursor separately recorded, no cross-session preservation claim. New session baseline must remain exact through Run/Stop/Save."
+}

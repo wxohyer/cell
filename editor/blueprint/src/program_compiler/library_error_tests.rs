@@ -1,4 +1,6 @@
 //! Author Definition/catalog -> compiler -> shared Core branch proof.
+#[path = "../../../../blueprint_function_wasm/tests/common/mod.rs"]
+mod c3_package_fixture;
 use super::*;
 use blueprint_definition::function_library::*;
 use blueprint_definition::{LibraryErrorMode, library_error_port_id};
@@ -469,4 +471,117 @@ fn output_task_accepts_explicit_typed_returns_on_both_capture_branches() {
     f.connect(f.call, "failed", failed_return, "exec");
     f.connect(fallback, "value", failed_return, &output.to_string());
     f.compile().unwrap();
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn c3_same_digest_external_tasks_compile_their_exact_package_source() {
+    // Use the same statically sealed package fixture as the Project import
+    // regressions. Both sources project one validated archive and contract.
+    use cell_blueprint_function_wasm::{
+        pack::pack_library,
+        package::{PackageFile, write_zip},
+    };
+    let archive = write_zip(
+        &pack_library(
+            vec![PackageFile::new(
+                "code/math.wasm",
+                c3_package_fixture::module(Default::default()),
+            )],
+            PackageFile::new("license.txt", b"fixture license\n".to_vec()),
+            vec![],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let package = crate::FunctionPackageDocument::from_archive(&archive).unwrap();
+    let mut f = Fixture::new(LibraryErrorMode::Propagate);
+    let mut catalog = Vec::new();
+    for _ in 0..2 {
+        let source = blueprint_definition::LibraryPackageSource {
+            project: f.owner.project,
+            asset: f.ids.generate::<db::AssetId>().into_raw(),
+            revision: f.ids.generate::<db::AssetRevisionId>().into_raw(),
+        };
+        catalog.push(
+            package
+                .catalog_entries(source)
+                .unwrap()
+                .into_iter()
+                .find(|entry| entry.reference.identity.function_id == "lerp")
+                .unwrap(),
+        );
+    }
+    assert_eq!(catalog[0].reference, catalog[1].reference);
+    assert_ne!(catalog[0].package_source, catalog[1].package_source);
+    // Remove the unrelated builtin node, retaining the adapter's actual entry.
+    let old = f.call;
+    let graph = f.graph_mut();
+    graph.nodes.retain(|node| node.id != old);
+    graph.connections.clear();
+    // Use the same presentation cleanup as the formal editor snapshot path:
+    // create_call validates the whole Definition, including node membership.
+    graph
+        .presentation
+        .retain_graph(&graph.nodes, &graph.connections);
+    f.definition.library_imports.clear();
+    f.definition.validate(Default::default()).unwrap();
+    let entry = f.definition.handlers[0].entry;
+    let mut calls = Vec::new();
+    for implementation in &catalog {
+        let node = crate::function_library::create_call(
+            &mut f.definition,
+            f.graph,
+            implementation.clone(),
+            [200., 0.],
+        )
+        .unwrap();
+        f.refresh(node);
+        calls.push(node);
+    }
+    f.connect(entry, "then", calls[0], "exec");
+    f.connect(calls[0], "completed", calls[1], "exec");
+    // Deliberately provide source B first: A must not compile to the first
+    // matching digest, and required call deduplication must retain both sources.
+    catalog.reverse();
+    let program = compile_definition(CompileDefinitionInput {
+        owner: f.owner,
+        definition: &f.definition,
+        library_catalog: &catalog,
+        source: blueprint::DefinitionSourceKey {
+            definition: f.definition.id,
+            resource: blueprint::FrozenResourceRef {
+                project: f.owner.project,
+                resource: f.owner.resource,
+                kind: blueprint::ResourceKind::Blueprint,
+                version: blueprint::ResourceVersion::Author {
+                    project_revision: 1,
+                    document_revision: 1,
+                    fingerprint: [6; 32],
+                },
+            },
+        },
+        required_bindings: &BTreeMap::new(),
+        imports: &BTreeMap::new(),
+        host_specs: &[],
+        module: CompileModuleKind::Blueprint {
+            main_graph: f.graph,
+        },
+    })
+    .unwrap();
+    assert_eq!(program.required_library_calls.len(), 2);
+    for (node, expected) in calls.iter().zip(catalog.iter().rev()) {
+        let NodeKind::LibraryTask { call } =
+            &program.graphs[&f.graph].nodes[&runtime_id(*node)].kind
+        else {
+            panic!("external scalar profile must remain a Task")
+        };
+        assert_eq!(call.reference(), &expected.reference);
+        assert_eq!(call.package_source(), expected.package_source);
+    }
+    assert_ne!(
+        program.required_library_calls[0],
+        program.required_library_calls[1]
+    );
+    blueprint::PreparedProgram::prepare(Arc::new(program)).unwrap();
 }

@@ -170,7 +170,13 @@ pub fn module(mode: &str) -> Arc<ValidatedModule> {
         f.inputs[0].default = None;
         f.inputs[0].constraints = ScalarConstraints::Bytes { max_bytes: 8388608 };
         f.outputs[0].value_type = ScalarType::Bytes;
-        f.outputs[0].constraints = ScalarConstraints::Bytes { max_bytes: 8388608 };
+        f.outputs[0].constraints = ScalarConstraints::Bytes {
+            max_bytes: if mode == "bytes_small_capacity" {
+                2
+            } else {
+                8388608
+            },
+        };
         if mode == "bytes_duplicate" {
             let mut output = f.outputs[0].clone();
             output.key = "second".into();

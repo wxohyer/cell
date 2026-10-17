@@ -1,0 +1,58 @@
+{
+  "stage": "native-app",
+  "step": {
+    "name": "original-app-scalar-helper",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "application_runtime_host::function_tasks::tests::",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "expected_passed": 12,
+    "expected_ignored": 0,
+    "env": {
+      "CELL_FUNCTION_HELPER_SHA256": "@signed-helper-sha256"
+    },
+    "stdout": null,
+    "outputs": []
+  },
+  "source_head": "854d30065305efd3f7589fcc7de9e844964d793d",
+  "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "started_utc": "2026-10-16T20:03:25.102789+00:00",
+  "passed": false,
+  "effective_env_overrides": {
+    "CELL_FUNCTION_HELPER_SHA256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25"
+  },
+  "exit": 101,
+  "log_sha256": "b46ac9829aed57e23baa3be95bdf3c2d28b15c500f355518aa6c0903599d50b3",
+  "error": "command failed; raw log: /Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/logs/native-app--original-app-scalar-helper.log",
+  "source_equal": true,
+  "elapsed_seconds": 982.6285541250036,
+  "original_receipt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/logs/native-app--original-app-scalar-helper.json",
+    "sha256": "809cd6f6e40bb6930e9d0c14756eca213b2c2f5d50d4d3ccfcbf53158bcb648d"
+  },
+  "log_evidence": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/logs/native-app--original-app-scalar-helper.log",
+    "raw_sha256": "b46ac9829aed57e23baa3be95bdf3c2d28b15c500f355518aa6c0903599d50b3",
+    "gzip": "c3b-scalar-original-r01.meta.log.gz",
+    "gzip_sha256": "bbaea6d292a81396afe6f04e436e4a0a5086a2408d906dc21d1e07c4fc9a48af",
+    "raw_bytes": 13158
+  },
+  "observed_log_test_summaries": [
+    {
+      "passed": 11,
+      "failed": 1,
+      "ignored": 0
+    }
+  ]
+}

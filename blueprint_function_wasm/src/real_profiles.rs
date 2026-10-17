@@ -42,6 +42,7 @@ fn protocol(message: &'static str) -> ProcessError {
     ProcessError {
         kind: process::ErrorKind::Protocol,
         message,
+        node_error: None,
     }
 }
 /// Caller supplies original admission and both already-reserved parent credit guards.
@@ -108,7 +109,26 @@ impl ProcessBackend {
                         BufferLimits::default(),
                     )
                     .map_err(|_| protocol("invalid buffer request"))?;
-                    (request_wire, inputs, 16 * 1024 * 1024, 256)
+                    let output_bytes = callable
+                        .outputs
+                        .iter()
+                        .filter(|port| {
+                            port.value_type == cell_blueprint_function::ScalarType::Bytes
+                        })
+                        .try_fold(0usize, |sum, port| {
+                            let bytes = match port.constraints {
+                                cell_blueprint_function::ScalarConstraints::Bytes { max_bytes } => {
+                                    max_bytes as usize
+                                }
+                                _ => BufferLimits::default().block_bytes,
+                            };
+                            sum.checked_add(bytes)
+                                .filter(|n| *n <= BufferLimits::default().output_bytes)
+                        })
+                        .ok_or_else(|| {
+                            protocol("buffer contract output capacity exceeds transport ceiling")
+                        })?;
+                    (request_wire, inputs, output_bytes.max(1), 256)
                 }
                 _ => return Err(protocol("unsupported profile")),
             };
@@ -162,6 +182,9 @@ pub struct ProcessCall {
     task: ProcessTask,
 }
 impl ProcessCall {
+    pub fn set_completion_waker(&self, wake: Option<Arc<dyn Fn() + Send + Sync + 'static>>) {
+        self.task.set_completion_waker(wake);
+    }
     pub fn cancel(&self) {
         self.task.cancel();
     }
@@ -251,7 +274,11 @@ fn check<T>(
         Err(error) if error.kind() == NodeErrorKind::Business => {
             Ok(CheckedOutcome::Business(error))
         }
-        Err(_) => Err(protocol("parent rejected candidate Wire/contract")),
+        Err(error) => Err(ProcessError {
+            kind: process::ErrorKind::Protocol,
+            message: "parent rejected candidate Wire/contract",
+            node_error: Some(error),
+        }),
     }
 }
 
@@ -390,8 +417,16 @@ fn run_child(
     }
     send(output, p::Kind::Prepared, nonce, &[])?;
     if job.profile == p::Profile::Buffer {
-        let host = HostCall::from_wire(callable, &control, payloads, BufferLimits::default())
-            .map_err(native_protocol)?;
+        let host = HostCall::from_wire(
+            callable,
+            &control,
+            payloads,
+            BufferLimits {
+                output_bytes: (job.output_bytes as usize).max(1),
+                ..Default::default()
+            },
+        )
+        .map_err(native_protocol)?;
         let task = backend.submit_child_buffer_candidate(module.clone(), job.entry, host)?;
         let candidate = loop {
             if let Some(result) = task.try_recv() {
@@ -470,4 +505,58 @@ fn run_child(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod parent_validation_tests {
+    use super::*;
+    use cell_blueprint_function::{CallableErrorSpec, CallableKind, LibrarySpec};
+
+    #[test]
+    fn parent_sdk_errors_keep_identity_and_business_requires_declaration() {
+        let mut library: LibrarySpec = serde_json::from_str(include_str!(
+            "../../blueprint_definition/fixtures/function_library/scalar-library.json"
+        ))
+        .unwrap();
+        let callable = &mut library.functions[0];
+        callable.call_kind = CallableKind::Task;
+        let mut other = callable.outputs[0].clone();
+        other.key = "other".into();
+        callable.outputs.push(other);
+        let partial = br#"{"wire_version":1,"outputs":{"result":{"kind":"number","value":1}}}"#;
+        let business = br#"{"wire_version":1,"error":{"code":"org.example.math.invalid_input","message":"invalid input","field":"a"}}"#;
+        for (status, bytes, code) in [
+            (0, partial.as_slice(), "cell.sdk.invalid_output"),
+            (1, &[0xff][..], "cell.sdk.invalid_output"),
+            (1, business.as_slice(), "cell.sdk.undeclared_error"),
+        ] {
+            let failure = check(
+                wire::decode_response(callable, status, bytes, Default::default()),
+                CheckedOutcome::Scalar,
+            )
+            .err()
+            .expect("invalid candidate must remain a system failure");
+            let node = failure.node_error().expect("parent SDK error retained");
+            assert_ne!(node.kind(), NodeErrorKind::Business);
+            assert_eq!(node.code(), code);
+            assert_eq!(node.field(), None);
+        }
+        callable.errors.push(CallableErrorSpec {
+            code: "org.example.math.invalid_input".into(),
+            name: "Invalid".into(),
+            description: String::new(),
+            retryable: false,
+        });
+        let outcome = check(
+            wire::decode_response(callable, 1, business, Default::default()),
+            CheckedOutcome::Scalar,
+        )
+        .expect("only frozen-contract declared Business may pass");
+        let CheckedOutcome::Business(node) = outcome else {
+            panic!("declared error lost Business identity");
+        };
+        assert_eq!(node.code(), "org.example.math.invalid_input");
+        assert_eq!(node.field(), Some("a"));
+        assert!(protocol("transport failure").node_error().is_none());
+    }
 }

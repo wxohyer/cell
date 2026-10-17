@@ -42,9 +42,21 @@ pub enum ErrorKind {
 pub struct ProcessError {
     pub kind: ErrorKind,
     pub message: &'static str,
+    // Created locally by the parent SDK after frozen-contract revalidation.
+    pub(crate) node_error: Option<cell_blueprint_function::NodeError>,
+}
+impl ProcessError {
+    /// A parent-validated SDK failure; never decoded from a child Failed tag.
+    pub fn node_error(&self) -> Option<&cell_blueprint_function::NodeError> {
+        self.node_error.as_ref()
+    }
 }
 fn error(kind: ErrorKind, message: &'static str) -> ProcessError {
-    ProcessError { kind, message }
+    ProcessError {
+        kind,
+        message,
+        node_error: None,
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -284,10 +296,28 @@ impl ProcessOutput {
         self.pid
     }
 }
+type CompletionWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+#[derive(Default)]
+struct Receipt {
+    result: Option<Result<ProcessOutput, ProcessError>>,
+    wake: Option<CompletionWaker>,
+    terminal: bool,
+    notified: bool,
+}
+impl Receipt {
+    fn notification(&mut self) -> Option<CompletionWaker> {
+        if self.terminal && !self.notified && self.wake.is_some() {
+            self.notified = true;
+            self.wake.clone()
+        } else {
+            None
+        }
+    }
+}
 struct Shared {
     cancel: AtomicBool,
     phase: AtomicU8,
-    result: Mutex<Option<Result<ProcessOutput, ProcessError>>>,
+    receipt: Mutex<Receipt>,
     pid: AtomicUsize,
     quarantined: Arc<AtomicBool>,
 }
@@ -300,6 +330,22 @@ pub struct ProcessTask {
     shared: Arc<Shared>,
 }
 impl ProcessTask {
+    /// Only terminal publication after actual reap (or a later registration) wakes.
+    /// Callback runs outside locks and may only notify the caller's event loop.
+    pub fn set_completion_waker(&self, wake: Option<CompletionWaker>) {
+        let notification = {
+            let mut receipt = self
+                .shared
+                .receipt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            receipt.wake = wake;
+            receipt.notification()
+        };
+        if let Some(wake) = notification {
+            wake();
+        }
+    }
     pub fn cancel(&self) {
         self.shared.cancel.store(true, Ordering::Release)
     }
@@ -324,9 +370,10 @@ impl ProcessTask {
     /// Terminal is published only after actual wait/reap, and can be taken once.
     pub fn try_recv(&self) -> Option<Result<ProcessOutput, ProcessError>> {
         self.shared
-            .result
+            .receipt
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .result
             .take()
     }
 }
@@ -397,7 +444,7 @@ impl Supervisor {
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
             phase: AtomicU8::new(Phase::Queued as u8),
-            result: Mutex::new(None),
+            receipt: Mutex::new(Receipt::default()),
             pid: AtomicUsize::new(0),
             quarantined: self.quarantined.clone(),
         });
@@ -418,8 +465,16 @@ impl Supervisor {
                 );
                 // Actual exit precedes both execution-credit and slot refund.
                 drop(slot);
-                *inner.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-                inner.phase(Phase::Deliverable);
+                let notification = {
+                    let mut receipt = inner.receipt.lock().unwrap_or_else(|e| e.into_inner());
+                    receipt.result = Some(result);
+                    receipt.terminal = true;
+                    inner.phase(Phase::Deliverable);
+                    receipt.notification()
+                };
+                if let Some(wake) = notification {
+                    wake();
+                }
             })
             .map_err(|_| error(ErrorKind::Start, "supervisor thread creation failed"))?;
         Ok(ProcessTask { shared })
@@ -992,6 +1047,34 @@ mod admission_tests {
     impl Drop for Credit {
         fn drop(&mut self) {
             self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    #[test]
+    fn completion_waker_is_once_only_and_late_registration_is_not_lost() {
+        for late in [false, true] {
+            let count = Arc::new(AtomicUsize::new(0));
+            let changed = count.clone();
+            let wake: CompletionWaker = Arc::new(move || {
+                changed.fetch_add(1, Ordering::SeqCst);
+            });
+            let mut receipt = Receipt::default();
+            if !late {
+                receipt.wake = Some(wake.clone());
+            }
+            assert!(
+                receipt.notification().is_none(),
+                "pending work must not wake itself"
+            );
+            receipt.terminal = true;
+            if let Some(wake) = receipt.notification() {
+                wake();
+            }
+            receipt.wake = Some(wake);
+            if let Some(wake) = receipt.notification() {
+                wake();
+            }
+            assert_eq!(count.load(Ordering::SeqCst), 1);
+            assert!(receipt.notification().is_none());
         }
     }
     #[test]

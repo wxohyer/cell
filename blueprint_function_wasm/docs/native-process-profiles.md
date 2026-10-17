@@ -2,7 +2,8 @@
 
 开发基线 `87169fb0`，独立整合基线 `e14b555e`；2026-10-17 正式主树在 C1 `a4f13357`
 上暂存 C2 增量，依赖 [C1 唯一协议及监督器](native-process-c1.md)。代码提供显式
-`native-process-profiles` feature，不切换现有应用生产后端。主树联合 fault6/0、实际
+`native-process-profiles` feature。C2 本身不切换应用生产后端；C3a 正式路由接入见
+[Native 函数 helper](../../app/cell_editor/docs/native-function-helper.md)，该接入正在中心验收。主树 C2 联合 fault6/0、实际
 Wasmtime helper8/0，旧 API native_backend 8/0/0ignored、native_typed 4/0/0ignored、native_buffer 6/0/0ignored，以及
 shared/Web wasm library 编译均通过，三个门均 exit0/source_equal=true。
 [验收记录](../../docs/evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原始失败及
@@ -12,11 +13,13 @@ shared/Web wasm library 编译均通过，三个门均 exit0/source_equal=true�
 
 `real_profiles::ProcessBackend` 包装原 `process::Supervisor`；调用方注入已核验
 `HelperPlan`、原 `Admission`、精确不可变 `ValidatedModule`、entry、包摘要、48 字节来源，
-以及原父端 execution/output credit guards。`ProcessCall::try_recv` 只消费一次实际 wait/reap
+以及原父端 execution/output credit guards。完成 waker 由原监督器实际回收后一次发布，
+迟于完成才注册也可通知，不另设等待线程或队列。`ProcessCall::try_recv` 只消费一次实际 wait/reap
 后的收据，使用父保留的完整原合同重验成功或 Business Wire。子进程不拥有 grant、Run、ticket、
 permit、Bytes issuer、TypeSource 或 Project 权威；nonce 仅做关联。
 
-`ValidatedProcessOutput` 保留不可拆出的 `ProcessOutput` 和 output guard。buffer 输出保持原
+`ValidatedProcessOutput` 保留不可拆出的 `ProcessOutput` 和 output guard。buffer Job 输出 ceiling 由原 callable Bytes 约束 checked 求和收紧（至多 16 MiB），
+helper 的 HostCall 在 allocation 前按同一 ceiling 拒绝超额。buffer 输出保持原
 slot 映射与原控制消息；父端用严格 `validate_completed_lengths` 验证完整集合，后继应用仍须经
 原 Bytes issuer/运行类型绑定与统一完成门接纳。FIFO 满时调用方保留同一个对象，只重试完成接纳。
 本适配器不重跑算法，也不新建运行调度或监督器。
@@ -46,7 +49,10 @@ fuel、epoch 和严格 ABI。编译准备完成后才发送 Prepared。父端 C1
   payload。父端重新验证声明 code/field；系统失败只发有限 Failed tag，不伪装 Business。
 
 Native 原公开 `submit`、`submit_typed`、`submit_buffer` 的错误行为保持原样；只有 crate 内部
-child candidate 模式保留已经严格验证的 Business status/Wire，供父端再次裁决。
+child candidate 模式对 scalar/typed 保留经过状态、内存范围及预算检查的原始 status0/1 Wire，
+在实际退出回收后由父端按冻结合同复用正式 SDK decoder。父端产生的系统 NodeError
+保留 SDK 类别、固定 code 和 field，App 复用原 SDK 错误映射；guest 不能自报系统分类。
+buffer 仍沿原 HostCall 严格完成校验及候选路径。Failed 仍只有原有限系统 tag，不携带 NodeError。
 
 ## 中心验证入口
 

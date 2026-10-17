@@ -109,7 +109,7 @@ fn fixture(limits: RunLimits, corrupt: bool) -> Rig {
     fixture_mode(limits, corrupt, false)
 }
 fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
-    fixture_package(package(), limits, corrupt, large, false)
+    fixture_package(package(), limits, corrupt, large, false, false)
 }
 fn fixture_package(
     package: package::ValidatedPackage,
@@ -117,6 +117,7 @@ fn fixture_package(
     corrupt: bool,
     large: bool,
     capture: bool,
+    fifo_idle: bool,
 ) -> Rig {
     assert_eq!(
         package.digest(),
@@ -407,7 +408,7 @@ fn fixture_package(
             previous = print_id;
         }
     }
-    let capture_idle = if capture {
+    let capture_idle = if capture || fifo_idle {
         let idle = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
         let idle_node = idle.id;
         let idle_event = ids.generate();
@@ -737,15 +738,21 @@ fn native_buffer_running_grant_revoke_prefers_permission_after_real_exit() {
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_fifo_retry_uses_original_candidate_then_delivers_once() {
-    let mut r = fixture(
+    let mut r = fixture_package(
+        package(),
         RunLimits {
             ready_items: 1,
             ..Default::default()
         },
         false,
+        false,
+        false,
+        true,
     );
+    // Fill the ready FIFO without competing for another 32 MiB guest lease.
+    // Both complete buffer chains still execute below, within the original budget.
     r.session
-        .start(r.instance, r.key, Default::default())
+        .start(r.instance, r.capture_idle.unwrap(), Default::default())
         .unwrap();
     until(|| {
         r.host.tasks.drain(&mut r.session).unwrap();
@@ -756,15 +763,50 @@ fn native_buffer_fifo_retry_uses_original_candidate_then_delivers_once() {
             .any(|p| p.buffer.as_ref().is_some_and(|work| work.is_frozen()))
     });
     assert_eq!(r.host.calls, 1);
+    assert_eq!(r.session.observe().ready_items, 1);
+    let original_ticket = *r.host.tasks.pending.keys().next().unwrap();
     let first_stats = r.session.bytes_observation();
     for _ in 0..3 {
         r.host.tasks.drain(&mut r.session).unwrap();
         assert_eq!(r.session.bytes_observation(), first_stats);
+        assert_eq!(r.host.calls, 1);
+        assert!(
+            r.host.tasks.pending[&original_ticket]
+                .buffer
+                .as_ref()
+                .unwrap()
+                .is_frozen()
+        );
     }
+    let mut second_started = false;
     until(|| {
         advance(&mut r);
-        r.host.tasks.len() == 0 && r.session.observe().tasks == 0
+        if r.host.tasks.len() != 0 || r.session.observe().tasks != 0 {
+            return false;
+        }
+        if !second_started {
+            assert_eq!(r.host.messages, vec![TEXT], "{:?}", r.session.observe());
+            assert_eq!(
+                r.host.calls, 4,
+                "original frozen candidate must execute once"
+            );
+            r.session
+                .start(r.instance, r.key, Default::default())
+                .unwrap();
+            second_started = true;
+            return false;
+        }
+        true
     });
+    let terminal = r.session.observe();
+    assert!(
+        terminal.diagnostics.is_empty() && terminal.faulted_instances == 0,
+        "FIFO retry ended with a failed invocation: observation={terminal:?}, calls={}, messages={:?}, pending={}, bytes={:?}",
+        r.host.calls,
+        r.host.messages,
+        r.host.tasks.len(),
+        r.session.bytes_observation(),
+    );
     assert_eq!(r.host.messages, vec![TEXT, TEXT]);
     assert_eq!(r.host.calls, 8);
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
@@ -837,6 +879,7 @@ pub(super) fn m6a_fixture_from_bytes(bytes: &[u8]) -> Rig {
         true,
         false,
         true,
+        false,
     )
 }
 pub(super) fn m6a_pump(rig: &mut Rig) -> bool {
@@ -873,6 +916,7 @@ pub(super) fn m6a_success_credit_fixture(bytes: &[u8]) -> Rig {
         false,
         false,
         true,
+        false,
     )
 }
 pub(super) fn m6a_stage_success(rig: &mut Rig) -> bool {

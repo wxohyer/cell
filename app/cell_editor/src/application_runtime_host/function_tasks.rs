@@ -9,7 +9,10 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_runtime::{CancelDisposition, RunSession, RunState, RuntimeErrorKind};
 use std::{collections::BTreeMap, sync::Arc};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+mod native;
+#[cfg(all(not(unix), not(target_arch = "wasm32")))]
+#[path = "function_tasks/native_unsupported.rs"]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 use native as platform;
@@ -46,6 +49,8 @@ pub(super) fn supports_release_profile(
 
 type Completion = Result<HostValues, LibraryCallError>;
 struct Pending {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    launch: Option<native::Launch>,
     wake: Option<eui_winit::HostWaker>,
     scope: InvocationScope,
     call: EffectCallId,
@@ -213,6 +218,8 @@ impl FunctionTaskHost {
         let implementation = self.libraries.resolve(binding)?;
         let module = implementation.module.clone();
         let grant = implementation.grant.clone();
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        let launch = native::Launch::new(implementation)?;
         let ImplementationRef::Wasm {
             module_digest,
             entry_key,
@@ -265,6 +272,8 @@ impl FunctionTaskHost {
             self.pending.insert(
                 ticket,
                 Pending {
+                    #[cfg(all(unix, not(target_arch = "wasm32")))]
+                    launch: Some(launch),
                     wake: self.wake.clone(),
                     scope: *scope,
                     call: call.clone(),
@@ -313,6 +322,8 @@ impl FunctionTaskHost {
             self.pending.insert(
                 ticket,
                 Pending {
+                    #[cfg(all(unix, not(target_arch = "wasm32")))]
+                    launch: Some(launch),
                     wake: self.wake.clone(),
                     scope: *scope,
                     call: call.clone(),
@@ -336,6 +347,8 @@ impl FunctionTaskHost {
         if self.backend.is_none() {
             self.backend = Some(platform::Backend::new()?);
         }
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        self.backend.as_mut().unwrap().set_launch(launch);
         self.retained += RESULT_RESERVATION;
         let mut task = match self.backend.as_mut().unwrap().submit(
             module,
@@ -358,6 +371,8 @@ impl FunctionTaskHost {
         self.pending.insert(
             ticket,
             Pending {
+                #[cfg(all(unix, not(target_arch = "wasm32")))]
+                launch: None,
                 wake: self.wake.clone(),
                 scope: *scope,
                 call: call.clone(),

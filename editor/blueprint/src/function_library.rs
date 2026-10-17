@@ -1438,6 +1438,7 @@ pub(crate) fn resolve_call(
         )
     };
     call.and_then(|call| call.with_error_mode(property.error_mode))
+        .and_then(|call| call.with_package_source(entry.package_source))
         .map(Arc::new)
         .map_err(|error| error.to_string())
 }

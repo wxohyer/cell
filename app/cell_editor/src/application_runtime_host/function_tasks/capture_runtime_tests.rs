@@ -77,6 +77,11 @@ pub(super) fn fixture(value: i64, mode: LibraryErrorMode) -> Rig {
             profile: module.section().profile.clone(),
         },
     };
+    let package_source = blueprint_editor::LibraryPackageSource {
+        project: cell_id::CellId::from_bytes([1; 16]).unwrap(),
+        asset: cell_id::CellId::from_bytes([2; 16]).unwrap(),
+        revision: cell_id::CellId::from_bytes([3; 16]).unwrap(),
+    };
     let binding = Arc::new(
         CompiledLibraryCall::new(
             reference.clone(),
@@ -86,6 +91,8 @@ pub(super) fn fixture(value: i64, mode: LibraryErrorMode) -> Rig {
         )
         .unwrap()
         .with_error_mode(mode)
+        .unwrap()
+        .with_package_source(Some(package_source))
         .unwrap(),
     );
     let grant = FunctionExecutionGrant::approved();
@@ -94,7 +101,7 @@ pub(super) fn fixture(value: i64, mode: LibraryErrorMode) -> Rig {
             entry: blueprint_editor::LibraryCatalogEntry {
                 library,
                 reference,
-                package_source: None,
+                package_source: Some(package_source),
             },
             module,
             grant: grant.clone(),

@@ -1,0 +1,14 @@
+{
+  "kind": "buffer-evidence-finalization-static-receipt",
+  "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-buffer/runtime-observation.compact.json",
+  "sha256": "65fd81ca9f6b1048848fa6951d940b9fd6198c940597bc9a5e5f1f98cc118d24",
+  "screenshots": 14,
+  "dom_refs": 4,
+  "inventory_files_equal": 6,
+  "cold_run_short": "ccc5da1345ea",
+  "punctuation_exactness_qualified": true,
+  "bridge_executed": false,
+  "ui_executed": false,
+  "cargo_executed": false,
+  "main_modified": false
+}

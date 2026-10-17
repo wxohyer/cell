@@ -1,0 +1,82 @@
+{
+  "profile": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+  "profile_sha256": "38cef1fc8365aabdd1df12bd9aa0a47d9c48d831f3fee6ab8ab3a3f1ecc7284a",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/source-deny-readproof-r02/empty-working-directory",
+  "env": {
+    "HOME": "/Users/wcr",
+    "USER": "wcr",
+    "LOGNAME": "wcr",
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/source-deny-readproof-r02/task-temp/"
+  },
+  "cases": [
+    {
+      "name": "main-readme-denied",
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+        "/bin/cat",
+        "/Volumes/App/worktrees/09ff/Cell/README.md"
+      ],
+      "path_exists_outside_sandbox": true,
+      "expected_readable": false,
+      "exit": 1,
+      "expected_result_observed": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "cat: /Volumes/App/worktrees/09ff/Cell/README.md: Operation not permitted\n"
+    },
+    {
+      "name": "primary-readme-denied",
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+        "/bin/cat",
+        "/Volumes/App/Cell/README.md"
+      ],
+      "path_exists_outside_sandbox": true,
+      "expected_readable": false,
+      "exit": 1,
+      "expected_result_observed": true,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr": "cat: /Volumes/App/Cell/README.md: Operation not permitted\n"
+    },
+    {
+      "name": "qa-manifest-readable",
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+        "/bin/cat",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/qa-copies/ScalarCaptureQA.cell/project.json"
+      ],
+      "path_exists_outside_sandbox": true,
+      "expected_readable": true,
+      "exit": 0,
+      "expected_result_observed": true,
+      "stdout_sha256": "168f1752e7174015d7be98abe9b6b40621c2645f2df6defa39cc75ea27186362",
+      "stderr": ""
+    },
+    {
+      "name": "bundle-manifest-readable",
+      "argv": [
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+        "/bin/cat",
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/Resources/cell-function-helper.json"
+      ],
+      "path_exists_outside_sandbox": true,
+      "expected_readable": true,
+      "exit": 0,
+      "expected_result_observed": true,
+      "stdout_sha256": "42fa4a9f9833401fc5385528ec15b943767d2fa93654b38ba537f6766e1b584c",
+      "stderr": ""
+    }
+  ],
+  "all_expected": true,
+  "scope": "Actual sandbox deny/read controls only; same profile App actual Run and fresh process identity still separately required. Known two source roots inaccessible, not physical no-checkout."
+}

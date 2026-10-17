@@ -1,0 +1,120 @@
+{
+  "phase": "M6C3a",
+  "scope": "Scalar Web actual global Run and cold reopen replay only",
+  "accepted_by": "Root actual CUA formal authoring/runtime acceptance",
+  "evidence_review": "Editor agent read saved first/cold output and stop/save screenshots; no Browser/Bridge/Cargo executed by this evidence assembly",
+  "project": {
+    "name": "WebM6CaptureQA",
+    "project_id": "project:01a13e57-d2ef-7543-8961-2ddbf2b8cde0",
+    "asset_name": "New Blueprint.bp",
+    "runtime_asset_short": "6f5f5d41704c",
+    "full_author_asset_id": null,
+    "reused_existing_web_origin_project": true,
+    "native_qa_identity_not_inherited": true
+  },
+  "page": {
+    "origin": "http://127.0.0.1:18127/",
+    "dist": "C3a web-dist-v1",
+    "module_js": "cell_editor-1b8f15222385f2d5.js",
+    "init_wasm": "cell_editor-1b8f15222385f2d5_bg.wasm",
+    "authority": "Root actual DOM paths, independent local-file/inventory verification receipt separately recorded"
+  },
+  "package": {
+    "visible_digest_prefix": "dd83971ba6a1",
+    "visible_function_count": 7,
+    "full_digest_inferred_from_prefix": false,
+    "grant": "Root explicitly authorized current execution, including after cold-open grant reset"
+  },
+  "baseline": {
+    "first_attempt": "KnownRun preparation NotFound: 项目没有 main 入口",
+    "setup": "formal SetMain + FileSave before successful global Run",
+    "intentional_author_change": true,
+    "runtime_zero_change_comparison_begins_after_setup": true
+  },
+  "first_run": {
+    "global_run_admitted": true,
+    "console": "Web M6A：声明业务错误已捕获",
+    "completed": true,
+    "stopped": true,
+    "graph_visible_nodes": 3,
+    "graph_visible_wires": 3,
+    "post_stop_save_footer": "no changes to save",
+    "old_no_main_error_retained_in_console": true
+  },
+  "cold_reopen": {
+    "method": "Root actual reload + formal OpenProject same ProjectId",
+    "grant_reset_then_reauthorized": true,
+    "global_run_admitted": true,
+    "run_short": "8a8ed62f914b",
+    "owner_short": "8a9bfa4c592f/1",
+    "asset_short": "6f5f5d41704c",
+    "console_rows_before_stop": 2,
+    "console": "Web M6A：声明业务错误已捕获",
+    "old_not_found_absent_in_new_console": true,
+    "completed": true,
+    "stopped": true,
+    "graph_visible_nodes": 3,
+    "graph_visible_wires": 3,
+    "post_stop_save_footer": "no changes to save"
+  },
+  "screenshots": {
+    "initial-global-run-no-main.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/initial-global-run-no-main.png",
+      "bytes": 111010,
+      "sha256": "d9246bfbeacec2173ead4edbd119c1638fd2faabc678bdf14e13e32b337e9846"
+    },
+    "baseline-main-set-saved.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/baseline-main-set-saved.png",
+      "bytes": 109441,
+      "sha256": "84a1c4874e0c665fd670e1d6c8804f785e71f37035a9f2176b2259cff3b67660"
+    },
+    "exact-package-granted.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/exact-package-granted.png",
+      "bytes": 78126,
+      "sha256": "51a82242b9c1bf0613343b1ddd29c29c3eb190dc5bf515c91a17adf58f218da7"
+    },
+    "actual-run-output.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/actual-run-output.png",
+      "bytes": 42484,
+      "sha256": "6f5648db79bee21651b67e66b952bcbe5933404a1e3bc8a1be01e4f10bba7613"
+    },
+    "stopped-save-no-changes.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/stopped-save-no-changes.png",
+      "bytes": 122566,
+      "sha256": "7a67a440513b73b4d6ed7ba9d849d8104d8699ec8c26a45ae5e3543b59b3f4ae"
+    },
+    "cold-reopen-exact-package-needs-grant.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-exact-package-needs-grant.png",
+      "bytes": 77800,
+      "sha256": "e4257d6113208d843e4791bb5784238427f0a1d99b1ec6d621dad2919682506b"
+    },
+    "cold-reopen-actual-run-output.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-actual-run-output.png",
+      "bytes": 36362,
+      "sha256": "ee657ef0222f9eb6bdd2f78ea6c4018435a3c94677af824323e7a9dc1f840eb3"
+    },
+    "cold-reopen-stopped-save-no-changes.png": {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/cold-reopen-stopped-save-no-changes.png",
+      "bytes": 115045,
+      "sha256": "efb3a7cd4dff94c41c6c9d4fa440edeff53ffd11568121094a96f56410ab56b4"
+    }
+  },
+  "limits": [
+    "Runtime Run/Owner/Asset values are visible short labels; no full UUID inferred",
+    "UI visible graph count and clean save are not full canonical author/history/cursor equality proof",
+    "Typed and Buffer Web not rerun",
+    "Native fresh read-only same instance pending/none; actual Mac locked/TCC blocked",
+    "Clean PATH/no checkout/missing or bad helper/crash/Linux remain pending",
+    "Entire C3a phase remains incomplete"
+  ],
+  "phase_complete": false,
+  "independent_product_binding_receipt": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/web-v1/reused-origin-scalar/runtime-observation.compact.json",
+    "original_sha256": "a5656dcc97733dfb80733e0eded4aa14096080b4647e8ff7afc4c29af29f1ae9",
+    "copied": "runtime-observation.compact.json",
+    "main_assembly_verified_four_dom_reference_file_sha256": true,
+    "source_compact_enumerates_nine_screenshots": true,
+    "selected_copied_screenshots": 8,
+    "scope": "Root CUA/AX/DOM + live server/symlink and exact v1 file inventory; no browser response-body hashing"
+  }
+}

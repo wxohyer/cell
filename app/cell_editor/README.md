@@ -2,6 +2,15 @@
 
 项目外部函数包的导入、Task 使用、来源恢复、升级和本次执行授权见
 [项目函数库](docs/function-libraries.md)。
+Native 三 profile 外部 Task 使用专用子进程，可信 helper 构建/发行、失败关闭与验收配方见
+[Native 函数 helper](docs/native-function-helper.md)。C3a 已通过正式 App 自动门、Native/Bridge/Web
+产品构建与 macOS 签名检查；Main cfgtest 清理版在独立缓存官方 clean 后重验 Task38/0、
+正式 source2/0，9084项源在测试窗口不变。v1 生产闭包等价与 wasm r05 继承分列记录；
+Scalar/Typed/Buffer Web 已分别通过实际运行与同项目冷重开复跑；Native 三类首轮及
+新进程冷开已完成；missing/tamper拒绝及精确child crash的实际UI、原作者与Stop/Save已核对，
+故障后两次正式作者事务/标题恢复、逻辑reopen及清洁PATH/已知源码根read-deny新进程
+三profile也已实际验证。Linux/UX及完整OS边界单列，不代表C3b或整个M6C完成，见
+[本版证据](../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md)。
 
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和

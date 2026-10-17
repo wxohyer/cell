@@ -29,6 +29,32 @@ Task 完成后由窗口所属的后台通知接续原运行；窗口暂时不绘
 后续即时流程。通知不增加运行时钟，Delay、动画和场景采样仍按正常帧时间推进。
 运行准备只安装并排队，后台通知不会提前启动新 Run 的蓝图。
 
+## Task 编译与执行的完整来源
+
+同一 `.cellfn` 可以按不同 Project Asset / 精确 Revision 导入，原归档摘要、模块摘要、入口和
+CallableSpec 可以完全相同。编译器核验当前节点的实际 `LibraryImport.package_source` 后，
+将原 Project/Asset/Revision 保留到只读运行期 `CompiledLibraryCall.package_source`；Builtin 为
+`None`，external 为 `Some`。这不是新的作品字段、文件版本或授权凭据。
+
+运行准备的 required set 同时包含原 package digest、module digest、entry key 和完整来源。
+只读取该来源的冻结描述与分块，完整验证原归档；相同发布在不同 Asset/Revision 的调用不能
+因相同摘要而被去重。Task resolver 再按完整来源、ExactCallableRef 和 CallableSpec 匹配，
+只检查命中项的原执行租约；缺来源、外来来源、歧义重复或已撤权分别明确拒绝，不回退到
+另一份同摘要资源。只读 `ValidatedModule` 缓存仍可按模块内容摘要共享，缓存不提供授权。
+
+本轮源码审计确认旧链曾在标量 `CompiledLibraryCall::new` 丢失编译来源，旧 required set 和
+resolver 只保留实现摘要/入口，Native launch 会继承第一项 Prepared entry 的来源。因此实际
+可见的风险是错误 Asset/Revision 被选为执行来源。当前正式 `FunctionExecutionApprovals` 按
+`(Project, package_digest)` 授权，同项目内相同包本来共享租约；本轮没有证明该正式路径存在
+不同资源间的独立授权提升，也没有改变现有授权政策。内部不同租约回归只验证解析器防线。
+
+回归入口包括 `program_compiler::library_error_tests::c3_same_digest_external_tasks_compile_their_exact_package_source`
+及 `project_controller::blueprint_edit_tests::function_library_source_tests`。前者验证真实包描述经
+正式 Compiler 后保留两份来源；后者使用正式 Project 导入和作者 Command，验证双来源准备、
+反序目录选择、同模块缓存复用、来源缺失/交叉、歧义和指定租约撤销。手写运行 fixture 同步
+携带原 Prepared entry 来源，并独立覆盖三项来源字段。测试源码已提交时不代表 Cargo、
+helper 实跑或 Native/Web 窗口验收完成，执行结果由中心门禁单独记录。
+
 ## 显式捕获业务错误
 
 具有声明业务错误的 compute Task 在 Inspector 中提供“业务错误”设置。
@@ -169,12 +195,13 @@ Color 支持合同允许的 HDR 分量，Vector 保持实际维数与数值规�
 `cell.typed.v1` 沿正式package/catalog/完整WASM provenance与本次session执行grant接入，
 导入不授执行。App先记录typed意图，在drain通过真实Runtime悬挂ticket取得一次输入
 permit；完整actual LibrarySpec参与SDK Wire，不构造伪library或接入第二份类型表。
-Native与Web沿原FunctionTaskHost、backend缓存/queue、原Runtime ticket/FIFO完成，
+Native沿[专用helper](native-function-helper.md)复用唯一进程监督器，Web保持原Worker；
+两端沿原FunctionTaskHost、原Runtime ticket/FIFO完成，
 暂停drain仅做有界接纳，不能推进VM或延长guest deadline。
 
 Core候选投影不授Source，Runtime从接收方实际binding/table/manifest接纳。Native Store
 和Web Worker都在候选解析前退出，caller peak池覆盖先执行后解析的两个阶段。Native
-caller费用为36MiB，Web另计owned envelope/模块拷贝；完整output与credit保持到最终
+caller费用为36MiB加4MiB有界Wire/IPC、原始模块和128KiB帧预算，Web另计owned envelope/模块拷贝；完整output与credit保持到最终
 接纳或丢弃，cancel/close不能提前退正在后台执行的费用。默认64MiB Run不能保证同时
 保留两个约36MiB typed调用，容量不足以结构化Budget拒绝，不隐式增大默认额度。
 

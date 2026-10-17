@@ -424,7 +424,7 @@ struct TaskJob {
     admitted: Instant,
     typed_staging: Option<Arc<AtomicUsize>>,
     call_lease: Option<CallerLease>,
-    raw_business_candidate: bool,
+    raw_response_candidate: bool,
     // Declared last: receipt follows Store execution and all owned job fields.
     _retirement: Option<TaskRetirement>,
 }
@@ -615,7 +615,7 @@ impl NativeBackend {
             admitted: Instant::now(),
             typed_staging: None,
             call_lease: None,
-            raw_business_candidate: false,
+            raw_response_candidate: false,
             _retirement: None,
         }))?;
         Ok(NativeTask { completion })
@@ -679,7 +679,7 @@ impl NativeBackend {
             admitted: Instant::now(),
             typed_staging: Some(self.inner.typed_staging.clone()),
             call_lease,
-            raw_business_candidate: false,
+            raw_response_candidate: false,
             _retirement: Some(TaskRetirement(retired.clone())),
         }))?;
         Ok(NativeTypedTask {
@@ -734,7 +734,7 @@ impl NativeBackend {
             admitted: Instant::now(),
             typed_staging: typed.then(|| self.inner.typed_staging.clone()),
             call_lease: None,
-            raw_business_candidate: true,
+            raw_response_candidate: true,
             _retirement: Some(TaskRetirement(retired.clone())),
         }))?;
         Ok(NativeCandidateTask {
@@ -1388,39 +1388,25 @@ fn execute(
     // consumes Store and frees guest memory before allocating decoded values.
     let state = store.into_data();
     let validation_at = Instant::now();
-    let (outputs, typed_outputs) = if typed {
+    // Only the crate-private helper path transports untrusted, bounded Wire.
+    // Parent revalidates it against its own frozen module after actual child exit.
+    // Public submit/submit_typed still reject invalid Wire here, as before.
+    let (outputs, typed_outputs) = if job.raw_response_candidate {
+        (OwnedOutputs::default(), None)
+    } else if typed {
         let output = cell_blueprint_function::typed::wire::decode_response(
             &job.verified.section().library,
             spec,
             status,
             &bytes,
             Default::default(),
-        );
-        let output = match output {
-            Ok(output) => Some(output),
-            Err(error)
-                if job.raw_business_candidate
-                    && status == 1
-                    && error.kind() == NodeErrorKind::Business =>
-            {
-                None
-            }
-            Err(error) => return Err(NativeError::wire(error)),
-        };
-        (OwnedOutputs::default(), output)
+        )
+        .map_err(NativeError::wire)?;
+        (OwnedOutputs::default(), Some(output))
     } else {
         (
-            match wire::decode_response(spec, status, &bytes, wire::WireLimits::default()) {
-                Ok(output) => output,
-                Err(error)
-                    if job.raw_business_candidate
-                        && status == 1
-                        && error.kind() == NodeErrorKind::Business =>
-                {
-                    OwnedOutputs::default()
-                }
-                Err(error) => return Err(NativeError::wire(error)),
-            },
+            wire::decode_response(spec, status, &bytes, wire::WireLimits::default())
+                .map_err(NativeError::wire)?,
             None,
         )
     };

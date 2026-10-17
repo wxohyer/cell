@@ -93,7 +93,7 @@ fn start(
     // Native Store is destroyed before typed DTO decode; Worker is terminated
     // before strict response acceptance. One peak pool covers those disjoint phases.
     #[cfg(not(target_arch = "wasm32"))]
-    let overhead = 0usize;
+    let overhead = 4 * 1024 * 1024 + work.module.bytes().len() + 128 * 1024;
     #[cfg(target_arch = "wasm32")]
     let overhead = 8 * 1024 * 1024 + work.module.bytes().len() * 4;
     let credit = session
@@ -116,6 +116,13 @@ fn start(
     if backend.is_none() {
         *backend = Some(platform::Backend::new()?);
     }
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    backend.as_mut().unwrap().set_launch(
+        pending
+            .launch
+            .take()
+            .ok_or_else(LibraryCallError::unavailable)?,
+    );
     let mut task = backend.as_mut().unwrap().submit_typed(
         work.module.clone(),
         work.entry,

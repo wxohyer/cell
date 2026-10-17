@@ -1,0 +1,32 @@
+{
+  "acknowledged": true,
+  "comparison": {
+    "previous_query_sha256": "8176fa53188fe62d9b0bbb00a9f5a24c9a1c1bd481a927975495b0db0a630644",
+    "current_query_sha256": "58b91a707fa8bc5b09c5e09736ff8fd1e2665ae136583b92c5b634ed5a4f4240",
+    "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+    "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+    "changed_paths": [
+      "/document_revision",
+      "/project_revision",
+      "/snapshot/revision"
+    ],
+    "header_changes": [
+      "/document_revision",
+      "/project_revision",
+      "/snapshot/revision"
+    ],
+    "semantic_changes": [],
+    "before_headers": {
+      "project_revision": 30,
+      "document_revision": 53,
+      "read_only": false
+    },
+    "current_headers": {
+      "project_revision": 32,
+      "document_revision": 55,
+      "read_only": false
+    },
+    "before_snapshot_revision": 53,
+    "current_snapshot_revision": 55
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "argv": [
+    "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-8798227f02d2860f",
+    "function_library_source_tests",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit": 101,
+  "start_utc": "2026-10-16T17:56:14.123497+00:00",
+  "elapsed_seconds": 9.749632749997545,
+  "artifact_sha256": "47b904f4f906cb588460d6c799630fb699cd346f4ffff4eccc91a939932463fb",
+  "artifact_mtime_ns": 1792172813738334404,
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/source.json",
+  "source_snapshot_sha256": "cc0b452b4c311b2fd0e3dc97e2e60883a86e963da4c59977aebd94bc765f81c5",
+  "compiled_by_original_step": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/logs/native-app--original-app-scalar-helper.json",
+  "helper_pin": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/Helpers/cell-function-runner",
+    "archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/pinned-helper/cell-function-runner",
+    "sha256": "2a6298354fa9f2aed812d339fca667f64d071478e26b0077559e3b3da512a729",
+    "signed_on_macos": true,
+    "source_head": "35d85b7a04c48decd7eb3c614034068edf0e07f0"
+  },
+  "log_sha256": "f207262e78027cd72573a79472772b225b3df710449bfbbeafa2e3984d599f48",
+  "scope": "Explicit frozen r02 artifact; current Main being repaired; not a new-source build or error-mapping fix verification",
+  "original_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/frozen-artifact-source-tests/receipt.json",
+  "original_receipt_sha256": "378dee454d79bf1efd315447edb6804a6c4b8c024d2f2358ca378152dab039e5",
+  "log_evidence": {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/main-r02/frozen-artifact-source-tests/run.log",
+    "raw_sha256": "f207262e78027cd72573a79472772b225b3df710449bfbbeafa2e3984d599f48",
+    "gzip": "r02-frozen-source/run.log.gz",
+    "gzip_sha256": "52fc1e6b94aa68a11b9c5101dd452107a9af3f053ecb49b2c7d13e01d4655777"
+  },
+  "observed_log_test_summaries": [
+    {
+      "passed": 0,
+      "failed": 2,
+      "ignored": 0
+    }
+  ]
+}

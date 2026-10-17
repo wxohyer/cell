@@ -97,7 +97,7 @@ libc = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
-cell_blueprint_function_wasm = { workspace = true, features = ["native-backend"] }
+cell_blueprint_function_wasm = { workspace = true, features = ["native-process-profiles"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cell_blueprint_function_wasm = { workspace = true, features = ["web-backend"] }

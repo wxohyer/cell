@@ -1,0 +1,10 @@
+{
+  "actual_executed_updated_script_sha256": "5f38aed08a6d640bb86358004f6a0fd1205c12b06bd864be940b7d388bcf9773",
+  "hash_authority": "Root execution + unchanged source_read_proof.py bytes and generated TMPDIRupdate record",
+  "profile_sha256": "38cef1fc8365aabdd1df12bd9aa0a47d9c48d831f3fee6ab8ab3a3f1ecc7284a",
+  "original_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/source-deny-readproof-r02/read-proof.json",
+  "proof_sha256": "0da8cb5342f39ff4d4c3435ec3e33fd2dce92aa44112c1b15cdcd032c11dbe93",
+  "all4_actual": true,
+  "oldr01_original_kept": true,
+  "scope": "known2source-root read-deny+2positivecontrols; no physicalnocheckout/fullOSsandbox claim"
+}

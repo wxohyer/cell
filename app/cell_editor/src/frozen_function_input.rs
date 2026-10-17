@@ -77,6 +77,12 @@ impl FunctionExecutionApprovals {
     }
 }
 
+fn source_key(
+    source: blueprint_editor::LibraryPackageSource,
+) -> (cell_id::CellId, cell_id::CellId, cell_id::CellId) {
+    (source.project, source.asset, source.revision)
+}
+
 fn package_source(
     input: &FrozenRunInput,
     key: FrozenAssetKey,
@@ -138,20 +144,35 @@ pub(crate) async fn prepare_functions(
     grants: &BTreeMap<String, FunctionExecutionGrant>,
     context: OperationContext,
 ) -> Result<PreparedFunctionLibraries, String> {
-    let required = prepared
+    // The compiler already selected a precise author import. Preserve that
+    // same Project/asset/revision when collecting the execution closure.
+    let mut required = BTreeSet::new();
+    for call in prepared
         .programs
         .values()
         .flat_map(|program| &program.required_library_calls)
-        .filter_map(|call| match &call.reference().implementation {
-            ImplementationRef::Wasm {
-                package_digest,
-                module_digest,
-                entry_key,
-                ..
-            } => Some((package_digest.clone(), module_digest.clone(), *entry_key)),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    {
+        if let ImplementationRef::Wasm {
+            package_digest,
+            module_digest,
+            entry_key,
+            ..
+        } = &call.reference().implementation
+        {
+            let source = call
+                .package_source()
+                .ok_or("外部Task缺少已编译的确切项目包来源")?;
+            if source.project != prepared.frozen.project.into_raw() {
+                return Err("外部Task编译来源属于其他项目".into());
+            }
+            required.insert((
+                package_digest.clone(),
+                module_digest.clone(),
+                *entry_key,
+                source_key(source),
+            ));
+        }
+    }
     if required.is_empty() {
         return Ok(PreparedFunctionLibraries::default());
     }
@@ -170,10 +191,9 @@ pub(crate) async fn prepare_functions(
         let source = package_source(input, *key)?;
         let document = blueprint_editor::decode_function_package_document(&asset.bytes)
             .map_err(|e| e.to_string())?;
-        if !required
-            .iter()
-            .any(|(package, _, _)| package == &document.package_digest)
-        {
+        if !required.iter().any(|(package, _, _, expected_source)| {
+            package == &document.package_digest && *expected_source == source_key(source)
+        }) {
             continue;
         }
         let grant = grants
@@ -222,7 +242,12 @@ pub(crate) async fn prepare_functions(
             else {
                 unreachable!()
             };
-            if !required.contains(&(package_digest.clone(), module_digest.clone(), *entry_key)) {
+            if !required.contains(&(
+                package_digest.clone(),
+                module_digest.clone(),
+                *entry_key,
+                source_key(source),
+            )) {
                 continue;
             }
             let module = if let Some(module) = modules.get(module_digest) {
@@ -250,8 +275,8 @@ pub(crate) async fn prepare_functions(
             });
         }
     }
-    for (package, module, entry) in required {
-        if !result.implementations.iter().any(|implementation| matches!(&implementation.entry.reference.implementation,
+    for (package, module, entry, expected_source) in required {
+        if !result.implementations.iter().any(|implementation| implementation.entry.package_source.is_some_and(|source|source_key(source)==expected_source) && matches!(&implementation.entry.reference.implementation,
             ImplementationRef::Wasm { package_digest,module_digest,entry_key,.. } if package_digest==&package && module_digest==&module && entry_key==&entry)) {
             return Err("外部函数实现闭包不完整".into());
         }
@@ -291,19 +316,31 @@ impl PreparedFunctionLibraries {
         &self,
         binding: &CompiledLibraryCall,
     ) -> Result<&PreparedFunctionImplementation, LibraryCallError> {
-        let implementation = self
-            .implementations
-            .iter()
-            .find(|entry| {
-                &entry.entry.reference == binding.reference()
-                    && entry
-                        .entry
-                        .library
-                        .functions
-                        .iter()
-                        .any(|spec| spec == binding.spec())
-            })
-            .ok_or_else(LibraryCallError::unavailable)?;
+        let source = binding.package_source().ok_or_else(|| {
+            LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.package_source",
+                "external Task lacks its compiler-resolved exact package source",
+            )
+        })?;
+        let mut matches = self.implementations.iter().filter(|entry| {
+            entry.entry.package_source == Some(source)
+                && &entry.entry.reference == binding.reference()
+                && entry
+                    .entry
+                    .library
+                    .functions
+                    .iter()
+                    .any(|spec| spec == binding.spec())
+        });
+        let implementation = matches.next().ok_or_else(LibraryCallError::unavailable)?;
+        if matches.next().is_some() {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.package_source",
+                "ambiguous duplicate exact Task implementation source",
+            ));
+        }
         if !binding.is_task() {
             return Err(LibraryCallError::new(
                 LibraryCallErrorKind::Protocol,

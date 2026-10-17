@@ -66,6 +66,8 @@ durable Command 返回 `Validated`，memory-first 返回同游标的 `AcceptedIn
 保留原文档 revision；查询不读 blob 或执行 guest，不产生作者历史或写操作。
 `LibraryImportSourceKey` 同时包含库 namespace、版本、来源和实现发布，允许不同精确来源共存。
 跨项目没有来源映射时保留函数节点为不可执行占位，不能静默换到当前同名库。
+编译后的只读调用继续携带原完整来源，外部 Task 的 required set 与运行解析不按相同摘要
+合并不同 Asset/Revision；细节与回归范围见[项目函数库](../../app/cell_editor/docs/function-libraries.md#task-编译与执行的完整来源)。
 
 `blueprint.library_call_rebind` 在原作者基线上恢复精确来源或切换兼容实现，一次更新
 整个所属导入。恢复保持完整 ExactCallableRef，兼容升级要求全部已用 CallableSpec 相同，

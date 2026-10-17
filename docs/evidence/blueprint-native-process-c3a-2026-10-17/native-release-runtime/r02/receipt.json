@@ -1,0 +1,71 @@
+{
+  "status": "Root actualclean launchr02 samePID/instance3profilecomplete+normalquit0; knownrootscope only",
+  "actual_launcher_spawn_PID": 85011,
+  "actual_instance": "3fa76e71-73e6-4021-8d1c-1ed7db32f0ca",
+  "Root_supervision_exec_session": 95554,
+  "same_spawn_PID_equals_actualinspection_and_all3Run": true,
+  "command": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+  ],
+  "env": {
+    "HOME": "/Users/wcr",
+    "USER": "wcr",
+    "LOGNAME": "wcr",
+    "LANG": "C.UTF-8",
+    "PATH": "/usr/bin:/bin",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-launch-r02/task-temp/",
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/qa-copies/ScalarCaptureQA.cell"
+  },
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-launch-r02/empty-working-directory",
+  "close_fds": true,
+  "profile": {
+    "profile": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/extensions/deny-source-roots.sb",
+    "sha256": "38cef1fc8365aabdd1df12bd9aa0a47d9c48d831f3fee6ab8ab3a3f1ecc7284a",
+    "denied_file_read_subpaths": [
+      "/Volumes/App/Cell",
+      "/Volumes/App/worktrees"
+    ],
+    "other_operations": "allow default",
+    "known_roots_only": true,
+    "physical_checkout_absence_claimed": false
+  },
+  "cases": [
+    {
+      "case": "scalar",
+      "run": "bprun:01a1477e-0dd9-7323-bbb3-d80642f4975a",
+      "receipt": "native-release-runtime/r02/scalar/receipt.json",
+      "journal_sha256": "2c0c99672406bac443b927d64da1deba4584e4186fa6889cda7268b4d89096db"
+    },
+    {
+      "case": "typed",
+      "run": "bprun:01a1477f-1116-7d70-a219-deaba4fe85cc",
+      "receipt": "native-release-runtime/r02/typed/receipt.json",
+      "journal_sha256": "7a56bb56149fe724b815af36f0f13a45bbef8cc012079f7bcdf1c76701a676c7"
+    },
+    {
+      "case": "buffer",
+      "run": "bprun:01a14781-3eb2-7202-a3cf-f972f683e5f4",
+      "receipt": "native-release-runtime/r02/buffer/receipt.json",
+      "journal_sha256": "3e258150678bc793db1e39fcfcaae8546f725ca8bb4653e7c23d6f2c104b7bab"
+    }
+  ],
+  "helperchildren_afterStop": [],
+  "normal_App_exit": {
+    "pid": 85011,
+    "wait_status": 0,
+    "exit_code": 0,
+    "observed_utc": "2026-10-17T01:41:24.027216+00:00"
+  },
+  "prior_r01": "negative: no live expectedinstance, no captured exitcode; no causalinference",
+  "scope_limits": [
+    "known2source roots only, sources physically remain",
+    "no completeOSsandbox/RSS/no-network claim",
+    "Console visual/proof only, no rawUnicodebytes readback",
+    "Nativeparent baseline logicalreopen separate from newprocess proof here"
+  ]
+}

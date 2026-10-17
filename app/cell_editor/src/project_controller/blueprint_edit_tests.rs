@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "function_library_source_tests.rs"]
+mod function_library_source_tests;
 #[path = "function_library_tests.rs"]
 mod function_library_tests;
 

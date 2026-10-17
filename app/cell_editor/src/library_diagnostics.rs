@@ -158,32 +158,57 @@ impl DiagnosticState {
 /// Time is a soft stop before another trusted slice, never Rust preemption.
 pub(crate) struct BuiltinAdvanceBudget {
     remaining: usize,
-    deadline: web_time::Instant,
+    work_deadline: Option<web_time::Instant>,
 }
 impl Default for BuiltinAdvanceBudget {
     fn default() -> Self {
         Self {
             remaining: 0,
-            deadline: web_time::Instant::now(),
+            work_deadline: None,
         }
     }
 }
 impl BuiltinAdvanceBudget {
+    /// The original driver arms one advance, without timing unrelated setup.
     pub(crate) fn begin(&mut self) {
         self.remaining = 8192;
-        self.deadline = web_time::Instant::now() + std::time::Duration::from_millis(2);
+        self.work_deadline = None;
     }
-    pub(crate) fn allowance(&self) -> usize {
-        if web_time::Instant::now() >= self.deadline {
-            0
-        } else {
-            self.remaining.min(256)
+    /// Called only at actual factory/poll/sync admission. Once anchored, the
+    /// same advance never renews, including after expiration or exhaustion.
+    pub(crate) fn work_deadline(&mut self) -> Option<web_time::Instant> {
+        self.work_deadline_at(web_time::Instant::now())
+    }
+    fn work_deadline_at(&mut self, now: web_time::Instant) -> Option<web_time::Instant> {
+        if self.remaining == 0 {
+            return None;
         }
+        let deadline = *self
+            .work_deadline
+            .get_or_insert_with(|| now + std::time::Duration::from_millis(2));
+        (now < deadline).then_some(deadline)
+    }
+    pub(crate) fn work_allowance(&mut self) -> usize {
+        if self.work_deadline().is_some() {
+            self.remaining.min(256)
+        } else {
+            0
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn expire_work_for_test(&mut self) {
+        self.work_deadline = Some(web_time::Instant::now());
+    }
+    #[cfg(test)]
+    pub(crate) fn work_anchor_for_test(&self) -> Option<web_time::Instant> {
+        self.work_deadline
     }
     pub(crate) fn consume(&mut self, units: usize) -> bool {
-        if units > self.remaining || units > 256 {
+        if self.work_deadline.is_none() || units > self.remaining || units > 256 {
             return false;
         }
+        // Charge work that already ran, even if the soft deadline expired
+        // during the trusted slice. No refund or new admission is implied.
         self.remaining -= units;
         true
     }
@@ -259,22 +284,22 @@ mod tests {
     #[test]
     fn pre_and_post_drains_share_one_total_and_cannot_overdraw_a_slice() {
         let mut budget = BuiltinAdvanceBudget::default();
-        assert_eq!(budget.allowance(), 0);
+        assert_eq!(budget.work_allowance(), 0);
         budget.begin();
         // Control only the soft clock so this verifies the cumulative ledger
         // deterministically on slow test machines as well.
-        budget.deadline = web_time::Instant::now() + std::time::Duration::from_secs(10);
+        budget.work_deadline = Some(web_time::Instant::now() + std::time::Duration::from_secs(10));
         assert!(!budget.consume(257));
         for _ in 0..16 {
-            assert_eq!(budget.allowance(), 256);
+            assert_eq!(budget.work_allowance(), 256);
             assert!(budget.consume(256));
         }
         // A second drain receives the same object, without calling begin.
         for _ in 0..16 {
-            assert_eq!(budget.allowance(), 256);
+            assert_eq!(budget.work_allowance(), 256);
             assert!(budget.consume(256));
         }
-        assert_eq!(budget.allowance(), 0);
+        assert_eq!(budget.work_allowance(), 0);
         assert!(!budget.consume(1));
     }
 
@@ -282,11 +307,65 @@ mod tests {
     fn soft_deadline_stops_another_slice_without_resetting_work_credit() {
         let mut budget = BuiltinAdvanceBudget::default();
         budget.begin();
+        assert_eq!(budget.work_allowance(), 256);
         assert!(budget.consume(256));
-        budget.deadline = web_time::Instant::now();
-        assert_eq!(budget.allowance(), 0);
+        budget.work_deadline = Some(web_time::Instant::now());
+        assert_eq!(budget.work_allowance(), 0);
         assert_eq!(budget.remaining, 8192 - 256);
         budget.begin();
         assert_eq!(budget.remaining, 8192);
+    }
+    #[test]
+    fn idle_setup_does_not_anchor_and_first_factory_gets_original_work_window() {
+        let mut budget = BuiltinAdvanceBudget::default();
+        budget.begin();
+        assert!(budget.work_deadline.is_none());
+        let factory = web_time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = budget
+            .work_deadline_at(factory)
+            .expect("armed factory admission");
+        assert_eq!(
+            deadline.duration_since(factory),
+            std::time::Duration::from_millis(2)
+        );
+        assert_eq!(budget.remaining, 8192);
+    }
+
+    #[test]
+    fn same_advance_poll_and_sync_share_anchor_and_never_renew_expired_credit() {
+        let mut budget = BuiltinAdvanceBudget::default();
+        budget.begin();
+        let first = web_time::Instant::now();
+        let deadline = budget.work_deadline_at(first).unwrap();
+        assert!(budget.consume(256));
+        assert_eq!(
+            budget.work_deadline_at(first + std::time::Duration::from_millis(1)),
+            Some(deadline)
+        );
+        assert_eq!(budget.remaining, 8192 - 256);
+        assert_eq!(budget.work_deadline_at(deadline), None);
+        assert_eq!(
+            budget.work_deadline_at(deadline + std::time::Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(budget.work_deadline, Some(deadline));
+        assert_eq!(budget.remaining, 8192 - 256);
+    }
+
+    #[test]
+    fn default_and_exhausted_admission_cannot_mint_work_credit() {
+        let now = web_time::Instant::now();
+        let mut budget = BuiltinAdvanceBudget::default();
+        assert_eq!(budget.work_deadline_at(now), None);
+        assert!(budget.work_deadline.is_none());
+        assert!(!budget.consume(1));
+        budget.begin();
+        let deadline = budget.work_deadline_at(now).unwrap();
+        for _ in 0..32 {
+            assert!(budget.consume(256));
+        }
+        assert_eq!(budget.work_deadline_at(now), None);
+        assert_eq!(budget.work_deadline, Some(deadline));
+        assert_eq!(budget.remaining, 0);
     }
 }

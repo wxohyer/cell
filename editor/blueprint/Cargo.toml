@@ -21,6 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+cell_blueprint_function = { workspace = true, features = ["macros"] }
 wasm-encoder = { workspace = true }
 serde_json_canonicalizer = { workspace = true }
 cell_permission = { workspace = true }

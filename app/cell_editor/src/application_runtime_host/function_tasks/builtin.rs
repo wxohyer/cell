@@ -129,7 +129,12 @@ impl BuiltinTasks {
             })
             .collect()
     }
-    pub(super) fn start(&mut self, ticket: HostTaskHandle, permit: LibraryObservationPermit) {
+    pub(super) fn start(
+        &mut self,
+        ticket: HostTaskHandle,
+        permit: LibraryObservationPermit,
+        budget: &mut BuiltinAdvanceBudget,
+    ) {
         let Some(pending) = self.pending.get_mut(&ticket) else {
             return;
         };
@@ -142,6 +147,12 @@ impl BuiltinTasks {
                 "permit",
                 "Runtime permit differs from queued builtin",
             )));
+            return;
+        }
+        // Preparing a Runtime permit is a pure authorization read. If that
+        // read used the remaining window, leave the untouched queued call for
+        // the next advance; no guest factory has run and no input was moved.
+        if budget.work_allowance() == 0 {
             return;
         }
         pending.permit = Some(Arc::new(permit));
@@ -212,7 +223,7 @@ impl BuiltinTasks {
             Self::take_candidates(*ticket, pending, &mut out);
         }
         let mut idle = 0;
-        while budget.allowance() > 0 && idle < self.pending.len() {
+        while idle < self.pending.len() {
             let next = self
                 .pending
                 .keys()
@@ -231,7 +242,7 @@ impl BuiltinTasks {
                 idle += 1;
                 continue;
             }
-            let allowance = budget.allowance();
+            let allowance = budget.work_allowance();
             if allowance == 0 {
                 break;
             }
@@ -461,8 +472,9 @@ impl FunctionTaskHost {
         &mut self,
         ticket: HostTaskHandle,
         permit: LibraryObservationPermit,
+        budget: &mut BuiltinAdvanceBudget,
     ) {
-        self.builtin.start(ticket, permit);
+        self.builtin.start(ticket, permit, budget);
     }
     pub(in crate::application_runtime_host) fn fail_builtin(
         &mut self,
@@ -506,5 +518,45 @@ impl FunctionTaskHost {
     pub(in crate::application_runtime_host) fn revoke_builtins(&mut self) {
         self.builtin.revoke();
         self.notify_progress();
+    }
+    #[cfg(test)]
+    pub(in crate::application_runtime_host) fn assert_builtin_factory_state_for_test(
+        &mut self,
+        ticket: HostTaskHandle,
+        started: bool,
+    ) {
+        let pending = self.builtin.pending.get_mut(&ticket).unwrap();
+        assert_eq!(pending.task.is_some(), started);
+        assert_eq!(pending.permit.is_some(), started);
+        assert_eq!(pending.arguments.is_none(), started);
+        assert!(pending.completed.is_none());
+        if started {
+            let starts = pending
+                .task
+                .as_mut()
+                .unwrap()
+                .drain_observations()
+                .into_iter()
+                .filter(|event| {
+                    matches!(event.kind(),
+                        TaskObservationKind::Log { message } if message == "开始 SHA-256 迭代任务"
+                    )
+                })
+                .count();
+            assert_eq!(starts, 1, "actual SDK factory must run exactly once");
+        }
+    }
+}
+
+#[cfg(test)]
+mod work_admission_tests {
+    use super::*;
+    #[test]
+    fn empty_builtin_poll_does_not_anchor_work_window() {
+        let mut budget = BuiltinAdvanceBudget::default();
+        budget.begin();
+        let mut tasks = BuiltinTasks::default();
+        assert!(tasks.poll(&mut budget).is_empty());
+        assert!(budget.work_anchor_for_test().is_none());
     }
 }

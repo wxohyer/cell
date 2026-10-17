@@ -264,6 +264,7 @@ fn fixture_setup(
         .collect::<Vec<_>>();
     let input = Arc::new(PreparedRunInput {
         function_libraries: Arc::default(),
+        sync_functions: Default::default(),
         library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
         trial_graph: None,
         frozen,

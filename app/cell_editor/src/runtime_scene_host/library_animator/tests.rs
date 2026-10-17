@@ -621,6 +621,7 @@ fn fixture_with_clip(with_clip: bool) -> Fixture {
         binding_plans: BTreeMap::from([(key, plan.clone())]),
         library_catalog: Arc::new(vec![]),
         function_libraries: Arc::default(),
+        sync_functions: Default::default(),
         resources: vec![endpoint],
         compiler_fingerprint: fingerprint,
         scenes: BTreeMap::from([(key, prepared.clone())]),

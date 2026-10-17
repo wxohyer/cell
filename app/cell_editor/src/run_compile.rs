@@ -22,6 +22,7 @@ pub enum RunEntryKind {
 pub struct PreparedRunInput {
     pub library_catalog: Arc<Vec<blueprint_editor::LibraryCatalogEntry>>,
     pub function_libraries: Arc<crate::frozen_function_input::PreparedFunctionLibraries>,
+    pub sync_functions: Arc<crate::frozen_sync_input::PreparedSyncLibraries>,
     pub frozen: Arc<FrozenRunInput>,
     pub entry: RunEntryKind,
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
@@ -426,6 +427,7 @@ fn prepare_run_internal(
     Ok(PreparedRunInput {
         library_catalog,
         function_libraries: Arc::default(),
+        sync_functions: Arc::default(),
         frozen: input,
         entry,
         programs,

@@ -1,4 +1,8 @@
 //! Blueprint template palette. Search and disclosure use standard EUI controls.
+#[cfg(test)]
+#[path = "sync_number_palette_tests.rs"]
+mod sync_number_palette_tests;
+
 use crate::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGeometry};
 use blueprint_editor::function_library_contract::{

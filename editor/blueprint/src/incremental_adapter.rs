@@ -1603,6 +1603,63 @@ impl Working {
 }
 
 impl Working {
+    fn prepare_override_noop(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !crate::function_library::is_override_request(request) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "library override author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library override owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let SemanticValue::Text(property) =
+            crate::project_adapter::argument(request, "blueprint.property_name")?
+        else {
+            return Err(invalid("property name must be text"));
+        };
+        let mut candidate = before.node.property.clone();
+        crate::function_library::apply_override(
+            self.base.document.definition(),
+            &mut candidate,
+            property,
+            crate::project_adapter::argument(request, "blueprint.property_value")?,
+        )?;
+        self.base.document.validate_library_context(&candidate)?;
+        // Compare the actual normalized author encoding. Canonical Number
+        // normalization belongs to the owning reducer, not this proof hook.
+        let encode_property = |property: &NodeProperty| {
+            serde_json::to_vec(property).map_err(|error| invalid(error.to_string()))
+        };
+        if encode_property(&candidate)? != encode_property(&before.node.property)? {
+            return Ok(None);
+        }
+        // The owning reducer validated the complete field address and value.
+        // Recompute this proof against the authorized current body; it must
+        // never become a transition/history delta, including for large nodes.
+        let arguments =
+            serde_json::to_vec(&request.arguments).map_err(|error| invalid(error.to_string()))?;
+        let arguments_digest = db::BlobId::for_bytes(&arguments).hex();
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: serde_json::json!({"library_override_noop": {
+                "schema_version":1,"asset":asset,"revision":revision,
+                "request_id":request.request_id,"target":request.target,"property":property,
+                "arguments_digest":arguments_digest,
+            }}),
+            diff: SemanticDiff::default(),
+            reverse_diff: SemanticDiff::default(),
+        }))
+    }
     fn prepare_context_noop(
         &self,
         asset: AssetId,
@@ -1799,6 +1856,19 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if crate::function_library::is_override_request(request) {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            return Ok(self
+                .prepare_override_noop(asset, revision, request)?
+                .is_some_and(|verified| {
+                    verified.delta == prepared.delta
+                        && verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && verified.delta.get("library_override_noop").is_some()
+                }));
+        }
         if crate::function_library::is_context_request(request) {
             if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
                 return Ok(false);
@@ -1840,6 +1910,9 @@ impl ProjectDomainWorkingState for Working {
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if request.operation.as_str() == "blueprint.library_error_mode" {
             return self.prepare_error_mode(asset, revision, request);
+        }
+        if let Some(proof) = self.prepare_override_noop(asset, revision, request)? {
+            return Ok(Some(proof));
         }
         if let Some(proof) = self.prepare_context_noop(asset, revision, request)? {
             return Ok(Some(proof));

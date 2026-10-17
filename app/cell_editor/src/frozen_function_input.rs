@@ -9,7 +9,7 @@ use cell_storage::OperationContext;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 const MAX_PACKAGES: usize = 32;
@@ -20,17 +20,34 @@ const MAX_CALLABLES: usize = 4096;
 const MAX_CATALOG_CALLABLES: usize = MAX_PACKAGES * 256;
 
 #[derive(Clone, Debug)]
-pub struct FunctionExecutionGrant(Arc<AtomicBool>);
+pub struct FunctionExecutionGrant(Arc<GrantState>);
+#[derive(Debug)]
+struct GrantState {
+    active: AtomicBool,
+    generation: u64,
+}
 impl FunctionExecutionGrant {
     /// Only the trusted application composition root grants local execution.
     pub(crate) fn approved() -> Self {
-        Self(Arc::new(AtomicBool::new(true)))
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let generation = NEXT
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                value.checked_add(1)
+            })
+            .unwrap_or(0);
+        Self(Arc::new(GrantState {
+            active: AtomicBool::new(generation != 0),
+            generation,
+        }))
+    }
+    pub(crate) fn generation(&self) -> u64 {
+        self.0.generation
     }
     pub fn is_active(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.active.load(Ordering::Acquire)
     }
     pub(crate) fn revoke(&self) {
-        self.0.store(false, Ordering::Release);
+        self.0.active.store(false, Ordering::Release);
     }
 }
 
@@ -48,6 +65,13 @@ impl FunctionExecutionApprovals {
         self.grants
             .entry((project, digest.into()))
             .or_insert_with(FunctionExecutionGrant::approved);
+        if self
+            .grants
+            .get(&(project, digest.into()))
+            .is_none_or(|grant| !grant.is_active())
+        {
+            return Err("执行授权身份预算已耗尽".into());
+        }
         Ok(())
     }
     pub(crate) fn for_project(
@@ -144,6 +168,23 @@ pub(crate) async fn prepare_functions(
     grants: &BTreeMap<String, FunctionExecutionGrant>,
     context: OperationContext,
 ) -> Result<PreparedFunctionLibraries, String> {
+    prepare_functions_with_sync(prepared, session, grants, context)
+        .await
+        .map(|(tasks, _)| tasks)
+}
+/// One archive validation/read path prepares both independent execution contracts.
+pub(crate) async fn prepare_functions_with_sync(
+    prepared: &crate::run_compile::PreparedRunInput,
+    session: &dyn cell_project::ProjectSessionQueryPort,
+    grants: &BTreeMap<String, FunctionExecutionGrant>,
+    context: OperationContext,
+) -> Result<
+    (
+        PreparedFunctionLibraries,
+        crate::frozen_sync_input::PreparedSyncLibraries,
+    ),
+    String,
+> {
     // The compiler already selected a precise author import. Preserve that
     // same Project/asset/revision when collecting the execution closure.
     let mut required = BTreeSet::new();
@@ -161,9 +202,9 @@ pub(crate) async fn prepare_functions(
         {
             let source = call
                 .package_source()
-                .ok_or("外部Task缺少已编译的确切项目包来源")?;
+                .ok_or("外部调用缺少已编译的确切项目包来源")?;
             if source.project != prepared.frozen.project.into_raw() {
-                return Err("外部Task编译来源属于其他项目".into());
+                return Err("外部调用编译来源属于其他项目".into());
             }
             required.insert((
                 package_digest.clone(),
@@ -174,13 +215,14 @@ pub(crate) async fn prepare_functions(
         }
     }
     if required.is_empty() {
-        return Ok(PreparedFunctionLibraries::default());
+        return Ok((PreparedFunctionLibraries::default(), Default::default()));
     }
     if required.len() > MAX_CALLABLES {
         return Err("外部函数运行调用集合超过预算".into());
     }
     let input = &prepared.frozen;
     let mut result = PreparedFunctionLibraries::default();
+    let mut sync = crate::frozen_sync_input::PreparedSyncLibraries::default();
     let mut archive_bytes = 0usize;
     let mut module_bytes = 0usize;
     let mut modules = BTreeMap::<String, Arc<ValidatedModule>>::new();
@@ -250,6 +292,24 @@ pub(crate) async fn prepare_functions(
             )) {
                 continue;
             }
+            if matches!(&entry.reference.implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::definition::SYNC_NUMBER_WASM_PROFILE)
+            {
+                if !modules.contains_key(module_digest) {
+                    let verified = package
+                        .modules()
+                        .values()
+                        .find(|module| module.digest() == module_digest)
+                        .ok_or("同步函数不在已核实包中")?;
+                    module_bytes = module_bytes
+                        .checked_add(verified.bytes().len())
+                        .filter(|bytes| *bytes <= MAX_MODULES)
+                        .ok_or("冻结模块累计超过64 MiB")?;
+                    modules.insert(module_digest.clone(), Arc::new(verified.clone()));
+                }
+                sync.push(&package, entry, grant.clone()).await?;
+                context.check(0).map_err(|e| e.to_string())?;
+                continue;
+            }
             let module = if let Some(module) = modules.get(module_digest) {
                 module.clone()
             } else {
@@ -277,7 +337,8 @@ pub(crate) async fn prepare_functions(
     }
     for (package, module, entry, expected_source) in required {
         if !result.implementations.iter().any(|implementation| implementation.entry.package_source.is_some_and(|source|source_key(source)==expected_source) && matches!(&implementation.entry.reference.implementation,
-            ImplementationRef::Wasm { package_digest,module_digest,entry_key,.. } if package_digest==&package && module_digest==&module && entry_key==&entry)) {
+            ImplementationRef::Wasm { package_digest,module_digest,entry_key,.. } if package_digest==&package && module_digest==&module && entry_key==&entry)) && !sync.implementations.iter().any(|implementation| implementation.entry.package_source.is_some_and(|source|source_key(source)==expected_source) && matches!(&implementation.entry.reference.implementation,
+            ImplementationRef::Wasm {package_digest,module_digest,entry_key,..} if package_digest==&package && module_digest==&module && entry_key==&entry)) {
             return Err("外部函数实现闭包不完整".into());
         }
     }
@@ -285,10 +346,14 @@ pub(crate) async fn prepare_functions(
         .implementations
         .iter()
         .any(|implementation| !implementation.grant.is_active())
+        || sync
+            .implementations
+            .iter()
+            .any(|implementation| !implementation.grant.is_active())
     {
         return Err("函数包执行授权在准备期间被撤销".into());
     }
-    Ok(result)
+    Ok((result, sync))
 }
 
 #[derive(Clone)]

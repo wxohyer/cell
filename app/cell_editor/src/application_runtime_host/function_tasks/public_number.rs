@@ -112,7 +112,7 @@ impl PublicNumberTasks {
             }
             if pending.completed.is_none()
                 && session.observe().state == RunState::Running
-                && budget.allowance() > 0
+                && budget.work_allowance() > 0
             {
                 if pending.task.is_none() {
                     match session.prepare_library_public_number_task(*ticket, host) {
@@ -165,7 +165,7 @@ impl PublicNumberTasks {
                         }
                     }
                     if pending.completed.is_none() {
-                        let allowance = budget.allowance();
+                        let allowance = budget.work_allowance();
                         // Permit/factory/ack work may consume the soft deadline.
                         // A zero-allowance SDK poll cannot issue a new request;
                         // defer it intact rather than invent a protocol failure.

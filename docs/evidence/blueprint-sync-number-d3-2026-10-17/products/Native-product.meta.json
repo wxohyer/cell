@@ -1,0 +1,23 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Native-product.json",
+    "sha256": "b1a5bc339943dbe489dac37a317bcd9270a048a882a885347f4bdb8dddb1ba66",
+    "bytes": 2846655,
+    "role": "original gate meta, source maps external only"
+  },
+  "fields": {
+    "label": "Native-product",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell",
+    "argv": [
+      "/opt/homebrew/opt/python@3.14/bin/python3.14",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/package-native.py"
+    ],
+    "cargo_build_jobs": "2",
+    "start_utc": "2026-10-17T04:53:38.105690+00:00",
+    "elapsed_seconds": 63.889334082996356,
+    "exit": 0,
+    "head": "126a4742ed2b117041869fbb2c8cb1f42abaf08a",
+    "source_equal": true,
+    "log_sha256": "77fd9487b6ea5591e64918709cdf3db009e85e5fe9876ceb97e86417d20b1174"
+  }
+}

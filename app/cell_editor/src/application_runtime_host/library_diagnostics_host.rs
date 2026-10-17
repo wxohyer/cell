@@ -205,8 +205,14 @@ impl ApplicationRuntimeHost {
         // wait for Resume; Paused can only deliver already generated candidates.
         if state == RunState::Running {
             for ticket in self.function_tasks.queued_builtins() {
+                if self.builtin_advance.work_allowance() == 0 {
+                    break;
+                }
                 match session.prepare_library_observation_permit(ticket, self) {
-                    Ok(permit) => self.function_tasks.start_builtin(ticket, permit),
+                    Ok(permit) => {
+                        self.function_tasks
+                            .start_builtin(ticket, permit, &mut self.builtin_advance)
+                    }
                     Err(error) => self.function_tasks.fail_builtin(ticket, error),
                 }
             }
@@ -236,5 +242,45 @@ impl ApplicationRuntimeHost {
                 .finish(finished.scope, &finished.call, finished.failure);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl super::ApplicationRuntimeHost {
+    pub(crate) fn assert_queued_builtin_survives_expired_permit_for_test(
+        &mut self,
+        session: &RunSession,
+    ) {
+        let queued = self.function_tasks.queued_builtins();
+        assert_eq!(queued.len(), 1, "real VM must suspend the authored Task");
+        let ticket = queued[0];
+        let permit = session
+            .prepare_library_observation_permit(ticket, self)
+            .unwrap();
+        self.builtin_advance.begin();
+        assert_eq!(self.builtin_advance.work_allowance(), 256);
+        self.builtin_advance.expire_work_for_test();
+        self.function_tasks
+            .start_builtin(ticket, permit, &mut self.builtin_advance);
+        assert_eq!(self.function_tasks.queued_builtins(), queued);
+        self.function_tasks
+            .assert_builtin_factory_state_for_test(ticket, false);
+        // A new ordinary advance may retry this same original suspended call.
+        // Re-reading the pure permit did not consume arguments or run a factory.
+        let permit = session
+            .prepare_library_observation_permit(ticket, self)
+            .unwrap();
+        self.builtin_advance.begin();
+        self.function_tasks
+            .start_builtin(ticket, permit, &mut self.builtin_advance);
+        assert!(self.function_tasks.queued_builtins().is_empty());
+        // Even a duplicated start for the same suspended ticket cannot re-run it.
+        let repeated = session
+            .prepare_library_observation_permit(ticket, self)
+            .unwrap();
+        self.function_tasks
+            .start_builtin(ticket, repeated, &mut self.builtin_advance);
+        self.function_tasks
+            .assert_builtin_factory_state_for_test(ticket, true);
     }
 }

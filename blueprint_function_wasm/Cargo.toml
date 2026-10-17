@@ -9,7 +9,7 @@ crate-type = ["rlib", "cdylib"]
 [features]
 default = ["native-backend", "web-backend"]
 native-backend = ["dep:wasmtime"]
-web-backend = ["dep:wasm-bindgen", "dep:js-sys"]
+web-backend = ["dep:wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 native-process = ["dep:libc"]
 native-process-profiles = ["native-process", "native-backend"]
 process-fault-peer = ["native-process"]
@@ -35,6 +35,7 @@ libc = { workspace = true, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 cell_id = { workspace = true }

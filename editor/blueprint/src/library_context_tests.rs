@@ -1411,6 +1411,134 @@ fn public_property_compiled_call_keeps_receiver_handle_outside_scalar_parameters
 }
 
 #[test]
+fn library_override_noop_proofs_require_current_body_request_and_exact_field() {
+    let f = fixture();
+    let (bytes, state) = working(&f);
+    for (property, field, value) in [
+        ("blueprint.library_input", f.input.to_string(), 7.),
+        ("blueprint.library_parameter", f.parameter.to_string(), 0.25),
+    ] {
+        let mut action = request(&f, 0, context_value(f.first));
+        action.arguments.insert(
+            name("blueprint.property_name"),
+            SemanticValue::Text(property.into()),
+        );
+        // Parameter and input IDs share the same wire text, but their owning
+        // callable field inventories must still be checked by the reducer.
+        let value = SemanticValue::Object(BTreeMap::from([
+            (name("library.field"), SemanticValue::Text(field.clone())),
+            (name("library.value"), SemanticValue::Number(value)),
+        ]));
+        action
+            .arguments
+            .insert(name("blueprint.property_value"), value.clone());
+        let mut proof = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+        assert!(proof.diff.changes.is_empty());
+        assert!(proof.reverse_diff.changes.is_empty());
+        assert!(state.is_noop_action(f.asset, 0, &action, &proof).unwrap());
+        assert!(state.transition(&proof.delta, false).is_err());
+        assert!(state.transition(&proof.delta, true).is_err());
+        assert!(state.is_noop_action(f.asset, 1, &action, &proof).is_err());
+        let mut other_request = action.clone();
+        other_request.request_id = cell_id::SystemIdGenerator.generate();
+        assert!(
+            !state
+                .is_noop_action(f.asset, 0, &other_request, &proof)
+                .unwrap()
+        );
+        let mut changed = action.clone();
+        let SemanticValue::Object(values) = changed
+            .arguments
+            .get_mut(&name("blueprint.property_value"))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        values.insert(name("library.value"), SemanticValue::Number(42.));
+        assert!(!state.is_noop_action(f.asset, 0, &changed, &proof).unwrap());
+        let mut foreign = action.clone();
+        let SemanticValue::Object(values) = foreign
+            .arguments
+            .get_mut(&name("blueprint.property_value"))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        values.insert(
+            name("library.field"),
+            SemanticValue::Text(cell_id::SystemIdGenerator.generate::<PortId>().to_string()),
+        );
+        assert!(state.prepare_action(f.asset, 0, &foreign).is_err());
+        let original_delta = proof.delta.clone();
+        proof.delta["library_override_noop"]["arguments_digest"] = serde_json::json!("forged");
+        assert!(!state.is_noop_action(f.asset, 0, &action, &proof).unwrap());
+        proof.delta = original_delta;
+        proof.delta["library_override_noop"]["revision"] = serde_json::json!(1);
+        assert!(!state.is_noop_action(f.asset, 0, &action, &proof).unwrap());
+        assert_eq!(state.encode(), bytes);
+    }
+}
+
+#[test]
+fn library_override_noop_respects_canonical_zero_and_reports_real_author_change() {
+    let mut f = fixture();
+    let NodeProperty::LibraryCall(call) = &mut f.document.definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == f.node)
+        .unwrap()
+        .property
+    else {
+        unreachable!()
+    };
+    call.input_overrides
+        .insert(f.input, AuthorValue::Number(0.));
+    let (bytes, state) = working(&f);
+    let mut action = request(&f, 0, override_value(f.input, SemanticValue::Number(-0.0)));
+    action.arguments.insert(
+        name("blueprint.property_name"),
+        SemanticValue::Text("blueprint.library_input".into()),
+    );
+    // The established descriptor-bound normalization deliberately canonicalizes
+    // every library Number zero before the owning reducer stores an override.
+    // A negative-zero request therefore preserves this canonical +0.0 body.
+    let canonical = f.document.definition.library_imports[0].library.functions[0].inputs[0]
+        .constraints
+        .validate_value(ScalarType::Number, &ScalarValue::Number(-0.0))
+        .unwrap();
+    let ScalarValue::Number(canonical) = canonical else {
+        unreachable!()
+    };
+    assert_eq!(canonical.to_bits(), 0.0_f64.to_bits());
+    let no_op = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+    assert!(state.is_noop_action(f.asset, 0, &action, &no_op).unwrap());
+    assert!(no_op.diff.changes.is_empty());
+    assert!(no_op.reverse_diff.changes.is_empty());
+    assert!(state.transition(&no_op.delta, false).is_err());
+    assert_eq!(state.encode(), bytes);
+
+    // An actual normalized value change remains a real reversible author edit,
+    // with a complete nonempty semantic receipt rather than a no-op claim.
+    action.request_id = cell_id::SystemIdGenerator.generate();
+    action.arguments.insert(
+        name("blueprint.property_value"),
+        override_value(f.input, SemanticValue::Number(1.0)),
+    );
+    let changed = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+    assert!(!state.is_noop_action(f.asset, 0, &action, &changed).unwrap());
+    assert!(!changed.diff.changes.is_empty());
+    assert!(!changed.reverse_diff.changes.is_empty());
+    let applied = state.transition(&changed.delta, false).unwrap();
+    assert_ne!(applied.encode(), bytes);
+    assert_eq!(
+        applied.transition(&changed.delta, true).unwrap().encode(),
+        bytes
+    );
+    assert_eq!(state.encode(), bytes);
+}
+
+#[test]
 fn c3c_external_public_number_tasks_require_exact_profile_source_and_public_import() {
     // These are declared compiler inputs. The real sealed package/Project/run is
     // exercised by the opt-in App Number fixture, not manufactured by this unit.

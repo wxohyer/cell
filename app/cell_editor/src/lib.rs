@@ -31,6 +31,7 @@ pub mod frozen_function_input;
 mod frozen_library_types;
 pub mod frozen_resource_input;
 pub mod frozen_scene_input;
+pub mod frozen_sync_input;
 mod function_library_catalog;
 pub mod function_package_execution;
 mod function_package_picker;

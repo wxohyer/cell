@@ -1,0 +1,15 @@
+{
+  "test_count": 9,
+  "tests": [
+    "ui::library_diagnostic_tests::diagnostic_builtin_debug_before_first_normal_frame_waits_for_resume",
+    "ui::library_diagnostic_tests::diagnostic_builtin_debug_cancel_finishes_only_original_progress_row_and_preserves_owner",
+    "ui::library_diagnostic_tests::diagnostic_builtin_pause_stops_work_and_host_self_wake_then_resumes_original_call",
+    "ui::library_diagnostic_tests::diagnostic_builtin_real_author_busy_requeues_original_host_work_without_a_fake_wake",
+    "ui::library_diagnostic_tests::diagnostic_builtin_real_host_completion_preserves_author_and_emits_each_log_once",
+    "ui::library_diagnostic_tests::diagnostic_builtin_revoke_checks_current_run_and_epoch_and_remains_system_permission",
+    "ui::library_diagnostic_tests::diagnostic_builtin_stop_discards_the_original_authorization_waiter_and_late_receipt",
+    "ui::library_diagnostic_tests::diagnostic_builtin_stop_rejects_late_host_wake_without_algorithm_or_author_resurrection",
+    "ui::library_diagnostic_tests::expired_factory_admission_preserves_real_queued_task_until_next_advance_once"
+  ],
+  "scope": "actual same binary enumeration; factory counted in full module only"
+}

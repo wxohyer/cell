@@ -1202,3 +1202,23 @@ fn diagnostic_builtin_stop_discards_the_original_authorization_waiter_and_late_r
     assert_eq!(count(&mut app, END), 0);
     assert_eq!(authority(&app), author);
 }
+
+#[test]
+fn expired_factory_admission_preserves_real_queued_task_until_next_advance_once() {
+    let (_directory, app, _notifications, author) = prepared(1, false);
+    {
+        let mut shared = app.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().unwrap();
+        // Use the original current Run gate, then queue without an App drain.
+        live.host
+            .synchronize_gate(live.run.observe().state)
+            .unwrap();
+        live.run.tick(Duration::ZERO, &mut live.host).unwrap();
+        assert_eq!(live.host.pending_library_tasks(), 1);
+        assert_eq!(live.run.observe().waiting, 1);
+        live.host
+            .assert_queued_builtin_survives_expired_permit_for_test(live.run.session_mut());
+        assert!(live.run.observe().diagnostics.is_empty());
+    }
+    assert_eq!(authority(&app), author);
+}

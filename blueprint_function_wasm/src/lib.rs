@@ -38,3 +38,6 @@ pub mod process_protocol;
 mod controlled_native;
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process-profiles"))]
 pub mod real_profiles;
+
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+pub mod sync_web;

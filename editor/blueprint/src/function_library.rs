@@ -973,6 +973,14 @@ pub fn apply_context(
     Ok(())
 }
 
+pub(crate) fn is_override_request(request: &SemanticActionRequest) -> bool {
+    request.operation.as_str() == "blueprint.property_set"
+        && request.target.kind.as_str() == "blueprint.node"
+        && matches!(request.arguments.get(&"blueprint.property_name".parse().unwrap()),
+            Some(SemanticValue::Text(name)) if matches!(name.as_str(),
+                "blueprint.library_input" | "blueprint.library_parameter"))
+}
+
 pub fn is_context_request(request: &SemanticActionRequest) -> bool {
     request.operation.as_str() == "blueprint.property_set"
         && request.target.kind.as_str() == "blueprint.node"

@@ -1153,3 +1153,10 @@ first/cold及五值/StopSave，现已完成实际收证：新Run79bd5a5cbd4b/087
 [本版证据](../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
 
 M6C4已最小接入可信Native helper资源策略：Job前降低并回读CORE/CPU/FD，macOS非root另限NPROC；原deadline、授权、FIFO和reap信用不变。原88产品经Native2891源码等价保留身份，原组件/controls及两轮Native实际首冷/StopSave/正常exit0分别继承；GUI父RLIMIT与失败71未实测，不称完整OS沙箱。Web按9059有效输入继承C3d同14产品及其新字节Actorfirst/cold，无变化不新Trunk。最终Main review/commit仍待Root，D/E未因此关闭。见[资源策略](../../blueprint_function_wasm/docs/native-process-resource-policy.md)和[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
+
+
+M6D3 [同步Number Function](docs/sync-number-functions.md)可用数据口计算Number结果，沿用包导入、
+Inspector、Undo/Redo、保存和本次执行授权。r3受影响17项及Native/Web实际7/9/冷开、作者操作、
+撤权流程已完成；同advance首次真实工作才开始2ms、不续期，空队列不计时、8192不变。
+实际仍有一次saved0截止拒绝，唯一新Run输出1不抹掉原红，也不保证每次Run及时成功。
+来源与限制见[本阶段证据](../../docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。

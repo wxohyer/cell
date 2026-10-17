@@ -215,6 +215,7 @@ mod tests {
         PreparedRunInput {
             library_catalog: Arc::new(vec![entry]),
             function_libraries: Arc::default(),
+            sync_functions: Default::default(),
             frozen: Arc::new(crate::run_input::FrozenRunInput {
                 project,
                 project_revision: cell_project::ProjectRevision::new(1),

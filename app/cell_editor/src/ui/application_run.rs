@@ -507,15 +507,16 @@ impl CellEditor {
                 } else {
                     crate::run_compile::prepare_run(Arc::new(input), &specs)?
                 };
-                prepared.function_libraries = Arc::new(
-                    crate::frozen_function_input::prepare_functions(
+                let (task_libraries, sync_libraries) =
+                    crate::frozen_function_input::prepare_functions_with_sync(
                         &prepared,
                         session.as_ref(),
                         &function_grants,
                         context.clone(),
                     )
-                    .await?,
-                );
+                    .await?;
+                prepared.function_libraries = Arc::new(task_libraries);
+                prepared.sync_functions = Arc::new(sync_libraries);
                 if matches!(
                     prepared.entry,
                     crate::run_compile::RunEntryKind::Scene

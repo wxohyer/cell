@@ -43,7 +43,10 @@ EditSession 和确认回放显式接收真实图上下文：`BlueprintAuthorPlan
 函数库节点由 `blueprint.library_call_create` 与定义的 `library_imports` 同事务创建；
 `blueprint.library_input`/`blueprint.library_parameter` 仅覆盖描述中已声明的稳定字段，
 Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的确认投影，
-不重新编码整个作品。编译按连线、节点覆盖、声明默认值的顺序取输入，连线要求精确类型。
+不重新编码整个作品。输入／参数确认与当前已保留覆盖值完全相同时，仍核验完整目标、字段、
+当前来源、权限与作者基线，经 Project 的临时 no-op proof 返回零历史、零作者版本变化；
+proof 不能回放为历史 delta；Number 覆盖沿用原有有限值校验与负零归一为正零的规则。
+编译按连线、节点覆盖、声明默认值的顺序取输入，连线要求精确类型。
 函数库片段必填 `library_imports` 依赖闭包；复制、克隆、粘贴保留精确实现引用和库端口身份，
 重新分配本地导入/节点/Pin 身份。相同发布身份的不同契约或实现原子拒绝，缺字段载荷不迁移。
 

@@ -1,0 +1,32 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-r01/logs/Palette2-decoded.json",
+    "sha256": "fae5e77a2819c278655ddd6375235bd4b999b062cd9639dc1cd0e0501e8be2b0",
+    "bytes": 2846706,
+    "role": "original gate meta, source maps external only"
+  },
+  "fields": {
+    "label": "Palette2-decoded",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "blueprint_editor_frontend",
+      "--lib",
+      "sync_number_palette_tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "cargo_build_jobs": "2",
+    "start_utc": "2026-10-17T05:07:38.923576+00:00",
+    "elapsed_seconds": 49.10210079100216,
+    "exit": 0,
+    "head": "126a4742ed2b117041869fbb2c8cb1f42abaf08a",
+    "source_equal": true,
+    "log_sha256": "e7935dc75dfaaf709aec45725066732df9975af071d4e4285155ca20cd85459e"
+  }
+}

@@ -24,6 +24,7 @@ mod library_diagnostics_host;
 mod library_object_access;
 mod library_public_number;
 mod library_scene_animator;
+mod library_sync_number;
 mod library_ui_value;
 pub(crate) use library_object_access::{
     PublicNumberAccessSnapshot, SceneAnimatorAccess, SceneAnimatorAccessSnapshot,
@@ -37,7 +38,8 @@ pub(crate) fn supports_function_release_profile(
     target: cell_blueprint_function::LibraryTarget,
     profile: &str,
 ) -> bool {
-    function_tasks::supports_release_profile(target, profile)
+    profile == cell_blueprint_function_wasm::section::SYNC_NUMBER_PROFILE
+        || function_tasks::supports_release_profile(target, profile)
 }
 use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};
 
@@ -58,6 +60,7 @@ impl Deref for RuntimeOutput {
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
     function_tasks: function_tasks::FunctionTaskHost,
+    sync_number: library_sync_number::SyncNumberHost,
     diagnostics: crate::library_diagnostics::DiagnosticState,
     object_access: library_object_access::ObjectLibraryAccess,
     builtin_advance: crate::library_diagnostics::BuiltinAdvanceBudget,
@@ -92,6 +95,7 @@ impl ApplicationRuntimeHost {
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
             function_tasks: function_tasks::FunctionTaskHost::new(input.function_libraries.clone()),
+            sync_number: library_sync_number::SyncNumberHost::new(&input)?,
             diagnostics: Default::default(),
             object_access: library_object_access::ObjectLibraryAccess::for_input(&input),
             builtin_advance: Default::default(),
@@ -180,6 +184,7 @@ impl ApplicationRuntimeHost {
         state: RunState,
     ) -> Result<(), crate::runtime_ui_host::RuntimeUiHostError> {
         self.function_tasks.synchronize_gate(state);
+        self.sync_number.synchronize_gate(state);
         self.ui.synchronize_gate(state)?;
         self.scene_host.synchronize_gate(state);
         Ok(())
@@ -776,6 +781,9 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 }
             }
             cell_blueprint_function::ImplementationRef::Wasm { .. } => {
+                if binding.is_sync_number_wasm() {
+                    return self.sync_number.authorize(scope, binding);
+                }
                 self.function_tasks.authorize(binding)?;
                 if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
                 {
@@ -788,6 +796,25 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 Ok(())
             }
         }
+    }
+    fn library_sync_number(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        input: f64,
+        meter: LibrarySyncMeter,
+    ) -> Result<f64, LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        let deadline = self.builtin_advance.work_deadline().ok_or_else(|| {
+            LibraryCallError::new(
+                LibraryCallErrorKind::Timeout,
+                "cell.sync.advance_expired",
+                "original application advance has no remaining work admission",
+            )
+        })?;
+        self.sync_number
+            .invoke(scope, call, binding, input, meter, deadline)
     }
     fn library_function(
         &mut self,
@@ -930,10 +957,12 @@ impl HostDispatcher for ApplicationRuntimeHost {
             return Err(error);
         }
         self.function_tasks.debug_enter(*scope);
+        self.sync_number.debug_enter(*scope);
         Ok(())
     }
     fn debug_step_leave(&mut self, scope: &InvocationScope) {
         self.function_tasks.debug_leave(*scope);
+        self.sync_number.debug_leave(*scope);
         self.ui.debug_step_leave(scope);
         self.scene_host.debug_step_leave(scope);
     }

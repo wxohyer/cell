@@ -166,6 +166,10 @@ impl CallAdmission {
             }
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn deadline_ms(&self, wall: Duration) -> Result<f64, SyncError> {
+        web_deadline_from_admission(self.at_ms, wall)
+    }
     pub fn elapsed(&self) -> Duration {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -329,5 +333,47 @@ impl fmt::Debug for SyncOutput {
             .field("value", &self.value)
             .field("metrics", &self.metrics)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn web_deadline_from_admission(at_ms: f64, wall: Duration) -> Result<f64, SyncError> {
+    if !at_ms.is_finite() || at_ms < 0.0 || wall.is_zero() || wall > MAX_WALL {
+        return Err(error(
+            FailureKind::Deadline,
+            "invalid original admission clock or wall",
+        ));
+    }
+    let deadline = at_ms + wall.as_secs_f64() * 1000.0;
+    if !deadline.is_finite() || deadline <= at_ms {
+        return Err(error(
+            FailureKind::Deadline,
+            "original admission deadline is not representable",
+        ));
+    }
+    Ok(deadline)
+}
+
+#[cfg(test)]
+mod admission_deadline_tests {
+    use super::*;
+    #[test]
+    fn sync_web_deadline_keeps_original_anchor_after_backend_validation() {
+        // A=100ms; backend start=100.6, validation ends=101.8, wall=2ms.
+        let deadline = web_deadline_from_admission(100.0, Duration::from_millis(2)).unwrap();
+        assert_eq!(deadline, 102.0);
+        assert!(101.8 < deadline);
+        // Former start + (wall - late elapsed) = 100.8ms: already expired.
+        assert!(100.6 + (2.0 - 1.8) < 101.8);
+        // Reusing the original anchor cannot renew time after it expires.
+        assert!(102.1 >= web_deadline_from_admission(100.0, Duration::from_millis(2)).unwrap());
+    }
+    #[test]
+    fn sync_web_deadline_rejects_invalid_or_unrepresentable_clock() {
+        for at in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, f64::MAX] {
+            assert!(web_deadline_from_admission(at, Duration::from_millis(2)).is_err());
+        }
+        assert!(web_deadline_from_admission(100.0, Duration::ZERO).is_err());
+        assert!(web_deadline_from_admission(100.0, MAX_WALL + Duration::from_nanos(1)).is_err());
     }
 }

@@ -2,8 +2,9 @@
 
 函数节点共用 Blueprint 的作者 Command、参数 Draft、编译器和运行时 continuation。
 内置 Function 在正式 Rust 目录中注册；外部 `.cellfn` 的 scalar/buffer/typed 函数作为 Task 运行，
-提供 `exec` 和 `completed` 执行引脚。外部目录来自项目中保存的精确包描述，节点不会
-按库名称或最新版本寻找替代代码。
+提供 `exec` 和 `completed` 执行引脚。`cell.sync-number.v1` 则是单Number输入/结果的同步Function，
+只有数据口，用法见[同步Number Function](sync-number-functions.md)。外部目录来自项目中保存的
+精确包描述，节点不会按库名称或最新版本寻找替代代码。
 
 ## 导入与使用
 
@@ -15,8 +16,9 @@
 3. 在“运行”菜单打开“函数包执行授权…”，核对包名、路径、版本、摘要和函数，选择
    “允许本次执行”。导入、浏览、创建节点和运行准备均不隐含此权限。授权只属于当前应用
    会话、项目和精确 digest，不写作者正文、Undo 或发行作品。
-4. 将事件执行输出连接到 Task 的 `exec`，将 `completed` 连接到后续流程，再连接实际
-   结果数据引脚。运行准备从同一冻结依赖闭包读取包和 WASM，核对每个 blob、模块和入口，
+4. Task 将事件执行输出接到 `exec`、将 `completed` 接到后续流程，再连接结果数据口；
+   同步Function只将结果数据口接到消费节点，由事件驱动该消费节点，不接Task执行线。
+   运行准备从同一冻结依赖闭包读取包和 WASM，核对每个 blob、模块和入口，
    未授权、错误摘要或缺实现会明确拒绝。
 5. 保存、关闭应用或页面后重新打开。来源、Pin、参数及连线由 Project 恢复；
    执行权限需要重新授予，旧会话的授权 proof 不能转移。

@@ -544,6 +544,7 @@ fn actual_composite_host_applies_forwarded_public_constructor_to_its_child_insta
         ]),
         library_catalog: Arc::new(f.catalog),
         function_libraries: Arc::default(),
+        sync_functions: Default::default(),
         resources,
         compiler_fingerprint: db::BlobId::for_bytes(b"actual-forwarded-constructor"),
         scenes: BTreeMap::new(),

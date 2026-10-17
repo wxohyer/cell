@@ -2639,6 +2639,14 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "prepare_override_noop",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_or_third_party; M6D3 compares normalized NodeProperty encodings after the owning override reducer and library-context validation, then hashes the validated typed request arguments for a prepared no-op proof bound to the exact owner/revision/request; neither encoding publishes author bytes or creates a history delta or standalone envelope",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "prepare_error_mode",
       "serde_call": "serde_json::to_string",
       "count": 2,

@@ -1,0 +1,18 @@
+[
+  {
+    "file": "chrome3/page.txt.gz",
+    "original": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d3/acceptance-r01/chrome3/page.txt",
+      "sha256": "4d661e42ffc04584103647c6d39f2675b6ca75d266bc04d120de8cc9d55a6c2e",
+      "bytes": 370,
+      "role": "actual Chrome3 backend/WASM suite only, not WebEditorGUI"
+    },
+    "encoding": "gzip exact rawEOF"
+  },
+  {
+    "file": "r3/actual-partial/chrome3/page.txt.gz",
+    "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d3/acceptance-r03/chrome3/page.txt",
+    "original_sha256": "d7e0af1d0b2317f7de24c221476bd50679b1e6a527e94685a1ef6408896f57bd",
+    "encoding": "gzip exact rawEOF including original blank line"
+  }
+]

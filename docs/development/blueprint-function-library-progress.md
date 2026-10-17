@@ -1100,3 +1100,22 @@ E2资格、D3/E3同步双端与后续D4/D5/E4尚未接入。范围与原件见
 本阶段只开放受限同步 Number 的 Native 后端资格；旧三 Task profile 不取得复用资格。
 没有 Editor 产品变更，双端 GUI 沿原 C3/C4 证据；没有新增 Web 执行或成本收益结论，
 D3/E3 双端同步与 D4/D5/E4 尚未接入。见[E2组件证据](../evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。
+
+
+## M6D3 同步Number Function（r3必要流程完成，截止拒绝保留）
+
+同步Number Function使用数据引脚，沿用原包/来源/授权和作者Command。r3同一次advance首次
+真实factory/poll/sync admission锚定2ms且不续期，空队列不计时、8192不变，不预称D5同frame。
+本次受影响17项为6+9+2，factory不重复计；数学4仅原r2纯函数继承，旧最小8也不叠加成新总数。
+
+Native/Web实际3→7、4→9、Draft/同值、Undo/Redo、保存冷开和执行撤权必要流程已完成。
+Native保原review未apply/一次事务及完整baseline，正常双Quit0；Web blur实际确认4一edit，
+后续显式Esc取消、同值确认分别补验，不把切换当取消。手动Save检查点与作者Undo分清。
+Web无机器完整Query/history/cursor，原Native机器证据不移用。
+
+saved0首Run e14032fec76f得到charge检查点Deadline拒绝，唯一新Run555507b0bce1输出1/Stop；
+同saved0两结果和原r2超时保留，不称每次Run成功或推测GC/调度因果。2ms/8192未调整、无硬实时保证。
+旧r1产品/Native实际、Palette1/1/E0433及Save误序均保原来源。Root最终fmt/deps0；format初红漏
+prepare_override_noop两次临时序列化登记，Root仅补registry count2后75families/78headers通过，
+不改Rust/API或重建产品。用法见[同步Number](../../app/cell_editor/docs/sync-number-functions.md)，
+范围和原件见[本阶段证据](../evidence/blueprint-sync-number-d3-2026-10-17/README.md)。

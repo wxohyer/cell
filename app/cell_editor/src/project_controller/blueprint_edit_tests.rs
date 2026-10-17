@@ -4,6 +4,8 @@ use super::*;
 mod function_library_source_tests;
 #[path = "function_library_tests.rs"]
 mod function_library_tests;
+#[path = "sync_number_tests.rs"]
+mod sync_number_tests;
 
 fn settle(controller: &mut ProjectController) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);

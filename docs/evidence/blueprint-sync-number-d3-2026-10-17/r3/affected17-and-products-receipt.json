@@ -1,0 +1,62 @@
+{
+  "scope": "D3 r3 actual affected17 only; new factory counted once inside9 diagnostics. Old coordinate math4 inherited only exact pure blocks. Original r2/quiet failures retained, no relabel. Native/Web actual acceptance separate and pending.",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/source.json",
+  "source_sha256": "382464ba9ae3c9f302d9a2e0fb929d0797c17581bf94289c07a0746d5fbed745",
+  "source_head": "d832c7994912b555a2094971f7c4fa397f0c089b",
+  "actual_passed": 17,
+  "failed": 0,
+  "ignored": 0,
+  "gates": [
+    {
+      "gate": "Budget5-empty1",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Budget5-empty1.json",
+      "meta_sha256": "ddc7d15ae40b5f6b1a6f046b5770e30911c516d81b9864ef7ccba4fa9f63e243",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Budget5-empty1.log",
+      "raw_sha256": "c6310f7f615b28128626a05dfa24ce526516c1fe53d56c322683f368eb02ccfc"
+    },
+    {
+      "gate": "Diagnostic-module",
+      "passed": 9,
+      "failed": 0,
+      "ignored": 0,
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Diagnostic-module.json",
+      "meta_sha256": "8b5318696b942bac497fff3deacf50f1e778dedab6e99f472c46b3bfd5be4f93",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/Diagnostic-module.log",
+      "raw_sha256": "6759f2a10bd2808707426c02ce1fdc49d78745b4fce08db8d87278358d41b585"
+    },
+    {
+      "gate": "App-formal-QA2",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/App-formal-QA2.json",
+      "meta_sha256": "9f9a1461668f3cb5298a2a03401b18a15417623d05c448eb264801f4aace9751",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/logs/App-formal-QA2.log",
+      "raw_sha256": "77679460209100ecd09d2e6c390ddae88cd9b599ec8e45d8ecf09b7606757882"
+    }
+  ],
+  "diagnostic_actual_enumeration": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/diagnostic-module-count.json",
+  "math4_inherited": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/math4-inherited.json",
+  "native_immutable_receipt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/native-product-receipt.json",
+    "sha256": "4bca55e21f8572ade7b26ccb897e1074c6d219b6042ad5ed4b5fb6f83e2a9787"
+  },
+  "web_immutable_receipt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/web-product-receipt.json",
+    "sha256": "9bf0b5247780efbf9d4ca32466f64e4ca6896e5e7213e7765a03a42043a0ebcf"
+  },
+  "same_origin_http14": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/server-change-http14.json",
+    "sha256": "ae02cf52da1ece3d41a95e72a25a168ca55fb2d447fcce0381a72d9d7b0fdf97"
+  },
+  "new_chrome3_artifact": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d3-work-window-fix-r03/sync-web-harness.json",
+    "sha256": "159a367031d85db60585781955772076cc40bad3cb8e0c92625044d264cdb8da"
+  },
+  "Native_visible": "pending system unlock",
+  "Web_actual": "pending Root/acceptance 7/9/save/cold",
+  "no_future_phase_forward": true
+}

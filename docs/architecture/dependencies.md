@@ -122,6 +122,14 @@ M4B 的 `blueprint_editor → cell_blueprint_function` 为正式静态依赖：�
 类型/函数契约 JCS 摘要，不运行 SDK callable 或 Native/Web 后端。库类型解析不另建
 SHA/类型声明编码器；生产编译关闭 macros feature，测试若需宏沿必要 dev feature 开启。
 
+M6D3 的 `blueprint_editor → cell_blueprint_function` dev 边只为正式作者回归启用 SDK 的
+`macros` feature：用同一闭集 `blueprint_sync_number!` 生成受限 Number guest，经过原包导入、
+Command、保存和新会话重开检查。它不增加生产依赖；普通 SDK 静态契约边仍关闭默认 feature，
+编辑器不执行 SDK callable 或引擎，也不获得 App/Runtime 的运行授权。
+D3 的 Web 原包准备沿适配器现有 `web-backend` feature 使用 workspace 中的
+`wasm-bindgen-futures`，只 await 不可变 Module 编译；同步 Function 求值不返回 Promise。
+该第三方条件边没有新增内部 crate 图边，不改变基础层、Editor、Project 或 App 的依赖方向。
+
 
 `blueprint` 只定义库调用协议，`cell_runtime` 通过正式 HostDispatcher 执行；它们的生产依赖
 不指向具体 SDK 函数库。`cell_runtime → cell_blueprint_function` 仅为 dev 边，用真实 Rust

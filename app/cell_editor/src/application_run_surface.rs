@@ -82,6 +82,9 @@ impl ApplicationRunSurface {
         self.pending_commit = None;
     }
 
+    pub(crate) fn has_diagnostic(&self, diagnostic: &Option<String>) -> bool {
+        &self.diagnostic == diagnostic
+    }
     pub(crate) fn set_diagnostic(&mut self, diagnostic: Option<String>) {
         if self.diagnostic != diagnostic {
             self.diagnostic = diagnostic;

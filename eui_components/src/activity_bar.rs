@@ -34,6 +34,17 @@ pub enum ActivityIcon {
 }
 
 impl ActivityIcon {
+    fn same_presentation(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ref(a), Self::Ref(b)) => a == b,
+            (Self::Glyph(a), Self::Glyph(b)) => a == b,
+            (Self::Svg(a), Self::Svg(b)) => Arc::ptr_eq(a, b),
+            (Self::SvgStroke { icon: a, width: aw }, Self::SvgStroke { icon: b, width: bw }) => {
+                Arc::ptr_eq(a, b) && aw == bw
+            }
+            _ => false,
+        }
+    }
     pub fn reference(icon: IconRef) -> Self {
         Self::Ref(icon)
     }
@@ -518,9 +529,12 @@ impl ActivityBar {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
             return false;
         };
-        item.label = label.into();
-        item.icon = icon;
-        self.dirty = true;
+        let label = label.into();
+        if item.label != label || !item.icon.same_presentation(&icon) {
+            item.label = label;
+            item.icon = icon;
+            self.dirty = true;
+        }
         true
     }
 
@@ -1546,6 +1560,55 @@ mod tests {
     use eui::{PointerState, UiInput, UiScene};
 
     use super::*;
+
+    #[test]
+    fn refresh_audit_same_presentation_keeps_the_clean_mesh_and_actual_change_paints() {
+        let mut bar = ActivityBar::new();
+        bar.add_item(ActivityItem::new(
+            "project",
+            "Project",
+            ActivityIcon::glyph("P"),
+        ));
+        let id = bar.id();
+        let mut scene = UiScene::new(bar);
+        let size = Vec2::new(48., 480.);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ActivityBar>()
+                    .unwrap()
+                    .set_item_presentation("project", "Project", ActivityIcon::glyph("P"))
+            );
+        });
+        let unchanged = scene.update(size, UiInput::default());
+        assert_eq!(unchanged.timings.layout_passes, 0);
+        assert!(unchanged.timings.base_mesh_reused);
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ActivityBar>()
+                    .unwrap()
+                    .set_item_presentation("project", "Files", ActivityIcon::glyph("F"))
+            );
+        });
+        let changed = scene.update(size, UiInput::default());
+        assert_eq!(changed.timings.layout_passes, 0);
+        assert!(changed.mesh_changed);
+        assert!(!changed.timings.base_mesh_reused);
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap()
+                .items[0]
+                .label
+                .clone()),
+            Some("Files".into())
+        );
+    }
 
     fn item(key: &str, group: ActivityGroup) -> ActivityItem {
         ActivityItem::new(key, key, ActivityIcon::glyph("■")).with_group(group)

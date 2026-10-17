@@ -39,6 +39,17 @@ pub struct ImagePreviewCanvas {
     layout_dirty: bool,
 }
 
+fn valid_image(raster: &ImageRaster, source_size: (u32, u32)) -> bool {
+    let len = u64::from(raster.width)
+        .checked_mul(u64::from(raster.height))
+        .and_then(|pixels| pixels.checked_mul(4));
+    raster.width > 0
+        && raster.height > 0
+        && source_size.0 > 0
+        && source_size.1 > 0
+        && len == Some(raster.pixels.len() as u64)
+}
+
 impl ImagePreviewCanvas {
     pub fn new() -> Self {
         Self {
@@ -53,6 +64,35 @@ impl ImagePreviewCanvas {
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    /// Compare only with the Host's current authorized projection. Pixel identity
+    /// is a display equality hint; it never substitutes for a Project read lease.
+    pub(crate) fn presents_source(
+        &self,
+        preview: Option<&ImagePreview>,
+        error: Option<&str>,
+    ) -> bool {
+        if let Some(preview) = preview {
+            if !valid_image(&preview.preview, preview.source_size) {
+                return self.image.is_none()
+                    && self.error
+                    && self.message == "图片显示数据无效：尺寸与像素长度不一致";
+            }
+            return !self.error
+                && self.message.is_empty()
+                && self.image.as_ref().is_some_and(|current| {
+                    current.raster.width == preview.preview.width
+                        && current.raster.height == preview.preview.height
+                        && Arc::ptr_eq(&current.raster.pixels, &preview.preview.pixels)
+                        && current.source_size == preview.source_size
+                        && current.format == preview.format
+                        && current.color_info == preview.color_info
+                        && current.note == preview.note
+                });
+        }
+        let message = error.unwrap_or("正在读取图片…");
+        self.image.is_none() && self.error == error.is_some() && self.message == message
     }
 
     pub fn set_preview(&mut self, preview: ImagePreview) {
@@ -78,15 +118,7 @@ impl ImagePreviewCanvas {
     }
 
     fn install(&mut self, image: PreviewImage) {
-        let valid_len = u64::from(image.raster.width)
-            .checked_mul(u64::from(image.raster.height))
-            .and_then(|pixels| pixels.checked_mul(4));
-        if image.raster.width == 0
-            || image.raster.height == 0
-            || image.source_size.0 == 0
-            || image.source_size.1 == 0
-            || valid_len != Some(image.raster.pixels.len() as u64)
-        {
+        if !valid_image(&image.raster, image.source_size) {
             self.set_error("图片显示数据无效：尺寸与像素长度不一致");
             return;
         }
@@ -158,6 +190,11 @@ impl ImagePreviewCanvas {
     #[cfg(test)]
     pub fn reset_original_size(&mut self) {
         self.apply_intent(ImageViewIntent::Original);
+    }
+
+    /// Current reserved toolbar area above the image viewport.
+    pub fn toolbar_height(&self) -> f32 {
+        self.toolbar_height
     }
 
     /// Toolbar wrapping changes only the available view area, never the source dimensions.

@@ -49,6 +49,14 @@ entries, so temporarily hidden pixels remain eligible for LRU reuse.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
+Repeated Image/Texture document sync compares the current Host projection before a mutable
+Scene visit. Identical pixel identity, dimensions and metadata, or identical loading/error
+messages, leave the retained mesh clean. A new Host source, metadata change or permission
+retirement still updates the canvas; the comparison grants no resource authority.
+`EffectPreview` reuses only its most recent successful sample of the complete `TimeSample`
+(tick, fraction and request generation). Installing a different authorized source or author
+program, and clearing preview resources, retires that sample. Evaluation remains a pure
+projection with the default Effect instance; failures never become cached successes.
 `registration` contributes asset routing descriptors to the Shell.
 Canonical HDR Texture display uses the shared pure `image_decode` helper with a
 fixed Reinhard/EV policy, Host-declared residency admission and finite half checks.
@@ -57,6 +65,11 @@ See [HDR display](docs/hdr-texture-display.md) for the exact memory/identity and
 cancellation boundaries. Ordinary file images and RGBA8 retain their existing path.
 
 ## RenderRecipe author form
+
+Recipe controls compare projected text, options, values and enabled state before mutable
+Scene access. Identical frames keep the UI mesh and layout clean; source changes and
+rejected local values still reconcile against the Host-supplied frame. Image document
+reflow changes its reserved toolbar height only when the measured height changes.
 
 `render_recipe_inspector` retains one complete disposable Definition Draft and emits one
 `render_recipe.definition_set` request. It edits authorized source/environment choices, fixed
@@ -96,6 +109,12 @@ defines strict numeric ranges, the independent headless command and the initial 
 rendering admission limits. Authoring support does not establish GPU or GUI acceptance.
 CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
 
+The complete Material form opts its retained root VBox into viewport paint culling. Only flow rows
+intersecting the current scroll clip plus 32 logical pixels generate shapes, text and glyph quads;
+initial measurement, full geometry, Widget IDs, focus, edit leases and Draft values remain retained.
+Scrolling reuses that geometry. Detached Select popups and complete Widget mesh exports keep their
+existing paths; this is bounded visible-row painting, not unmounting or recycling author controls.
+
 ## Material parameter Inspector
 
 `material_inspector` contributes the `material` Workbench Inspector tab. The Host creates
@@ -123,8 +142,19 @@ Drafts; stale actions cannot edit the replacement resource. A late Applied recei
 by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
 in Workbench theme updates.
 
-`material_data::MaterialPreviewSource` distinguishes Saved, sealed Author and sealed Draft
-origins. `MaterialPreviewInput` combines an origin with a same-ProjectRevision Model.
+`material_data::MaterialPreviewSource` distinguishes Saved, sealed AuthorParameters roots,
+complete sealed Author and sealed Draft origins. `MaterialPreviewInput` combines an origin
+with a same-ProjectRevision Model. `AuthorParameters` holds the real `AuthorMaterialAnchor`
+and shows its strictly GPU-representable basic PBR parameters while complete textures are
+being prepared. Its separate render-only slot preserves actual Alpha and double-sided values,
+uses neutral advanced groups and has no project texture access. The original author metadata
+and bindings stay intact; no partial snapshot is labelled FULL or Saved. The status explicitly
+says “作者基础参数 · 贴图准备中”. A later complete Author source restores all original bindings
+even when the root metadata Arc is shared, while retaining the studio geometry.
+The Host owns root authorization, exact key/current lease checks, task retry/wake and retirement;
+it supplies the matching `Ok(None)` overlay until a complete candidate is qualified. Reuse one
+current Anchor Arc rather than deriving a new owner on every frame. Busy waits do not grant
+fresh root permission or an automatic Saved fallback.
 The existing Saved DTO remains supported. `QualifiedMaterialAuthor::from_author_snapshot` consumes
 already parsed, bounded Author metadata, complete source key, whole proof owner and Host lease;
 its Saved constructor retains the narrower same-binding checks. Author Alpha, double-sided and
@@ -135,17 +165,21 @@ The complete Draft pipeline uses `QualifiedMaterialDraft` and its own verified d
 the scalar overlay does not qualify new bindings. Non-representable GPU f32 values remain explicit errors
 while author f64 values stay intact.
 
-`MaterialDocument::set_material_source` selects Saved/Author/Draft/Unavailable explicitly; an error
+`MaterialDocument::set_material_source` selects Saved/AuthorParameters/Author/Draft/Unavailable explicitly; an error
 clears output eligibility and never falls back to Saved. `MaterialPreview::encode_source` checks
 the whole source owner and live lease, even without a scalar overlay. Existing Saved encode
 is retained for current callers. A real factory-backed 192-square Metal regression verifies
 changed Author texture pixels, Draft/Cancel recovery and owner/lease retirement; it does not
 prove App GUI routing or isolated alpha/back-face visual behavior.
+Unavailable source/lease images are unregistered at the next document encode even while hidden;
+the Host must keep retired documents in that cleanup pass or explicitly retire their image IDs.
 
 `MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
 Unavailable choice. `preview_source_status` reports source eligibility separately from actual
-GPU completion. The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted;
-after Applied it waits for the fresh author snapshot rather than relabelling old values Author.
+GPU completion. Streamed GPU preparation transitions publish one status refresh, including completion
+without further input; an unchanged ready frame does not sustain a feedback redraw loop.
+The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted; after Applied it waits
+for the fresh author snapshot rather than relabelling old values Author.
 Cancel returns to the accepted Author. `MaterialPreview` retains an independent studio geometry,
 floor, projection and verified primitive cache; continuous parameter edits change a private
 transient material slot and reuse the original immutable texture/mip sources. These transient

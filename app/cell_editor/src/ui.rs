@@ -323,6 +323,8 @@ pub struct CellEditor {
     asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
     completed_asset_thumbnail: Option<crate::asset_thumbnail::ThumbnailResult>,
     thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity,
+    browser_thumbnail_projection:
+        Option<Vec<(db::AssetId, asset_preview::image_decode::ImageRaster)>>,
     scene_drop_configuration: Option<(String, math::Rect)>,
     scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
@@ -670,6 +672,7 @@ impl CellEditor {
             asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
             completed_asset_thumbnail: None,
             thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity::default(),
+            browser_thumbnail_projection: None,
             scene_drop_configuration: None,
             scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
@@ -770,6 +773,30 @@ impl CellEditor {
                 true
             })
             .unwrap_or(false)
+    }
+
+    fn set_status_left(&mut self, text: String) {
+        let changed = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |w| {
+                w.as_any()
+                    .downcast_ref::<Workbench>()
+                    .is_some_and(|workbench| workbench.chrome().status_left != text)
+            })
+            .unwrap_or(false);
+        if changed {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.ids.workbench, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<Workbench>()
+                        .unwrap()
+                        .set_status_left(text);
+                });
+        }
     }
 
     fn reset_global_activity(&mut self) -> bool {
@@ -979,15 +1006,34 @@ impl CellEditor {
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
         self.consume_blueprint_member_outcome(&outcome);
+        if let Some(pixels) = outcome.preview_pixels
+            && !outcome.scene_residency_only
+            && !outcome.scene_import_completed
+            && !outcome.model_changed
+            && !outcome.finish_rename
+            && !outcome.project_list_changed
+            && !outcome.restore_browser_state
+            && outcome.error_code.is_none()
+            && !outcome.discard_submitted_edit
+            && outcome.blueprint_submission.is_none()
+        {
+            // Read/GPU qualification has already completed in the one controller.
+            // Publish only its actual pixel consumers; no author/Inspector refresh.
+            if pixels == crate::project_controller::PreviewPixelsChange::Images {
+                self.editor_documents
+                    .sync_image_previews(&mut self.declarative, &self.project_controller);
+            }
+            self.sync_project_browser_thumbnails();
+            self.set_status_left(outcome.status);
+            return;
+        }
         if outcome.scene_residency_only
             && outcome.error_code.is_none()
             && !outcome.discard_submitted_edit
         {
             self.editor_documents
                 .sync_scene_residency(&self.project_controller);
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left = outcome.status;
-            });
+            self.set_status_left(outcome.status);
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -1037,6 +1083,7 @@ impl CellEditor {
             self.sync_web_project_list();
         }
         if outcome.model_changed || outcome.restore_browser_state || outcome.finish_rename {
+            self.browser_thumbnail_projection = None;
             let model = self.project_controller.model().clone();
             let file_manager_label = self.project_controller.file_manager_label();
             let file_manager_generation = self.project_controller.application_session_generation();
@@ -1075,9 +1122,7 @@ impl CellEditor {
                 });
             }
         }
-        self.with_workbench_mut(|workbench| {
-            workbench.chrome_mut().status_left = outcome.status;
-        });
+        self.set_status_left(outcome.status);
         let active_status = self.project_controller.active_editor_status();
         self.declarative
             .view_model_mut()
@@ -1532,6 +1577,60 @@ impl CellEditor {
         images_changed || assets_changed
     }
 
+    /// Interest is scheduling state; only a changed authorized pixel projection
+    /// mutates Browser widgets. It must never refresh unrelated editor panels.
+    fn sync_project_browser_thumbnails(&mut self) -> bool {
+        let mut image_thumbnails = self
+            .project_controller
+            .image_previews()
+            .into_iter()
+            .map(|(asset, preview)| (asset, preview.thumbnail))
+            .collect::<Vec<_>>();
+        image_thumbnails.extend(self.project_controller.asset_thumbnail_previews());
+        image_thumbnails.sort_by_key(|(asset, _)| *asset);
+        if self
+            .browser_thumbnail_projection
+            .as_ref()
+            .is_some_and(|before| {
+                before.len() == image_thumbnails.len()
+                    && before.iter().zip(&image_thumbnails).all(
+                        |((asset, pixels), (next_asset, next))| {
+                            asset == next_asset
+                                && pixels.width == next.width
+                                && pixels.height == next.height
+                                && std::sync::Arc::ptr_eq(&pixels.pixels, &next.pixels)
+                        },
+                    )
+            })
+        {
+            return false;
+        }
+        self.browser_thumbnail_projection = Some(image_thumbnails.clone());
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                let keys = image_thumbnails
+                    .iter()
+                    .map(|(asset, _)| asset.to_string())
+                    .collect::<Vec<_>>();
+                browser.retain_image_thumbnails(&keys);
+                for (asset, preview) in image_thumbnails {
+                    browser.set_image_thumbnail(
+                        asset.to_string(),
+                        preview.pixels,
+                        preview.width,
+                        preview.height,
+                    );
+                }
+            });
+        true
+    }
+
     fn refresh_scene_ui(&mut self) {
         self.advance_blueprint_navigation();
         self.resume_active_ui_projection();
@@ -1591,35 +1690,7 @@ impl CellEditor {
             &mut self.project_controller,
             self.preview_error.is_some(),
         );
-        let mut image_thumbnails = self
-            .project_controller
-            .image_previews()
-            .into_iter()
-            .map(|(asset, preview)| (asset, preview.thumbnail))
-            .collect::<Vec<_>>();
-        image_thumbnails.extend(self.project_controller.asset_thumbnail_previews());
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
-                let browser = widget
-                    .as_any_mut()
-                    .downcast_mut::<ProjectBrowser>()
-                    .expect("project-browser id must reference ProjectBrowser");
-                let keys = image_thumbnails
-                    .iter()
-                    .map(|(asset, _)| asset.to_string())
-                    .collect::<Vec<_>>();
-                browser.retain_image_thumbnails(&keys);
-                for (asset, preview) in image_thumbnails {
-                    browser.set_image_thumbnail(
-                        asset.to_string(),
-                        preview.pixels,
-                        preview.width,
-                        preview.height,
-                    );
-                }
-            },
-        );
+        self.sync_project_browser_thumbnails();
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
         }
@@ -1879,7 +1950,7 @@ impl CellEditor {
             .project_controller
             .scene_drop_target_id()
             .zip(self.scene_drop_bounds());
-        if configuration.is_some() && configuration == self.scene_drop_configuration {
+        if configuration == self.scene_drop_configuration {
             return;
         }
         let geometry_changed = self
@@ -1914,9 +1985,11 @@ impl CellEditor {
                 .take(65_537)
                 .collect(),
         });
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
+        // Drop targets contain presentation data, never Widget identities or children.
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
                 let browser = widget
                     .as_any_mut()
                     .downcast_mut::<ProjectBrowser>()
@@ -1933,8 +2006,7 @@ impl CellEditor {
                     // An oversized or invalid target never leaves a prior scene target active.
                     let _ = browser.set_drop_targets(Vec::new());
                 }
-            },
-        );
+            });
     }
 
     fn handle_scene_drop(
@@ -2766,6 +2838,15 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        self.command_enabled_with_run_gate(command, context, &std::cell::OnceCell::new())
+    }
+
+    fn command_enabled_with_run_gate(
+        &self,
+        command: CellEditorCommand,
+        context: &CellEditorCommandContext,
+        run_gate: &std::cell::OnceCell<bool>,
+    ) -> bool {
         if self.ui_behavior_test_active()
             && !matches!(
                 command,
@@ -2781,7 +2862,7 @@ impl CellEditor {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();
         }
-        if let Some(enabled) = self.explicit_run_command_enabled(command) {
+        if let Some(enabled) = self.explicit_run_command_enabled_with_gate(command, run_gate) {
             return enabled;
         }
         #[cfg(target_arch = "wasm32")]
@@ -3124,6 +3205,7 @@ impl CellEditor {
                 })
         {
             if self.project_controller.update_browser_projection(&state) {
+                self.browser_thumbnail_projection = None;
                 // Replacing Browser source data clears its external authorization even when
                 // the Scene and viewport have not changed. Renew it for the new directory.
                 self.scene_drop_configuration = None;
@@ -3446,6 +3528,11 @@ impl EuiApplication for CellEditor {
             || self.blueprint_views.pan_inertia_active()
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
+            || (self.material_overlay.inspector_pending
+                && self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(_, kind)| kind == EditorKind::Material))
             || self.editor_documents.model_animation_active()
             || self.project_controller.needs_background_poll()
             || self.pending_settings_navigation.is_some()
@@ -3460,11 +3547,12 @@ impl EuiApplication for CellEditor {
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         if self.platform.supports_native_menu() {
+            let context = self.command_context();
+            let run_gate = std::cell::OnceCell::new();
             self.commands
                 .groups()
                 .iter()
                 .map(|group| {
-                    let context = self.command_context();
                     NativeMenuGroup::new(
                         group.title,
                         group
@@ -3472,7 +3560,8 @@ impl EuiApplication for CellEditor {
                             .iter()
                             .filter(|command| **command != CellEditorCommand::ImportProject)
                             .flat_map(|command| {
-                                let enabled = self.command_enabled(*command, &context);
+                                let enabled = self
+                                    .command_enabled_with_run_gate(*command, &context, &run_gate);
                                 let title = if *command == CellEditorCommand::Duplicate && !enabled
                                 {
                                     self.basic_command_disabled_reason(*command)
@@ -3550,6 +3639,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
         self.tick_audio_preview();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
@@ -3563,8 +3653,7 @@ impl EuiApplication for CellEditor {
         self.poll_display_panel_preferences();
         self.poll_recovery_prompt();
         self.poll_behavior_reuse();
-        let _ = self.refresh_blueprint_variables(false);
-        let _ = self.refresh_blueprint_functions(false);
+        self.poll_blueprint_declarations();
         self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
         // Retire completed author forms before freezing the gate for this input frame.
@@ -3725,6 +3814,9 @@ impl EuiApplication for CellEditor {
         if let Some(outcome) = self.project_controller.poll_async_without_publication() {
             self.apply_project_outcome(outcome);
         }
+        if self.material_overlay.inspector_pending {
+            self.sync_material_author();
+        }
         if let Some(result) = self.asset_thumbnail_host.poll() {
             self.completed_asset_thumbnail = Some(result);
         }
@@ -3734,10 +3826,10 @@ impl EuiApplication for CellEditor {
                 .project_controller
                 .accept_asset_thumbnail_result(result)
         {
-            self.refresh_scene_ui();
-            self.declarative.apply_bindings();
+            self.sync_project_browser_thumbnails();
         }
-        if !self.project_controller.has_pending_operation()
+        if self.thumbnail_activity.allows_background_work()
+            && !self.project_controller.has_pending_operation()
             && self.asset_thumbnail_host.allows_background_work()
             && !self.editor_documents.scene_camera_inertia_active()
         {
@@ -4638,8 +4730,7 @@ impl EuiApplication for CellEditor {
         changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
-            self.refresh_scene_ui();
-            changed = true;
+            changed |= self.sync_project_browser_thumbnails();
         }
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();

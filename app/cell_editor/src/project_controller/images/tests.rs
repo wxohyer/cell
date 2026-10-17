@@ -222,6 +222,8 @@ struct ReadGate {
     release: AtomicBool,
     reads: AtomicUsize,
     metadata_reads: AtomicUsize,
+    authorizations: AtomicUsize,
+    revoke: AtomicBool,
 }
 
 struct GatedReadPort {
@@ -243,6 +245,14 @@ impl ProjectSessionQueryPort for GatedReadPort {
         assets: &[AssetId],
         revision: cell_project::ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
+        self.gate.authorizations.fetch_add(1, Ordering::AcqRel);
+        if self.gate.revoke.load(Ordering::Acquire) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::PermissionDenied,
+                "authorize asset views",
+                "test grant revoked",
+            ));
+        }
         self.inner.authorize_asset_views(project, assets, revision)
     }
     #[cfg(feature = "memory-authoring-test")]
@@ -290,6 +300,13 @@ impl ProjectSessionQueryPort for GatedReadPort {
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
         Box::pin(async move {
+            if self.gate.revoke.load(Ordering::Acquire) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "read resource blob",
+                    "test grant revoked",
+                ));
+            }
             let result = self.inner.read_resource_blob(request, context).await;
             if self.gate.reads.fetch_add(1, Ordering::AcqRel) == 0 {
                 self.gate.entered.store(true, Ordering::Release);
@@ -586,7 +603,23 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     // Release even when an assertion fails, so the worker never hangs the test suite.
     gate.release.store(true, Ordering::Release);
     assert_eq!(changed.unwrap().status, ProjectCommandStatus::Applied);
-    wait_image(&mut controller, asset);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut model_change_reported = false;
+    while controller.image_preview(asset).is_none() {
+        if let Some(outcome) = controller.poll_async() {
+            model_change_reported |= outcome.preview_pixels == Some(PreviewPixelsChange::Images)
+                && outcome.model_changed;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "revalidated image must become available"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        model_change_reported,
+        "actual external PR refresh must take the full Host model/author projection path"
+    );
     assert!(controller.image_authority_for_test().0 > before);
     assert_eq!(
         controller
@@ -664,4 +697,290 @@ fn active_unpinned_image_keeps_its_read_when_browser_interest_changes() {
     wait_image(&mut controller, asset);
     assert!(!token.is_cancelled());
     assert_eq!(gate.reads.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn viewport_interest_reuses_qualified_image_and_material_metadata_without_session_queries() {
+    let (_dir, mut controller) = controller_fixture("ScrollInterestMetadata");
+    let result = controller.scene_import_glb(
+        include_bytes!("../../../fixtures/two-material-cube.glb").to_vec(),
+        "ScrollMesh.glb".into(),
+    );
+    assert!(
+        drain_scene_tasks(&mut controller, result)
+            .iter()
+            .all(|o| o.error_code.is_none())
+    );
+    let images = import(&mut controller, &["scroll-a.png", "scroll-b.png"]);
+    for image in &images {
+        controller.set_visible_images(&[*image]);
+        wait_image(&mut controller, *image);
+    }
+    let materials = controller
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .filter(|record| record.kind == AssetKind::Material)
+        .map(|record| record.id)
+        .collect::<Vec<_>>();
+    assert_eq!(materials.len(), 2);
+    let authority = controller.image_authority_for_test();
+    let selection = controller.active_document();
+    let before = images
+        .iter()
+        .map(|asset| {
+            controller
+                .image_preview(*asset)
+                .unwrap()
+                .thumbnail
+                .pixels
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let inner = controller.session.clone().unwrap();
+    let gate = Arc::new(ReadGate::default());
+    gate.release.store(true, Ordering::Release);
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: inner.clone(),
+        gate: gate.clone(),
+    }));
+    for _ in 0..20 {
+        for assets in [
+            vec![images[0], materials[0]],
+            vec![images[1], materials[1]],
+            materials.clone(),
+            vec![],
+        ] {
+            controller.set_visible_images(&assets);
+            controller.set_visible_asset_thumbnails(&assets);
+        }
+    }
+    assert_eq!(
+        gate.metadata_reads.load(Ordering::Acquire),
+        0,
+        "scrolling qualified interest must not clone Catalog or rebuild Explorer"
+    );
+    assert_eq!(
+        gate.reads.load(Ordering::Acquire),
+        0,
+        "warm pixels and unsupported image kinds need no new blob read"
+    );
+    assert!(
+        gate.authorizations.load(Ordering::Acquire) > 0,
+        "zero metadata cloning must still validate current view authority"
+    );
+    assert_eq!(controller.active_document(), selection);
+    for (asset, pixels) in images.iter().zip(before) {
+        assert!(Arc::ptr_eq(
+            &controller.image_preview(*asset).unwrap().thumbnail.pixels,
+            &pixels
+        ));
+    }
+    controller.session = Some(inner);
+    assert_eq!(controller.image_authority_for_test(), authority);
+    assert!(controller.set_visible_asset_thumbnails(&[materials[1]]));
+    assert!(!controller.set_visible_asset_thumbnails(&[materials[1]]));
+}
+
+#[test]
+fn warm_image_interest_retires_an_unobserved_external_revision_before_reuse() {
+    let (_dir, mut controller) = controller_fixture("WarmImageExternalRevision");
+    let asset = import(&mut controller, &["warm.png"])[0];
+    let saved = controller.save_project();
+    assert!(
+        drain_scene_tasks(&mut controller, saved)
+            .iter()
+            .all(|o| o.error_code.is_none())
+    );
+    controller.set_visible_images(&[asset]);
+    wait_image(&mut controller, asset);
+    let old = controller
+        .image_preview(asset)
+        .unwrap()
+        .thumbnail
+        .pixels
+        .clone();
+    let inner = controller.session.clone().unwrap();
+    let changed = pollster::block_on(inner.execute_command(
+        ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: inner.manifest().project_id,
+            },
+            name: "external-warm-change".into(),
+        },
+        "External frontend".into(),
+    ))
+    .unwrap();
+    assert_eq!(changed.status, ProjectCommandStatus::Applied);
+    controller.set_visible_images(&[]);
+    assert!(
+        controller.image_preview(asset).is_none(),
+        "old warm pixels retire before any asynchronous receipt"
+    );
+    controller.set_visible_images(&[asset]);
+    wait_image(&mut controller, asset);
+    assert!(!Arc::ptr_eq(
+        &old,
+        &controller.image_preview(asset).unwrap().thumbnail.pixels
+    ));
+}
+
+#[test]
+fn warm_image_interest_retires_revoked_pixels_and_can_recover_its_original_source() {
+    let (_dir, mut controller) = controller_fixture("WarmImageRevocation");
+    let asset = import(&mut controller, &["warm.png"])[0];
+    controller.set_visible_images(&[asset]);
+    wait_image(&mut controller, asset);
+    let gate = Arc::new(ReadGate::default());
+    gate.release.store(true, Ordering::Release);
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: controller.session.clone().unwrap(),
+        gate: gate.clone(),
+    }));
+    gate.revoke.store(true, Ordering::Release);
+    controller.set_visible_images(&[]);
+    assert!(controller.image_preview(asset).is_none());
+    assert_eq!(gate.metadata_reads.load(Ordering::Acquire), 0);
+    gate.revoke.store(false, Ordering::Release);
+    controller.set_visible_images(&[asset]);
+    wait_image(&mut controller, asset);
+    assert!(
+        gate.reads.load(Ordering::Acquire) > 0,
+        "recovery must perform a newly qualified source read"
+    );
+}
+
+fn warm_material_thumbnail_for_authorization(controller: &mut ProjectController) -> AssetId {
+    let imported = controller.scene_import_glb(
+        include_bytes!("../../../fixtures/two-material-cube.glb").to_vec(),
+        "WarmMaterial.glb".into(),
+    );
+    assert!(
+        drain_scene_tasks(controller, imported)
+            .iter()
+            .all(|o| o.error_code.is_none())
+    );
+    let saved = controller.save_project();
+    assert!(
+        drain_scene_tasks(controller, saved)
+            .iter()
+            .all(|o| o.error_code.is_none())
+    );
+    let asset = controller
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|record| record.kind == AssetKind::Material)
+        .unwrap()
+        .id;
+    controller.set_visible_asset_thumbnails(&[asset]);
+    assert!(controller.request_idle_asset_thumbnail());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let key = loop {
+        if let Some((key, _)) = controller.take_ready_asset_thumbnail() {
+            break key;
+        }
+        controller.poll_async_without_publication();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "material source qualification stalled"
+        );
+        std::thread::yield_now();
+    };
+    // Exercise cache authority, not GPU rendering: the source and GPU job key
+    // above are genuinely qualified, with a bounded synthetic completed raster.
+    let edge = crate::asset_thumbnail::THUMBNAIL_EDGE;
+    assert!(
+        controller.accept_asset_thumbnail_result(crate::asset_thumbnail::ThumbnailResult {
+            key,
+            result: Ok(crate::image_decode::ImageRaster {
+                pixels: vec![53; (edge * edge * 4) as usize].into(),
+                width: edge,
+                height: edge
+            })
+        })
+    );
+    assert!(!controller.asset_thumbnail_previews().is_empty());
+    asset
+}
+
+// Drive the same cold-source idle lane used by the Host. Test builds deliberately
+// have no user disk-cache mount, so a cache-only request may correctly be false.
+fn recover_visible_material_thumbnail(controller: &mut ProjectController, asset: AssetId) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.poll_async_without_publication();
+        controller.request_idle_asset_thumbnail();
+        if let Some((key, _)) = controller.take_ready_asset_thumbnail() {
+            assert_eq!(key.asset, asset);
+            let edge = crate::asset_thumbnail::THUMBNAIL_EDGE;
+            assert!(controller.accept_asset_thumbnail_result(
+                crate::asset_thumbnail::ThumbnailResult {
+                    key,
+                    result: Ok(crate::image_decode::ImageRaster {
+                        pixels: vec![71; (edge * edge * 4) as usize].into(),
+                        width: edge,
+                        height: edge,
+                    }),
+                }
+            ));
+        }
+        if controller
+            .asset_thumbnail_previews()
+            .iter()
+            .any(|(id, pixels)| *id == asset && pixels.pixels.first() == Some(&71))
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "retired material pixels must recover through a newly qualified source and GPU job"
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn warm_material_interest_retires_unobserved_external_revision_and_remains_schedulable() {
+    let (_dir, mut controller) = controller_fixture("WarmMaterialExternalRevision");
+    let asset = warm_material_thumbnail_for_authorization(&mut controller);
+    let inner = controller.session.clone().unwrap();
+    let changed = pollster::block_on(inner.execute_command(
+        ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: inner.manifest().project_id,
+            },
+            name: "external-material-change".into(),
+        },
+        "External frontend".into(),
+    ))
+    .unwrap();
+    assert_eq!(changed.status, ProjectCommandStatus::Applied);
+    controller.set_visible_asset_thumbnails(&[]);
+    assert!(controller.asset_thumbnail_previews().is_empty());
+    controller.set_visible_asset_thumbnails(&[asset]);
+    assert!(controller.needs_background_poll());
+    recover_visible_material_thumbnail(&mut controller, asset);
+}
+
+#[test]
+fn warm_material_interest_retires_revoked_pixels_without_metadata_cloning() {
+    let (_dir, mut controller) = controller_fixture("WarmMaterialRevocation");
+    let asset = warm_material_thumbnail_for_authorization(&mut controller);
+    let gate = Arc::new(ReadGate::default());
+    gate.release.store(true, Ordering::Release);
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: controller.session.clone().unwrap(),
+        gate: gate.clone(),
+    }));
+    gate.revoke.store(true, Ordering::Release);
+    controller.set_visible_asset_thumbnails(&[]);
+    assert!(controller.asset_thumbnail_previews().is_empty());
+    assert_eq!(gate.metadata_reads.load(Ordering::Acquire), 0);
+    gate.revoke.store(false, Ordering::Release);
+    controller.set_visible_asset_thumbnails(&[asset]);
+    assert!(controller.needs_background_poll());
+    recover_visible_material_thumbnail(&mut controller, asset);
 }

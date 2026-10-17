@@ -153,3 +153,19 @@ GPU 诊断来自真实宿主帧统计，显示累计矢量准备次数、累计�
 右上工具保持 16px 角落偏移，底部工具使用 50% 内容宽度。工具层空白点击更新场景状态，
 工具自身点击独立命中。两种窗口尺寸的实际 bounds 有回归覆盖。
 完整尺寸、主题 Slot 及兼容规则见 [EUI Slot 布局](../../../eui/docs/slot-layout.md)。
+
+## CPU 全页性能走查
+
+常规回归 `settled_showcase_pointer_motion_reuses_the_final_mesh` 检查稳定页面无命中指针移动
+保持零 Layout、零 mesh_changed，并复用同一最终 mesh Arc。全页探针需要显式运行：
+
+```bash
+CELL_UI_WALK_OUTPUT=/Volumes/App/codex/cell-ui-full-audit-2026-10-17/showcase-walk.json \
+cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrough -- --ignored --nocapture
+```
+
+探针遍历全部13页两轮，每页预热32帧并记录8空帧、8无命中移动；保留上一帧 Arc 来模拟真实消费方。
+完整 mesh 内容及来源身份比较在计时外执行，输出另记活动动画及活动/保留 Widget 数。
+这是固定1600×1000的 Debug CPU `update + process_frame` 诊断，不包含 Host、AX publish、GPU 或窗口；
+不能代替 Native/Web 滚动、焦点、浮层和视觉验收。
+对比、原始生成物和未完成门禁见 [UI 全链路走查](../../../docs/development/evidence/ui-full-audit-2026-10-17/README.md)。

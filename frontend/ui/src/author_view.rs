@@ -1042,6 +1042,20 @@ impl UiAuthorViews {
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
         let focused = scene.focused_widget();
         for id in ids {
+            let rebind = scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<AuthorView>()
+                        .is_some_and(|view| {
+                            !matches!(view.kind, Kind::Canvas)
+                                && !Rc::ptr_eq(&view.state, &self.state)
+                        })
+                })
+                .unwrap_or(false);
+            if !rebind {
+                continue;
+            }
             let focus_owner = scene
                 .with_widget_mut(*id, |widget| {
                     let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>() else {
@@ -2757,6 +2771,9 @@ impl Widget for AuthorView {
     fn mark_clean(&mut self) {
         self.local_dirty = false;
         self.painted_epoch = self.state.borrow().epoch;
+        if let Some(palette) = &mut self.palette_controls {
+            palette.mark_clean();
+        }
     }
     fn needs_frame(&self) -> bool {
         let s = self.state.borrow();
@@ -4812,6 +4829,41 @@ mod tests {
         assert!(views.activate_titlebar_action(UiAuthorToolbarAction::ZoomIn));
         assert_eq!(views.geometry_generation(), lease);
         assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));
+    }
+    #[test]
+    fn rebinding_existing_sidebar_source_keeps_layout_mesh_and_identity_clean() {
+        for kind in [Kind::Hierarchy, Kind::Inspector, Kind::Palette] {
+            let (views, _, _) = canvas_fixture();
+            let view = AuthorView::new(kind, views.state.clone());
+            let id = view.id;
+            let mut scene = eui::UiScene::new(view);
+            let size = Vec2::new(400., 600.);
+            scene.update(size, Default::default());
+            for _ in 0..3 {
+                views.rebind_sidebars(&mut scene, &[id]);
+                let frame = scene.update(size, Default::default());
+                assert_eq!(
+                    frame.timings.layout_passes, 0,
+                    "same source sidebar must not request layout"
+                );
+                assert!(
+                    !frame.mesh_changed,
+                    "same source sidebar must not invalidate mesh"
+                );
+                assert_eq!(
+                    frame.timings.tree_nodes_visited, 0,
+                    "same source binding must not invalidate the structural index or rescan the tree"
+                );
+                scene
+                    .with_widget(id, |widget| {
+                        assert!(Rc::ptr_eq(
+                            &widget.as_any().downcast_ref::<AuthorView>().unwrap().state,
+                            &views.state
+                        ))
+                    })
+                    .unwrap();
+            }
+        }
     }
     #[test]
     fn palette_is_a_separate_accessible_view_and_rebind_discards_old_input() {

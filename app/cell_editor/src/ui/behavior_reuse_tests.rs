@@ -693,3 +693,85 @@ fn library_roundtrip(temp: tempfile::TempDir, mut app: CellEditor, asset: db::As
     assert_eq!(reopened.document.bytes, saved.document.bytes);
     assert!(!reopened.document.dirty);
 }
+
+#[test]
+fn declaration_library_reuses_qualified_definition_and_hidden_projection_keeps_draft() {
+    let (_temporary, mut app, asset) = library_fixture(true);
+    show(&mut app);
+    let (context, source) = app.library_declaration_projection(false).unwrap().unwrap();
+    for _ in 0..3 {
+        let (current, definition) = app.library_declaration_projection(false).unwrap().unwrap();
+        assert_eq!(current, context);
+        assert!(
+            std::sync::Arc::ptr_eq(&source, &definition),
+            "stable qualified library reads must share the parsed definition"
+        );
+    }
+    let before = author(&app, asset);
+    app.behavior_reuse.library_name = "retained local draft".into();
+    app.sync_behavior_form();
+    let field = id(&mut app, "library-name");
+    let (region, _, _) = app.tool_view_owner("behavior-reuse").unwrap();
+    app.with_workbench_mut(|workbench| workbench.set_region_visible(region, false));
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(field, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text_silent("deferred hidden field")
+        });
+    for _ in 0..2 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+    }
+    for _ in 0..3 {
+        app.poll_behavior_reuse();
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(field, |widget| {
+                assert_eq!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .text(),
+                    "deferred hidden field"
+                )
+            })
+            .unwrap();
+    }
+    app.with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
+    app.poll_behavior_reuse();
+    assert_eq!(id(&mut app, "library-name"), field);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(field, |widget| {
+            assert_eq!(
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .unwrap()
+                    .text(),
+                "retained local draft"
+            )
+        })
+        .unwrap();
+    let after = author(&app, asset);
+    assert_eq!(after.document.bytes, before.document.bytes);
+    assert_eq!(after.document.revision, before.document.revision);
+    assert_eq!(after.project_revision, before.project_revision);
+}

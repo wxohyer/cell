@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 155 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 156 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -33,6 +33,8 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | --- | --- | --- |
 | 收起文件夹 | `cell/navigation/folder` | `navigation::FOLDER` |
 | 展开文件夹 | `cell/navigation/folder-open` | `navigation::FOLDER_OPEN` |
+| 动画资源 | `cell/resources/animation` | `resources::ANIMATION` |
+| 音频资源 | `cell/resources/audio` | `resources::AUDIO` |
 | 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |
 | UI 场景 | `cell/resources/ui-scene` | `resources::UI_SCENE` |
 | 3D 场景 | `cell/resources/scene-3d` | `resources::SCENE_3D` |
@@ -150,7 +152,10 @@ Symbolic 来源必须单色，输出白 RGB 和 coverage；Original 保留颜色
 PNG symbolic 需显式声明单色 mask。输出为 straight RGBA8，RGB 按 sRGB 使用。
 
 源文件上限1MiB；SVG深度64、节点4096、路径复杂度65536；PNG最长边2048且解码不超过16MiB。
-光栅最长边512。默认源/规范化记账和 CPU raster 各16MiB；规范化成本保守按源字节32倍计入，
+光栅最长边512。默认源/规范化记账和 CPU raster 像素各16MiB；raster 缓存同时最多4096项，
+按原 LRU 同时满足像素与条目限制，避免大量小图使元数据远超像素体积；返回的旧 Arc 在淘汰后仍可用。
+`RegistryLimits::raster_bytes` 仍只计缓存内的像素 payload，不代表完整 Rust heap 或进程 RSS。
+规范化成本保守按源字节32倍计入，
 PNG另计解码像素。PNG缩放采用浮点预乘，源临时缓冲最多约64MiB，另有受尺寸上限约束的
 中间/目标缓冲；缓存容量不能当作导入瞬间峰值内存。清单先完整结构预检，再按路径去重加载；
 累计载入字节上限16MiB，宿主resolver自身也须遵守单次读取预算。缓存以内容摘要、像素尺寸和颜色模式去重，不包含运行时主题 tint。

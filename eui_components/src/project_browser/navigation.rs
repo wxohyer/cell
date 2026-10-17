@@ -66,7 +66,6 @@ impl ProjectBrowser {
         self.state.forward_stack.clear();
         self.state.selected_entry = None;
         self.state.selected_entries.clear();
-        self.pending_delete = None;
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
@@ -122,7 +121,6 @@ impl ProjectBrowser {
         }
         self.state.selected_entry = None;
         self.state.selected_entries.clear();
-        self.pending_delete = None;
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();
@@ -140,7 +138,6 @@ impl ProjectBrowser {
         }
         self.state.selected_entry = None;
         self.state.selected_entries.clear();
-        self.pending_delete = None;
         self.finish_rename();
         self.rebuild_source_tree();
         self.rebuild_asset_items();

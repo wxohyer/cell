@@ -17,6 +17,9 @@ pub struct MaterialPreviewData {
 #[derive(Clone, Debug)]
 pub enum MaterialPreviewSource {
     Saved(Arc<AssetResourceSnapshot>),
+    /// An already authorized author root. It qualifies only basic PBR uniforms,
+    /// never project texture reads or a complete dependency closure.
+    AuthorParameters(Arc<AuthorMaterialAnchor>),
     Author(Arc<AuthorMaterialResourceSnapshot>),
     Draft {
         anchor: Arc<AuthorMaterialAnchor>,
@@ -28,12 +31,13 @@ impl MaterialPreviewSource {
         match self {
             Self::Saved(v) => Some(v),
             Self::Author(v) => Some(v.resources()),
-            Self::Draft { .. } => None,
+            Self::AuthorParameters(_) | Self::Draft { .. } => None,
         }
     }
     pub fn project(&self) -> db::ProjectId {
         match self {
             Self::Draft { anchor, .. } => anchor.key().project,
+            Self::AuthorParameters(anchor) => anchor.key().project,
             Self::Saved(v) => v.project,
             Self::Author(v) => v.key().project,
         }
@@ -41,6 +45,7 @@ impl MaterialPreviewSource {
     pub fn project_revision(&self) -> cell_project::ProjectRevision {
         match self {
             Self::Draft { anchor, .. } => anchor.key().project_revision,
+            Self::AuthorParameters(anchor) => anchor.key().project_revision,
             Self::Saved(v) => v.project_revision,
             Self::Author(v) => v.key().project_revision,
         }
@@ -48,6 +53,7 @@ impl MaterialPreviewSource {
     pub fn material_asset(&self) -> db::AssetId {
         match self {
             Self::Draft { anchor, .. } => anchor.key().asset,
+            Self::AuthorParameters(anchor) => anchor.key().asset,
             Self::Saved(v) => v.root.asset,
             Self::Author(v) => v.key().asset,
         }
@@ -55,6 +61,7 @@ impl MaterialPreviewSource {
     pub fn baseline_metadata(&self) -> Result<&Arc<MaterialAsset>, String> {
         match self {
             Self::Draft { anchor, .. } => Ok(anchor.material()),
+            Self::AuthorParameters(anchor) => Ok(anchor.material()),
             Self::Author(v) => Ok(v.material()),
             Self::Saved(v) => v
                 .materials
@@ -64,6 +71,14 @@ impl MaterialPreviewSource {
     }
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Self::AuthorParameters(anchor) => {
+                let parameters = anchor
+                    .material()
+                    .model
+                    .base_parameters()
+                    .ok_or("作者基础预览仅支持 PBR 材质")?;
+                crate::material_overlay::validate_parameters(&parameters)
+            }
             Self::Draft {
                 anchor,
                 dependencies,
@@ -83,6 +98,7 @@ impl MaterialPreviewSource {
         match self {
             Self::Saved(v) => MaterialTextureView::Snapshot(v.clone()),
             Self::Author(v) => MaterialTextureView::Snapshot(v.resources().clone()),
+            Self::AuthorParameters(_) => MaterialTextureView::None,
             Self::Draft { dependencies, .. } => MaterialTextureView::Draft(dependencies.clone()),
         }
     }
@@ -90,6 +106,7 @@ impl MaterialPreviewSource {
         match (self, other) {
             (Self::Saved(a), Self::Saved(b)) => Arc::ptr_eq(a, b),
             (Self::Author(a), Self::Author(b)) => Arc::ptr_eq(a, b),
+            (Self::AuthorParameters(a), Self::AuthorParameters(b)) => Arc::ptr_eq(a, b),
             (
                 Self::Draft {
                     anchor: a,
@@ -142,30 +159,35 @@ impl MaterialPreviewInput {
 
 #[derive(Clone)]
 pub(crate) enum MaterialTextureView {
+    None,
     Snapshot(Arc<AssetResourceSnapshot>),
     Draft(Arc<MaterialDraftDependencies>),
 }
 impl MaterialTextureView {
     pub fn resolve(&self, reference: AssetRef) -> Option<ResourceVersion> {
         match self {
+            Self::None => None,
             Self::Snapshot(v) => v.texture_version(reference),
             Self::Draft(v) => v.resolve_texture(reference),
         }
     }
     pub fn texture(&self, view: ResourceVersion) -> Option<&TextureAsset> {
         match self {
+            Self::None => None,
             Self::Snapshot(v) => v.textures.get(&view).map(AsRef::as_ref),
             Self::Draft(v) => v.texture(view),
         }
     }
     pub fn mips(&self, view: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
         match self {
+            Self::None => None,
             Self::Snapshot(v) => v.prepared.mips(view, self.texture(view)?),
             Self::Draft(v) => v.decoded_mips(view),
         }
     }
     pub fn block(&self, block: &DataBlock) -> Option<&[u8]> {
         match self {
+            Self::None => None,
             Self::Snapshot(v) => v
                 .blocks
                 .get(&block.blob)

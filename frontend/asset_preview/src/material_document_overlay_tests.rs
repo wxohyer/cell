@@ -2,6 +2,224 @@ use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn author_parameters_status_is_eligible_during_texture_wait_and_retires_without_saved_fallback() {
+    let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let anchor = proof.anchor();
+    let before = anchor.material().as_ref().clone();
+    let mut ui = DeclarativeUi::new_with_theme(
+        "<VBox/>",
+        "",
+        &eui::WidgetFactoryRegistry::new(),
+        Default::default(),
+        eui::Theme::default(),
+        eui::FontAtlas::default(),
+    )
+    .unwrap();
+    let (_, mut document) = MaterialDocument::new();
+    document.target_asset = Some(anchor.key().asset);
+    document.data = Some(Arc::new(MaterialPreviewData {
+        material: saved,
+        model: None,
+    }));
+    document.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::AuthorParameters(anchor.clone()),
+            model: None,
+        }),
+    );
+    document.set_material_overlay(lease, Ok(None));
+    document.set_author_feedback(Some("完整纹理读取暂忙，等待任务唤醒".into()));
+    let status = document.preview_source_status();
+    assert!(status.eligible);
+    assert_eq!(status.kind, MaterialPreviewSourceKind::AuthorParameters);
+    assert_eq!(
+        status.version.unwrap().author_revision,
+        anchor.key().author_revision
+    );
+    document.refresh_source_message(&mut ui);
+    assert!(document.message.contains("作者基础参数 · 贴图准备中"));
+    assert!(document.message.contains("仅显示基础 PBR 参数"));
+    assert!(!document.message.contains("保存版本"));
+    document.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::Author(proof.clone()),
+            model: None,
+        }),
+    );
+    assert_eq!(
+        document.preview_source_status().kind,
+        MaterialPreviewSourceKind::Author
+    );
+    assert!(document.preview_source_status().eligible);
+    document.set_material_overlay(
+        MaterialPreviewLease {
+            view_generation: lease.view_generation + 1,
+            ..lease
+        },
+        Ok(None),
+    );
+    assert!(!document.preview_source_status().eligible);
+    document.set_material_source(lease, Err("author root permission retired".into()));
+    document.set_material_overlay(lease, Ok(None));
+    assert!(!document.preview_source_status().eligible);
+    assert!(matches!(document.effective_input(), Err(_)));
+    assert!(
+        document.data.is_some(),
+        "a saved cache cannot become fallback authority"
+    );
+    assert_eq!(anchor.material().as_ref(), &before);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires isolated actual Metal execution"]
+fn gpu_resource_completion_refreshes_document_status_without_input_and_then_idles() {
+    let context = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = DeclarativeUi::new_with_theme(
+        "<VBox/>",
+        "",
+        &eui::WidgetFactoryRegistry::new(),
+        Default::default(),
+        eui::Theme::default(),
+        eui::FontAtlas::default(),
+    )
+    .unwrap();
+    let (root, mut document) = MaterialDocument::new();
+    let mount = ui.runtime().scene().root().id();
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(mount, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::FrameContainer>()
+                .unwrap()
+                .set_content(root)
+        })
+        .unwrap();
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(480., 360.), eui::UiInput::default());
+    let (_, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    document.active = true;
+    document.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::Author(proof.clone()),
+            model: None,
+        }),
+    );
+    document.set_material_overlay(lease, Ok(None));
+    document.flush_feedback(&mut ui);
+    let mut renderer =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut saw_pending = false;
+    let mut saw_completion = false;
+    crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+        let was_pending = document.preview.resources_pending();
+        document.encode(&ui, frame);
+        assert!(
+            document.render_error.is_none(),
+            "{:?}",
+            document.render_error
+        );
+        let pending = document.preview.resources_pending();
+        if pending {
+            saw_pending = true;
+        }
+        if was_pending && !pending {
+            assert!(
+                document.feedback_pending(),
+                "GPU completion must wake status publication"
+            );
+            saw_completion = true;
+        }
+        document.flush_feedback(&mut ui);
+        assert_eq!(document.message.contains("资源准备中"), pending);
+        Ok(!pending && frame.images.get(document.image()).is_some())
+    });
+    assert!(
+        saw_pending && saw_completion,
+        "exercise an actual streamed upload transition"
+    );
+    crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+        document.encode(&ui, frame);
+        assert!(
+            !document.feedback_pending(),
+            "a stable render must not sustain a redraw loop"
+        );
+        assert_eq!(
+            document.gpu_frame_demand(),
+            eui_winit::FrameDemand::default()
+        );
+        Ok(true)
+    });
+    let parameters_input = MaterialPreviewInput {
+        source: MaterialPreviewSource::AuthorParameters(proof.anchor()),
+        model: None,
+    };
+    for lease_retirement in [true, false] {
+        document.active = true;
+        document.set_material_source(lease, Ok(parameters_input.clone()));
+        document.set_material_overlay(lease, Ok(None));
+        crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+            document.encode(&ui, frame);
+            assert!(
+                document.render_error.is_none(),
+                "{:?}",
+                document.render_error
+            );
+            Ok(!document.preview.resources_pending()
+                && frame.images.get(document.image()).is_some())
+        });
+        document.active = false;
+        if lease_retirement {
+            document.set_material_overlay(
+                MaterialPreviewLease {
+                    view_generation: lease.view_generation + 1,
+                    ..lease
+                },
+                Ok(None),
+            );
+        } else {
+            document.set_material_source(lease, Err("author root permission retired".into()));
+        }
+        crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+            document.encode(&ui, frame);
+            assert!(
+                frame.images.get(document.image()).is_none(),
+                "retirement clears pixels even when the document is hidden"
+            );
+            Ok(true)
+        });
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn explicit_author_document_never_falls_back_to_saved_and_rejects_other_whole_owner() {
     let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);
     let (_, mut doc) = MaterialDocument::new();

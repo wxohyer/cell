@@ -161,6 +161,13 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
         loop {
             let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
             if !app.project_controller.has_pending_operation()
+                && !app.project_controller.has_pending_publication()
+                && !app.project_controller.has_pending_author_operation()
+                && !app.material_overlay.inspector_pending
+                && app
+                    .material_inspector
+                    .preview_candidate()
+                    .is_some_and(|c| c.version.asset == asset)
                 && app
                     .project_controller
                     .author_material_preview_input(asset)
@@ -203,7 +210,11 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
         .author_material_preview_input(asset)
         .unwrap();
     assert!(
-        matches!(data.source.baseline_metadata().unwrap().model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45)
+        matches!(data.source.baseline_metadata().unwrap().model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45),
+        "model={:?}, Inspector={}, candidate={:?}",
+        data.source.baseline_metadata().unwrap().model,
+        app.material_inspector.status_text(),
+        app.material_inspector.preview_candidate()
     );
 }
 
@@ -506,5 +517,151 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     assert_eq!(
         author.document.bytes.as_slice(),
         reopened_author.document.bytes.as_slice()
+    );
+}
+
+/// Runs the real Workbench opening route against a caller-selected, read-only
+/// project. This measures CPU/input readiness; native GPU pixels are checked separately.
+#[test]
+#[ignore = "requires CELL_MATERIAL_QA_PROJECT pointing to a controlled imported project"]
+fn material_click_first_preview_readiness_on_imported_project() {
+    let path = std::env::var("CELL_MATERIAL_QA_PROJECT").expect("controlled QA project path");
+    let mut app = CellEditor::new();
+    app.project_controller.set_user_state_root_for_test(
+        std::path::Path::new(&path)
+            .parent()
+            .unwrap()
+            .join("timing-user-state"),
+    );
+    let opened = app.project_controller.open_project_path_with_access(
+        std::path::Path::new(&path),
+        "材质首帧验收",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    app.apply_project_outcome(opened);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+        if app.project_controller.has_open_project()
+            && !app.project_controller.has_pending_operation()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "QA project did not open"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let materials: Vec<_> = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, _, kind)| *kind == EditorKind::Material)
+        .collect();
+    assert!(!materials.is_empty());
+    let mut slow = Vec::new();
+    let mut preview_first = 0;
+    for (asset, name, _) in &materials {
+        let started = std::time::Instant::now();
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPinned {
+                key: asset.to_string(),
+            },
+        });
+        eprintln!(
+            "MATERIAL_DISPATCH {} {}ms",
+            name,
+            started.elapsed().as_millis()
+        );
+        loop {
+            app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+            if name == "M01_Cast_Aluminium" || name == "M01_Cast_Aluminium__AO_Housing" {
+                eprintln!(
+                    "MATERIAL_FRAME {} {}ms author={} source={} inspector_pending={} ready_frame={:?} frame={}",
+                    name,
+                    started.elapsed().as_millis(),
+                    app.project_controller
+                        .cached_material_author(*asset)
+                        .is_some(),
+                    app.project_controller
+                        .author_material_preview_input(*asset)
+                        .is_some(),
+                    app.material_overlay.inspector_pending,
+                    app.material_overlay.preview_ready_frame,
+                    app.material_overlay.frame_index
+                );
+            }
+            if app.editor_documents.material_preview_ready(*asset)
+                && app
+                    .editor_documents
+                    .material_preview_source_status(*asset)
+                    .is_some_and(|s| s.eligible)
+            {
+                break;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "material {name} stuck: {}",
+                app.material_inspector.status_text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if app.material_overlay.preview_ready_frame.is_some() {
+            assert!(
+                app.material_overlay.inspector_pending,
+                "ready source must precede the deferred advanced Inspector"
+            );
+            assert!(
+                app.material_inspector.preview_candidate().is_none(),
+                "old Inspector must retire while the current material is previewed"
+            );
+            preview_first += 1;
+        }
+        eprintln!(
+            "MATERIAL_READY {} {}ms",
+            name,
+            started.elapsed().as_millis()
+        );
+        if started.elapsed() >= std::time::Duration::from_secs(1) {
+            slow.push((name.clone(), started.elapsed().as_millis()));
+        }
+        // The following frames must also finish the advanced Inspector without
+        // requiring a mouse movement to wake it or retaining the prior asset.
+        while !app
+            .material_inspector
+            .preview_candidate()
+            .is_some_and(|c| c.version.asset == *asset)
+        {
+            assert!(
+                app.needs_continuous_redraw(),
+                "deferred Inspector lost its wake-up"
+            );
+            app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "Inspector did not finish for {name}: pending={} ready_frame={:?} frame={} status={}",
+                app.material_overlay.inspector_pending,
+                app.material_overlay.preview_ready_frame,
+                app.material_overlay.frame_index,
+                app.material_inspector.status_text()
+            );
+        }
+        eprintln!(
+            "MATERIAL_INSPECTOR_READY {} {}ms",
+            name,
+            started.elapsed().as_millis()
+        );
+    }
+    assert!(
+        preview_first > 0,
+        "no cold preview exercised the preview-first frames"
+    );
+    assert!(
+        slow.is_empty(),
+        "materials missed first-preview bound: {slow:?}"
     );
 }

@@ -1,0 +1,231 @@
+{
+  "baseline": "c4a8955240f82e6c5191a2609154cfac4c81436c",
+  "scope": "eui_components, excluding project_browser/**, view_navigation.rs, workbench.rs and workbench/**",
+  "production_files": [
+    "activity_bar.rs",
+    "anchor_preset_picker.rs",
+    "inspector_alignment.rs",
+    "editor_workspace.rs",
+    "view_grid.rs",
+    "viewport_tools.rs",
+    "stat_overlay.rs",
+    "workbench_bar.rs",
+    "command_input.rs",
+    "log_view.rs",
+    "project_explorer.rs"
+  ],
+  "confirmed_fixes": [
+    {
+      "id": "fixed-inspector-paint",
+      "files": [
+        "anchor_preset_picker.rs",
+        "inspector_alignment.rs"
+      ],
+      "cause": "Fixed-size presentation state used default dirty -> Layout",
+      "result": "Controlled value/theme/interaction state Paint; external resize remains Layout"
+    },
+    {
+      "id": "activity-presentation-noop",
+      "files": [
+        "activity_bar.rs"
+      ],
+      "cause": "Equal label/icon unconditionally dirtied mesh",
+      "result": "Read-only comparison includes Ref/Glyph equality and immutable SVG Arc source identity"
+    },
+    {
+      "id": "workspace-invalidation",
+      "files": [
+        "editor_workspace.rs"
+      ],
+      "cause": "Status and splitter hover shared Layout with geometry",
+      "result": "Own Paint/Layout split; effective pane width and structural changes still Layout"
+    },
+    {
+      "id": "hidden-split-activity",
+      "files": [
+        "view_grid.rs"
+      ],
+      "cause": "Unpainted secondary remained in active traversal, frame demand and focus",
+      "result": "Active/all traversal split; stable identity lookup and hidden mutation restore preserved"
+    },
+    {
+      "id": "view-grid-noop",
+      "files": [
+        "view_grid.rs"
+      ],
+      "cause": "Same pin reordered tabs; same active/split projections invalidated mesh/Layout",
+      "result": "Read-only guards preserve order, bool success and stable content"
+    },
+    {
+      "id": "viewport-preference-noop",
+      "files": [
+        "viewport_tools.rs"
+      ],
+      "cause": "Equal corner/direction entered mutable ancestor before child guard",
+      "result": "Compare before mutable accessor; real preference changes still Layout"
+    },
+    {
+      "id": "hidden-stats",
+      "files": [
+        "stat_overlay.rs"
+      ],
+      "cause": "Invisible snapshot data dirtied visible scene",
+      "result": "Keep latest snapshot without Paint until active state/visible data changes"
+    },
+    {
+      "id": "bar-style-invalidation",
+      "files": [
+        "workbench_bar.rs"
+      ],
+      "cause": "Same style and pure colors unconditionally Layout",
+      "result": "Equal styles clean, colors Paint, title slot geometry changes Layout"
+    },
+    {
+      "id": "history-cursor-panic",
+      "files": [
+        "command_input.rs"
+      ],
+      "cause": "Truncating 5 history entries to 1 kept cursor 4; next Up indexed 3",
+      "result": "Map cursor to retained item and preserve/restore one navigation draft"
+    },
+    {
+      "id": "log-keyboard-style",
+      "files": [
+        "log_view.rs"
+      ],
+      "cause": "Keyboard scroll explicitly Layout; style accessor pre-dirtied parent Layout",
+      "result": "Offsets and colors Paint; actual row geometry still Layout; no stale pending-tail jump"
+    },
+    {
+      "id": "log-progress-cache",
+      "files": [
+        "log_view.rs"
+      ],
+      "cause": "Progress upsert rebuilt text/search/sequence caches and entire visible index",
+      "result": "Reuse cache allocation/indices; rebuild only on filter membership change; Layout only on visible count change"
+    },
+    {
+      "id": "log-strict-clip",
+      "files": [
+        "log_view.rs"
+      ],
+      "cause": "Paint overscan entered font layout for fully offscreen rows",
+      "result": "Strict source clip, real row intersection and zero-area early exit; partial edges retained"
+    },
+    {
+      "id": "split-sash-hide-cancel",
+      "files": [
+        "view_grid.rs"
+      ],
+      "cause": "Hiding a captured sash left dragging active and ignored Up/Cancel; a later unpressed Move emitted Resized",
+      "result": "Hide clears sash state; hidden target events and cancelled target moves retire capture; new sash gestures still work",
+      "baseline_log": "split-sash-before.log"
+    },
+    {
+      "id": "explorer-scrollbar-capture-and-clean",
+      "files": [
+        "project_explorer.rs"
+      ],
+      "cause": "Parent Capture armed a row drag under overlay scrollbar; child invalidation was never cleaned",
+      "result": "Only real TreeView target arms resource drag; composite mark_clean cleans child widgets",
+      "baseline_logs": [
+        "explorer-scrollbar-before-capture.log",
+        "explorer-child-clean-before.log"
+      ]
+    },
+    {
+      "id": "stat-overlay-intrinsic-width",
+      "files": [
+        "stat_overlay.rs"
+      ],
+      "cause": "Public style_mut width updated preferred_size but Paint did not remeasure an auto-sized parent; old bounds remained until unrelated resize",
+      "result": "Track intrinsic width last consumed by actual layout; preserve geometry debt through mark_clean; colors, data and same-width writes remain Paint",
+      "supplement_baseline": "6eb1f6b9b5653633cec5f31f66fcf0e028b28107",
+      "current_callers": "No current CellEditor use; cell_eui_console installs it in EditorWorkspaceShell and only updates data dynamically; public style_mut still makes the defect reachable",
+      "release_boundary": "Later library supplement; does not claim inclusion in the earlier Release GUI QA bundle"
+    }
+  ],
+  "regressions_added": 20,
+  "validation": {
+    "baseline_controls": {
+      "passed": 0,
+      "failed": 10,
+      "log": "controls-before.log"
+    },
+    "baseline_console": {
+      "passed": 0,
+      "failed": 5,
+      "log": "before.log"
+    },
+    "controls_after": {
+      "passed": 10,
+      "failed": 0,
+      "seconds": 33.65,
+      "log": "controls-after.log"
+    },
+    "full_package_first": {
+      "passed": 310,
+      "failed": 2,
+      "reason": "New tests incorrectly expected aggregate child invalidation on LogView own node; corrected tests only",
+      "log": "full-package-first-after.log"
+    },
+    "full_package_final": {
+      "passed": 313,
+      "failed": 0,
+      "ignored": 0,
+      "seconds": 30.73,
+      "command": "cargo test --locked -p eui_components --lib",
+      "scope": "All component changes including sash cancellation, before the final ProjectExplorer target guard and recursive clean supplement",
+      "log": "full-package-after.log"
+    },
+    "environment": "failures=[]; environment.log",
+    "format": "rustfmt --edition 2024 --check on 11 owned source files passed",
+    "diff": "git diff --check passed",
+    "documentation": "check_docs.py passed, 639 Markdown files; docs-after.log",
+    "project_explorer_final": {
+      "passed": 17,
+      "failed": 0,
+      "seconds": 19.5,
+      "command": "cargo test --locked -p eui_components --lib project_explorer::tests -- --nocapture",
+      "scope": "Final ProjectExplorer supplement plus all 16 existing Explorer contracts",
+      "log": "explorer-scrollbar-final.log"
+    },
+    "stat_overlay_width_supplement": {
+      "command": "cargo test --locked -p eui_components --lib stat_overlay::tests",
+      "passed": 5,
+      "failed": 0,
+      "seconds": 7.27,
+      "scope": "Only stat_overlay.rs production and tests; no console/wasm/Native run by this agent",
+      "log": "stat-overlay-width-probe/after-tests.log",
+      "before": "stat-overlay-width-probe/before.json",
+      "after": "stat-overlay-width-probe/after.json",
+      "before_summary": {
+        "preferred_width": 400,
+        "bounds_width": 252,
+        "layout_passes": 0
+      },
+      "after_summary": {
+        "preferred_width": 400,
+        "bounds_width": 400,
+        "layout_passes": 1
+      }
+    }
+  },
+  "reviewed_without_new_confirmed_changes": [
+    "console_drawer.rs",
+    "image_viewport.rs",
+    "edit_toolbar.rs",
+    "floating_tool_panel.rs",
+    "side_bar_host.rs"
+  ],
+  "limits": [
+    "No Native GUI interaction by this agent",
+    "No process RSS/heap profile; log progress cache-allocation reuse is a regression assertion, not a whole-app memory measurement",
+    "No independent wasm compile; root handles shared cross-target gate",
+    "No git commit by this agent"
+  ],
+  "production_frozen": true,
+  "independent_review": "Other agent reviewed the eight initial component production diffs, found no introduced blocker, identified the old sash hide/capture boundary which was then reproduced and fixed.",
+  "unverified_followup_candidates": [],
+  "handoff_head": "7b3763266c6b6c27599f5bf02e74f5f14c897baa"
+}

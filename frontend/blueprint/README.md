@@ -15,6 +15,21 @@ the Shell's TitleBar. The retained canvas organization strip provides graph-spec
 organization and extraction actions; it does not duplicate document save, history or runtime controls.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+Declaration and nested-default forms compare each retained control before mutable Scene
+access. Identical values preserve layout, mesh, focus and local Draft buffers; hidden
+Workbench pages defer Widget projection while the Host still consumes author receipts.
+The reuse/library page shares the already-qualified definition by `Arc` and presents
+its final navigation/host-control policy once; it does not enable then disable the
+same buttons on each frame. Its retained definition still requires the original
+project revision, author cursor, session generation and permission proof.
+`BlueprintDocument` explicitly delegates its disposable snapshot lifetime to its actual
+canvas views: closing the last document canvas releases its
+source, metadata and unissued presentation intents even when Shell sidebar observers
+remain. Split canvases share ownership; independent UI/Scene embedded views retain their
+own projection until their own last canvas closes. General `BlueprintViews` also supports
+sidebar-only consumers and retains its source until the caller explicitly retires it.
+ProjectSession continues to own all
+accepted or in-flight author commands.
 
 Graph trials use the Host's sole `ApplicationRun` / `RunSession` execution path.
 The frontend does not compile or execute an author graph, own a Delay continuation,
@@ -357,3 +372,9 @@ Frontend 只输出请求，不维护作品正文或运行 Widget。控件名和�
 右侧高侧栏，避免运行中的固定底部高度挤掉现场区域；用户已有停靠偏好仍保留。
 两份当前格式新 QA 的作者字节及发布 HEAD 验收前后不变。Web 仅编译通过，
 既有 GPU 测试仍忽略，未声称浏览器或 GPU 像素验收通过。
+
+调试展示仅缓存上一份只读 `DebuggerModel`，相同模型同步不访问可变 Widget，
+避免把无变化的状态观察变成 UiScene 失效。有效调试意图会退休该展示缓存，
+使被 Host 拒绝的本地选择也能恢复到当前授权模型。Host 在调试视图隐藏、
+切到其他工具或折叠时继续处理运行、授权和断点状态，只延后 Widget 投影；
+重新显示时按当前租约恢复，变化的来源仍退休旧 Widget 身份。

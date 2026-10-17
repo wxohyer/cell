@@ -44,6 +44,14 @@ Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，�
 远程协议未接入时明确报告不支持。查询按设置、授权分页和 Revision 复核推进，临时 Busy 仅重试当前阶段。
 持久边界与当前格式约定见[项目设置协议](../../project/docs/project-settings.md)。
 
+Project Browser 右键“删除”与删除快捷键均一次执行，无确认框；通过正式
+`ProjectCommand::DeleteEntries` 删除，可通过项目撤销／重做恢复或再次删除。
+
+面板投影在进入可变 Widget 访问之前比较展示状态；输出观察、界面测试层几何读取、
+停止的蓝图惯性和菜单可用性查询保持只读。隐藏调试面板仍消费运行、权限、断点与回执，
+只延后控件投影；显示时恢复当前状态。Scene 显示／播放控件和工具条按可见分栏同步，
+相同状态不请求窗口布局或网格重建。UI／配方属性表单保留原 Draft、确认和回执规则。
+
 Project Browser 右键菜单的“创建”子菜单提供“创建蓝图”“创建 UI”“创建场景”和
 “创建预构建”。在目录上右键使用该目录，在资源上右键使用其父目录，资源区空白处使用
 当前目录；只读来源禁用创建。四个入口复用正式 `ProjectCommand::CreateAsset`，按现有
@@ -108,6 +116,22 @@ Controller 通过现有冻结读取接入有界 CPU 派生任务，安装前重�
 
 Recipe 预览安装与取图均重新授权冻结的 Recipe／完整依赖资源集合；小参数派生复用同一
 去重 ID 数组，取图不每帧重建该列表。冻结集合不是当前权限令牌，撤回权限仍会拒绝显示。
+
+材质打开优先推进当前作者来源，纹理选择器通过一次授权 `ProjectAssetQuery` 批量获取至多256项
+候选元数据，不逐纹理抢占 Session，也不读取未使用候选的像素。只读阶段遇到 Busy 按原基线退避，
+不会因短暂争用永久锁成失败；工具栏“重试”同时重置作者参数和完整作者预览的读取状态。
+模型下拉选项按 Session／发布基线缓存，并在项目投影刷新时失效，避免每帧复制整个 Catalog。
+高级材质表单只在展示值变化时局部遍历回填控件；相同下拉选项不重复触发布局，空闲帧不重排整张表单。
+表单绘制仅生成当前滚动视口及邻近32逻辑像素内的行，屏外字段保留完整布局、控件身份、焦点与草稿；
+下拉浮层和完整Widget网格导出沿原路径。首次测量及必要树遍历仍覆盖保留结构，滚动不重建字段。
+冷打开先推进经过资格校验的完整作者来源并给予视口两个轻量帧，再安装高级表单；表单未挂载不阻止
+已确认来源渲染。读取较慢时最多优先等待1秒便恢复表单安装，权限、版本或来源错误仍明确拒绝。
+来源版本、权限与完整依赖资格继续核实，读取与重试不接受作品修改、不推进历史。
+
+隐藏的 SideBar 在完成零尺寸布局后消费自身布局失效，重新显示时再安排保留内容；材质页滚动
+不会因隐藏层级栏的残留状态反复布局整个窗口。Scene 拖放投影在空配置不变时直接复用，目标
+数据更新保留 Widget 路径索引。原生菜单只对适用的运行命令查询启动门禁，同步生成一份菜单时
+共享一次结果；下一次菜单生成与实际启动仍重新验证，不跨事件保留运行许可。
 
 完整材质 Draft 的只读输入包装见
 [Material Draft 输入合同](docs/material-draft-input.md)：原会话与缓存归属、真实历史 pin、
@@ -411,6 +435,13 @@ Selection、NavigationHistory 和 History。它不是操作系统窗口全屏。
 两列模式通过 Session 查询当前目录资源和目录骨架，隐藏 Asset View 的全文件树模式使用完整投影。
 目录查询还不是分页协议。
 
+Image/Texture 和派生缩略图的只读完成携带明确的像素展示分类：Host 只同步 Browser 缩略图，
+图片完成另同步已打开的图片画布，并对固定页脚状态作 Paint 更新。此类进度不重绑 UI/Blueprint
+侧栏、不重建属性表单；源身份、权限、精确版本和迟到结果仍由原 Controller 完整检查。
+项目模型／目录／命令错误或作者回执同时变化时继续走完整投影；作者回执始终先于展示分流消费。
+纯图片／缩略图取消排空同样只更新像素消费者；混合其它读取，或本轮观察到来源、Revision、
+授权 scope 改变时继续完整投影。取消分流复用现有标量／共享句柄，不新增目录扫描或元数据查询。
+
 Browser 用户状态按项目与 state key 串行合并，150ms debounce，写失败显示非阻断提示；Native
 析构最多等待两秒 flush。Web 写入保持串行，但浏览器强制终止页面不能保证最后一笔异步写入完成。
 项目任务 Busy 门禁保持到完成事件被消费，因此打开新 Session 不会越过旧命令；剪切完成还会
@@ -501,6 +532,13 @@ GPU 等待不触发持续重绘，CPU 读取回执和空闲候选仍正常调度
 [Host 帧缩略图证据](../../docs/development/evidence/render-pipeline/r13-thumbnails-host.txt)。
 通用图片的 straight RGBA8、GPU 容量、复用与失败合同见
 [RGBA 图片预览与缩略图](../../render/docs/raster-images.md)。
+
+材质来源读取先封闭真实作者根 `AuthorMaterialAnchor`，以显式 `AuthorParameters` 来源显示
+该材质的基础 PBR 球；完整授权纹理闭包晚到后替换，不阻塞首个基础画面，也不把基础来源用于
+完整 Inspector／Draft 资格。每次显示资格经窄授权检查完整 project／PR、权限与前后闭合的
+作者 cursor，不重建整个 Explorer；资格查询 Busy 时暂不显示旧像素。完整读取 Busy 采用
+可取消的 16–128ms 退避和任务完成唤醒，不因重试次数变为永久错误，不持续请求前台空帧。
+非 Busy 失败保留明确诊断；来源、权限、作者身份或 View lease 退休仍清掉旧像素。
 
 双击材质球缩略图打开[材质预览器](../../docs/development/material-previewer.md)。预览页使用
 固定双灯、实际地面与材质自身贴图，支持旋转、缩放、适应、曝光和地面开关；可直接调用
@@ -682,10 +720,18 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 即由
 EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；图片单击打开临时图片页签，其他通用资源
 单击更新资源 Inspector。`cell_editor` 已
-接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单；Duplicate
+接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、一次触发的删除和实际右键菜单；Duplicate
 以及程序化 Drop/Import Action 也可路由到 Controller。Tiles/List 与资源树的内部指针拖放、全局
 DragPreview 和 Prefab 拖入 Scene 沿用现有入口；外部操作系统文件拖入尚未接通，图片使用“导入图片”
 文件选择器。所有作品修改仍转换为 ProjectSession 命令。
+Browser 滚动只更新有界的可见资源兴趣，不重新投影 Inspector、文档或整个 Workbench。
+已授权的资源元数据用于匹配兴趣，复用像素前通过窄授权查询校验当前项目版本与读取权限；
+不支持窄查询的 Provider 沿用完整查询路径，Busy／拒绝会退休旧像素并保留恢复需求。
+只有像素 Arc／尺寸／保留集合真实变化才触发 Browser Paint。持续滚动期间延后磁盘缩略图
+探测和生成，停止交互后恢复；已有内存像素即时复用。组件绘制只处理严格可见区域，
+额外一行兴趣仅供预取。
+Scene/Prefab 与 UI 的 Layout/Logic 组合层只汇总活动子树的失效，隐藏逻辑层保留身份和未绘制
+更新，重新显示时再绘制；后台状态文字和 GPU 缩略图回执不会因此请求整窗布局。
 
 `ProjectBrowser` 组件已有多 source、Library/Package origin 和只读 capabilities 模型；当前
 `cell_editor` 仍只提供项目 source。未来 Library / Package 后端会把只读 source 挂载到同一个

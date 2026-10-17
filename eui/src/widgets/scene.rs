@@ -46,6 +46,22 @@ use index::*;
 use lookup::*;
 use routing::*;
 
+/// Qualification for reusing the already composed final mesh. This is small
+/// overlay/focus/resource metadata, never a second Widget or render authority.
+#[derive(Clone, PartialEq)]
+struct FinalCompositionState {
+    overlays: Vec<(OverlayEntry, Option<crate::OverlayDescriptor>)>,
+    focused: Option<WidgetId>,
+    focus_visible: bool,
+    window_focused: bool,
+    focus_scope: Option<WidgetId>,
+    focus_roots: Option<Vec<WidgetId>>,
+    keyboard_overlay: Option<WidgetId>,
+    font: crate::TextureVersion,
+    images: crate::TextureVersion,
+    image_limits_revision: u64,
+}
+
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
     root: WidgetRef,
@@ -64,6 +80,8 @@ pub struct UiScene {
     cached_mesh: SharedUiMesh,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
     cached_portal_owners: HashSet<WidgetId>,
+    cached_final_composition: Option<FinalCompositionState>,
+    last_mesh_reused: bool,
     last_base_mesh_reused: bool,
     animations_active: bool,
     active_widgets: HashSet<WidgetId>,
@@ -150,6 +168,7 @@ pub struct UiFrame {
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
     event_paint_requested: bool,
+    event_paint_owners: HashSet<WidgetId>,
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: Option<WidgetId>,
     window_focused: Option<bool>,
@@ -268,6 +287,8 @@ impl UiScene {
             cached_mesh: Arc::new(UiMesh::default()),
             cached_base_checkpoint: None,
             cached_portal_owners: HashSet::new(),
+            cached_final_composition: None,
+            last_mesh_reused: false,
             last_base_mesh_reused: false,
             animations_active: false,
             active_widgets: HashSet::new(),
@@ -1466,15 +1487,15 @@ impl UiScene {
         frame.focus_visible = self.is_focus_visible();
         self.dirty |= advanced_tree.invalidation.needs_paint();
         self.prepare_icons_after_layout();
-        frame.mesh_changed = self.dirty;
         frame.timings.layout_passes = u32::from(needs_layout)
             + transaction_layout_passes
             + u32::from(frame.post_interaction_layout);
-        frame.timings.mesh_rebuilt = frame.mesh_changed;
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
         let mesh_started = Instant::now();
-        frame.mesh = self.render_after_layout();
+        frame.mesh = self.render_after_layout(Some(&frame.event_paint_owners));
+        frame.mesh_changed = !self.last_mesh_reused;
+        frame.timings.mesh_rebuilt = frame.mesh_changed;
         frame.timings.base_mesh_reused = self.last_base_mesh_reused;
         frame.timings.mesh = mesh_started.elapsed();
         frame.ime_position = self
@@ -2014,3 +2035,7 @@ mod navigation_delegate_tests {
         assert_eq!(runtime.scene().focused_widget(), Some(first_id));
     }
 }
+
+#[cfg(test)]
+#[path = "scene/performance_regression_tests.rs"]
+mod performance_regression_tests;

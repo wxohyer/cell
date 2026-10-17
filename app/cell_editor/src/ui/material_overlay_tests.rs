@@ -16,6 +16,7 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
                 .as_ref()
                 .is_some_and(|status| status.eligible && status.kind == expected)
             && app.editor_documents.material_preview_ready(asset)
+            && !app.material_overlay.inspector_pending
         {
             return;
         }

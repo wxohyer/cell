@@ -3,6 +3,7 @@ use super::*;
 use editor_ui_shared::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
 use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
+use std::cell::Cell;
 
 fn rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
@@ -20,6 +21,7 @@ pub(super) struct UiWidgetPalette {
     query: String,
     expanded: Vec<String>,
     dirty: bool,
+    rendered: Cell<bool>,
 }
 impl UiWidgetPalette {
     pub(super) fn new(state: Rc<RefCell<State>>) -> Self {
@@ -44,6 +46,7 @@ impl UiWidgetPalette {
             query: String::new(),
             expanded: vec!["布局".into(), "基础控件".into()],
             dirty: true,
+            rendered: Cell::new(false),
         };
         result.rebuild();
         result
@@ -52,6 +55,7 @@ impl UiWidgetPalette {
         self.search.id()
     }
     fn rebuild(&mut self) {
+        self.rendered.set(false);
         let mut style = CollapseStyle::default();
         style.min_width = self.bounds.width().max(120.);
         style.header_height = 32.;
@@ -88,6 +92,7 @@ impl UiWidgetPalette {
                     bounds: rect(),
                     rows,
                     dirty: true,
+                    rendered: Cell::new(false),
                 },
             )
             .with_expanded(!self.query.is_empty() || self.expanded.iter().any(|key| key == name));
@@ -203,6 +208,7 @@ impl Widget for UiWidgetPalette {
         self.arrange_in_slot(Rect::from_min_max(p, p + size));
     }
     fn arrange_in_slot(&mut self, r: Rect) {
+        self.rendered.set(false);
         self.bounds = r;
         self.search.arrange_in_slot(Rect::from_min_max(
             r.min + Vec2::new(12., 8.),
@@ -242,6 +248,10 @@ impl Widget for UiWidgetPalette {
         Some(self.bounds)
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, _: &UiEvent) {
+        // A prior diagnostic snapshot is not an acknowledgement of later input.
+        if ctx.phase() == UiEventPhase::Bubble {
+            self.rendered.set(false);
+        }
         if ctx.phase() == UiEventPhase::Bubble && self.filter() {
             ctx.request_layout();
         }
@@ -255,8 +265,21 @@ impl Widget for UiWidgetPalette {
     fn is_dirty(&self) -> bool {
         self.dirty
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // Content/filter and width changes are reported by ScrollView/Collapse.
+        // This wrapper's own dirty bit only changes its fixed chrome paint.
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
-        self.dirty = false;
+        if self.rendered.replace(false) {
+            self.dirty = false;
+            self.search.mark_clean();
+            self.scroll.mark_clean();
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -274,6 +297,7 @@ impl Widget for UiWidgetPalette {
         );
     }
     fn render(&self, r: &mut Renderer) {
+        self.rendered.set(true);
         r.push_clip(self.bounds);
         r.render_widget(&self.search);
         r.render_widget(&self.scroll);
@@ -293,6 +317,7 @@ struct PaletteRows {
     bounds: Rect,
     rows: Vec<PaletteRow>,
     dirty: bool,
+    rendered: Cell<bool>,
 }
 impl Widget for PaletteRows {
     fn id(&self) -> WidgetId {
@@ -318,6 +343,7 @@ impl Widget for PaletteRows {
         )
     }
     fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.rendered.set(false);
         self.bounds = Rect::from_min_max(p, p + size);
         let columns = if size.x >= 236. { 2 } else { 1 };
         for (i, row) in self.rows.iter_mut().enumerate() {
@@ -341,8 +367,20 @@ impl Widget for PaletteRows {
     fn is_dirty(&self) -> bool {
         self.dirty
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
-        self.dirty = false;
+        if self.rendered.replace(false) {
+            self.dirty = false;
+            for row in &mut self.rows {
+                row.mark_clean();
+            }
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -351,6 +389,7 @@ impl Widget for PaletteRows {
         self
     }
     fn render(&self, r: &mut Renderer) {
+        self.rendered.set(true);
         for row in &self.rows {
             r.render_widget(row);
         }
@@ -371,6 +410,7 @@ struct PaletteRow {
     press: Option<Lease>,
     dirty: bool,
     painted: u64,
+    rendered_epoch: Cell<Option<u64>>,
     background: Color32,
 }
 impl PaletteRow {
@@ -383,6 +423,7 @@ impl PaletteRow {
             press: None,
             dirty: true,
             painted: 0,
+            rendered_epoch: Cell::new(None),
             background: eui::Theme::default().palette.elevated,
         }
     }
@@ -432,6 +473,7 @@ impl Widget for PaletteRow {
         Vec2::new(180., 34.)
     }
     fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.rendered_epoch.set(None);
         self.bounds = Rect::from_min_max(p, p + size);
         self.dirty = true;
     }
@@ -486,6 +528,7 @@ impl Widget for PaletteRow {
         Some(Default::default())
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.rendered_epoch.set(None);
         self.background = theme.palette.elevated;
         self.dirty = true;
     }
@@ -530,9 +573,20 @@ impl Widget for PaletteRow {
     fn is_dirty(&self) -> bool {
         self.dirty || self.painted != self.state.borrow().epoch
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // Eligibility/author epochs affect appearance and input leases, not
+        // card measurement. Bounds and labels have fixed layout ownership.
+        if self.is_dirty() {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.painted = self.state.borrow().epoch;
+        if let Some(epoch) = self.rendered_epoch.take() {
+            self.dirty = false;
+            self.painted = epoch;
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -544,6 +598,7 @@ impl Widget for PaletteRow {
         c.request(&author_widget_icon(&self.tag), self.icon_rect());
     }
     fn render(&self, r: &mut Renderer) {
+        self.rendered_epoch.set(Some(self.state.borrow().epoch));
         r.draw_rounded_rect(self.bounds, 5., Some(self.background), None);
         r.push_clip(self.bounds);
         let color = if self.lease().is_some() {
@@ -582,6 +637,166 @@ mod tests {
         views.set_document(Some(Arc::new(document)), 4);
         views
     }
+    #[test]
+    fn painted_palette_stays_clean_on_unrelated_input_but_filter_and_resize_layout() {
+        let views = fixture();
+        let palette = AuthorView::new(Kind::Palette, views.state.clone());
+        let mut scene = eui::UiScene::new(palette);
+        let size = Vec2::new(260., 500.);
+        scene.update(size, Default::default());
+        let palette = scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .palette_controls
+            .as_ref()
+            .unwrap();
+        let viewport = palette.scroll.viewport_rect();
+        let collapse = palette
+            .scroll
+            .content()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Collapse>()
+            .unwrap();
+        assert!(
+            collapse
+                .items()
+                .iter()
+                .filter_map(|item| item.content().as_any().downcast_ref::<PaletteRows>())
+                .flat_map(|rows| &rows.rows)
+                .any(|row| row.bounds.min.y > viewport.max.y),
+            "fixture must include actual cards below the 500px viewport clip"
+        );
+        let unrelated = eui::UiInput {
+            pointer: Some(eui::PointerState {
+                position: Vec2::new(900., 900.),
+                pressed: false,
+                released: false,
+            }),
+            scroll_delta: Vec2::new(0., -40.),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let frame = scene.update(size, unrelated.clone());
+            assert_eq!(
+                frame.timings.layout_passes, 0,
+                "painted component library must not relayout on unrelated input"
+            );
+            assert!(!frame.mesh_changed);
+        }
+        let palette = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<AuthorView>()
+            .unwrap()
+            .palette_controls
+            .as_mut()
+            .unwrap();
+        palette.search.set_text_silent("Button");
+        assert!(palette.filter());
+        let frame = scene.update(size, unrelated.clone());
+        assert!(
+            frame.timings.layout_passes > 0,
+            "filter must still rebuild and measure its actual rows"
+        );
+        let frame = scene.update(size, unrelated.clone());
+        assert_eq!(frame.timings.layout_passes, 0);
+        let frame = scene.update(Vec2::new(210., 500.), unrelated.clone());
+        assert!(
+            frame.timings.layout_passes > 0,
+            "real width changes must retain layout work"
+        );
+        assert_eq!(
+            scene
+                .update(Vec2::new(210., 500.), unrelated)
+                .timings
+                .layout_passes,
+            0
+        );
+    }
+
+    #[test]
+    fn palette_cleanup_cannot_acknowledge_unpainted_or_snapshot_then_changed_geometry() {
+        let views = fixture();
+        let mut palette = UiWidgetPalette::new(views.state.clone());
+        palette.layout(Vec2::ZERO, Vec2::new(260., 500.));
+        palette.mark_clean();
+        assert!(palette.dirty, "hidden/unpainted palette remains dirty");
+        assert!(palette.scroll.invalidation().needs_layout());
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        palette.render(&mut renderer); // diagnostic snapshot, no live cleanup yet
+        palette.layout(Vec2::ZERO, Vec2::new(210., 500.));
+        palette.mark_clean();
+        assert!(
+            palette.dirty,
+            "an old snapshot must not acknowledge later geometry"
+        );
+        assert!(palette.scroll.invalidation().needs_layout());
+        let mut row = PaletteRow::new("Button".into(), views.state.clone());
+        row.layout(Vec2::ZERO, Vec2::new(116., 40.));
+        row.mark_clean();
+        assert!(row.is_dirty());
+        row.render(&mut renderer);
+        row.layout(Vec2::ZERO, Vec2::new(100., 40.));
+        row.mark_clean();
+        assert!(
+            row.is_dirty(),
+            "unpainted replacement geometry must survive cleanup"
+        );
+        row.render(&mut renderer);
+        row.mark_clean();
+        assert!(!row.is_dirty());
+        assert!(
+            row.rendered_epoch.get().is_none(),
+            "render acknowledgement is consumed once"
+        );
+        row.apply_theme(&eui::Theme::light());
+        row.mark_clean();
+        assert!(
+            row.is_dirty(),
+            "new theme after a consumed paint is not acknowledged"
+        );
+    }
+
+    #[test]
+    fn collapsed_palette_bodies_keep_unpainted_debt_when_visible_chrome_is_cleaned() {
+        let views = fixture();
+        let mut palette = UiWidgetPalette::new(views.state.clone());
+        palette.expanded.clear();
+        palette.rebuild();
+        palette.layout(Vec2::ZERO, Vec2::new(260., 500.));
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        palette.render(&mut renderer);
+        palette.mark_clean();
+        assert!(!palette.dirty);
+        let collapse = palette
+            .scroll
+            .content()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Collapse>()
+            .unwrap();
+        assert!(collapse.active_keys().is_empty());
+        for item in collapse.items() {
+            let rows = item
+                .content()
+                .as_any()
+                .downcast_ref::<PaletteRows>()
+                .unwrap();
+            assert!(rows.dirty);
+            assert!(!rows.rendered.get());
+            assert!(
+                rows.rows
+                    .iter()
+                    .all(|row| row.is_dirty() && row.rendered_epoch.get().is_none())
+            );
+        }
+    }
+
     #[test]
     fn collapse_groups_keep_all_registry_tags_and_reflow_cards() {
         let views = fixture();

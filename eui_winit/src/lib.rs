@@ -2396,7 +2396,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.clipboard.execute(request, &self.window);
         }
 
+        let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
+            .then(frame_time_seconds);
         let frame = self.app.update(input.ui(), self.logical_size);
+        let ui_timings = frame.timings;
         for report in &frame.clipboard_reports {
             if matches!(
                 report.status,
@@ -2429,7 +2432,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     .window_chrome_interactive_regions(self.logical_size),
             );
         }
-        log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={}", self.window.id(), input.ui().events().len(), output.mesh_changed, output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len());
+        log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={} ui_ms={:.3} layout_passes={} base_mesh_reused={} layout_ms={:.3} interaction_ms={:.3} mesh_ms={:.3}",
+            self.window.id(), input.ui().events().len(), output.mesh_changed,
+            output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len(),
+            ui_started.map_or(0., |start| (frame_time_seconds() - start).max(0.) * 1000.),
+            ui_timings.layout_passes, ui_timings.base_mesh_reused,
+            ui_timings.layout.as_secs_f64() * 1000., ui_timings.interaction.as_secs_f64() * 1000.,
+            ui_timings.mesh.as_secs_f64() * 1000.);
+
         self.clipboard.publish(self.app.clipboard_context());
         self.accessibility
             .publish(self.app.runtime().scene(), output.mesh_changed);

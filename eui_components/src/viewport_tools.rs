@@ -128,6 +128,10 @@ impl ViewportTools {
             .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
             .collect()
     }
+    /// Read an anchored tool placement without invalidating its retained layer.
+    pub fn tool_slot(&self, id: WidgetId) -> Option<&AnchorSlot> {
+        self.layer().slot(id)
+    }
     pub fn set_tool_slot(&mut self, id: WidgetId, slot: AnchorSlot) -> Result<bool, LayoutError> {
         if id == self.panel_id {
             return Err(LayoutError::new(
@@ -202,10 +206,14 @@ impl ViewportTools {
     }
     /// Changes handle placement. The host configures its tools body HBox/VBox separately.
     pub fn set_direction(&mut self, direction: FloatingToolDirection) {
-        self.panel_mut().set_direction(direction);
+        if self.panel().snapshot().direction != direction {
+            self.panel_mut().set_direction(direction);
+        }
     }
     pub fn set_corner(&mut self, corner: FloatingToolCorner) {
-        self.panel_mut().set_corner(corner);
+        if self.panel().snapshot().corner != corner {
+            self.panel_mut().set_corner(corner);
+        }
     }
     /// Change only when the viewport's coordinate transform changes, never for a tool move.
     pub fn set_transform_generation(&mut self, generation: u64) {
@@ -311,6 +319,49 @@ impl Widget for ViewportTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_audit_same_floating_preferences_do_not_dirty_the_retained_layers() {
+        let content = ImageViewport::new(cell_graphics::paint_image::ExternalImageId::new());
+        let content_id = content.id();
+        let tools =
+            ViewportTools::new(Box::new(content), Box::new(eui::Button::new("Tools"))).unwrap();
+        let id = tools.id();
+        let panel_id = tools.panel_id();
+        let current = tools.snapshot();
+        let mut scene = UiScene::new(tools);
+        let size = Vec2::new(640., 300.);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let tools = widget.as_any_mut().downcast_mut::<ViewportTools>().unwrap();
+            tools.set_direction(current.direction);
+            tools.set_corner(current.corner);
+        });
+        let same = scene.update(size, UiInput::default());
+        assert_eq!(same.timings.layout_passes, 0);
+        assert!(same.timings.base_mesh_reused);
+        let before = scene.with_widget(panel_id, Widget::bounds).unwrap();
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ViewportTools>()
+                .unwrap()
+                .set_direction(FloatingToolDirection::Vertical);
+        });
+        let changed = scene.update(size, UiInput::default());
+        assert_eq!(changed.timings.layout_passes, 1);
+        assert_ne!(
+            scene.with_widget(panel_id, Widget::bounds).unwrap().size(),
+            before.size()
+        );
+        assert_eq!(
+            scene
+                .with_widget(content_id, Widget::bounds)
+                .unwrap()
+                .size(),
+            size
+        );
+    }
     use crate::{FloatingToolPanelAction, ImageViewport, ImageViewportAction};
     use cell_graphics::paint_image::ExternalImageId;
     use eui::{Button, PointerState, UiAction, UiActionKind, UiInput, UiScene};

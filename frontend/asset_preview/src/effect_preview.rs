@@ -24,6 +24,9 @@ pub struct EffectPreview {
     gpu: Option<PreviewGpu>,
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
+    sampled: Option<(TimeSample, usize)>,
+    #[cfg(test)]
+    sample_evaluations: u64,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -49,12 +52,16 @@ impl Default for EffectPreview {
             gpu: None,
             deferred: false,
             candidate_key: None,
+            sampled: None,
+            #[cfg(test)]
+            sample_evaluations: 0,
         }
     }
 }
 impl EffectPreview {
     pub fn clear_resources(&mut self) {
         self.source = None;
+        self.sampled = None;
         self.candidate_key = None;
         self.program = None;
         self.resources = Default::default();
@@ -133,6 +140,7 @@ impl EffectPreview {
         self.candidate_key = None;
         self.source = Some(snapshot);
         self.program = Some(program);
+        self.sampled = None;
         self.resources = resources;
         self.bounds = bounds;
         self.guide_frame = guide_frame;
@@ -169,6 +177,7 @@ impl EffectPreview {
         let bounds = program_bounds(&program, &self.resources)?;
         let (guide_frame, guide_resources) = path_guides(candidate, bounds);
         self.program = Some(program);
+        self.sampled = None;
         self.bounds = bounds;
         self.guide_frame = guide_frame;
         self.guide_resources = guide_resources;
@@ -176,12 +185,22 @@ impl EffectPreview {
         Ok(())
     }
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
+        if let Some((sample, count)) = self.sampled
+            && sample == time
+        {
+            return Ok(count);
+        }
         let program = self.program.as_ref().ok_or("特效尚未就绪")?;
+        #[cfg(test)]
+        {
+            self.sample_evaluations += 1;
+        }
         let frame = program
             .evaluate(time, &EffectInstance::default())
             .map_err(|e| e.to_string())?;
         let count = frame.particles.len();
         self.frame = frame;
+        self.sampled = Some((time, count));
         Ok(count)
     }
     pub fn suspend_gpu_preparation(&mut self) {

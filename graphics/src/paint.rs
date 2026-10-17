@@ -28,6 +28,46 @@ fn expand_rect(rect: Rect, amount: f32) -> Rect {
     Rect::from_min_max(rect.min - padding, rect.max + padding)
 }
 
+/// Only cull proven disjoint geometry in the current paint coordinate space. Touching edges,
+/// unbounded captures and invalid/unknown bounds retain the existing paint behavior.
+fn bounds_outside_clip(bounds: Rect, clip: Option<Rect>) -> bool {
+    let Some(clip) = clip else {
+        return false;
+    };
+    if !finite_paint_point(bounds.min)
+        || !finite_paint_point(bounds.max)
+        || bounds.min.x > bounds.max.x
+        || bounds.min.y > bounds.max.y
+        || [clip.min.x, clip.min.y, clip.max.x, clip.max.y]
+            .iter()
+            .any(|value| value.is_nan())
+    {
+        return false;
+    }
+    bounds.max.x < clip.min.x
+        || bounds.min.x > clip.max.x
+        || bounds.max.y < clip.min.y
+        || bounds.min.y > clip.max.y
+}
+
+fn points_outside_clip(points: impl IntoIterator<Item = Vec2>, clip: Option<Rect>) -> bool {
+    if clip.is_none() {
+        return false;
+    }
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for point in points {
+        if !finite_paint_point(point) {
+            return false;
+        }
+        min.x = min.x.min(point.x);
+        min.y = min.y.min(point.y);
+        max.x = max.x.max(point.x);
+        max.y = max.y.max(point.y);
+    }
+    bounds_outside_clip(Rect::from_min_max(min, max), clip)
+}
+
 mod geometry;
 
 use geometry::{
@@ -541,7 +581,7 @@ impl UiMeshBuilder {
         stroke: Option<Stroke>,
         clip: Option<Rect>,
     ) -> &mut Self {
-        if let Some(color) = fill {
+        if let Some(color) = fill.filter(|_| !bounds_outside_clip(rect, clip)) {
             let base = self.mesh.vertices.len() as u32;
             let corners = rect.corners();
             for corner in corners {
@@ -579,6 +619,9 @@ impl UiMeshBuilder {
         data: [f32; 4],
         clip: Option<Rect>,
     ) -> &mut Self {
+        if bounds_outside_clip(rect, clip) {
+            return self;
+        }
         let base = self.mesh.vertices.len() as u32;
         let corners = [
             (
@@ -628,6 +671,14 @@ impl UiMeshBuilder {
         fill_center: bool,
         clip: Option<Rect>,
     ) -> &mut Self {
+        if points_outside_clip(
+            cols.iter()
+                .map(|&x| Vec2::new(x, rows[0]))
+                .chain(rows.iter().map(|&y| Vec2::new(cols[0], y))),
+            clip,
+        ) {
+            return self;
+        }
         let base = self.mesh.vertices.len() as u32;
         for row in 0..4 {
             for col in 0..4 {
@@ -866,19 +917,58 @@ impl UiMeshBuilder {
             crate::paint_image::PaintImage::Raster { .. } => crate::paint_image::RASTER_IMAGE_MODE,
             crate::paint_image::PaintImage::External(_) => crate::paint_image::EXTERNAL_IMAGE_MODE,
         };
-        let image_index = self.mesh.paint_images.len() as f32;
-        self.mesh.paint_images.push(image);
-        let center = (rect.min + rect.max) * 0.5;
+        let center = rect.min + (rect.max - rect.min) * 0.5;
         let (sin, cos) = radians.sin_cos();
-        let base = self.mesh.vertices.len() as u32;
-        for (point, uv) in [
+        let corners = [
             (rect.min, Vec2::ZERO),
             (Vec2::new(rect.max.x, rect.min.y), Vec2::new(1.0, 0.0)),
             (rect.max, Vec2::new(1.0, 1.0)),
             (Vec2::new(rect.min.x, rect.max.y), Vec2::new(0.0, 1.0)),
-        ] {
+        ]
+        .map(|(point, uv)| {
             let p = point - center;
             let position = center + Vec2::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+            (position, uv)
+        });
+        if corners.iter().any(|(point, _)| !finite_paint_point(*point)) {
+            return;
+        }
+        if let Some(clip) = clip {
+            let min = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::INFINITY, f32::min),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::INFINITY, f32::min),
+            );
+            let max = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::NEG_INFINITY, f32::max),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            );
+            // Test rotated bounds before retaining the source: an invisible image must not
+            // consume a frame slot or trigger a later CPU/GPU preparation/upload.
+            if !(clip.width() > 0. && clip.height() > 0.)
+                || max.x <= clip.min.x
+                || min.x >= clip.max.x
+                || max.y <= clip.min.y
+                || min.y >= clip.max.y
+            {
+                return;
+            }
+        }
+        let image_index = self.mesh.paint_images.len() as f32;
+        self.mesh.paint_images.push(image);
+        let base = self.mesh.vertices.len() as u32;
+        for (position, uv) in corners {
             self.mesh.vertices.push(
                 Vertex::new(position, color)
                     .with_uv(uv)
@@ -991,6 +1081,9 @@ impl UiMeshBuilder {
         let center = (shadow_rect.min + shadow_rect.max) * 0.5;
         let half = size * 0.5;
         let outer = expand_rect(shadow_rect, blur + 1.0);
+        if bounds_outside_clip(outer, clip) {
+            return self;
+        }
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         for position in [
@@ -1033,6 +1126,9 @@ impl UiMeshBuilder {
         let center = (rect.min + rect.max) * 0.5;
         let half = rect.size() * 0.5;
         let outer = expand_rect(rect, feather.max(0.0) * 0.5 + stroke_width * 0.5);
+        if bounds_outside_clip(outer, clip) {
+            return;
+        }
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         let positions = [
@@ -1230,7 +1326,22 @@ impl UiMeshBuilder {
         blur: f32,
         fill_color: Color32,
     ) -> &mut Self {
-        self.tessellate_convex_polygon_shadow(points, offset, spread, blur, fill_color);
+        self.add_polygon_shadow_with_clip(points, offset, spread, blur, fill_color, None)
+    }
+
+    /// Adds the existing polygon shadow while preserving an ancestor's paint clip.
+    pub fn add_polygon_shadow_with_clip(
+        &mut self,
+        points: &[Vec2],
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        self.tessellate_convex_polygon_shadow_clipped(
+            points, offset, spread, blur, fill_color, clip,
+        );
         self
     }
 
@@ -1243,8 +1354,30 @@ impl UiMeshBuilder {
         blur: f32,
         fill_color: Color32,
     ) -> &mut Self {
+        self.add_rounded_rect_shadow_with_clip(
+            rounded,
+            segments_per_corner,
+            offset,
+            spread,
+            blur,
+            fill_color,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_rounded_rect_shadow_with_clip(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         let points = rounded.to_path(segments_per_corner);
-        self.add_polygon_shadow(&points, offset, spread, blur, fill_color)
+        self.add_polygon_shadow_with_clip(&points, offset, spread, blur, fill_color, clip)
     }
 
     pub fn tessellate_convex_polygon_shadow(
@@ -1254,6 +1387,20 @@ impl UiMeshBuilder {
         spread: f32,
         blur: f32,
         fill_color: Color32,
+    ) -> bool {
+        self.tessellate_convex_polygon_shadow_clipped(
+            points, offset, spread, blur, fill_color, None,
+        )
+    }
+
+    fn tessellate_convex_polygon_shadow_clipped(
+        &mut self,
+        points: &[Vec2],
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+        clip: Option<Rect>,
     ) -> bool {
         let mut base = normalize_polygon(points);
         if base.len() < 3 {
@@ -1273,26 +1420,43 @@ impl UiMeshBuilder {
             return false;
         }
 
-        self.tessellate_convex_polygon(&spread_offset, fill_color, None);
-
         let blur = blur.max(0.0);
+        let outer = (blur > f32::EPSILON).then(|| offset_polygon(&base, spread + blur));
+        let valid_outer = outer
+            .as_ref()
+            .filter(|points| points.len() == spread_offset.len());
+        let clipped = points_outside_clip(
+            spread_offset
+                .iter()
+                .chain(valid_outer.into_iter().flatten())
+                .copied(),
+            clip,
+        );
+        if !clipped {
+            self.tessellate_convex_polygon(&spread_offset, fill_color, clip);
+        }
         if blur <= f32::EPSILON {
             return true;
         }
-
-        let outer = offset_polygon(&base, spread + blur);
-        if outer.len() != spread_offset.len() {
+        let Some(outer) = valid_outer else {
             return false;
+        };
+        if clipped {
+            return true;
         }
 
         let base_index = self.mesh.vertices.len() as u32;
         for &pos in &spread_offset {
-            self.mesh.vertices.push(Vertex::new(pos, fill_color));
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, fill_color).with_clip(clip));
         }
 
         let transparent = fill_color.with_alpha(0);
-        for &pos in &outer {
-            self.mesh.vertices.push(Vertex::new(pos, transparent));
+        for &pos in outer {
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, transparent).with_clip(clip));
         }
 
         let inner_base = base_index;
@@ -1391,13 +1555,16 @@ impl UiMeshBuilder {
     }
 
     pub fn add_text_quad(&mut self, quad: GlyphQuad) -> &mut Self {
-        let start = self.mesh.glyphs.len();
-        self.mesh.glyphs.push(quad);
-        self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
-        self
+        self.add_glyph(quad)
     }
 
     pub fn add_glyph(&mut self, quad: GlyphQuad) -> &mut Self {
+        if bounds_outside_clip(
+            Rect::from_min_max(quad.min, quad.max),
+            Some(Rect::from_min_max(quad.clip_min, quad.clip_max)),
+        ) {
+            return self;
+        }
         let start = self.mesh.glyphs.len();
         self.mesh.glyphs.push(quad);
         self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
@@ -1410,7 +1577,7 @@ impl UiMeshBuilder {
 
     fn tessellate_convex_polygon(&mut self, points: &[Vec2], color: Color32, clip: Option<Rect>) {
         let unique_points = normalize_polygon(points);
-        if unique_points.len() < 3 {
+        if unique_points.len() < 3 || points_outside_clip(unique_points.iter().copied(), clip) {
             return;
         }
         let base = self.mesh.vertices.len() as u32;
@@ -1451,6 +1618,9 @@ impl UiMeshBuilder {
         let outer = offset_polygon(&boundary, half_feather);
         if inner.len() != boundary.len() || outer.len() != boundary.len() {
             self.tessellate_convex_polygon(&boundary, color, clip);
+            return;
+        }
+        if points_outside_clip(inner.iter().chain(&outer).copied(), clip) {
             return;
         }
 
@@ -1558,36 +1728,49 @@ impl UiMeshBuilder {
             let right_outer = -normal * right_outer_offset;
             let left_inner = normal * left_inner_offset;
             let right_inner = -normal * right_inner_offset;
+            let corners = [
+                from + left_inner,
+                from + right_inner,
+                to + left_inner,
+                to + right_inner,
+                from + left_outer,
+                to + left_outer,
+                from + right_outer,
+                to + right_outer,
+            ];
+            if points_outside_clip(corners, clip) {
+                continue;
+            }
             let transparent = stroke.color.with_alpha(0);
             let base = self.mesh.vertices.len() as u32;
             self.mesh
                 .vertices
-                .push(Vertex::new(from + left_inner, stroke.color).with_clip(clip));
+                .push(Vertex::new(corners[0], stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(from + right_inner, stroke.color).with_clip(clip));
+                .push(Vertex::new(corners[1], stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + left_inner, stroke.color).with_clip(clip));
+                .push(Vertex::new(corners[2], stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + right_inner, stroke.color).with_clip(clip));
+                .push(Vertex::new(corners[3], stroke.color).with_clip(clip));
 
             if (left_outer_offset - left_inner_offset).abs() > f32::EPSILON {
                 self.mesh
                     .vertices
-                    .push(Vertex::new(from + left_outer, transparent).with_clip(clip));
+                    .push(Vertex::new(corners[4], transparent).with_clip(clip));
                 self.mesh
                     .vertices
-                    .push(Vertex::new(to + left_outer, transparent).with_clip(clip));
+                    .push(Vertex::new(corners[5], transparent).with_clip(clip));
             }
             if (right_outer_offset - right_inner_offset).abs() > f32::EPSILON {
                 self.mesh
                     .vertices
-                    .push(Vertex::new(from + right_outer, transparent).with_clip(clip));
+                    .push(Vertex::new(corners[6], transparent).with_clip(clip));
                 self.mesh
                     .vertices
-                    .push(Vertex::new(to + right_outer, transparent).with_clip(clip));
+                    .push(Vertex::new(corners[7], transparent).with_clip(clip));
             }
 
             self.mesh.indices.extend_from_slice(&[
@@ -1626,30 +1809,24 @@ impl UiMeshBuilder {
         if stroke.line_cap == LineCap::Round
             && let (Some(start_direction), Some(end_direction)) = (dirs.first(), dirs.last())
         {
-            add_round_cap(
-                &mut self.mesh,
-                RoundCap {
-                    center: points[0],
-                    direction: -*start_direction,
-                    radius: half_width,
-                    feather,
-                    color: stroke.color,
-                    start: true,
-                    clip,
-                },
-            );
-            add_round_cap(
-                &mut self.mesh,
-                RoundCap {
-                    center: *points.last().expect("a stroked polyline has an endpoint"),
-                    direction: *end_direction,
-                    radius: half_width,
-                    feather,
-                    color: stroke.color,
-                    start: false,
-                    clip,
-                },
-            );
+            self.add_round_cap_clipped(RoundCap {
+                center: points[0],
+                direction: -*start_direction,
+                radius: half_width,
+                feather,
+                color: stroke.color,
+                start: true,
+                clip,
+            });
+            self.add_round_cap_clipped(RoundCap {
+                center: *points.last().expect("a stroked polyline has an endpoint"),
+                direction: *end_direction,
+                radius: half_width,
+                feather,
+                color: stroke.color,
+                start: false,
+                clip,
+            });
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
@@ -1680,15 +1857,47 @@ impl UiMeshBuilder {
             points[last] += end_direction * half_width;
         }
 
+        // Reuse the actual miter outline for admission and emission. Do not guess a
+        // width around center points: acute joins can extend far beyond that box.
+        let row = |index: usize| {
+            let miter = polyline_miter(&points, index);
+            [
+                points[index] + miter * outer_half_width,
+                points[index] + miter * inner_half_width,
+                points[index] - miter * inner_half_width,
+                points[index] - miter * outer_half_width,
+            ]
+        };
+        let outline = clip.map(|_| (0..points.len()).map(row).collect::<Vec<_>>());
+        if let Some(outline) = &outline {
+            let radius = Vec2::splat(outer_half_width);
+            let caps = [
+                points[0] - radius,
+                points[0] + radius,
+                points[points.len() - 1] - radius,
+                points[points.len() - 1] + radius,
+            ];
+            let caps = if stroke.line_cap == LineCap::Round {
+                &caps[..]
+            } else {
+                &[]
+            };
+            if points_outside_clip(outline.iter().flatten().chain(caps).copied(), clip) {
+                return;
+            }
+        }
+
         let transparent = stroke.color.with_alpha(0);
         let base = self.mesh.vertices.len() as u32;
         for index in 0..points.len() {
-            let miter = polyline_miter(&points, index);
+            let positions = outline
+                .as_ref()
+                .map_or_else(|| row(index), |rows| rows[index]);
             self.mesh.vertices.extend_from_slice(&[
-                Vertex::new(points[index] + miter * outer_half_width, transparent).with_clip(clip),
-                Vertex::new(points[index] + miter * inner_half_width, stroke.color).with_clip(clip),
-                Vertex::new(points[index] - miter * inner_half_width, stroke.color).with_clip(clip),
-                Vertex::new(points[index] - miter * outer_half_width, transparent).with_clip(clip),
+                Vertex::new(positions[0], transparent).with_clip(clip),
+                Vertex::new(positions[1], stroke.color).with_clip(clip),
+                Vertex::new(positions[2], stroke.color).with_clip(clip),
+                Vertex::new(positions[3], transparent).with_clip(clip),
             ]);
         }
 
@@ -1716,32 +1925,34 @@ impl UiMeshBuilder {
             let start_direction = (points[1] - points[0]).normalize_or_zero();
             let last = points.len() - 1;
             let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
-            add_round_cap(
-                &mut self.mesh,
-                RoundCap {
-                    center: points[0],
-                    direction: -start_direction,
-                    radius: outer_half_width,
-                    feather,
-                    color: stroke.color,
-                    start: true,
-                    clip,
-                },
-            );
-            add_round_cap(
-                &mut self.mesh,
-                RoundCap {
-                    center: points[last],
-                    direction: end_direction,
-                    radius: outer_half_width,
-                    feather,
-                    color: stroke.color,
-                    start: false,
-                    clip,
-                },
-            );
+            self.add_round_cap_clipped(RoundCap {
+                center: points[0],
+                direction: -start_direction,
+                radius: outer_half_width,
+                feather,
+                color: stroke.color,
+                start: true,
+                clip,
+            });
+            self.add_round_cap_clipped(RoundCap {
+                center: points[last],
+                direction: end_direction,
+                radius: outer_half_width,
+                feather,
+                color: stroke.color,
+                start: false,
+                clip,
+            });
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
+    }
+
+    fn add_round_cap_clipped(&mut self, cap: RoundCap) {
+        // The cap helper emits all AA samples within this actual outer circle radius.
+        let bounds = expand_rect(Rect::from_min_max(cap.center, cap.center), cap.radius.abs());
+        if !bounds_outside_clip(bounds, cap.clip) {
+            add_round_cap(&mut self.mesh, cap);
+        }
     }
 
     fn stroke_closed_ring(
@@ -1774,6 +1985,34 @@ impl UiMeshBuilder {
             return;
         }
 
+        // These are the actual emitted rings, including AA and oversized inset strokes.
+        // Logical shape bounds (or a guessed half-width) cannot safely bound this ink.
+        let fringe = |offset: f32| {
+            if feather <= f32::EPSILON || offset.abs() <= f32::EPSILON {
+                return None;
+            }
+            let offset = if offset >= 0.0 {
+                offset + feather
+            } else {
+                offset - feather
+            };
+            let points = offset_polygon(ring, offset);
+            (points.len() == count).then_some(points)
+        };
+        let outer_feather = fringe(outer_offset);
+        let inner_feather = fringe(inner_offset);
+        if points_outside_clip(
+            outer
+                .iter()
+                .chain(&inner)
+                .chain(outer_feather.iter().flatten())
+                .chain(inner_feather.iter().flatten())
+                .copied(),
+            clip,
+        ) {
+            return;
+        }
+
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         for &pos in &outer {
@@ -1801,67 +2040,51 @@ impl UiMeshBuilder {
 
         if feather > f32::EPSILON {
             let transparent = stroke.color.with_alpha(0);
-            if outer_offset.abs() > f32::EPSILON {
-                let outer_feather_offset = if outer_offset >= 0.0 {
-                    outer_offset + feather
-                } else {
-                    outer_offset - feather
-                };
-                let outer_feather = offset_polygon(ring, outer_feather_offset);
-                if outer_feather.len() == count {
-                    let base_feather = self.mesh.vertices.len() as u32;
-                    for &pos in &outer_feather {
-                        self.mesh
-                            .vertices
-                            .push(Vertex::new(pos, transparent).with_clip(clip));
-                    }
-                    for i in 0..count {
-                        let next = (i + 1) % count;
-                        let outer_i = base + i as u32;
-                        let outer_next = base + next as u32;
-                        let feather_i = base_feather + i as u32;
-                        let feather_next = base_feather + next as u32;
-                        self.mesh.indices.extend_from_slice(&[
-                            outer_i,
-                            feather_i,
-                            outer_next,
-                            outer_next,
-                            feather_i,
-                            feather_next,
-                        ]);
-                    }
+            if let Some(outer_feather) = outer_feather {
+                let base_feather = self.mesh.vertices.len() as u32;
+                for &pos in &outer_feather {
+                    self.mesh
+                        .vertices
+                        .push(Vertex::new(pos, transparent).with_clip(clip));
+                }
+                for i in 0..count {
+                    let next = (i + 1) % count;
+                    let outer_i = base + i as u32;
+                    let outer_next = base + next as u32;
+                    let feather_i = base_feather + i as u32;
+                    let feather_next = base_feather + next as u32;
+                    self.mesh.indices.extend_from_slice(&[
+                        outer_i,
+                        feather_i,
+                        outer_next,
+                        outer_next,
+                        feather_i,
+                        feather_next,
+                    ]);
                 }
             }
 
-            if inner_offset.abs() > f32::EPSILON {
-                let inner_feather_offset = if inner_offset >= 0.0 {
-                    inner_offset + feather
-                } else {
-                    inner_offset - feather
-                };
-                let inner_feather = offset_polygon(ring, inner_feather_offset);
-                if inner_feather.len() == count {
-                    let base_feather = self.mesh.vertices.len() as u32;
-                    for &pos in &inner_feather {
-                        self.mesh
-                            .vertices
-                            .push(Vertex::new(pos, transparent).with_clip(clip));
-                    }
-                    for i in 0..count {
-                        let next = (i + 1) % count;
-                        let inner_i = inner_base + i as u32;
-                        let inner_next = inner_base + next as u32;
-                        let feather_i = base_feather + i as u32;
-                        let feather_next = base_feather + next as u32;
-                        self.mesh.indices.extend_from_slice(&[
-                            inner_i,
-                            inner_next,
-                            feather_i,
-                            inner_next,
-                            feather_next,
-                            feather_i,
-                        ]);
-                    }
+            if let Some(inner_feather) = inner_feather {
+                let base_feather = self.mesh.vertices.len() as u32;
+                for &pos in &inner_feather {
+                    self.mesh
+                        .vertices
+                        .push(Vertex::new(pos, transparent).with_clip(clip));
+                }
+                for i in 0..count {
+                    let next = (i + 1) % count;
+                    let inner_i = inner_base + i as u32;
+                    let inner_next = inner_base + next as u32;
+                    let feather_i = base_feather + i as u32;
+                    let feather_next = base_feather + next as u32;
+                    self.mesh.indices.extend_from_slice(&[
+                        inner_i,
+                        inner_next,
+                        feather_i,
+                        inner_next,
+                        feather_next,
+                        feather_i,
+                    ]);
                 }
             }
         }
@@ -2006,7 +2229,61 @@ fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
 }
 
 #[cfg(test)]
+#[path = "paint/clipping_tests.rs"]
+mod clipping_tests;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn clipped_prepared_images_do_not_retain_sources_or_consume_mesh_slots() {
+        use crate::paint_image::PaintImage;
+        use std::sync::Arc;
+        let pixels: Arc<[u8]> = vec![255; 16].into();
+        let image = || PaintImage::Raster {
+            pixels: pixels.clone(),
+            width: 2,
+            height: 2,
+        };
+        let mut builder = UiMeshBuilder::new();
+        let clip = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        // Enough hidden draws to exhaust the per-mesh image limit before the fix.
+        for i in 0..5000 {
+            builder.add_prepared_image(
+                image(),
+                Rect::from_min_max(
+                    Vec2::new(200. + i as f32, 10.),
+                    Vec2::new(220. + i as f32, 30.),
+                ),
+                Color32::white(),
+                Some(clip),
+                0.,
+            );
+        }
+        assert_eq!(
+            Arc::strong_count(&pixels),
+            1,
+            "clipped images must not retain CPU pixel payloads"
+        );
+        // Only the rotated bounds enter the viewport: testing the source rect is incorrect.
+        builder.add_prepared_image(
+            image(),
+            Rect::from_min_max(Vec2::new(101., 40.), Vec2::new(105., 60.)),
+            Color32::white(),
+            Some(clip),
+            std::f32::consts::FRAC_PI_2,
+        );
+        builder.add_prepared_image(
+            image(),
+            Rect::from_min_max(Vec2::new(90., 20.), Vec2::new(120., 40.)),
+            Color32::white(),
+            Some(clip),
+            0.,
+        );
+        let mesh = builder.finish();
+        assert_eq!(mesh.paint_images.len(), 2);
+        assert_eq!(mesh.vertices.len(), 8);
+        assert_eq!(mesh.indices.len(), 12);
+    }
     use super::*;
     use std::fs;
 

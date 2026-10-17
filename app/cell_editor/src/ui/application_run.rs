@@ -76,16 +76,35 @@ impl CellEditor {
             .as_ref()
             .unwrap_or(&self.application_run_ui.status)
             .clone();
-        self.with_workbench_mut(|workbench| {
-            if diagnostic.is_some()
-                || previous
-                    .as_ref()
-                    .is_some_and(|message| workbench.chrome().status_left == *message)
-            {
-                workbench.chrome_mut().status_left = status;
-            }
-        });
-        if let Some(id) = self.application_run_ui.view {
+        let update_status =
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.workbench, |widget| {
+                    let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                    workbench.chrome().status_left != status
+                        && (diagnostic.is_some()
+                            || previous
+                                .as_ref()
+                                .is_some_and(|message| workbench.chrome().status_left == *message))
+                })
+                == Some(true);
+        if update_status {
+            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+        }
+        if let Some(id) = self.application_run_ui.view
+            && self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::application_run_surface::ApplicationRunSurface>()
+                        .is_some_and(|surface| !surface.has_diagnostic(&diagnostic))
+                })
+                == Some(true)
+        {
             self.declarative
                 .runtime_mut()
                 .scene_mut()

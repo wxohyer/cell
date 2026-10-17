@@ -296,7 +296,10 @@ impl ProjectBrowser {
         let mut hit = None;
         let mut start_entries = None;
         if let UiEventKind::Pointer(pointer) = &event.kind {
+            // Overlay scrollbars occupy the same viewport as resource rows. Only the
+            // row Widget may arm a resource drag; its ScrollView owns scrollbar capture.
             if pointer.kind == PointerEventKind::Down
+                && (ctx.target() == self.asset_view_id() || ctx.target() == self.source_tree_id())
                 && !self.context_menu.is_visible()
                 && self.rename_target.is_none()
             {

@@ -318,6 +318,8 @@ struct LogStore {
     sequence_index: HashMap<u64, usize>,
     query_folded: String,
     kinds: Vec<LogKind>,
+    #[cfg(test)]
+    visible_rebuilds: usize,
 }
 
 impl LogStore {
@@ -360,11 +362,16 @@ impl LogStore {
         if self.rows[index] == row {
             return false;
         }
+        let was_visible = self.contains_visible_sequence(row.sequence);
+        if self.rows[index].text != row.text {
+            self.display_text[index] = compact_text(&row.text);
+            self.search_text[index] = self.display_text[index].to_lowercase();
+        }
+        let is_visible = self.matches_cached(row.kind, &self.search_text[index]);
         self.rows[index] = row;
-        self.display_text[index] = compact_text(&self.rows[index].text);
-        self.search_text[index] = self.display_text[index].to_lowercase();
-        self.sequence_text[index] = format_sequence(self.rows[index].sequence);
-        self.rebuild_visible();
+        if was_visible != is_visible {
+            self.rebuild_visible();
+        }
         true
     }
 
@@ -471,6 +478,10 @@ impl LogStore {
     }
 
     fn rebuild_visible(&mut self) {
+        #[cfg(test)]
+        {
+            self.visible_rebuilds += 1;
+        }
         self.visible_indices.clear();
         self.visible_rank.clear();
         for (index, row) in self.rows.iter().enumerate() {
@@ -617,17 +628,21 @@ impl LogBody {
         appended
     }
 
-    /// Updates a matching sequence or appends it when absent. Returns true when
-    /// an existing row was replaced.
+    /// Updates a matching sequence or appends it when absent. Returns whether an
+    /// existing row was replaced and whether visible content height changed.
     fn upsert(&mut self, row: LogEntry) -> (bool, bool) {
         let existed = self.store.sequence_index.contains_key(&row.sequence);
+        let was_visible = self.store.contains_visible_sequence(row.sequence);
+        let visible_count = self.filtered_count();
+        let sequence = row.sequence;
         let changed = self.store.upsert(row);
+        let geometry_changed = visible_count != self.filtered_count();
         if changed || !existed {
             self.validate_selection();
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.dirty |= was_visible || self.store.contains_visible_sequence(sequence);
+            self.layout_dirty |= geometry_changed;
         }
-        (existed && changed, changed || !existed)
+        (existed && changed, geometry_changed)
     }
 
     /// Retains at most the newest `max_rows` entries.
@@ -711,9 +726,8 @@ impl LogBody {
         let origin_y = self.bounds.min.y + self.style.content_padding;
         let row_height = self.style.row_height.max(1.0);
         let count = self.filtered_count();
-        let first =
-            (((viewport.min.y - origin_y) / row_height).floor() as isize - 1).max(0) as usize;
-        let end = (((viewport.max.y - origin_y) / row_height).ceil() as isize + 1).max(0) as usize;
+        let first = ((viewport.min.y - origin_y) / row_height).floor().max(0.0) as usize;
+        let end = ((viewport.max.y - origin_y) / row_height).ceil().max(0.0) as usize;
         let range = first.min(count)..end.min(count);
         range.filter_map(|visible_index| {
             self.store
@@ -990,7 +1004,7 @@ impl LogView {
     }
 
     pub fn apply_style_patch(&mut self, patch: LogViewStylePatch) {
-        self.body_mut().apply_style_patch(patch);
+        self.body_mut_untracked().apply_style_patch(patch);
     }
 
     pub fn scroll_style_mut(&mut self) -> &mut PanelStyle {
@@ -1032,8 +1046,8 @@ impl LogView {
 
     pub fn upsert(&mut self, row: LogEntry) -> bool {
         let follow_tail = self.follow_tail && self.is_at_tail();
-        let (replaced, changed) = self.body_mut_untracked().upsert(row);
-        if changed {
+        let (replaced, geometry_changed) = self.body_mut_untracked().upsert(row);
+        if geometry_changed {
             self.commit_data_layout_change(follow_tail);
         }
         replaced
@@ -1141,7 +1155,7 @@ impl LogView {
         (!text.is_empty()).then_some(text)
     }
 
-    /// Actual rows visited by the most recent paint, after clipping and overscan.
+    /// Actual rows visited by the most recent paint, after clipping.
     pub fn last_rendered_row_count(&self) -> usize {
         self.body().rendered_rows.get()
     }
@@ -1256,7 +1270,16 @@ impl LogView {
                 self.scroll_by(Vec2::new(0., page * repeats));
             }
             eui::UiKey::Home => self.set_scroll_offset(Vec2::new(self.scroll_offset().x, 0.)),
-            eui::UiKey::End => self.scroll_to_end(),
+            eui::UiKey::End => {
+                if self.scroll.invalidation().needs_layout() {
+                    self.scroll_to_end();
+                } else {
+                    self.set_scroll_offset(Vec2::new(
+                        self.scroll_offset().x,
+                        self.vertical_scroll_range(),
+                    ));
+                }
+            }
             _ => return false,
         }
         true
@@ -1380,7 +1403,6 @@ impl Widget for LogView {
             UiEventKind::Key(key) => {
                 if self.navigate_key(key.key, key.repeat_count) {
                     ctx.request_paint();
-                    ctx.request_layout();
                     ctx.stop_propagation();
                 }
             }
@@ -1443,7 +1465,24 @@ impl Widget for LogBody {
         let meta_request = FontRequest::role(self.style.meta_font_role);
         let message_request = FontRequest::role(self.style.message_font_role);
         let viewport = renderer.clip_rect().unwrap_or(self.viewport);
+        if viewport.width() <= 0.0 || viewport.height() <= 0.0 {
+            return;
+        }
         for (visible_index, row) in self.visible_rows_in(viewport) {
+            let y = self.bounds.min.y
+                + self.style.content_padding
+                + visible_index as f32 * self.style.row_height;
+            let rect = Rect::from_min_max(
+                Vec2::new(self.bounds.min.x + 2.0, y),
+                Vec2::new(self.bounds.max.x - 6.0, y + self.style.row_height),
+            );
+            if rect.max.x <= viewport.min.x
+                || rect.min.x >= viewport.max.x
+                || rect.max.y <= viewport.min.y
+                || rect.min.y >= viewport.max.y
+            {
+                continue;
+            }
             let count = self.rendered_rows.get();
             if count == 0 {
                 self.rendered_range.set((visible_index, visible_index + 1));
@@ -1452,13 +1491,6 @@ impl Widget for LogBody {
                     .set((self.rendered_range.get().0, visible_index + 1));
             }
             self.rendered_rows.set(count + 1);
-            let y = self.bounds.min.y
-                + self.style.content_padding
-                + visible_index as f32 * self.style.row_height;
-            let rect = Rect::from_min_max(
-                Vec2::new(self.bounds.min.x + 2.0, y),
-                Vec2::new(self.bounds.max.x - 6.0, y + self.style.row_height),
-            );
             let (color, background, label) = self.palette(row.kind);
             if let Some(background) = background {
                 renderer.draw_rect(rect, Some(background), None);
@@ -1684,6 +1716,357 @@ mod tests {
 
     fn row(sequence: u64) -> LogEntry {
         LogEntry::new(sequence, LogKind::Info, format!("row {sequence}"))
+    }
+
+    #[test]
+    fn audit_regression_keyboard_scroll_only_paints_and_does_not_leave_a_pending_tail_jump() {
+        let mut view = LogView::new();
+        view.set_rows((0..100).map(row));
+        view.select_all();
+        let selection = view.selected_text();
+        let row_height = view.style().row_height;
+        let id = view.id();
+        let mut scene = UiScene::new(view);
+        let size = Vec2::new(480., 160.);
+        scene.update(size, UiInput::default());
+        scene.request_focus(id);
+        scene.update(size, UiInput::default());
+        let range = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .vertical_scroll_range()
+            })
+            .unwrap();
+        let page = size.y - row_height;
+        for (key, expected) in [
+            (eui::UiKey::Home, 0.),
+            (eui::UiKey::ArrowUp, 0.),
+            (eui::UiKey::ArrowDown, row_height),
+            (eui::UiKey::PageDown, row_height + page),
+            (eui::UiKey::End, range),
+            (eui::UiKey::PageUp, range - page),
+            (eui::UiKey::ArrowUp, range - page - row_height),
+        ] {
+            let frame = scene.update_with_event(
+                size,
+                UiInput::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+            assert_eq!(frame.timings.layout_passes, 0, "{key:?}");
+            scene
+                .with_widget(id, |widget| {
+                    let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                    assert!((view.scroll_offset().y - expected).abs() < 0.01, "{key:?}");
+                    assert_eq!(view.selected_text(), selection);
+                })
+                .unwrap();
+        }
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                assert!(!view.is_at_tail());
+                assert!(!view.pending_follow_tail);
+            })
+            .unwrap();
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
+                view.append(row(100));
+            })
+            .unwrap();
+        scene.update(size, UiInput::default());
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                assert!((view.scroll_offset().y - (range - page - row_height)).abs() < 0.01);
+            })
+            .unwrap();
+        scene.update_with_event(
+            size,
+            UiInput::default(),
+            UiEventKind::Key(eui::UiKeyEvent {
+                key: eui::UiKey::End,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<LogView>()
+                    .unwrap()
+                    .append(row(101));
+            })
+            .unwrap();
+        scene.update(size, UiInput::default());
+        scene
+            .with_widget(id, |widget| {
+                assert!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<LogView>()
+                        .unwrap()
+                        .is_at_tail()
+                )
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn audit_regression_style_patch_same_value_is_clean_colors_only_paint_and_geometry_relayouts() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..100).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(480., 160.));
+        view.mark_clean();
+        view.apply_style_patch(LogViewStylePatch {
+            message_text: Some(view.style().message_text),
+            ..Default::default()
+        });
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Clean);
+        view.apply_style_patch(LogViewStylePatch {
+            message_text: Some(Color32::from_rgb(255, 255, 255)),
+            ..Default::default()
+        });
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Paint);
+        view.mark_clean();
+        view.apply_style_patch(LogViewStylePatch {
+            row_height: Some(view.style().row_height + 4.),
+            ..Default::default()
+        });
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Layout);
+        let id = view.id();
+        let mut scene = UiScene::new(view);
+        let size = Vec2::new(480., 160.);
+        scene.update(size, UiInput::default());
+        let range = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .vertical_scroll_range()
+            })
+            .unwrap();
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
+                view.apply_style_patch(LogViewStylePatch {
+                    message_text: Some(Color32::from_rgb(3, 5, 7)),
+                    ..Default::default()
+                });
+            })
+            .unwrap();
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.timings.base_mesh_reused);
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
+                view.apply_style_patch(LogViewStylePatch {
+                    row_height: Some(view.style().row_height + 4.),
+                    ..Default::default()
+                });
+            })
+            .unwrap();
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 1);
+        scene
+            .with_widget(id, |widget| {
+                assert!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<LogView>()
+                        .unwrap()
+                        .vertical_scroll_range()
+                        > range
+                )
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn audit_regression_offscreen_log_rows_do_not_enter_font_layout_and_partial_edges_still_paint()
+    {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows([
+            LogEntry::new(0, LogKind::Error, "above exclusive long label"),
+            LogEntry::new(1, LogKind::Info, "visible unique label"),
+            LogEntry::new(2, LogKind::Success, "below exclusive long label"),
+        ]);
+        view.layout(Vec2::new(31., 55.), Vec2::new(480., 160.));
+        let row_top =
+            view.body().bounds.min.y + view.style().content_padding + view.style().row_height;
+        let clip = Rect::from_min_max(
+            Vec2::new(31., row_top),
+            Vec2::new(511., row_top + view.style().row_height),
+        );
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let destination =
+            Rect::from_min_max(Vec2::new(11., 17.), Vec2::new(11., 17.) + clip.size());
+        renderer.render_translated_clipped(destination, destination.min - clip.min, |renderer| {
+            renderer.render_widget(view.body());
+        });
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.glyphs.is_empty());
+        assert_eq!(view.last_rendered_row_range(), 1..2);
+        assert_eq!(
+            font.text_layout_cache_stats().1,
+            3,
+            "only sequence, kind and message for one row"
+        );
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.push_clip(Rect::from_min_max(
+            Vec2::new(0., row_top - 2.),
+            Vec2::new(480., row_top + 2.),
+        ));
+        renderer.render_widget(view.body());
+        renderer.into_mesh();
+        assert_eq!(view.last_rendered_row_range(), 0..2);
+        for clip in [
+            Rect::from_min_max(Vec2::new(512., row_top), Vec2::new(600., row_top + 10.)),
+            Rect::from_min_max(Vec2::new(32., row_top), Vec2::new(32., row_top + 10.)),
+        ] {
+            let mut renderer = Renderer::new(&mut font, None);
+            renderer.push_clip(clip);
+            renderer.render_widget(view.body());
+            assert!(renderer.into_mesh().glyphs.is_empty());
+            assert_eq!(view.last_rendered_row_count(), 0);
+        }
+    }
+
+    #[test]
+    fn audit_regression_progress_upsert_only_paints_without_rebuilding_filter_or_changing_selection()
+     {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..1000).map(|sequence| {
+            LogEntry::new(sequence, LogKind::Pending, format!("task {sequence}"))
+                .with_progress(Some(0.1))
+        }));
+        view.set_filter("task", vec![LogKind::Pending]);
+        view.select_all();
+        let id = view.id();
+        let mut scene = UiScene::new(view);
+        let size = Vec2::new(480., 160.);
+        let before_mesh = scene.update(size, UiInput::default()).mesh;
+        let before = scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                (
+                    view.body().store.visible_rebuilds,
+                    view.vertical_scroll_range(),
+                    view.selected_text(),
+                    view.body().store.display_text[2].as_ptr() as usize,
+                    view.body().store.search_text[2].as_ptr() as usize,
+                    view.body().store.sequence_text[2].as_ptr() as usize,
+                )
+            })
+            .unwrap();
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
+                assert!(
+                    view.upsert(
+                        LogEntry::new(2, LogKind::Pending, "task 2").with_progress(Some(0.8))
+                    )
+                );
+                assert_eq!(view.body().store.visible_rebuilds, before.0);
+                assert_eq!(
+                    view.body().store.display_text[2].as_ptr() as usize,
+                    before.3
+                );
+                assert_eq!(view.body().store.search_text[2].as_ptr() as usize, before.4);
+                assert_eq!(
+                    view.body().store.sequence_text[2].as_ptr() as usize,
+                    before.5
+                );
+            })
+            .unwrap();
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.timings.base_mesh_reused);
+        assert_ne!(
+            frame.mesh.vertices, before_mesh.vertices,
+            "progress fill geometry changes"
+        );
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                assert_eq!(view.vertical_scroll_range(), before.1);
+                assert_eq!(view.selected_text(), before.2);
+                assert_eq!(view.filtered_count(), 1000);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn audit_regression_upsert_text_kind_filter_membership_and_hidden_rows_remain_consistent() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_filter("task", vec![LogKind::Pending]);
+        view.set_rows(
+            (0..5).map(|sequence| {
+                LogEntry::new(sequence, LogKind::Pending, format!("task {sequence}"))
+            }),
+        );
+        view.layout(Vec2::ZERO, Vec2::new(480., 80.));
+        view.mark_clean();
+        let rebuilds = view.body().store.visible_rebuilds;
+        assert!(view.upsert(LogEntry::new(2, LogKind::Pending, "task renamed")));
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Paint);
+        assert_eq!(view.body().store.visible_rebuilds, rebuilds);
+        assert_eq!(view.body().store.display(2), Some("task renamed"));
+        view.mark_clean();
+        assert!(view.upsert(LogEntry::new(2, LogKind::Success, "task renamed")));
+        assert_eq!(view.filtered_count(), 4);
+        assert_eq!(view.body().store.visible_position(3), Some(2));
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Layout);
+        view.layout(Vec2::ZERO, Vec2::new(480., 80.));
+        view.mark_clean();
+        let rebuilds = view.body().store.visible_rebuilds;
+        assert!(
+            view.upsert(
+                LogEntry::new(2, LogKind::Success, "task renamed").with_progress(Some(0.9))
+            )
+        );
+        assert_eq!(view.body().store.visible_rebuilds, rebuilds);
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Clean);
+        assert!(view.upsert(LogEntry::new(2, LogKind::Pending, "does not match")));
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Clean);
+        assert_eq!(view.filtered_count(), 4);
+        assert!(view.upsert(LogEntry::new(2, LogKind::Pending, "task returns")));
+        assert_eq!(view.filtered_count(), 5);
+        assert_eq!(view.body().store.visible_position(2), Some(2));
+        assert_eq!(view.body().store.visible_position(3), Some(3));
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Layout);
+        view.select_all();
+        assert!(view.selected_text().unwrap().contains("task returns"));
+        view.upsert(LogEntry::new(
+            0,
+            LogKind::Info,
+            "task selected endpoint removed",
+        ));
+        assert!(view.selected_text().is_none());
+        view.layout(Vec2::ZERO, Vec2::new(480., 80.));
+        view.mark_clean();
+        let count = view.filtered_count();
+        assert!(!view.upsert(LogEntry::new(20, LogKind::Info, "task hidden append")));
+        assert_eq!(view.filtered_count(), count);
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Clean);
+        assert!(!view.upsert(LogEntry::new(21, LogKind::Pending, "task visible append")));
+        assert_eq!(view.filtered_count(), count + 1);
+        assert_eq!(view.body().invalidation(), WidgetInvalidation::Layout);
     }
 
     #[test]

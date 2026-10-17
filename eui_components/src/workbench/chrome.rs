@@ -90,6 +90,10 @@ impl Workbench {
                 control_corner_radius: self.style.layout_control_corner_radius,
             },
         );
+        self.sync_status_bar_presentation();
+    }
+
+    pub(super) fn sync_status_bar_presentation(&mut self) {
         self.bottom_bar.set_presentation(
             &self.chrome.status_left,
             &self.chrome.status_right,

@@ -2226,9 +2226,11 @@
       "category": "resources",
       "tags": [
         "animation",
-        "scene"
+        "scene",
+        "clip",
+        "keyframe"
       ],
-      "description": "Animation",
+      "description": "Animation clip with keyframe",
       "source": {
         "kind": "svg",
         "path": "assets/resources/animation.svg"
@@ -4984,6 +4986,29 @@
             "path": "assets/editor/variants/16/function-impure.svg"
           }
         }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/audio",
+      "category": "resources",
+      "tags": [
+        "audio",
+        "sound",
+        "speaker"
+      ],
+      "description": "Audio resource",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/audio.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
       ],
       "license": "Cell-owned"
     }

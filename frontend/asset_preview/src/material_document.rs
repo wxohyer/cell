@@ -232,7 +232,7 @@ impl MaterialDocument {
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
         } else if self.preview.resources_pending() {
-            "材质草稿资源准备中；当前画面尚未切换到新候选".into()
+            "材质预览资源准备中；当前画面尚未切换到新候选".into()
         } else if let Ok(Some(input)) = self.effective_input() {
             let material = input.source.baseline_metadata().ok();
             let description = match &self.overlay_update {
@@ -263,21 +263,29 @@ impl MaterialDocument {
                 .filter(|_| source_status.eligible)
                 .map(|overlay| overlay.metadata().as_ref())
                 .or_else(|| material.map(Arc::as_ref));
-            let approximation =
-                crate::render_recipe_data::raster_approximation_text(current_material);
+            let parameters_only = source_status.kind == MaterialPreviewSourceKind::AuthorParameters;
+            let approximation = (!parameters_only)
+                .then(|| crate::render_recipe_data::raster_approximation_text(current_material))
+                .flatten();
             let description = match approximation {
                 Some(note) => format!("{description}\n{note}"),
                 None => description,
             };
+            let texture_count = self
+                .overlay_update
+                .as_ref()
+                .ok()
+                .and_then(|overlay| overlay.as_ref())
+                .map(|overlay| overlay.metadata().textures.len())
+                .or_else(|| material.map(|m| m.textures.len()))
+                .unwrap_or(0);
+            let texture_status = if parameters_only {
+                format!("{texture_count} 张作者贴图待加载 · 当前仅显示基础 PBR 参数")
+            } else {
+                format!("{texture_count} 张贴图")
+            };
             format!(
-                "{description}\n{} 张贴图 · 曝光 {:+.1} EV\n拖动旋转 / 右键平移 / 滚轮缩放",
-                self.overlay_update
-                    .as_ref()
-                    .ok()
-                    .and_then(|overlay| overlay.as_ref())
-                    .map(|overlay| overlay.metadata().textures.len())
-                    .or_else(|| material.map(|m| m.textures.len()))
-                    .unwrap_or(0),
+                "{description}\n{texture_status} · 曝光 {:+.1} EV\n拖动旋转 / 右键平移 / 滚轮缩放",
                 self.exposure_ev
             )
         } else {
@@ -285,6 +293,7 @@ impl MaterialDocument {
         };
         let source_label = match source_status.kind {
             MaterialPreviewSourceKind::Saved => "保存版本",
+            MaterialPreviewSourceKind::AuthorParameters => "作者基础参数 · 贴图准备中",
             MaterialPreviewSourceKind::Author => "作者参数",
             MaterialPreviewSourceKind::Draft => "临时参数草稿",
             MaterialPreviewSourceKind::Submitted => "已提交候选 · 等待回执",
@@ -401,6 +410,21 @@ impl MaterialDocument {
             return overlay.status();
         }
         match &input.source {
+            MaterialPreviewSource::AuthorParameters(anchor) => {
+                let key = anchor.key();
+                MaterialPreviewSourceStatus {
+                    kind: MaterialPreviewSourceKind::AuthorParameters,
+                    eligible: true,
+                    version: Some(crate::material_inspector::MaterialAuthorVersion {
+                        project: key.project,
+                        asset: key.asset,
+                        project_revision: key.project_revision,
+                        author_revision: key.author_revision,
+                    }),
+                    generation: None,
+                    reason: None,
+                }
+            }
             MaterialPreviewSource::Saved(_) => MaterialPreviewSourceStatus {
                 kind: MaterialPreviewSourceKind::Saved,
                 eligible: true,
@@ -606,11 +630,11 @@ impl MaterialDocument {
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
-        if !self.active {
-            return;
-        }
         if !self.preview_source_status().eligible {
             frame.images.unregister(self.image);
+            return;
+        }
+        if !self.active {
             return;
         }
         if self.render_error.is_some() {
@@ -635,12 +659,18 @@ impl MaterialDocument {
                 view_generation: 0,
             });
         // A preview failure belongs to this tab, not the Scene editor's write gate.
+        let resources_pending = self.preview.resources_pending();
         if let Err(error) = self
             .preview
             .encode_source(frame, self.image, bounds, &input, lease)
         {
             frame.images.unregister(self.image);
             self.render_error = Some(error);
+            self.feedback_pending = true;
+        }
+        if resources_pending != self.preview.resources_pending() {
+            // GPU preparation completes after the author/read projection has
+            // settled. Publish that transition even when there is no new input.
             self.feedback_pending = true;
         }
     }

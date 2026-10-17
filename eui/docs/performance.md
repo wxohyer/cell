@@ -32,12 +32,30 @@ Arc，不复制 vertex、index、glyph 或诊断 range。普通子树变化时�
 Portal owner 集合变化会强制重建静态部分，避免层级、命中、焦点和绘制生命周期分离。
 高频诊断面板使用 `PassThrough` Portal：指标刷新只截断并追加浮层尾部，不能通过普通
 Label binding 每隔固定时间重建完整基础场景。
+Scene 的保守输入路由失效不等于 mesh 变化。静态 base、完整浮层栈／原 descriptor、
+owner 活动子树、焦点作用域和字体／图片／图标资格均未变时，直接复用已经合成的最终
+Arc，不对它执行 copy-on-write、截断或重新追加静态 Portal。`UiFrame.mesh_changed` 与
+`mesh_rebuilt` 反映是否实际重合成；cursor、焦点、IME 与 Action 输出继续按完整输入路径处理。
+变化判断比较有界浮层／焦点／资源元数据，不逐帧比较整个 mesh 的顶点／字形内容。
+显式 `EventContext::request_paint` 与保守路由观察分开处理：当前帧保留请求者身份；
+基础树来源真正重绘 base，Portal 后代来源重绘所属浮层并继续复用 base。自定义控件即使
+未保留 `is_dirty` 标记，显式 Paint 请求也不能被最终 mesh 复用判定吞掉。
+
 Drawer 在进入边界安排一次最终内容矩形，动画阶段仅平移 Portal mesh 并更新遮罩透明度；
 退出到完全折叠时再请求一次布局以同步 Overlay 与焦点索引。应用处理 Action 后改变动画
 目标时，宿主还会读取 `UiRuntime::needs_frame()`，避免使用改变前的 `UiFrame` 状态错误休眠。
 
 `RetainerPanel` 仍用于显式隔离昂贵业务子树；它不是修复普通 Widget 性能的必需包装器。
 所有常规缓存都必须在无 Retainer 时成立。
+屏外或隐藏的 Retainer 未在当前帧绘制时，只保留内部缓存重绘债；这笔债不报告 Scene 的
+Paint 失效，也不让无视觉变化的指针移动重建基础 mesh。滚动／重新显示所触发的正常绘制
+仍检查该缓存债及字体、图片、图标资格，暴露时更新缓存，保留原控件与草稿身份。
+
+即时 `UiScene::render` 与显式 `mesh_snapshot` 在一次布局后只准备一遍浮层几何；纯 Paint
+变化仍准备一次。真正的根布局会退休静态 base checkpoint，不能因容器在安排后已消费
+Layout 标记而复用上一轮的几何或可见性。诊断快照若改变了真实布局尺寸，会同时使原 live mesh 失效，避免随后
+同尺寸 render 错误复用旧尺寸网格。TabView 的颜色／悬停／按下反馈报告 Paint，切换活动页
+仍报告 Layout 并更新活动输入／焦点路径。
 
 ## GPU 合批与增量上传
 

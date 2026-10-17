@@ -1,0 +1,59 @@
+{
+  "baseline": "c4a8955240f82e6c5191a2609154cfac4c81436c plus prior EUI audit fixes recorded in report.json",
+  "production_stable": true,
+  "issue": "Conservative input routing marks Scene dirty even when Renderer content is unchanged; final composition previously COW-cloned/truncated the shared mesh and rendered static Portals again.",
+  "before": {
+    "log": "before-static-portal.log",
+    "renderer_output_identical": true,
+    "mesh_changed": true,
+    "base_mesh_reused": true,
+    "portal_draws": 2,
+    "initial_portal_draws": 1,
+    "comparison_fields": [
+      "vertices",
+      "indices",
+      "glyphs",
+      "primitives",
+      "draw_ranges",
+      "font_mapping",
+      "image_mapping",
+      "PaintImage variant and Arc identity or ExternalImageId"
+    ]
+  },
+  "after": {
+    "outside_pointer_steps": 8,
+    "renderer_output_identical_steps": 8,
+    "same_arc_steps": 8,
+    "mesh_changed_steps": 0,
+    "repeated_portal_draws": 0,
+    "cursor_default_preserved": true,
+    "regression": "widgets::scene::performance_regression_tests::pointer_motion_with_static_portal_preserves_the_exact_final_renderer_output"
+  },
+  "qualification": [
+    "valid clean static base and icon stamp",
+    "complete ordered OverlayEntry plus original owner OverlayDescriptor",
+    "each overlay active subtree invalidation and frame demand",
+    "focused widget, visible focus, window focus, scope roots and keyboard overlay",
+    "full font and image TextureVersion including pixel revision and image limit revision"
+  ],
+  "explicit_paint": {
+    "semantics": "Frame-local owner tracking retains explicit EventContext Paint; base source redraws base, Portal descendants redraw overlay while retaining base",
+    "regression": "widgets::scene::performance_regression_tests::explicit_event_paint_without_dirty_flag_updates_base_or_portal_output",
+    "actual_renderer_color_change": true,
+    "original_capture_regression_preserved": true
+  },
+  "validation": {
+    "command": "cargo test --locked -p eui --lib",
+    "passed": 649,
+    "failed": 0,
+    "ignored": 1,
+    "seconds": 51.03,
+    "log": "after-final-composition-tests-rerun.log",
+    "diff_check": "passed"
+  },
+  "limits": [
+    "No production full-mesh equality comparison was added; equality assertions exist only in tests",
+    "No native application operated or GPU timing claimed by this agent",
+    "Consumer Showcase all-page comparison and integrated application/wasm validation remain root-owned"
+  ]
+}

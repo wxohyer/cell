@@ -113,21 +113,43 @@ impl Widget for SurfaceLayer {
         }
     }
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        visit(self.child.as_ref());
+        if self.visibility().participates_in_layout() {
+            visit(self.child.as_ref());
+        }
     }
     fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visibility().participates_in_layout() {
+            visit(self.child.as_mut());
+        }
+    }
+    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        visit(self.child.as_ref());
+    }
+    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
         visit(self.child.as_mut());
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.last != self.views.surface() || self.child.is_dirty()
+        self.dirty || self.last != self.views.surface()
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.last != self.views.surface() {
+            // Showing/hiding a retained surface changes active geometry and focus.
+            eui::WidgetInvalidation::Layout
+        } else if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.last = self.views.surface();
-        self.child.mark_clean();
+        if self.visibility().participates_in_layout() {
+            self.child.mark_clean();
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -186,7 +208,16 @@ impl Widget for AuthorSurfaces {
         eui::HitTestBehavior::ChildrenOnly
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.children.iter().any(Widget::is_dirty)
+        self.dirty
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // Child invalidation is summarized through the active tree. In
+        // particular, an unpainted hidden Blueprint must not become Layout here.
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -200,4 +231,34 @@ impl Widget for AuthorSurfaces {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+#[cfg(test)]
+#[path = "ui/retained_surface_test_support.rs"]
+mod retained_surface_test_support;
+#[cfg(test)]
+#[test]
+fn retained_surface_invalidation_preserves_hidden_debt_and_active_child_paint() {
+    retained_surface_test_support::exercise(|layout, logic| {
+        let views = UiAuthorViews::new();
+        let root = AuthorSurfaces {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: true,
+            children: [
+                SurfaceLayer::new(layout, views.clone(), UiAuthorSurface::Layout),
+                SurfaceLayer::new(logic, views.clone(), UiAuthorSurface::Logic),
+            ],
+        };
+        (
+            Box::new(root),
+            Box::new(move |logic| {
+                views.set_surface(if logic {
+                    UiAuthorSurface::Logic
+                } else {
+                    UiAuthorSurface::Layout
+                });
+            }),
+        )
+    });
 }

@@ -428,3 +428,143 @@ fn paused_personal_target_uses_code_identity_and_rejects_foreign_or_generated_lo
     location.node = None;
     assert!(personal_breakpoint_target(source, &location).is_err());
 }
+
+#[test]
+fn hidden_debugger_defers_projection_but_consumes_breakpoint_changes_and_restores_on_show() {
+    let (_directory, mut app, record) = fixture();
+    app.open_runtime_debugger().unwrap();
+    assert!(
+        app.runtime_debugger_visible(),
+        "an explicit open must present its current model in the same call"
+    );
+    let (region, host, container) = app.tool_view_owner("debugger").unwrap();
+    let old_source = app
+        .debugger_ui
+        .template_output_mut()
+        .unwrap()
+        .id("debug-breakpoint-clear")
+        .unwrap();
+    app.with_workbench_mut(|workbench| workbench.set_region_visible(region, false));
+    let size = Vec2::new(1440., 900.);
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+    }
+    let history = app.project_controller.history_state_for_test();
+    for _ in 0..8 {
+        assert!(!app.poll_runtime_debugger());
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        assert_eq!(frame.timings.layout_passes, 0);
+    }
+    app.project_controller.set_breakpoint(0, record).unwrap();
+    assert!(!app.poll_runtime_debugger());
+    assert_eq!(
+        app.debugger_ui.breakpoint_page.as_ref().unwrap().records,
+        vec![record]
+    );
+    assert_eq!(
+        app.debugger_ui
+            .template_output_mut()
+            .unwrap()
+            .id("debug-breakpoint-clear"),
+        Some(old_source),
+        "hidden projection must retain old widgets until visible"
+    );
+    let frame = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(size, eui::UiInput::default());
+    assert!(!frame.mesh_changed);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert_eq!(app.project_controller.history_state_for_test(), history);
+
+    app.show_runtime_debugger_panel();
+    assert!(!app.poll_runtime_debugger());
+    assert_ne!(
+        app.debugger_ui
+            .template_output_mut()
+            .unwrap()
+            .id("debug-breakpoint-clear"),
+        Some(old_source)
+    );
+    assert_eq!(
+        app.declarative.runtime().scene().with_widget(
+            app.debugger_ui
+                .template_output_mut()
+                .unwrap()
+                .id("debug-breakpoint-list")
+                .unwrap(),
+            |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .options()
+                .len()
+        ),
+        Some(1)
+    );
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+    }
+    for _ in 0..8 {
+        assert!(!app.poll_runtime_debugger());
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+        assert!(!frame.mesh_changed);
+        assert_eq!(frame.timings.layout_passes, 0);
+    }
+    // An expanded region with the debugger's individual view folded is hidden too.
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host, |widget| {
+            let host = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap();
+            assert!(host.merge_page_into(
+                &container,
+                eui_components::SideBarPage::new(
+                    "debugger-other",
+                    "Other",
+                    Box::new(eui::Label::new("Other"))
+                ),
+                eui_components::SideBarViewPlacement::Bottom,
+            ));
+            host.set_view_expanded(&container, "debugger", false);
+        });
+    assert!(!app.runtime_debugger_visible());
+    app.open_runtime_debugger().unwrap();
+    assert!(
+        app.runtime_debugger_visible(),
+        "explicit reopen must expand a folded debugger view"
+    );
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(host, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui_components::SideBarHost>()
+                    .unwrap()
+                    .view_expanded(&container, "debugger")
+            }),
+        Some(Some(true))
+    );
+}

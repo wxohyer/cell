@@ -23,6 +23,9 @@ use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, reg
 const SHOWCASE_XML: &str = include_str!("../ui/showcase.eui.xml");
 const SHOWCASE_CSS: &str = include_str!("../ui/showcase.eui.css");
 const INITIAL_SIZE: Vec2 = Vec2::new(1600.0, 1000.0);
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "performance_walkthrough.rs"]
+mod performance_walkthrough;
 const METRIC_REFRESH_MS: f64 = 250.0;
 #[cfg(not(target_arch = "wasm32"))]
 const PLATFORM_LABEL: &str = "Desktop";

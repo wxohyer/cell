@@ -452,12 +452,15 @@ impl Collapse {
         if self.accordion {
             requested.truncate(1);
         }
+        let mut changed = false;
         for item in &mut self.items {
             let expanded = requested.contains(&item.key.as_str());
-            item.set_expanded(expanded);
+            changed |= item.set_expanded(expanded);
         }
-        self.layout_dirty = true;
-        self.dirty = true;
+        if changed {
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
     }
 
     pub fn set_expanded(&mut self, key: &str, expanded: bool) -> bool {
@@ -1242,6 +1245,59 @@ impl Collapse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_active_keys_leave_clean_layout_but_changed_keys_still_animate() {
+        let mut collapse = Collapse::new();
+        collapse.add_item(item("one", true)).unwrap();
+        collapse.add_item(item("two", false)).unwrap();
+        let id = collapse.id();
+        let mut scene = crate::UiScene::new(collapse);
+        let size = Vec2::new(320., 400.);
+        scene.update(size, crate::UiInput::default());
+        for _ in 0..8 {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Collapse>()
+                    .unwrap()
+                    .set_active_keys(["one"]);
+            });
+            let frame = scene.update(size, crate::UiInput::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(frame.timings.base_mesh_reused);
+            assert!(!frame.animations_active);
+        }
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Collapse>()
+                .unwrap()
+                .set_active_keys(["two"]);
+        });
+        let changed = scene.update(
+            size,
+            crate::UiInput {
+                delta_seconds: 1. / 60.,
+                ..Default::default()
+            },
+        );
+        assert!(changed.timings.layout_passes > 0);
+        assert!(changed.animations_active);
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Collapse>()
+                    .unwrap()
+                    .active_keys()
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+            }),
+            Some(vec!["two".to_owned()])
+        );
+    }
     use crate::widgets::{Label, Panel, PointerState, UiInput, UiScene};
     use crate::{font::FontAtlas, renderer::Renderer};
     use cell_graphics::UiPrimitiveKind;

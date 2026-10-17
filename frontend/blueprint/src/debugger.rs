@@ -40,7 +40,7 @@ pub enum DebuggerIntent {
     InspectLive,
     RevealSource,
 }
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BreakpointListModel {
     pub summary: String,
     pub records: Vec<String>,
@@ -51,6 +51,7 @@ pub struct BreakpointListModel {
     pub next: bool,
     pub can_retry: bool,
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebuggerModel {
     pub run: String,
     pub targets: Vec<String>,
@@ -67,6 +68,7 @@ pub struct DebuggerModel {
 }
 pub struct DebuggerView {
     template: TemplateInstance,
+    presented: std::cell::RefCell<Option<DebuggerModel>>,
 }
 impl DebuggerView {
     pub fn new(theme: &Theme) -> (WidgetRef, Self) {
@@ -75,12 +77,41 @@ impl DebuggerView {
                 .expect("debugger build")
         });
         let root = template.take_root();
-        (root, Self { template })
+        (
+            root,
+            Self {
+                template,
+                presented: Default::default(),
+            },
+        )
     }
     pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
     pub fn intent(&self, action: &UiAction) -> Option<DebuggerIntent> {
+        let intent = self.decode_intent(action);
+        let local_selection_changed = action.kind == UiActionKind::SelectionChanged
+            && [
+                "debug-target",
+                "debug-breakpoint-list",
+                "debug-frame",
+                "debug-watch-pin",
+                "debug-watch-list",
+                "debug-trace-list",
+                "debug-history-list",
+                "debug-causal-list",
+            ]
+            .into_iter()
+            .any(|id| self.template.id(id) == Some(action.source));
+        if intent.is_some() || local_selection_changed {
+            // A selection may already have changed locally. Even a rejected
+            // Host intent must restore the current authorized projection.
+            self.presented.borrow_mut().take();
+        }
+        intent
+    }
+
+    fn decode_intent(&self, action: &UiAction) -> Option<DebuggerIntent> {
         for (id, intent) in [
             (
                 "debug-frame",
@@ -172,6 +203,12 @@ impl DebuggerView {
         .map(|(_, intent)| intent)
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, model: &DebuggerModel) {
+        if self.presented.borrow().as_ref() == Some(model) {
+            return;
+        }
+        // This cache is presentation only. Runtime authorization and source
+        // retirement remain the Host's responsibility before calling sync.
+        *self.presented.borrow_mut() = Some(model.clone());
         self.sync_inspection(ui, &model.inspection);
         let scene = ui.runtime_mut().scene_mut();
         for (id, text) in [
@@ -617,6 +654,69 @@ mod inspection_tests {
             })
             .unwrap();
         (ui, view)
+    }
+
+    #[test]
+    fn unchanged_projection_reuses_mesh_but_changes_and_rejected_intents_refresh() {
+        let (mut ui, view) = fixture();
+        let mut model = DebuggerModel {
+            run: "run".into(),
+            targets: vec!["first".into(), "second".into()],
+            selected: Some(0),
+            ..Default::default()
+        };
+        let size = math::Vec2::new(360., 900.);
+        view.sync(&mut ui, &model);
+        for _ in 0..3 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default());
+        }
+        for _ in 0..8 {
+            view.sync(&mut ui, &model);
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default());
+            assert!(!frame.mesh_changed);
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(frame.timings.base_mesh_reused);
+        }
+        model.status = "paused at a different node".into();
+        view.sync(&mut ui, &model);
+        assert_eq!(label(&ui, &view, "debug-status"), model.status);
+        assert!(
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default())
+                .mesh_changed
+        );
+
+        // EUI changes the local selection before the Host rejects the intent.
+        let source = view.template.id("debug-target").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(source, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Select>()
+                    .unwrap()
+                    .set_selected(Some(1));
+            });
+        let action = UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(eui::UiSelectionKey::Text("1".into())),
+            },
+        );
+        assert_eq!(view.intent(&action), Some(DebuggerIntent::Select(1)));
+        view.sync(&mut ui, &model);
+        assert_eq!(
+            ui.runtime().scene().with_widget(source, |widget| {
+                widget.as_any().downcast_ref::<Select>().unwrap().selected()
+            }),
+            Some(Some(0))
+        );
     }
 
     fn label(ui: &DeclarativeUi, view: &DebuggerView, name: &str) -> String {

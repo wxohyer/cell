@@ -777,6 +777,7 @@ impl StudioCache {
             self.builds = self.builds.saturating_add(1);
         }
         let old_slot = self.material_slot.clone();
+        let parameters_only = matches!(source, MaterialPreviewSource::AuthorParameters(_));
         let fixed = if let Some(overlay) = overlay {
             overlay.metadata()
         } else {
@@ -786,8 +787,15 @@ impl StudioCache {
             .fixed_metadata
             .as_ref()
             .is_none_or(|old| !Arc::ptr_eq(old, fixed))
+            || self.source_owner.as_ref().is_none_or(|old| {
+                matches!(old, MaterialPreviewSource::AuthorParameters(_)) != parameters_only
+            })
         {
-            self.material_slot = Some(fixed.as_ref().clone());
+            self.material_slot = Some(if parameters_only {
+                author_parameter_display(fixed)?
+            } else {
+                fixed.as_ref().clone()
+            });
             self.fixed_metadata = Some(fixed.clone());
         }
         let slot = self.material_slot.as_mut().unwrap();
@@ -795,7 +803,7 @@ impl StudioCache {
             slot.model
                 .apply_base_parameters(*overlay.parameters())
                 .map_err(|e| e.to_string())?;
-        } else {
+        } else if !parameters_only {
             slot.model = fixed.model.clone();
         }
         if self.display_version.is_none()
@@ -825,6 +833,29 @@ impl StudioCache {
             display_material: slot,
         })
     }
+}
+/// A separate render-only slot, not a modified author root or a synthetic FULL
+/// snapshot. Advanced groups and project texture bindings remain on the anchor.
+fn author_parameter_display(author: &MaterialAsset) -> Result<MaterialAsset, String> {
+    let parameters = author
+        .model
+        .base_parameters()
+        .ok_or("作者基础预览仅支持 PBR 材质")?;
+    crate::material_overlay::validate_parameters(&parameters)?;
+    Ok(MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: parameters.base_color,
+            metallic: parameters.metallic,
+            roughness: parameters.roughness,
+            emissive: parameters.emissive,
+            normal_scale: parameters.normal_scale,
+            occlusion_strength: parameters.occlusion_strength,
+            extensions: PbrExtensions::NEUTRAL,
+        },
+        alpha: author.alpha.clone(),
+        double_sided: author.double_sided,
+        textures: Vec::new(),
+    })
 }
 impl SceneRenderSource for StudioSource<'_> {
     fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {

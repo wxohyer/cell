@@ -5,8 +5,8 @@ use blueprint_editor::{
 use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
-    Button, DeclarativeUi, Label, Select, SelectOption, TextInput, Theme, UiAction, UiActionKind,
-    UiActionValue, UiSelectionKey, WidgetRef,
+    Button, DeclarativeUi, SelectOption, TextInput, Theme, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, WidgetRef,
 };
 use std::collections::BTreeMap;
 thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","slot-inspector",1,include_str!("../ui/slot-inspector.eui.xml"),"").expect("slot template");}
@@ -458,6 +458,7 @@ impl SlotInspector {
         }
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
+        use crate::form_projection as projection;
         let choices = self.choices();
         let selected = self.choice.or_else(|| {
             if let Some(AuthorValue::Enum { variant, .. }) = self.current() {
@@ -470,26 +471,22 @@ impl SlotInspector {
         });
         let scene = ui.runtime_mut().scene_mut();
         if self.declaration_mode {
-            scene.with_widget_mut_preserving_structure(
+            projection::label(
+                scene,
                 self.template.id("slot-heading").unwrap(),
-                |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<Label>()
-                        .unwrap()
-                        .set_text("声明默认值");
-                },
+                "声明默认值",
             );
             for (key, label) in [
                 ("slot-apply", "暂存默认值"),
                 ("slot-reset", "恢复声明值"),
                 ("slot-cancel", "取消默认值修改"),
             ] {
-                scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<Button>()
-                        .unwrap()
-                        .set_label(label);
-                });
+                projection::update::<Button>(
+                    scene,
+                    self.template.id(key).unwrap(),
+                    |w| w.label() != label,
+                    |w| w.set_label(label),
+                );
             }
         }
         for (key, options, index) in [
@@ -512,31 +509,27 @@ impl SlotInspector {
                 selected,
             ),
         ] {
-            scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
-                let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-                let options: Vec<_> = options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, s)| SelectOption::new(i.to_string(), s))
-                    .collect();
-                if select.options() != options.as_slice() {
-                    select.set_option_items(options);
-                }
-                select.set_selected(index);
-                select.set_enabled(
-                    enabled
-                        && !select.options().is_empty()
-                        && !(self.declaration_mode && key == "slot-entry"),
-                );
-            });
+            let options: Vec<_> = options
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| SelectOption::new(i.to_string(), s))
+                .collect();
+            let enabled =
+                enabled && !options.is_empty() && !(self.declaration_mode && key == "slot-entry");
+            projection::select(
+                scene,
+                self.template.id(key).unwrap(),
+                options,
+                index,
+                enabled,
+            );
         }
-        scene.with_widget_mut_preserving_structure(self.template.id("slot-value").unwrap(), |w| {
-            let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
-            if input.text() != self.input {
-                input.set_text_silent(&self.input);
-            }
-            input.set_read_only(!enabled || self.current().and_then(scalar_text).is_none());
-        });
+        projection::input(
+            scene,
+            self.template.id("slot-value").unwrap(),
+            &self.input,
+            !enabled || self.current().and_then(scalar_text).is_none(),
+        );
         for key in [
             "slot-apply",
             "slot-reset",
@@ -544,29 +537,23 @@ impl SlotInspector {
             "slot-add",
             "slot-remove",
         ] {
-            scene.with_widget_mut_preserving_structure(self.template.id(key).unwrap(), |w| {
-                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                button.set_enabled(
-                    (enabled || key == "slot-cancel")
-                        && !self.entries.is_empty()
-                        && match key {
-                            "slot-add" | "slot-remove" => {
-                                matches!(self.current(), Some(AuthorValue::Array { .. }))
-                            }
-                            "slot-reset" => self.draft.is_some(),
-                            "slot-apply" => self.error.is_none(),
-                            _ => true,
-                        },
-                );
-            });
+            let enabled = (enabled || key == "slot-cancel")
+                && !self.entries.is_empty()
+                && match key {
+                    "slot-add" | "slot-remove" => {
+                        matches!(self.current(), Some(AuthorValue::Array { .. }))
+                    }
+                    "slot-reset" => self.draft.is_some(),
+                    "slot-apply" => self.error.is_none(),
+                    _ => true,
+                };
+            projection::button(scene, self.template.id(key).unwrap(), enabled);
         }
-        scene.with_widget_mut_preserving_structure(self.template.id("slot-status").unwrap(), |w| {
-            w.as_any_mut()
-                .downcast_mut::<Label>()
-                .unwrap()
-                .set_text(self.error.as_deref().unwrap_or(status));
-        });
+        projection::label(
+            scene,
+            self.template.id("slot-status").unwrap(),
+            self.error.as_deref().unwrap_or(status),
+        );
     }
     pub fn is_navigation(&self, action: &UiAction) -> bool {
         action.kind == UiActionKind::SelectionChanged
@@ -799,6 +786,93 @@ mod tests {
             index,
             key: Some(UiSelectionKey::Text(index.to_string())),
         })
+    }
+    #[test]
+    fn unchanged_nested_default_projection_keeps_mesh_clean_with_invalid_draft() {
+        let mut ids = SequenceIdGenerator::new(99123000);
+        let asset: db::AssetId = ids.generate();
+        let target = blueprint_editor::attachment_authoring::slot_member_ref(
+            asset.into_raw(),
+            ids.generate(),
+            "variables",
+            ids.generate::<blueprint_editor::VariableId>(),
+        );
+        let (root, mut form) = SlotInspector::new(
+            vec![SlotEntry {
+                target,
+                label: "default".into(),
+                editor: SlotEditorKind::Value {
+                    ty: PinType::Number,
+                    value: AuthorValue::Number(2.),
+                    types: SlotTypes::default(),
+                },
+            }],
+            &Theme::default(),
+        )
+        .unwrap();
+        form.set_declaration_mode();
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<OverlayPanel id="host"/>"#,
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let host = ui.output().id("host").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(host, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            });
+        let field = form.template.id("slot-value").unwrap();
+        form.action(
+            &UiAction::new(field, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("invalid-number".into())),
+        )
+        .unwrap();
+        assert!(form.error.is_some());
+        form.sync(&mut ui, true, "ready");
+        let size = math::Vec2::new(480., 600.);
+        for _ in 0..2 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..3 {
+            form.sync(&mut ui, true, "ready");
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(
+                !frame.mesh_changed,
+                "stable invalid default must not repaint"
+            );
+            ui.runtime()
+                .scene()
+                .with_widget(field, |w| {
+                    assert_eq!(
+                        w.as_any().downcast_ref::<TextInput>().unwrap().text(),
+                        "invalid-number"
+                    )
+                })
+                .unwrap();
+        }
     }
     #[test]
     fn nested_array_draft_is_typed_bounded_and_one_confirmed_request() {

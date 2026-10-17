@@ -8,6 +8,10 @@ use uuid::Uuid;
 
 use crate::ActivityIcon;
 
+#[cfg(test)]
+#[path = "side_bar_refresh_tests.rs"]
+mod refresh_tests;
+
 #[derive(Clone, Debug)]
 pub struct SideBarPageInfo {
     pub key: String,
@@ -812,7 +816,11 @@ impl Widget for SideBarViewStack {
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty || self.views.iter().any(|view| view.content.is_dirty())
+        self.dirty
+            || self
+                .views
+                .iter()
+                .any(|view| (self.views.len() == 1 || view.expanded) && view.content.is_dirty())
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -834,11 +842,30 @@ impl Widget for SideBarViewStack {
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for view in &self.views {
-            visitor(view.content.as_ref());
+            if self.views.len() == 1 || view.expanded {
+                visitor(view.content.as_ref());
+            }
         }
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        let single = self.views.len() == 1;
+        for view in &mut self.views {
+            if single || view.expanded {
+                visitor(view.content.as_mut());
+            }
+        }
+    }
+
+    // Collapsing a View suspends its frame/overlay/input participation, but its
+    // original Widget owners remain addressable for receipts and cancellation.
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for view in &self.views {
+            visitor(view.content.as_ref());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         for view in &mut self.views {
             visitor(view.content.as_mut());
         }
@@ -1183,6 +1210,12 @@ impl SideBarHost {
         view_key: &str,
         expanded: bool,
     ) -> bool {
+        let Some(current) = self.view_expanded(container_key, view_key) else {
+            return false;
+        };
+        if current == expanded {
+            return false;
+        }
         let changed = self
             .tabs
             .pages_mut()
@@ -1488,6 +1521,9 @@ impl Widget for SideBarHost {
             self.dirty = true;
         }
         if !self.visible {
+            // The collapsed geometry is settled even though retained pages do
+            // not need arranging. Showing the host requests fresh layout.
+            self.layout_dirty = false;
             return;
         }
         let title_height = if self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden {
@@ -1565,11 +1601,12 @@ impl Widget for SideBarHost {
 
     fn is_dirty(&self) -> bool {
         self.dirty
-            || self.tabs.is_dirty()
-            || self
-                .toolbar
-                .as_ref()
-                .is_some_and(|toolbar| toolbar.is_dirty())
+            || (self.visible
+                && (self.tabs.is_dirty()
+                    || self
+                        .toolbar
+                        .as_ref()
+                        .is_some_and(|toolbar| toolbar.is_dirty())))
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -1591,13 +1628,25 @@ impl Widget for SideBarHost {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.visible {
+            self.visit_all_children(visitor);
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visible {
+            self.visit_all_children_mut(visitor);
+        }
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.tabs);
         if let Some(toolbar) = &self.toolbar {
             visitor(toolbar.as_ref());
         }
     }
 
-    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.tabs);
         if let Some(toolbar) = &mut self.toolbar {
             visitor(toolbar.as_mut());
@@ -2210,5 +2259,95 @@ mod tests {
 
         assert_eq!(host.bounds().size(), Vec2::ZERO);
         assert!(!host.hit_test_visible());
+    }
+
+    #[test]
+    fn hidden_host_settles_layout_during_host_updates_and_reflows_retained_content_on_show() {
+        use crate::{Workbench, WorkbenchRegion};
+
+        let content =
+            eui::FrameContainer::new(eui::Frame::none(), Box::new(Label::new("retained content")));
+        let content_id = content.id();
+        let mut primary = SideBarHost::new();
+        primary.add_page("explorer", "EXPLORER", Box::new(content));
+        let primary_id = primary.id();
+        let workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(Label::new("panel")),
+        );
+        let workbench_id = workbench.id();
+        let mut scene = UiScene::new(workbench);
+        let size = Vec2::new(1200.0, 800.0);
+        scene.update(size, UiInput::default());
+        let original = scene.with_widget(content_id, Widget::bounds).unwrap();
+        assert!(original.width() > 0.0 && original.height() > 0.0);
+
+        scene.with_widget_mut(workbench_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Workbench>()
+                .unwrap()
+                .set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+        });
+        scene.update(size, UiInput::default());
+        assert_eq!(
+            scene
+                .with_widget(primary_id, Widget::bounds)
+                .unwrap()
+                .size(),
+            Vec2::ZERO
+        );
+
+        for _ in 0..16 {
+            // A Host can refresh presentation without user input or a geometry
+            // change. Exercise tree invalidation instead of the idle fast path.
+            scene.with_widget_mut_preserving_structure(workbench_id, |_| {});
+            let frame = scene.update(size, UiInput::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+        assert_eq!(
+            scene.with_widget(content_id, Widget::bounds),
+            Some(original)
+        );
+
+        let resized = Vec2::new(1440.0, 1000.0);
+        scene.update(resized, UiInput::default());
+        assert_eq!(
+            scene.with_widget(content_id, Widget::bounds),
+            Some(original)
+        );
+        scene.with_widget_mut(workbench_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Workbench>()
+                .unwrap()
+                .set_region_visible(WorkbenchRegion::PrimarySideBar, true);
+        });
+        let shown = scene.update(resized, UiInput::default());
+        assert_eq!(shown.timings.layout_passes, 1);
+        let expected = scene
+            .with_widget(primary_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap()
+                    .view_content_bounds("explorer", "explorer")
+                    .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(content_id, Widget::bounds),
+            Some(expected)
+        );
+        assert!(expected.height() > original.height());
+        assert_eq!(
+            scene
+                .update(resized, UiInput::default())
+                .timings
+                .layout_passes,
+            0
+        );
     }
 }

@@ -123,7 +123,20 @@ impl CellEditor {
                 .flatten()
                 .map(|g| g.bounds)
         };
-        if let Some(id) = self.declarative.output().id("blueprint-messages") {
+        if let Some(id) = self.declarative.output().id("blueprint-messages")
+            && self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let messages = widget
+                        .as_any()
+                        .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                        .unwrap();
+                    messages.runtime_scope() != runtime_scope || messages.viewport != bounds
+                })
+                == Some(true)
+        {
             self.declarative
                 .runtime_mut()
                 .scene_mut()

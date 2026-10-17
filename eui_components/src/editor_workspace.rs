@@ -150,6 +150,7 @@ pub struct EditorWorkspaceShell {
     modal: Option<WidgetRef>,
     theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl EditorWorkspaceShell {
@@ -174,6 +175,7 @@ impl EditorWorkspaceShell {
             modal: None,
             theme_managed: true,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -191,26 +193,31 @@ impl EditorWorkspaceShell {
     pub fn set_header_action(&mut self, action: Option<WidgetRef>) {
         self.header_action = action;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
         self.activity_bar = activity_bar;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_center_accessory(&mut self, accessory: Option<WidgetRef>) {
         self.center_accessory = accessory;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_overlay(&mut self, overlay: Option<WidgetRef>) {
         self.overlay = overlay;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_modal(&mut self, modal: Option<WidgetRef>) {
         self.modal = modal;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn chrome(&self) -> &WorkspaceChrome {
@@ -229,6 +236,7 @@ impl EditorWorkspaceShell {
     pub fn style_mut(&mut self) -> &mut EditorWorkspaceShellStyle {
         self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -289,9 +297,10 @@ impl EditorWorkspaceShell {
                 - activity_width
                 - self.side_splitter_grab_offset)
                 .clamp(self.style.left_min_width, self.style.left_max_width);
-            if self.left_width_override != Some(next) {
+            if (self.pane_widths(self.bounds.width()).0 - next).abs() > f32::EPSILON {
                 self.left_width_override = Some(next);
                 self.dirty = true;
+                self.layout_dirty = true;
                 output.layout_requested = true;
                 output
                     .actions
@@ -339,6 +348,7 @@ impl EditorWorkspaceShell {
         }
         if changed {
             self.dirty = true;
+            self.layout_dirty = true;
         }
         changed
     }
@@ -487,6 +497,7 @@ impl Widget for EditorWorkspaceShell {
         if let Some(modal) = &mut self.modal {
             modal.layout(origin, max_size);
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -743,8 +754,10 @@ impl Widget for EditorWorkspaceShell {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
         }
@@ -752,6 +765,7 @@ impl Widget for EditorWorkspaceShell {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.children_mut(&mut |child| child.mark_clean());
     }
 
@@ -767,6 +781,7 @@ impl Widget for EditorWorkspaceShell {
         if self.theme_managed {
             self.style = EditorWorkspaceShellStyle::from_theme(theme);
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -788,6 +803,81 @@ mod tests {
     use eui::{Label, Widget};
 
     use super::*;
+
+    #[test]
+    fn refresh_audit_status_and_splitter_hover_paint_but_resize_relayouts_panes() {
+        let center = Label::new("center");
+        let center_id = center.id();
+        let shell = EditorWorkspaceShell::new(
+            WorkspacePane::new("Left", Box::new(Label::new("left"))),
+            WorkspacePane::new("Center", Box::new(center)),
+            WorkspacePane::new("Right", Box::new(Label::new("right"))),
+        );
+        let id = shell.id();
+        let size = Vec2::new(1000., 700.);
+        let mut scene = eui::UiScene::new(shell);
+        scene.update(size, eui::UiInput::default());
+        let before = scene.with_widget(center_id, Widget::bounds).unwrap();
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<EditorWorkspaceShell>()
+                .unwrap()
+                .chrome_mut()
+                .status_left = "latest status".into();
+        });
+        let status = scene.update(size, eui::UiInput::default());
+        assert_eq!(status.timings.layout_passes, 0);
+        assert!(status.mesh_changed);
+        let start = scene
+            .with_widget(id, |widget| {
+                let shell = widget
+                    .as_any()
+                    .downcast_ref::<EditorWorkspaceShell>()
+                    .unwrap();
+                (shell.side_splitter_bounds.min + shell.side_splitter_bounds.max) * 0.5
+            })
+            .unwrap();
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<EditorWorkspaceShell>()
+                .unwrap()
+                .update_side_splitter(EventState {
+                    pointer: Some(eui::PointerState {
+                        position: start,
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                });
+        });
+        let hover = scene.update(size, eui::UiInput::default());
+        assert_eq!(hover.timings.layout_passes, 0);
+        assert!(hover.mesh_changed);
+        assert_eq!(scene.with_widget(center_id, Widget::bounds), Some(before));
+        for delta in [0., 80.] {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<EditorWorkspaceShell>()
+                    .unwrap()
+                    .update_side_splitter(EventState {
+                        pointer: Some(eui::PointerState {
+                            position: start + Vec2::new(delta, 0.),
+                            pressed: true,
+                            released: false,
+                        }),
+                        ..Default::default()
+                    });
+            });
+            let resized = scene.update(size, eui::UiInput::default());
+            if delta > 0. {
+                assert_eq!(resized.timings.layout_passes, 1);
+            }
+        }
+        assert!(scene.with_widget(center_id, Widget::bounds).unwrap().min.x > before.min.x);
+    }
 
     #[test]
     fn shell_places_three_panes_and_overlay_in_the_widget_tree() {

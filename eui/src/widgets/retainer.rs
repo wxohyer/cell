@@ -34,11 +34,14 @@ pub struct RetainerPanel {
     content: WidgetRef,
     bounds: Rect,
     dirty: bool,
+    layout_dirty: bool,
     clip_content: bool,
     update_mode: RetainerUpdateMode,
     cache: RefCell<RetainerCache>,
     cached_preferred_size: Cell<Vec2>,
     manual_invalidation: Cell<bool>,
+    cache_invalidated: Cell<bool>,
+    rendered_since_clean: Cell<bool>,
 }
 
 impl RetainerPanel {
@@ -48,11 +51,14 @@ impl RetainerPanel {
             content,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            layout_dirty: true,
             clip_content: true,
             update_mode: RetainerUpdateMode::WhenDirty,
             cache: RefCell::new(RetainerCache::default()),
             cached_preferred_size: Cell::new(Vec2::ZERO),
             manual_invalidation: Cell::new(false),
+            cache_invalidated: Cell::new(false),
+            rendered_since_clean: Cell::new(false),
         }
     }
 
@@ -66,6 +72,7 @@ impl RetainerPanel {
 
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         self.dirty = true;
+        self.layout_dirty = true;
         self.cached_preferred_size.set(Vec2::ZERO);
         &mut self.content
     }
@@ -73,6 +80,7 @@ impl RetainerPanel {
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
+        self.layout_dirty = true;
         self.cache.replace(RetainerCache::default());
         self.cached_preferred_size.set(Vec2::ZERO);
     }
@@ -105,6 +113,7 @@ impl RetainerPanel {
 
     pub fn invalidate(&mut self) {
         self.dirty = true;
+        self.layout_dirty = true;
         self.manual_invalidation.set(true);
     }
 
@@ -113,7 +122,11 @@ impl RetainerPanel {
             return true;
         }
 
-        if self.dirty || self.content.is_dirty() || self.manual_invalidation.get() {
+        if self.dirty
+            || self.content.is_dirty()
+            || self.manual_invalidation.get()
+            || self.cache_invalidated.get()
+        {
             return true;
         }
 
@@ -171,6 +184,7 @@ impl Widget for RetainerPanel {
             self.content
                 .arrange(Rect::from_min_max(origin, origin + max_size));
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -202,6 +216,7 @@ impl Widget for RetainerPanel {
             cache.icon_stamp = renderer.icon_paint_stamp();
             cache.frames_since_redraw = 0;
             self.manual_invalidation.set(false);
+            self.cache_invalidated.set(false);
         } else {
             cache.frames_since_redraw = cache.frames_since_redraw.saturating_add(1);
         }
@@ -211,6 +226,7 @@ impl Widget for RetainerPanel {
                 .draw_mesh(&cache.mesh)
                 .expect("retainer validated before reuse");
         }
+        self.rendered_since_clean.set(true);
     }
 
     fn is_dirty(&self) -> bool {
@@ -218,12 +234,15 @@ impl Widget for RetainerPanel {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty || self.manual_invalidation.get() {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
-        } else if matches!(
-            self.update_mode,
-            RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_)
-        ) {
+        } else if self.dirty
+            || self.manual_invalidation.get()
+            || matches!(
+                self.update_mode,
+                RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_)
+            )
+        {
             crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
@@ -231,7 +250,18 @@ impl Widget for RetainerPanel {
     }
 
     fn mark_clean(&mut self) {
+        if !self.rendered_since_clean.replace(false)
+            && (self.dirty || self.content.is_dirty() || self.manual_invalidation.get())
+        {
+            // Hidden/culled content was not painted in this pass. Keep its
+            // derived cache invalid without keeping any visible frame demand.
+            // This debt is checked when render exposes the content again; it
+            // must not dirty unrelated pointer frames while the row is culled.
+            self.cache_invalidated.set(true);
+            self.cached_preferred_size.set(Vec2::ZERO);
+        }
         self.dirty = false;
+        self.layout_dirty = false;
         self.manual_invalidation.set(false);
         self.content.mark_clean();
     }
@@ -260,6 +290,183 @@ impl Widget for RetainerPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_policy_changes_refresh_mesh_without_layout_and_preserve_frame_modes() {
+        let renders = Rc::new(Cell::new(0));
+        let child = DummyWidget::new(
+            Vec2::new(20., 20.),
+            Rc::new(Cell::new(0)),
+            renders.clone(),
+            Rc::new(Cell::new(true)),
+        );
+        let retainer = RetainerPanel::new(Box::new(child));
+        let id = retainer.id();
+        let mut fixed = crate::SizeBox::new().with_child(retainer);
+        fixed.set_width(Some(80.));
+        fixed.set_height(Some(40.));
+        let mut scene = crate::UiScene::new(fixed);
+        let size = Vec2::new(200., 100.);
+        let original = scene.update(size, crate::UiInput::default());
+        let bounds = scene.with_widget(id, Widget::bounds).unwrap();
+        let clip = original.mesh.vertices[0].clip_max;
+        let before = renders.get();
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<RetainerPanel>()
+                .unwrap()
+                .set_clip_content(false);
+        });
+        let unclipped = scene.update(size, crate::UiInput::default());
+        assert_eq!(unclipped.timings.layout_passes, 0);
+        assert!(!unclipped.timings.base_mesh_reused);
+        assert_ne!(
+            unclipped.mesh.vertices[0].clip_max, clip,
+            "new clipping must reach actual mesh"
+        );
+        assert_eq!(renders.get(), before + 1);
+        assert_eq!(scene.with_widget(id, Widget::bounds), Some(bounds));
+        for (mode, active) in [
+            (RetainerUpdateMode::Always, true),
+            (RetainerUpdateMode::Interval(2), true),
+            (RetainerUpdateMode::WhenDirty, false),
+        ] {
+            let before = renders.get();
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<RetainerPanel>()
+                    .unwrap()
+                    .set_update_mode(mode);
+            });
+            let frame = scene.update(size, crate::UiInput::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert_eq!(frame.animations_active, active);
+            assert_eq!(scene.with_widget(id, Widget::needs_frame), Some(active));
+            assert!(
+                renders.get() > before,
+                "policy change must refresh the cache"
+            );
+        }
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let retainer = widget.as_any_mut().downcast_mut::<RetainerPanel>().unwrap();
+            retainer.set_clip_content(false);
+            retainer.set_update_mode(RetainerUpdateMode::WhenDirty);
+        });
+        let unchanged = scene.update(size, crate::UiInput::default());
+        assert_eq!(unchanged.timings.layout_passes, 0);
+        assert!(unchanged.timings.base_mesh_reused);
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<RetainerPanel>()
+                .unwrap()
+                .invalidate();
+        });
+        assert_eq!(
+            scene.with_widget(id, Widget::invalidation),
+            Some(crate::WidgetInvalidation::Layout)
+        );
+        assert!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .layout_passes
+                > 0
+        );
+    }
+
+    #[test]
+    fn culled_cache_owes_paint_without_requesting_frames_and_refreshes_when_exposed() {
+        let color = Color32::from_rgb(13, 227, 23);
+        let mut label = crate::Label::new("retained label");
+        label.style_mut().text_color = color;
+        let retainer = RetainerPanel::new(Box::new(label));
+        let retainer_id = retainer.id();
+        let mut spacer = crate::SizeBox::new();
+        spacer.set_height(Some(1000.));
+        let mut rows = crate::VBox::new();
+        rows.set_padding(Vec2::ZERO);
+        rows.set_spacing(0.);
+        rows.set_viewport_culling(true);
+        rows.push(spacer);
+        rows.push(retainer);
+        let mut scroll = crate::widgets::ScrollView::with_content(Box::new(rows));
+        scroll.set_padding(Vec2::ZERO);
+        let scroll_id = scroll.id();
+        let mut scene = crate::UiScene::new(scroll);
+        let size = Vec2::new(240., 120.);
+        scene.update(size, crate::UiInput::default());
+        assert_eq!(
+            scene.with_widget(retainer_id, Widget::invalidation),
+            Some(crate::WidgetInvalidation::Clean)
+        );
+        assert_eq!(
+            scene.with_widget(retainer_id, Widget::needs_frame),
+            Some(false)
+        );
+        for _ in 0..8 {
+            let idle = scene.update(size, crate::UiInput::default());
+            assert!(!idle.mesh_changed);
+            assert!(!idle.animations_active);
+            assert_eq!(idle.timings.layout_passes, 0);
+            assert!(!idle.mesh.glyphs.iter().any(|glyph| glyph.color == color));
+        }
+        // Entering the ScrollView legitimately fades its scrollbar in. Settle
+        // that visible feedback before measuring otherwise inert pointer moves.
+        for _ in 0..20 {
+            scene.update(
+                size,
+                crate::UiInput {
+                    pointer: Some(crate::PointerState {
+                        position: Vec2::new(10., 20.),
+                        pressed: false,
+                        released: false,
+                    }),
+                    delta_seconds: 1. / 60.,
+                    ..Default::default()
+                },
+            );
+        }
+        for step in 0..8 {
+            let frame = scene.update(
+                size,
+                crate::UiInput {
+                    pointer: Some(crate::PointerState {
+                        position: Vec2::new(10. + step as f32, 20.),
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            eprintln!(
+                "EUI_AUDIT culled_retainer_pointer_step={step} base_reused={} mesh_changed={}",
+                frame.timings.base_mesh_reused, frame.mesh_changed
+            );
+            assert!(
+                frame.timings.base_mesh_reused,
+                "an offscreen cache debt must not rebuild visible content"
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+        scene.with_widget_mut_preserving_structure(scroll_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::ScrollView>()
+                .unwrap()
+                .set_scroll_offset(Vec2::new(0., 1000.));
+        });
+        let exposed = scene.update(size, crate::UiInput::default());
+        assert_eq!(exposed.timings.layout_passes, 0);
+        assert!(!exposed.animations_active);
+        assert!(exposed.mesh.glyphs.iter().any(|glyph| glyph.color == color));
+        assert_eq!(
+            scene.with_widget(retainer_id, Widget::invalidation),
+            Some(crate::WidgetInvalidation::Clean)
+        );
+    }
     use crate::font::FontAtlas;
 
     use math::Color32;

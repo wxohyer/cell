@@ -256,7 +256,6 @@ fn sidebar_switching_preserves_dirty_author_revision_and_history() {
     }
 }
 
-#[cfg(feature = "memory-first-authoring")]
 fn declaration_source(app: &mut CellEditor, page: &str, key: &str) -> WidgetId {
     let form = match page {
         FUNCTIONS => app.blueprint_functions.as_mut().unwrap(),
@@ -266,7 +265,6 @@ fn declaration_source(app: &mut CellEditor, page: &str, key: &str) -> WidgetId {
     form.outputs_mut()[0].id(key).unwrap()
 }
 
-#[cfg(feature = "memory-first-authoring")]
 fn declaration_action(
     app: &mut CellEditor,
     page: &str,
@@ -1201,4 +1199,90 @@ fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay
 #[test]
 fn sidebar_memory_variable_is_selectable_before_save_and_partial_save_keeps_other_dirty() {
     declaration_acceptance_case(VARIABLES);
+}
+
+#[test]
+fn hidden_declaration_pages_defer_projection_and_restore_the_existing_draft_on_show() {
+    for page in [FUNCTIONS, VARIABLES] {
+        let (_temporary, mut app, _) = fixture();
+        open_from_menu(&mut app, page);
+        let before = author_state(&app);
+        declaration_action(
+            &mut app,
+            page,
+            "member-name",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text("Unsubmitted".into()),
+        );
+        let input = declaration_source(&mut app, page, "member-name");
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false)
+        });
+        // A deliberately stale retained widget proves that the hidden projection
+        // was deferred, independently of Scene's collapsed-subtree optimizations.
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text_silent("deferred projection");
+            });
+        for _ in 0..2 {
+            app.declarative
+                .runtime_mut()
+                .scene_mut()
+                .update(SIZE, Default::default());
+        }
+        for _ in 0..3 {
+            app.poll_blueprint_declarations();
+            let frame = app
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .update(SIZE, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(input, |widget| {
+                    assert_eq!(
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::TextInput>()
+                            .unwrap()
+                            .text(),
+                        "deferred projection"
+                    );
+                })
+                .unwrap();
+        }
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
+        });
+        app.poll_blueprint_declarations();
+        assert_eq!(
+            declaration_source(&mut app, page, "member-name"),
+            input,
+            "show must preserve the existing form and its Draft"
+        );
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(input, |widget| {
+                assert_eq!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .text(),
+                    "Unsubmitted"
+                );
+            })
+            .unwrap();
+        assert_eq!(author_state(&app), before);
+    }
 }

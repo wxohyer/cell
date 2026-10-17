@@ -154,6 +154,7 @@ pub struct FloatingToolPanel {
     pending_cancel: bool,
     enabled: bool,
     dirty: bool,
+    layout_dirty: bool,
     background: Color32,
     grip: Color32,
 }
@@ -174,6 +175,7 @@ impl FloatingToolPanel {
             pending_cancel: false,
             enabled: true,
             dirty: true,
+            layout_dirty: true,
             background: theme.palette.surface,
             grip: theme.palette.muted,
         }
@@ -186,6 +188,7 @@ impl FloatingToolPanel {
         self.cancel_drag();
         self.state = *state;
         self.dirty = true;
+        self.layout_dirty = true;
         Ok(())
     }
     pub fn reset(&mut self) {
@@ -197,6 +200,7 @@ impl FloatingToolPanel {
             self.cancel_drag();
             self.state.direction = direction;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
     pub fn set_corner(&mut self, corner: FloatingToolCorner) {
@@ -204,6 +208,7 @@ impl FloatingToolPanel {
             self.cancel_drag();
             self.state.corner = corner;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
     pub fn set_visible(&mut self, visible: bool) {
@@ -211,6 +216,7 @@ impl FloatingToolPanel {
             self.cancel_drag();
             self.state.visible = visible;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -222,6 +228,7 @@ impl FloatingToolPanel {
     }
     pub fn body_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
+        self.layout_dirty = true;
         self.body.as_mut()
     }
     pub fn handle_bounds(&self) -> Rect {
@@ -256,6 +263,7 @@ impl FloatingToolPanel {
             self.cancel_drag();
             self.basis = Some(next);
             self.dirty = true;
+            self.layout_dirty = true;
         }
         Ok(cancelled)
     }
@@ -396,6 +404,7 @@ impl Widget for FloatingToolPanel {
             self.body.arrange_in_slot(self.body_bounds);
         }
         self.dirty = true;
+        self.layout_dirty = false;
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -448,16 +457,36 @@ impl Widget for FloatingToolPanel {
         renderer.pop_clip();
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.body.is_dirty()
+        self.dirty || (self.state.visible && self.body.is_dirty())
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.layout_dirty {
+            eui::WidgetInvalidation::Layout
+        } else if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.body.mark_clean();
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(self.body.as_ref());
+        if self.state.visible {
+            visitor(self.body.as_ref());
+        }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.state.visible {
+            visitor(self.body.as_mut());
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.body.as_ref());
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.body.as_mut());
     }
     fn apply_theme(&mut self, theme: &Theme) {

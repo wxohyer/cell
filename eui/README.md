@@ -14,9 +14,14 @@
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
 - `ApplicationLayerHost` 为全屏 Content 和应用级 GlobalOverlays 提供稳定根级 owner；
 - 保序 `UiMesh` 绘制区段，正确交错几何、图片、文字与 Portal 浮层；
+- Renderer 把当前祖先 clip 同时传给 polygon 与 mixed-corner 圆角阴影，填充及模糊环一致裁剪；
+  ScrollView 的外层 viewport 补剪不会替代内容内部更窄的 clip，也不按 Widget bounds 省略子绘制；
 - 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
+- 活动子树用于帧推进、浮层与输入；隐藏／折叠内容通过完整子树保留身份和取消路径，
+  不持续请求绘制。`Visibility::Hidden` 仍保留尺寸占位和必要的尺寸更新，
+  `Collapse` 重复设置相同展开集合不再请求布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
   fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；
@@ -46,6 +51,9 @@
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
 - `VBox::reorder_children` 可按完整 WidgetId 集合移动保留式行，保留输入框对象、
   子 Slot 与焦点；无效顺序在修改前拒绝，供动态 Inspector 局部协调使用；
+- `VBox::set_viewport_culling` 可显式启用有界表单行的可见区域绘制：使用当前 source-space
+  clip，并为焦点环／阴影保留 32 px 外扩。屏外 flow 行不生成绘制内容，布局与输入树仍保留；
+  Overlay 子项和 Widget mesh 导出沿原路径。默认关闭，超出该外扩的自定义 overflow 不应启用；
 - 由 `math` 提供几何、颜色，`cell_graphics` 提供 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 - Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。

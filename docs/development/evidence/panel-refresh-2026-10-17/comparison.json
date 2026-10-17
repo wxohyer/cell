@@ -1,0 +1,247 @@
+{
+  "baseline_commit": "9fed1ae1444fe6134f720d8269b372e046367616",
+  "method": "Same deterministic 8-frame probes, locked debug/test builds on this machine. CPU projection plus UiScene.update only; no renderer/GPU timing. Source fixtures unchanged except post-fix expected assertions. See raw logs and preserved probe scripts.",
+  "scoped_app_sync": {
+    "1_hidden_scenes_no_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.001
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.001
+      }
+    },
+    "empty_direct_no_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.0,
+        "max_ms": 0.001
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.004
+      }
+    },
+    "zero_scenes_display_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.002
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.004,
+        "max_ms": 0.03
+      }
+    },
+    "1_hidden_scenes_display_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 8,
+        "base_reused": 0,
+        "layouts": 0,
+        "p50_ms": 2.916,
+        "max_ms": 2.949
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.005,
+        "max_ms": 0.044
+      }
+    },
+    "mounted_hidden_debugger_no_run": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 8,
+        "base_reused": 0,
+        "layouts": 0,
+        "p50_ms": 4.086,
+        "max_ms": 4.104
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.011,
+        "max_ms": 0.077
+      }
+    },
+    "2_hidden_scenes_display_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 8,
+        "base_reused": 0,
+        "layouts": 0,
+        "p50_ms": 3.39,
+        "max_ms": 6.343
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.005,
+        "max_ms": 0.04
+      }
+    },
+    "2_hidden_scenes_no_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.0,
+        "max_ms": 0.001
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.001
+      }
+    },
+    "unchanged_run_output_hidden": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 8,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.078,
+        "max_ms": 0.201
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.008,
+        "max_ms": 0.227
+      }
+    },
+    "3_hidden_scenes_display_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 8,
+        "base_reused": 0,
+        "layouts": 0,
+        "p50_ms": 3.319,
+        "max_ms": 3.517
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.006,
+        "max_ms": 0.053
+      }
+    },
+    "3_hidden_scenes_no_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.0,
+        "max_ms": 0.001
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.001
+      }
+    },
+    "mounted_hidden_debugger_no_sync": {
+      "before": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.0,
+        "max_ms": 0.001
+      },
+      "after": {
+        "frames": 8,
+        "mesh_changed": 0,
+        "base_reused": 8,
+        "layouts": 0,
+        "p50_ms": 0.001,
+        "max_ms": 0.001
+      }
+    }
+  },
+  "deterministic_comparison": {
+    "ui_inspector_same_snapshot_layouts": {
+      "before": 8,
+      "after": 0
+    },
+    "recipe_same_snapshot_layouts": {
+      "before": 8,
+      "after": 0
+    },
+    "collapse_same_active_keys_layouts": {
+      "before": 8,
+      "after": 0
+    },
+    "paint_wrappers_layouts_per_change": {
+      "before": 1,
+      "after": 0
+    },
+    "collapsed_sidebar_animation_frames": {
+      "before": 8,
+      "after": 0
+    },
+    "collapsed_sidebar_mesh_changed_frames": {
+      "before": 8,
+      "after": 0
+    },
+    "visibility_hidden_animation_frames": {
+      "before": 8,
+      "after": 0
+    }
+  },
+  "caveats": [
+    "Eight samples support the deterministic invalidation result; millisecond values are microbench observations, not full application frame times.",
+    "Concurrent build/test load may affect short timing samples.",
+    "mesh_changed is distinct from actual GPU upload bytes. Stable renderer data may upload zero bytes even before these fixes.",
+    "Retainer clip/mode invalidation was fixed after the paired probe; use formal paint_policy_changes regression rather than the older after-probe retainer_clip line."
+  ],
+  "logs": {
+    "before/app-probe.log": "dd985a321a9948c211871dfa79daa33a3d8e025e1c9ac0c27e324b4ee475b01e",
+    "before/component-probe.log": "5e384546a9d3a52fbad8029a1a42586ac285f8504e81ec326854a24b4b30b63e",
+    "before/choice-probe.log": "b610caacfd013c6d2d87eb091724267c27c7558bee9756e2d9eb91a3f2a5e4c6",
+    "before/recipe-probe.log": "143e4672875f26b81591962ae381132f40032b9bb52959a3e661a589bfdc638c",
+    "after/probes.log": "ca331d9a0a4a9157452870cda768fb493241334adf74878a6ab813dd19d2e135"
+  }
+}

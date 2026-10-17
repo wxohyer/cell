@@ -525,6 +525,13 @@ impl Widget for AnchorPresetPickerWidget {
     fn is_dirty(&self) -> bool {
         self.dirty
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
@@ -544,6 +551,63 @@ impl Widget for AnchorPresetPickerWidget {
 mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
+    #[test]
+    fn refresh_audit_value_and_popup_navigation_do_not_relayout_the_inspector() {
+        let picker = AnchorPresetPickerWidget::new();
+        let id = picker.id();
+        let size = Vec2::new(300., 300.);
+        let mut scene = UiScene::new(picker);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<AnchorPresetPickerWidget>()
+                .unwrap()
+                .set_value("居中");
+        });
+        let changed = scene.update(size, UiInput::default());
+        assert_eq!(changed.timings.layout_passes, 0);
+        assert!(changed.mesh_changed);
+        scene.request_focus(id);
+        scene.update(size, UiInput::default());
+        let mut choices = Vec::new();
+        for key in [UiKey::Enter, UiKey::ArrowRight, UiKey::Enter] {
+            let frame = scene.update_with_event(
+                size,
+                UiInput::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(frame.mesh_changed);
+            choices.extend(frame.actions.into_iter().map(|action| action.value));
+        }
+        assert_eq!(
+            choices,
+            [UiActionValue::Text(AnchorPresetPicker::NAMES[5].into())]
+        );
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                let picker = widget
+                    .as_any()
+                    .downcast_ref::<AnchorPresetPickerWidget>()
+                    .unwrap();
+                (picker.value().to_owned(), picker.is_open())
+            }),
+            Some(("居中".into(), false))
+        );
+        assert_eq!(
+            scene
+                .update(Vec2::new(340., 320.), UiInput::default())
+                .timings
+                .layout_passes,
+            1
+        );
+        assert!(scene.with_widget(id, Widget::bounds).is_some());
+    }
     #[test]
     fn scrolled_picker_popup_keeps_screen_bounds_and_routes_last_cell() {
         let picker = AnchorPresetPickerWidget::new();

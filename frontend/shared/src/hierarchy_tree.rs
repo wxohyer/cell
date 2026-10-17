@@ -232,6 +232,19 @@ impl HierarchyViews {
             .map(|(_, id, _, _)| *id)
             .collect();
         for id in ids {
+            let changed = scene
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Hierarchy>()
+                        .is_some_and(|view| {
+                            view.context == context && view.duplicate_disabled_reasons != reasons
+                        })
+                })
+                .unwrap_or(false);
+            if !changed {
+                continue;
+            }
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>()
                     && view.context == context
@@ -1567,6 +1580,93 @@ mod tests {
                 key: Some(eui::UiSelectionKey::StableId(*id)),
             },
         )
+    }
+
+    #[test]
+    fn unchanged_or_stale_duplicate_affordances_do_not_dirty_the_scene() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        let size = Vec2::new(240., 280.);
+        for _ in 0..8 {
+            views.set_duplicate_disabled_reasons(
+                &mut scene,
+                HierarchyKind::Scene,
+                Some(context),
+                BTreeMap::new(),
+            );
+            let frame = scene.update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+        }
+        let reasons = BTreeMap::from([("a".into(), "has a binding".into())]);
+        views.set_duplicate_disabled_reasons(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(context),
+            reasons.clone(),
+        );
+        scene.update(size, Default::default());
+        for _ in 0..8 {
+            views.set_duplicate_disabled_reasons(
+                &mut scene,
+                HierarchyKind::Scene,
+                Some(context),
+                reasons.clone(),
+            );
+            views.set_duplicate_disabled_reasons(
+                &mut scene,
+                HierarchyKind::Scene,
+                Some(HierarchyContext {
+                    document_revision: context.document_revision + 1,
+                    ..context
+                }),
+                BTreeMap::new(),
+            );
+            let frame = scene.update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+        }
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Hierarchy>()
+                .unwrap()
+                .duplicate_disabled_reasons,
+            reasons
+        );
+    }
+
+    #[test]
+    fn changed_duplicate_affordances_refresh_the_open_menu_and_clear_back_to_enabled() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        open_menu(&views, &mut scene, "a");
+        let duplicate = |scene: &eui::UiScene| {
+            let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+            let item = view
+                .context_menu
+                .items()
+                .iter()
+                .find(|item| item.label.starts_with("生成副本"))
+                .unwrap();
+            (item.enabled, item.label.clone())
+        };
+        assert_eq!(duplicate(&scene), (true, "生成副本".into()));
+        views.set_duplicate_disabled_reasons(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(context),
+            BTreeMap::from([("a".into(), "子树含场景逻辑绑定目标".into())]),
+        );
+        let (enabled, label) = duplicate(&scene);
+        assert!(!enabled);
+        assert!(label.contains("场景逻辑绑定目标"));
+        views.set_duplicate_disabled_reasons(
+            &mut scene,
+            HierarchyKind::Scene,
+            Some(context),
+            BTreeMap::new(),
+        );
+        assert_eq!(duplicate(&scene), (true, "生成副本".into()));
     }
 
     #[test]

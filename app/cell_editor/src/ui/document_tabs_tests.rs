@@ -79,7 +79,20 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         || app.project_controller.has_pending_author_operation()
     {
         if let Some(outcome) = app.project_controller.poll_async_without_publication() {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            // ProjectOpened may expose transient Busy while the existing authoring
+            // activation retry drains a retained reader. Consume that receipt and
+            // keep polling; never resubmit the project creation or edit command.
+            let activation_pending = outcome.error_code
+                == Some(
+                    crate::project_controller::ProjectControllerErrorCode::Session(
+                        cell_project::ProjectSessionErrorCode::Busy,
+                    ),
+                )
+                && app.project_controller.has_pending_author_operation();
+            assert!(
+                outcome.error_code.is_none() || activation_pending,
+                "{outcome:?}"
+            );
             app.apply_project_outcome(outcome);
         }
         assert!(
@@ -1796,3 +1809,377 @@ fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
         "thumbnail reads do not require the Project inspector owner"
     );
 }
+
+/// Use the production context-menu intent route, including the Browser's target lookup.
+fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId) {
+    let project = app.project_controller.current_project_id().unwrap();
+    let actions =
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(app.ids.project_browser, |w| {
+                let browser = w.as_any_mut().downcast_mut::<ProjectBrowser>().unwrap();
+                browser.navigate_to(eui_components::ProjectBrowserLocation {
+                    source_id: "project".into(),
+                    entry_key: project.to_string(),
+                });
+                browser.actions_from_ui(
+                    &UiAction::new(browser.asset_view_id(), UiActionKind::ContextRequested)
+                        .with_value(eui::UiActionValue::Selection {
+                            index: 0,
+                            key: Some(eui::UiSelectionKey::Text(asset.to_string())),
+                        }),
+                );
+                let mut choice = None;
+                browser.visit_children(&mut |child| {
+                    if let Some(menu) = child.as_any().downcast_ref::<eui::ContextMenu>() {
+                        let item = menu
+                            .items()
+                            .iter()
+                            .find(|item| item.label == "删除")
+                            .unwrap();
+                        assert!(item.enabled);
+                        choice = Some((menu.id(), item.id));
+                    }
+                });
+                let (menu, item) = choice.unwrap();
+                browser.actions_from_ui(
+                    &UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
+                        eui::UiActionValue::Selection {
+                            index: 0,
+                            key: Some(eui::UiSelectionKey::StableId(item)),
+                        },
+                    ),
+                )
+            })
+            .unwrap();
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| matches!(
+                action,
+                ProjectBrowserAction::Explorer {
+                    action: ProjectExplorerAction::DeleteConfirmed { .. },
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    for action in actions {
+        app.handle_browser_action(action);
+    }
+    settle(app, None);
+}
+
+#[test]
+fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
+    let mut fixture = Fixture::new();
+    let (asset, _) = fixture.document(EditorKind::Scene);
+    let has_asset = |app: &CellEditor| {
+        app.project_controller
+            .document_catalog()
+            .unwrap()
+            .iter()
+            .any(|(id, _, _)| *id == asset)
+    };
+    browser_delete_menu(&mut fixture.app, asset);
+    assert!(
+        !has_asset(&fixture.app),
+        "one menu click must delete immediately"
+    );
+    fixture
+        .app
+        .handle_explorer_action("project", ProjectExplorerAction::Undo);
+    settle(&mut fixture.app, None);
+    assert!(
+        has_asset(&fixture.app),
+        "one undo restores the same resource identity"
+    );
+    fixture
+        .app
+        .handle_explorer_action("project", ProjectExplorerAction::Redo);
+    settle(&mut fixture.app, None);
+    assert!(!has_asset(&fixture.app));
+    let outcome = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(outcome));
+    // A fresh read-only session checks publication independently of retained UI readers.
+    use cell_project::ProjectStoreProvider;
+    let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+        fixture.temporary.path().join("reopen-state"),
+    );
+    let reopened = pollster::block_on(provider.open_project(
+        cell_project::ProjectLocator::DesktopPath(fixture.temporary.path().join("documents.cell")),
+        cell_project::ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    let snapshot = reopened.current_explorer_snapshot().unwrap();
+    assert!(
+        !snapshot
+            .entries
+            .iter()
+            .any(|entry| entry.key == cell_project::ProjectEntryRef::Asset { id: asset }),
+        "saved deletion must survive reopening"
+    );
+}
+
+/// Reflow is ambient view maintenance; unchanged constraints must not dirty the
+/// Scene merely to discover that a setter would have returned false.
+fn assert_document_reflow_idle(app: &mut CellEditor, size: Vec2) {
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        app.editor_documents.reflow(&mut app.declarative);
+    }
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for _ in 0..3 {
+        assert!(!app.editor_documents.reflow(&mut app.declarative));
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+    }
+}
+
+#[test]
+fn unchanged_scene_document_reflow_keeps_layout_and_mesh_clean() {
+    let mut fixture = Fixture::new();
+    let first = fixture.document(EditorKind::Scene).0;
+    open_asset(&mut fixture.app, first);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+}
+
+#[test]
+fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_activation() {
+    fn toolbar_width(app: &CellEditor, key: &str) -> (f32, f32) {
+        fn visit(widget: &dyn Widget, result: &mut Option<f32>) {
+            if result.is_some() {
+                return;
+            }
+            if let Some(tools) = widget
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+            {
+                // The Scene display-settings floating panel has its own fixed
+                // 296px EditToolbar. Inspect only the primary panel, matching
+                // the production SceneDocumentView::toolbar identity.
+                tools.panel().visit_all_children(&mut |body| {
+                    if let Some(toolbar) =
+                        body.as_any().downcast_ref::<eui_components::EditToolbar>()
+                    {
+                        *result = Some(toolbar.width());
+                    }
+                });
+                return;
+            }
+            widget.visit_all_children(&mut |child| visit(child, result));
+        }
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(content_id(app, key), |widget| {
+                let mut width = None;
+                visit(widget, &mut width);
+                (widget.bounds().width(), width.expect("scene toolbar"))
+            })
+            .unwrap()
+    }
+    let mut fixture = Fixture::new();
+    let first = fixture.document(EditorKind::Scene).0;
+    let first_key = open_asset(&mut fixture.app, first);
+    let second = second_asset(
+        &mut fixture.app,
+        ProjectAssetTemplate::Scene,
+        first,
+        EditorKind::Scene,
+    );
+    let second_key = open_asset(&mut fixture.app, second);
+    split_and_move(&mut fixture.app, &second_key);
+    let mut widths = Vec::new();
+    for size in [Vec2::new(1800., 900.), Vec2::new(1200., 800.)] {
+        assert_document_reflow_idle(&mut fixture.app, size);
+        let mut current = Vec::new();
+        for key in [&first_key, &second_key] {
+            let (root, toolbar) = toolbar_width(&fixture.app, key);
+            assert!(
+                (toolbar - (root - 142.).max(0.).clamp(0., 720.)).abs() < 0.5,
+                "primary toolbar width {toolbar} must follow root width {root} for {key} at {size:?}"
+            );
+            current.push(toolbar);
+        }
+        widths.push(current);
+    }
+    assert_ne!(
+        widths[0], widths[1],
+        "both split groups must follow their actual width"
+    );
+    tab_action(&mut fixture.app, first_key, UiActionKind::SelectionChanged);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+    tab_action(&mut fixture.app, second_key, UiActionKind::SelectionChanged);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+}
+
+#[test]
+fn browser_scroll_interest_does_not_rebind_inspector_or_render_the_frame_twice() {
+    use eui_components::{ProjectBrowserLocation, ProjectExplorerItemKind};
+    let mut fixture = Fixture::new();
+    let ui_asset = fixture.document(EditorKind::Ui).0;
+    open_asset(&mut fixture.app, ui_asset);
+    let selection = fixture.app.project_controller.active_document();
+    let authority = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let mut model = fixture.app.project_controller.model().clone();
+    let root = model
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+        .unwrap()
+        .key
+        .clone();
+    let template = model
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::UiDocument)
+        .unwrap()
+        .clone();
+    for index in 0..120u128 {
+        let mut item = template.clone();
+        // View-only unknown entries deliberately have no source bytes or read
+        // authority; scrolling must not manufacture a source read for them.
+        item.key = db::AssetId::from_bytes((0x5343_524f_4c4c_0000u128 + index).to_be_bytes())
+            .unwrap()
+            .to_string();
+        item.label = format!("Scroll view item {index:03}");
+        item.parent_key = Some(root.clone());
+        model.items.push(item);
+    }
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(fixture.app.ids.project_browser, |widget| {
+            let browser = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectBrowser>()
+                .unwrap();
+            browser.set_model(model).unwrap();
+            let mut state = browser.snapshot();
+            state.current_location = Some(ProjectBrowserLocation {
+                source_id: "project".into(),
+                entry_key: root,
+            });
+            state.asset_view_visible = true;
+            browser.restore(&state);
+        });
+    fixture.app.browser_thumbnail_projection = None;
+    fixture.app.sync_project_browser_thumbnails();
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+    fixture.app.refresh_visible_images();
+    fixture.app.sync_project_browser_thumbnails();
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(SIZE, Default::default());
+    // Settle the actual Host pipeline too: direct UiScene updates alone do not
+    // consume legitimate TitleBar/document projection work from opening the UI.
+    for _ in 0..8 {
+        let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+        fixture.app.process_frame(frame, SIZE);
+    }
+    let old_interest = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.ids.project_browser, |w| {
+            resource_browser::visible_asset_interest(
+                w.as_any().downcast_ref::<ProjectBrowser>().unwrap(),
+            )
+        })
+        .unwrap();
+    fn scroll_assets(widget: &mut dyn Widget, done: &mut bool) {
+        if *done {
+            return;
+        }
+        if let Some(scroll) = widget
+            .as_any_mut()
+            .downcast_mut::<eui::widgets::ScrollView>()
+        {
+            if scroll.content().is_some_and(|content| {
+                content.bounds().height() > scroll.viewport_rect().height() + 100.
+            }) {
+                scroll.set_scroll_offset(Vec2::new(0., 500.));
+                *done = true;
+                return;
+            }
+        }
+        widget.visit_all_children_mut(&mut |child| scroll_assets(child, done));
+    }
+    let mut scrolled = false;
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(fixture.app.ids.project_browser, |w| {
+            scroll_assets(w, &mut scrolled);
+        });
+    assert!(scrolled);
+    let frame = fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(SIZE, Default::default());
+    let new_interest = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.ids.project_browser, |w| {
+            resource_browser::visible_asset_interest(
+                w.as_any().downcast_ref::<ProjectBrowser>().unwrap(),
+            )
+        })
+        .unwrap();
+    assert_ne!(
+        old_interest, new_interest,
+        "cross a real visible row boundary"
+    );
+    let displayed_mesh = frame.mesh.clone();
+    let output = fixture.app.process_frame(frame, SIZE);
+    assert!(
+        std::sync::Arc::ptr_eq(&displayed_mesh, &output.mesh),
+        "interest-only scrolling must not call the full Workbench refresh and render again"
+    );
+    assert_eq!(fixture.app.project_controller.active_document(), selection);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap(),
+        authority
+    );
+}
+
+#[path = "browser_scroll_input_tests.rs"]
+mod browser_scroll_input_tests;
+
+#[path = "cold_preview_completion_tests.rs"]
+mod cold_preview_completion_tests;

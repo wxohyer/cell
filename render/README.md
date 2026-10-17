@@ -54,7 +54,11 @@ UI Draw Call、CPU paint range、GPU batch、Mesh/Atlas 上传字节、Mesh 规�
 不含矢量插入区段的常规 UI 上传会把 geometry 与 glyph 的 painter order 编译成单一索引流，
 一个 UI pass 可提交一个 draw call。包含矢量时要区分离屏准备与原绘制位置的保序合成，
 不能把常规路径的“一次 draw”扩展成整帧 GPU 工作量承诺。
-vertex/index buffer 复用容量并只写变化区间，字体与图片 atlas 只上传脏矩形。
+vertex/index buffer 复用容量并只写变化区间。低层字体/图片 atlas 更新支持脏矩形；正式
+`prepare_frame` 对变更图集创建完整候选纹理，以保留预算失败时的原 atlas/mesh 组合，
+不把共享消费者追赶或跨资源回滚误报为始终局部上传。
+空 UI mesh 停止提交绘制并释放闲置图片来源，保留可复用的 geometry buffer；恢复同一份几何时
+恢复有效顶点、索引和 painter plan，仍不重复上传未变化的 buffer。
 每个 GPU Renderer 分别保存字体和图片图集的 identity/revision；共享图集的
 落后消费者在局部记录被其它消费者取走后执行全量上传，同步后的空闲帧不重复上传。
 UI shader 支持显式 SDF image mode：从 atlas alpha 解码 distance range，并用屏幕导数生成

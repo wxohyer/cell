@@ -20,6 +20,14 @@ their text and require explicit reconfirmation, preserving the original lease. C
 must match the authoritative field projection (Slot values use the domain normalizer),
 not merely an unrelated revision change. Editor cancellation discards only the focused
 local candidate and preserves dispatched requests; Modal and Preview focus stay scoped.
+Identical Inspector presentation reuses the retained controls without mutable Scene visits.
+The comparison includes full target/value/permission/error, focus and visual theme data;
+actions and receipts invalidate the disposable cache. Pending receipts still run their
+existing reducer, while stable rejected candidates retain their text and diagnostics.
+Selection round trips restore the title control binding even when the final snapshot is equal.
+Sidebar rebinding compares the exact shared source before any mutable Scene lease.
+A repeated source keeps the widget-path index and idle tree clean; a real source change
+retains the existing replacement, stale-input retirement and search-focus handoff path.
 `inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
 Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
 Inspector background remains a retained leaf to preserve the current Workbench
@@ -51,6 +59,11 @@ preview; dropping the document releases it even if sidebar handles remain.
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
 with the current component icons and ordered children.
+The retained component library acknowledges only controls/cards rendered in the current
+paint. Cleanup through an inactive sidebar cannot discard unpainted geometry or theme
+debt; an intervening layout, filter rebuild or input retires an old snapshot's paint
+acknowledgement. Shared author epochs change card appearance/input leases without
+requesting layout. Filter results and real width changes still measure their new rows.
 The live Workbench hierarchy and component-library mount points are declared in
 [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
 [`ui/palette.eui.xml`](ui/palette.eui.xml) and contributed by this frontend's

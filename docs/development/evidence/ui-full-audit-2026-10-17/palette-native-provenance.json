@@ -1,0 +1,16 @@
+{
+  "engine_sha256": "e02fd310dcb0cca8ca6b57001591e2a546651908ec9a39d303dad023a77c5c53",
+  "inner_sha256": "e02fd310dcb0cca8ca6b57001591e2a546651908ec9a39d303dad023a77c5c53",
+  "source_head": "31b308a5689350935b23ae45d37a528f9c37bf36",
+  "includes": [
+    "pending host wrappers",
+    "Palette clean propagation",
+    "primitive clipping"
+  ],
+  "excludes": [
+    "upcoming material Busy recovery"
+  ],
+  "bundle_id": "dev.cell.ui-full-audit-final-1a7f",
+  "project": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/FinalAuditQA.cell",
+  "signature_deep_strict": true
+}

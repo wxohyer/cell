@@ -174,6 +174,137 @@ async fn no_validation_errors(scope: wgpu::ErrorScopeGuard) {
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn identical_geometry_returns_after_an_empty_frame_without_reupload() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut gpu = renderer(&ctx);
+    let mesh = {
+        let mut font = FontAtlas::default();
+        Renderer::new(&mut font, None).capture_unclipped(|renderer| {
+            renderer.draw_rect(
+                rect([16., 16.], [96., 96.]),
+                Some(Color32::from_rgb(255, 0, 0)),
+                None,
+            );
+        })
+    };
+    gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+    let first = gpu.current_frame_stats(false);
+    assert!(first.vertices > 0 && first.indices > 0);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [255, 0, 0, 255]);
+
+    gpu.try_upload_mesh(&ctx, &UiMesh::default()).unwrap();
+    assert_eq!(gpu.current_frame_stats(false).submitted_triangles, 0);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [0, 0, 0, 255]);
+
+    gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+    let restored = gpu.current_frame_stats(false);
+    assert_eq!(
+        restored.mesh_upload_bytes, 0,
+        "unchanged GPU buffers stay resident"
+    );
+    assert_eq!(restored.vertices, first.vertices);
+    assert_eq!(restored.indices, first.indices);
+    assert_eq!(restored.submitted_triangles, first.submitted_triangles);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [255, 0, 0, 255]);
+    no_validation_errors(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn identical_geometry_returns_after_an_empty_frame_without_reupload_native() {
+    pollster::block_on(identical_geometry_returns_after_an_empty_frame_without_reupload());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut gpu = renderer(&ctx);
+    for mixed_corners in [false, true] {
+        for outside in [false, true] {
+            let mut font = FontAtlas::default();
+            let mut paint = Renderer::new(&mut font, None);
+            let clip = rect([64., 64.], [104., 104.]);
+            paint.push_clip(clip);
+            let origin = if outside {
+                Vec2::splat(200.)
+            } else {
+                Vec2::splat(84.)
+            };
+            let shadow = Some(eui::Shadow {
+                offset: Vec2::ZERO,
+                spread: 2.,
+                blur: 6.,
+                color: Color32::white(),
+            });
+            if mixed_corners {
+                paint.draw_rounded_rect_with_shadow(
+                    Rect::from_min_max(origin, origin + Vec2::splat(40.)),
+                    math::CornerRadii {
+                        top_left: 1.,
+                        top_right: 3.,
+                        bottom_right: 5.,
+                        bottom_left: 7.,
+                    },
+                    None,
+                    None,
+                    shadow,
+                );
+            } else {
+                paint.draw_polygon_with_shadow(
+                    &[
+                        origin,
+                        origin + Vec2::new(40., 0.),
+                        origin + Vec2::new(20., 40.),
+                    ],
+                    None,
+                    None,
+                    shadow,
+                );
+            }
+            paint.pop_clip();
+            assert_eq!(paint.clip_rect(), None);
+            let mesh = paint.into_mesh();
+            assert_eq!(
+                mesh.is_empty(),
+                outside,
+                "fully clipped shadow has no mesh; a partial shadow still renders"
+            );
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|vertex| (vertex.clip_min, vertex.clip_max) == (clip.min, clip.max))
+            );
+            gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+            let pixels = compose(&ctx, &gpu).await;
+            near(
+                at(&pixels, 92, 92),
+                if outside {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                },
+            );
+            // This point is inside the shadow silhouette but outside the ancestor clip.
+            near(at(&pixels, 120, 90), [0, 0, 0, 255]);
+            near(at(&pixels, 208, 208), [0, 0, 0, 255]);
+            if outside {
+                assert_eq!(gpu.current_frame_stats(false).submitted_triangles, 0);
+                assert_eq!(gpu.current_frame_stats(false).mesh_upload_bytes, 0);
+            }
+        }
+    }
+    no_validation_errors(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip_native() {
+    pollster::block_on(polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn large_preview_and_24_thumbnails_render_with_alpha_rotation_clip_and_reuse() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
@@ -199,6 +330,16 @@ async fn large_preview_and_24_thumbnails_render_with_alpha_rotation_clip_and_reu
     let mesh = {
         let mut font = FontAtlas::default();
         let mut paint = Renderer::new(&mut font, None);
+        paint.push_clip(rect([0., 0.], [WIDTH as f32, HEIGHT as f32]));
+        // A distinct hidden source must not create a GPU texture or draw batch.
+        paint.draw_raster(
+            &solid(2, 2, [255, 0, 255, 255]),
+            2,
+            2,
+            rect([600., 0.], [620., 20.]),
+            Color32::white(),
+        );
+        paint.pop_clip();
         paint.push_clip(rect([32., 24.], [256., 136.]));
         paint.draw_raster(
             &source,

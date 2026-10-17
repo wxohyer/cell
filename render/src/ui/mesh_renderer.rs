@@ -1290,6 +1290,7 @@ impl UiMeshRenderer {
             self.draw_ranges.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
+            self.resource_error = None;
             return Ok(());
         }
 
@@ -1326,6 +1327,10 @@ impl UiMeshRenderer {
             return Err(error);
         }
         if vertices == self.uploaded_vertices && indices == self.uploaded_indices {
+            // An empty frame disables drawing without discarding resident buffers. Restoring
+            // those same bytes must restore their active counts even though no upload is needed.
+            self.num_vertices = vertices.len() as u32;
+            self.num_indices = indices.len() as u32;
             self.primitive_ranges = compiled.primitive_ranges;
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = 0;
@@ -2131,8 +2136,6 @@ fn write_buffer_delta<T: Pod + PartialEq + Copy>(
             .take_while(|(new, old)| new == old)
             .count();
         if prefix == values.len() && values.len() == previous.len() {
-            previous.clear();
-            previous.extend_from_slice(values);
             return 0;
         }
         let end = if values.len() == previous.len() {

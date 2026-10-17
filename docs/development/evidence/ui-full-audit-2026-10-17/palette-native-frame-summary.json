@@ -1,0 +1,16 @@
+{
+  "final-ui-browser-list-warm-wheel-frames": {
+    "frames": 12,
+    "changed": 6,
+    "layout_passes": 0,
+    "changed_ui_p50_ms": 2.8475,
+    "changed_ui_max_ms": 16.586
+  },
+  "final-ui-browser-list-wheel-frames": {
+    "frames": 47,
+    "changed": 16,
+    "layout_passes": 10,
+    "changed_ui_p50_ms": 7.922499999999999,
+    "changed_ui_max_ms": 53.753
+  }
+}

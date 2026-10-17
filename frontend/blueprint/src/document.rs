@@ -24,6 +24,7 @@ impl BlueprintDocument {
 
     pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
         let views = BlueprintViews::new();
+        views.bind_document_lifetime();
         let mut factories = eui::WidgetFactoryRegistry::new();
         views
             .register_factories(&mut factories)

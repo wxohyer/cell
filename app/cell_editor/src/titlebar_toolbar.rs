@@ -313,6 +313,10 @@ impl TitlebarToolbar {
             separators: Vec::new(),
         }
     }
+    pub fn presents(&self, model: &ToolbarModel) -> bool {
+        &self.model == model
+    }
+
     pub fn sync(&mut self, model: ToolbarModel) -> bool {
         assert_eq!(
             self.model.owner, model.owner,

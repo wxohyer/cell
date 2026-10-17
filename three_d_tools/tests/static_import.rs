@@ -224,6 +224,12 @@ fn animated_glb_publishes_a_node_trs_animation_asset() {
         })
         .expect("animation candidate");
     assert_eq!(animation.clip.name, "Move");
+    let animation_candidate = draft
+        .assets
+        .iter()
+        .find(|asset| matches!(asset.document.data, ResourceDraftData::Animation(_)))
+        .unwrap();
+    assert_eq!(animation_candidate.name, animation.clip.name);
     assert_eq!(animation.clip.tracks.len(), 1);
     let animation_key = draft
         .assets
@@ -236,6 +242,45 @@ fn animated_glb_publishes_a_node_trs_animation_asset() {
     assert_eq!(draft.prefab.document.animation_count, 1);
     assert_eq!(draft.prefab.animation_keys, [animation_key]);
     assert_eq!(draft.importer.profile, "cell.gltf-animated-v1");
+
+    // Display names are clip metadata, not paths or identities. Duplicate names
+    // and non-ASCII/path-like source names must keep distinct source identities.
+    let mut named = document["animations"][0].clone();
+    named["name"] = json!("进气 / Intake");
+    let mut unnamed = named.clone();
+    unnamed.as_object_mut().unwrap().remove("name");
+    document["animations"] = json!([named.clone(), named, unnamed]);
+    let multiple = import_animated(
+        &glb(&document, &bytes),
+        &ImportOptions::new("animated-test", "move.glb"),
+        &mut MemoryResolver::default(),
+        &mut MemorySink::default(),
+    )
+    .unwrap();
+    let clips: Vec<_> = multiple
+        .assets
+        .iter()
+        .filter_map(|asset| {
+            if let ResourceDraftData::Animation(animation) = &asset.document.data {
+                assert_eq!(asset.name, animation.clip.name);
+                Some((asset.key.clone(), asset.name.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        clips.iter().map(|(_, name)| *name).collect::<Vec<_>>(),
+        ["进气 / Intake", "进气 / Intake", "Unnamed Clip"]
+    );
+    assert_eq!(
+        clips
+            .iter()
+            .map(|(key, _)| key)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
 }
 
 #[test]

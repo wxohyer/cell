@@ -19,7 +19,10 @@ pub(super) struct DeclarationReader {
     tasks: cell_project::task_host::ProjectTaskHost<Reply>,
     active: Option<ReadLease>,
     pending: Option<Reply>,
-    snapshot: Option<(DeclarationLease, blueprint_editor::BlueprintDefinition)>,
+    snapshot: Option<(
+        DeclarationLease,
+        std::sync::Arc<blueprint_editor::BlueprintDefinition>,
+    )>,
     failed: Option<ReadLease>,
     retries: u8,
 }
@@ -84,7 +87,13 @@ impl CellEditor {
     pub(super) fn library_declaration_projection(
         &mut self,
         refresh: bool,
-    ) -> Result<Option<(DeclarationContext, blueprint_editor::BlueprintDefinition)>, String> {
+    ) -> Result<
+        Option<(
+            DeclarationContext,
+            std::sync::Arc<blueprint_editor::BlueprintDefinition>,
+        )>,
+        String,
+    > {
         let lease = self.declaration_read_lease()?;
         let (session, _, _) = self.behavior_read_source()?;
         session
@@ -200,7 +209,7 @@ impl CellEditor {
                     session_generation: lease.generation,
                     cursor: lease.cursor,
                 },
-                definition,
+                std::sync::Arc::new(definition),
             ));
             self.behavior_reuse.declarations.active = None;
             self.behavior_reuse.declarations.failed = None;

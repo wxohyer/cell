@@ -262,3 +262,50 @@ fn view_retirement_cancels_pending_source_and_drains_receipt_without_installing(
     assert!(controller.author_material_previews.wanted.is_none());
     assert!(controller.author_material_preview_input(asset).is_none());
 }
+
+#[test]
+fn full_author_busy_past_old_budget_remains_recoverable() {
+    let (_dir, mut controller, asset) = fixture("MaterialLongResourceBusy");
+    let key = controller.author_material_preview_intent(asset).unwrap();
+    controller.author_material_previews.wanted = Some(asset);
+    controller.author_material_previews.key = Some(key.clone());
+    controller.author_material_previews.retries = 32;
+    controller.author_material_previews.pending = Some(key.clone());
+    controller
+        .author_material_previews
+        .read
+        .begin(cell_storage::OperationPriority::Normal);
+    let session = controller.session.clone().unwrap();
+    let cache = controller.resource_cache.clone();
+    controller
+        .author_material_previews
+        .tasks
+        .dispatch(move || async move {
+            Reply {
+                key,
+                session,
+                cache,
+                parameters: false,
+                result: Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read author document",
+                    "another operation owns the resource session",
+                )),
+            }
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if controller.poll_author_material_preview().is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        controller.author_material_preview_error(asset).is_none(),
+        "resource Busy must remain recoverable without a manual retry: {:?}",
+        controller.author_material_preview_error(asset)
+    );
+    controller.author_material_previews.reset();
+}

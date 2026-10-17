@@ -1,0 +1,107 @@
+{
+  "baseline": "c4a8955240f82e6c5191a2609154cfac4c81436c",
+  "scope": "eui only; retained Scene scheduling, composition, Tab invalidation and Retainer hidden debt",
+  "production_stable": true,
+  "findings": [
+    {
+      "id": "duplicate-overlay-preparation",
+      "source": "eui/src/widgets/scene/composition.rs",
+      "before": {
+        "cold_render_preparations": 2,
+        "cold_snapshot_preparations": 2
+      },
+      "after": {
+        "cold_render_preparations": 1,
+        "cold_snapshot_preparations": 1
+      },
+      "evidence_before": "before-preparations.log",
+      "regression": "widgets::scene::performance_regression_tests::{render_prepares_each_widget_once_after_layout_and_once_for_paint_changes,explicit_mesh_snapshot_prepares_each_widget_once}"
+    },
+    {
+      "id": "tab-visual-layout-escalation",
+      "source": "eui/src/widgets/tab.rs",
+      "before": {
+        "color_change_layout_passes": 1
+      },
+      "after": {
+        "color_change_layout_passes": 0,
+        "true_selection_layout_passes": 1
+      },
+      "evidence_before": "before-tab-retainer.log",
+      "regression": "widgets::tab::tests::{tab_color_style_change_repaints_without_reflowing_content,transient_tab_feedback_is_paint_but_selection_relayouts_and_retires_old_page}"
+    },
+    {
+      "id": "culled-retainer-debt-rebuilds-base",
+      "source": "eui/src/widgets/retainer.rs",
+      "before": {
+        "hover_settled": true,
+        "stationary_step_base_reused": true,
+        "first_moving_step_base_reused": false,
+        "first_moving_step_mesh_changed": true
+      },
+      "after": {
+        "pointer_steps": 8,
+        "base_reused_steps": 8,
+        "layout_passes": 0,
+        "fresh_label_reappears_after_scroll": true
+      },
+      "evidence_before": "before-retainer-settled-pointer.log",
+      "regression": "widgets::retainer::tests::culled_cache_owes_paint_without_requesting_frames_and_refreshes_when_exposed",
+      "baseline_method": "controlled eui copy with only original debt visibility restored, same warmup and pointer inputs; all dependency name/version pairs occur in original Cargo.lock"
+    },
+    {
+      "id": "snapshot-resize-stale-live-mesh",
+      "source": "eui/src/widgets/scene/composition.rs",
+      "before": {
+        "old_live_mesh_reused": true,
+        "old_size": [
+          320,
+          180
+        ],
+        "arranged_size": [
+          480,
+          260
+        ]
+      },
+      "after": {
+        "old_live_mesh_reused": false,
+        "mesh_size": [
+          480,
+          260
+        ]
+      },
+      "evidence_before": [
+        "before-snapshot-cache.log",
+        "before-snapshot-probe.log"
+      ],
+      "regression": "widgets::scene::performance_regression_tests::resized_mesh_snapshot_does_not_leave_the_live_mesh_stale"
+    },
+    {
+      "id": "layout-consumed-before-base-validation",
+      "source": "eui/src/widgets/scene/composition.rs",
+      "before": "removing Retainer phantom Paint exposed old hidden geometry reuse after containers consumed Layout flags",
+      "after": "real root arrangement retires base checkpoint; original hidden/collapsed fresh-label and identity assertions pass",
+      "regression": "layout::visibility::tests::hidden_retainer_updates_survive_unpainted_frames_and_show_fresh_mesh"
+    }
+  ],
+  "validation": {
+    "eui_lib": {
+      "passed": 647,
+      "failed": 0,
+      "ignored": 1,
+      "log": "after-eui-tests-rerun.log"
+    },
+    "docs": {
+      "markdown_files": 638,
+      "status": "passed",
+      "log": "docs-check.log"
+    },
+    "diff_check": "passed"
+  },
+  "limits": [
+    "CPU work counts and correctness regression evidence, not GPU timestamp or real-window latency",
+    "No Native UI operated by this agent",
+    "Integrated application and wasm checks delegated to root",
+    "No additional unbounded memory growth was confirmed; no broad cache or ownership redesign"
+  ]
+}

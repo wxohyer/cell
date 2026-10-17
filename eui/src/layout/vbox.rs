@@ -12,15 +12,34 @@ use crate::{
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
+#[cfg(test)]
+#[path = "vbox_viewport_tests.rs"]
+mod viewport_tests;
+
 /// 沿垂直方向依次排列子节点的容器。
 pub struct VBox {
     inner: LinearPanel,
+    viewport_culling: bool,
+    paint_dirty: bool,
 }
 
 impl VBox {
     pub fn new() -> Self {
         Self {
             inner: LinearPanel::new(Orientation::Vertical),
+            viewport_culling: false,
+            paint_dirty: false,
+        }
+    }
+
+    /// Skip flow-row paint outside the current source-space clip plus a 32px
+    /// margin. Opt in only when row paint stays within that margin; unrestricted
+    /// overflow retains the default path. Layout, Widget identities, input and
+    /// detached overlays remain retained. Widget mesh export paints every row.
+    pub fn set_viewport_culling(&mut self, enabled: bool) {
+        if self.viewport_culling != enabled {
+            self.viewport_culling = enabled;
+            self.paint_dirty = true;
         }
     }
 
@@ -172,22 +191,26 @@ impl Widget for VBox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        self.inner.render(renderer);
+        self.inner
+            .render_with_viewport_culling(renderer, self.viewport_culling);
     }
 
     fn is_dirty(&self) -> bool {
-        self.inner.is_dirty()
+        self.paint_dirty || self.inner.is_dirty()
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
         if self.inner.own_dirty() {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.paint_dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
     }
 
     fn mark_clean(&mut self) {
+        self.paint_dirty = false;
         self.inner.mark_clean();
     }
 

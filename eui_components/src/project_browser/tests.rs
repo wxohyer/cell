@@ -994,7 +994,7 @@ fn project_updates_preserve_mounted_library_and_library_drag_is_not_an_internal_
 }
 
 #[test]
-fn rename_context_menu_and_two_stage_delete_emit_complete_actions() {
+fn rename_context_menu_and_immediate_delete_emit_complete_actions() {
     let mut browser = ProjectBrowser::new();
     browser.set_model(model()).unwrap();
     browser.navigate_to(ProjectBrowserLocation {
@@ -1032,7 +1032,7 @@ fn rename_context_menu_and_two_stage_delete_emit_complete_actions() {
     assert!(matches!(
         browser.request_selected_delete_action(),
         Some(ProjectBrowserAction::Explorer {
-            action: ProjectExplorerAction::DeleteImpactRequested { .. },
+            action: ProjectExplorerAction::DeleteConfirmed { .. },
             ..
         })
     ));
@@ -1529,4 +1529,61 @@ fn rendered_browser_does_not_relayout_on_unrelated_pointer_motion() {
         );
         assert_clean(scene.root());
     }
+}
+
+#[test]
+fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    for key in ["robot", "assets"] {
+        let target = ProjectBrowserEntryRef {
+            source_id: DEFAULT_SOURCE_ID.into(),
+            entry_key: key.into(),
+        };
+        browser.open_context_menu(target, Vec2::ZERO);
+        let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+            .with_value(UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(browser.context_delete)),
+            });
+        let actions = browser.actions_from_ui(&input);
+        assert_eq!(
+            actions,
+            vec![
+                ProjectBrowserAction::Explorer {
+                    source_id: DEFAULT_SOURCE_ID.into(),
+                    action: ProjectExplorerAction::DeleteConfirmed { key: key.into() },
+                },
+                ProjectBrowserAction::StateChanged,
+            ]
+        );
+        assert!(!browser.context_menu.is_visible());
+        assert!(
+            browser.actions_from_ui(&input).is_empty(),
+            "closed menu cannot replay deletion"
+        );
+    }
+    let mut readonly = model();
+    readonly.state = ProjectExplorerState::ReadOnly;
+    for item in &mut readonly.items {
+        item.capabilities.delete = false;
+    }
+    browser.set_model(readonly).unwrap();
+    browser.open_context_menu(
+        ProjectBrowserEntryRef {
+            source_id: DEFAULT_SOURCE_ID.into(),
+            entry_key: "robot".into(),
+        },
+        Vec2::ZERO,
+    );
+    assert!(
+        !browser
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| item.id == browser.context_delete)
+            .unwrap()
+            .enabled
+    );
+    assert!(browser.request_selected_delete_action().is_none());
 }

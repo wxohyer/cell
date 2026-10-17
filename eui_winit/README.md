@@ -57,6 +57,9 @@ CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
+`update_ui` 同时报告 App 更新／处理总 CPU 毫秒和 UiFrame 的布局次数、基础网格复用、
+布局／交互／网格阶段耗时；分阶段数据来自 App update，处理阶段追加的工作包含在总耗时中。
+这些数值不包含 GPU 执行时间，`mesh_changed` 也不等同于实际 GPU 上传字节数。
 
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
@@ -88,6 +91,8 @@ Host 在窗口首次显示前缓存已布局的完整树，首次 AX 查询可�
 不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
 AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语义状态；surface 绘制继续遵守
 窗口生命周期暂停策略，不能依靠可能被系统抑制的重绘事件处理辅助技术动作。
+平台身份映射只保留当前完整语义树中的节点（包括屏外但可滚动进入的节点），移除节点的迟到动作
+不再映射回旧 Widget。连续存在的节点保持平台身份，已退役的 NodeId 不复用。
 
 `PlatformCapabilities::accessibility` 的 macOS 值为 `MacOsAx`；当前 Windows/Web/
 其它桌面为 `Unavailable`，只保留平台中立语义树与适配入口。不能把原生桥结果视为

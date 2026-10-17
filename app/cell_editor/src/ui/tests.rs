@@ -791,7 +791,15 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 24);
+    assert_eq!(groups[0].items.len(), 25);
+    assert_eq!(
+        groups[0]
+            .items
+            .iter()
+            .filter(|item| item.title == "Open Recent")
+            .count(),
+        1,
+    );
     assert!(
         groups[0]
             .items
@@ -895,6 +903,83 @@ fn macos_uses_native_file_edit_and_help_menus() {
         })
         .unwrap();
     assert_eq!(title_slots, (false, false, false));
+}
+
+#[test]
+fn non_run_commands_and_inapplicable_targets_do_not_read_the_run_gate() {
+    let app = CellEditor::new();
+    let gate = std::cell::OnceCell::new();
+    for command in app
+        .commands
+        .groups()
+        .iter()
+        .flat_map(|group| group.commands.iter())
+    {
+        let result = app.explicit_run_command_enabled_with_gate(*command, &gate);
+        assert_eq!(
+            result,
+            match command {
+                CellEditorCommand::TestCurrentUi
+                | CellEditorCommand::PreviewCurrentResource
+                | CellEditorCommand::TryCurrentGraph => Some(false),
+                _ => None,
+            }
+        );
+        assert!(
+            gate.get().is_none(),
+            "{command:?} queried unrelated Draft widgets"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn menu_run_gate_is_local_to_one_projection_and_execution_rechecks_visibility() {
+    let (_dir, mut app, _) = super::blueprint_tests::fixture();
+    app.update(&Default::default(), Vec2::new(1440., 1000.));
+    let gate = std::cell::OnceCell::new();
+    let command = CellEditorCommand::TryCurrentGraph;
+    assert_eq!(
+        app.explicit_run_command_enabled_with_gate(command, &gate),
+        Some(true)
+    );
+    assert_eq!(gate.get(), Some(&true));
+    app.with_workbench_mut(|workbench| workbench.set_panel_maximized(true));
+    // A retained menu descriptor is not execution authority after view state changes.
+    assert_eq!(app.explicit_run_command_enabled(command), Some(false));
+    assert!(app.try_current_graph().unwrap_err().contains("编辑区"));
+    assert!(!app.application_run_ui.running());
+    assert_eq!(
+        gate.get(),
+        Some(&true),
+        "only the old projection retains its snapshot"
+    );
+}
+
+#[test]
+fn unchanged_empty_scene_drop_target_does_not_dirty_an_idle_window() {
+    let mut app = CellEditor::new();
+    let size = Vec2::new(1440., 900.);
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+    }
+    assert!(app.scene_drop_configuration.is_none());
+    for _ in 0..3 {
+        app.refresh_scene_drop_target();
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(
+            !frame.mesh_changed,
+            "an unchanged empty drop projection dirtied the window"
+        );
+    }
 }
 
 #[test]
@@ -1295,4 +1380,50 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         Some(ui_folder.as_str()),
         "the saved resource move must survive reopen with its identity"
     );
+}
+
+#[test]
+fn unchanged_application_update_keeps_idle_ui_mesh_clean() {
+    let mut app = CellEditor::new();
+    let size = Vec2::new(1440., 900.);
+    for _ in 0..5 {
+        let frame = app.update(&Default::default(), size);
+        app.process_frame(frame, size);
+    }
+    for _ in 0..8 {
+        let frame = app.update(&Default::default(), size);
+        assert!(
+            !frame.mesh_changed,
+            "unchanged host update must preserve the UI mesh"
+        );
+        assert!(frame.timings.base_mesh_reused);
+        assert_eq!(frame.timings.layout_passes, 0);
+        app.process_frame(frame, size);
+    }
+}
+
+#[test]
+fn unchanged_document_updates_keep_idle_ui_mesh_clean_with_hidden_scene() {
+    let (_temporary, mut app, blueprint) = super::blueprint_tests::fixture();
+    let scene = super::blueprint_tests::create_asset(
+        &mut app,
+        crate::project_controller::ProjectAssetTemplate::Scene,
+    );
+    for asset in [blueprint, scene, blueprint] {
+        super::blueprint_tests::open(&mut app, asset);
+        for _ in 0..5 {
+            let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+            app.process_frame(frame, Vec2::new(1440., 1000.));
+        }
+        for _ in 0..8 {
+            let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+            assert!(
+                !frame.mesh_changed,
+                "unchanged document {asset} dirtied the UI mesh"
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(frame.timings.base_mesh_reused);
+            app.process_frame(frame, Vec2::new(1440., 1000.));
+        }
+    }
 }

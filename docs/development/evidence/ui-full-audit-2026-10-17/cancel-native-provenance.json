@@ -1,0 +1,43 @@
+{
+  "prepared_utc": "2026-10-17T03:54:54.072995+00:00",
+  "engine_sha256": "e712078e05f3a61e91caa6b0bad56a48405618e386de401143492e4cb191f76a",
+  "inner_sha256": "e712078e05f3a61e91caa6b0bad56a48405618e386de401143492e4cb191f76a",
+  "source_head": "fd1b5ba62846b5bd7deed454ac9d8026d2121111",
+  "includes": [
+    "committed Palette cleanup and primitive clipping",
+    "cold pixel completion scoped synchronization with real PR guards",
+    "committed sealed AuthorParameters and Busy recovery",
+    "pure pixel cancelled read drain projection"
+  ],
+  "bundle_id": "dev.cell.ui-full-audit-final-1a7f",
+  "project": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/CancelAuditQA.cell",
+  "signature_deep_strict": true,
+  "build_metadata": {
+    "source_head": "fd1b5ba62846b5bd7deed454ac9d8026d2121111",
+    "source_dirty": true,
+    "profile": "release",
+    "built_at_utc": "2026-10-17T03:54:43.395164+00:00",
+    "startup_environment": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1",
+      "CELL_PROJECT_ACCESS": "writable",
+      "CELL_PROJECT_PATH": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/CancelAuditQA.cell",
+      "CELL_USER_DATA_PATH": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/cancel-user-state",
+      "TMPDIR": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/cancel-native-tmp/",
+      "RUST_LOG": "cell_host_trace=debug"
+    },
+    "cargo_release_overrides": {
+      "CARGO_PROFILE_RELEASE_DEBUG": "0",
+      "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+      "CARGO_PROFILE_RELEASE_LTO": "thin",
+      "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/worktrees/1a7f/Cell",
+    "bundle_id": "dev.cell.ui-full-audit-final-1a7f",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "583eb6fdb485b8ac898b3fff9b628ee7254e1fd8513983fde08576e41703716f",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "scope": "Same Rc sidebar rebind only",
+  "before": {
+    "layout_passes": 0,
+    "mesh_changed": false,
+    "tree_nodes_visited": 2
+  },
+  "after": {
+    "layout_passes": 0,
+    "mesh_changed": false,
+    "tree_nodes_visited": 0
+  },
+  "validation": "ui_editor_frontend full library: 168 passed, 1 existing ignored; Native 273c29799e UI Design hierarchy, palette and properties opened and selected successfully",
+  "limits": "Does not explain the separate cancelled-read Layout; no standalone Native latency improvement claimed",
+  "logs": {
+    "host/sidebar-rebind-before.log": {
+      "bytes": 4410,
+      "sha256": "f20eedb81e3cc281b2bf36b5a67ed6a366669cddada3ef0fa9aa1379b41a0003"
+    },
+    "host/sidebar-rebind-after.log": {
+      "bytes": 3901,
+      "sha256": "c0b275c838efaff3d3ef312ae877580cd79e798a9f9c382d955dec065e53cb24"
+    },
+    "host/ui-sidebar-final.log": {
+      "bytes": 22013,
+      "sha256": "96712c221a6ea423b304d744127f01600fc89d01c78a99fb6896b607c32c8858"
+    }
+  }
+}

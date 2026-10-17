@@ -8,6 +8,10 @@ use std::{
     sync::Arc,
 };
 
+// Pixel bytes alone do not bound HashMap/LRU/Arc metadata for small raster sizes.
+// This complements the caller's byte budget without changing RegistryLimits.
+const MAX_RASTER_CACHE_ENTRIES: usize = 4096;
+
 #[derive(Clone, Copy, Debug)]
 pub struct RegistryLimits {
     pub source_bytes: usize,
@@ -414,7 +418,9 @@ impl IconRegistry {
             height,
             raster_key.color_mode,
         )?;
-        while self.stats.raster_bytes + bytes > self.limits.raster_bytes {
+        while self.stats.raster_bytes.saturating_add(bytes) > self.limits.raster_bytes
+            || self.cache.len() >= MAX_RASTER_CACHE_ENTRIES
+        {
             if let Some(old) = self.lru.pop_front() {
                 if let Some(old) = self.cache.remove(&old) {
                     self.stats.raster_bytes -= old.pixels.len();

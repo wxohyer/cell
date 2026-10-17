@@ -168,12 +168,10 @@ impl CellEditor {
                         context.asset == owner.asset && context.project == owner.project
                     }))
                 .then(|| {
-                    snapshot.author_definition.as_ref().map(|d| {
-                        (
-                            DeclarationContext::from_graph(context, d.id),
-                            d.as_ref().clone(),
-                        )
-                    })
+                    snapshot
+                        .author_definition
+                        .as_ref()
+                        .map(|d| (DeclarationContext::from_graph(context, d.id), d.clone()))
                 })
                 .flatten()
             });
@@ -200,6 +198,11 @@ impl CellEditor {
                 .as_ref()
                 .zip(author.as_ref())
                 .is_some_and(|(form, (context, _))| form.context() != *context);
+        // Keep the current source/read qualification above, but rebuild a hidden
+        // retained form only when it becomes visible again. Drafts keep their lease.
+        if !force && !self.blueprint_declaration_visible("behavior-reuse") {
+            return Ok(());
+        }
         if changed || force {
             self.behavior_reuse.session_generation =
                 self.project_controller.application_session_generation();
@@ -213,7 +216,7 @@ impl CellEditor {
             self.behavior_reuse.library_choices.clear();
             self.behavior_reuse.library_selected = None;
             if let Some((context, definition)) = author {
-                let (root, form) = BlueprintAuthorForm::new_declaration(
+                let (root, form) = BlueprintAuthorForm::new_declaration_shared(
                     context,
                     definition,
                     &self.declarative.theme(),
@@ -269,6 +272,9 @@ impl CellEditor {
         result
     }
     fn sync_behavior_form(&mut self) {
+        if !self.blueprint_declaration_visible("behavior-reuse") {
+            return;
+        }
         let enabled = !self.behavior_reuse.library_tasks.is_pending()
             && !self.behavior_reuse.slot_tasks.is_pending()
             && self.project_controller.can_modify_project()
@@ -286,6 +292,14 @@ impl CellEditor {
                 .project_controller
                 .behavior_extraction_context()
                 .is_some();
+        let can_open = !self.project_controller.has_pending_operation()
+            && self.behavior_reuse.shared_library.is_some()
+            && self
+                .behavior_reuse
+                .slot_lease
+                .as_ref()
+                .is_some_and(|lease| self.slot_lease_current(lease));
+        let host_controls = self.behavior_reuse.owner_context.is_some();
         if let Some(form) = &self.behavior_reuse.form {
             form.sync(&mut self.declarative, enabled, &self.behavior_reuse.status);
             form.sync_library(
@@ -302,41 +316,30 @@ impl CellEditor {
                     status: &self.behavior_reuse.library_status,
                     ready,
                     can_extract,
+                    can_open,
+                    host_controls,
                 },
             );
         }
         if let Some(view) = &self.behavior_reuse.source_view {
-            view.sync(
+            view.sync_controls(
                 &mut self.declarative,
-                &self
-                    .behavior_reuse
-                    .library_choices
-                    .iter()
-                    .map(|c| c.label.clone())
-                    .collect::<Vec<_>>(),
-                self.behavior_reuse.library_selected,
-                &self.behavior_reuse.library_name,
-                &self.behavior_reuse.library_status,
-                ready,
+                blueprint_editor_frontend::author_members::LibraryFormState {
+                    choices: &self
+                        .behavior_reuse
+                        .library_choices
+                        .iter()
+                        .map(|c| c.label.clone())
+                        .collect::<Vec<_>>(),
+                    selected: self.behavior_reuse.library_selected,
+                    asset_name: &self.behavior_reuse.library_name,
+                    status: &self.behavior_reuse.library_status,
+                    ready,
+                    can_extract: false,
+                    can_open,
+                    host_controls: true,
+                },
             );
-        }
-        let can_open = !self.project_controller.has_pending_operation()
-            && self.behavior_reuse.shared_library.is_some()
-            && self
-                .behavior_reuse
-                .slot_lease
-                .as_ref()
-                .is_some_and(|lease| self.slot_lease_current(lease));
-        if let Some(form) = &self.behavior_reuse.form {
-            form.set_library_navigation(&mut self.declarative, can_open);
-        }
-        if let Some(view) = &self.behavior_reuse.source_view {
-            view.set_library_navigation(&mut self.declarative, can_open);
-        }
-        if self.behavior_reuse.owner_context.is_none()
-            && let Some(form) = &self.behavior_reuse.form
-        {
-            form.disable_host_controls(&mut self.declarative);
         }
         self.sync_behavior_slots();
     }
@@ -358,7 +361,9 @@ impl CellEditor {
         }
         if let Err(error) = self.refresh_behavior_reuse(false) {
             self.behavior_reuse.status = error;
-            if let Some(form) = &self.behavior_reuse.form {
+            if self.blueprint_declaration_visible("behavior-reuse")
+                && let Some(form) = &self.behavior_reuse.form
+            {
                 form.sync(&mut self.declarative, false, &self.behavior_reuse.status);
             }
         }

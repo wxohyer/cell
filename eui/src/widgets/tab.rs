@@ -627,23 +627,19 @@ impl TabView {
             if hovered_close != self.hovered_close {
                 self.hovered_close = hovered_close;
                 self.dirty = true;
-                self.layout_dirty = true;
             }
             if hovered_tab != self.hovered_tab {
                 self.hovered_tab = hovered_tab;
                 self.dirty = true;
-                self.layout_dirty = true;
             }
 
             if pointer.pressed {
                 if let Some(index) = hovered_close {
                     self.pressed_close = Some(index);
                     self.dirty = true;
-                    self.layout_dirty = true;
                 } else if let Some(index) = hovered_tab {
                     self.pressed_tab = Some(index);
                     self.dirty = true;
-                    self.layout_dirty = true;
                 }
             }
 
@@ -653,15 +649,14 @@ impl TabView {
                         event = TabEvent::CloseRequested(self.pages[index].id());
                     }
                     self.dirty = true;
-                    self.layout_dirty = true;
                 } else if let Some(index) = self.pressed_tab.take() {
                     if hovered_tab == Some(index) && self.active != Some(index) {
                         self.active = Some(index);
                         self.reveal_active_tab = true;
+                        self.layout_dirty = true;
                         event = TabEvent::Selected(self.pages[index].id());
                     }
                     self.dirty = true;
-                    self.layout_dirty = true;
                 }
             }
         } else {
@@ -669,13 +664,11 @@ impl TabView {
                 self.hovered_tab = None;
                 self.hovered_close = None;
                 self.dirty = true;
-                self.layout_dirty = true;
             }
             if self.pressed_tab.is_some() || self.pressed_close.is_some() {
                 self.pressed_tab = None;
                 self.pressed_close = None;
                 self.dirty = true;
-                self.layout_dirty = true;
             }
         }
 
@@ -1247,8 +1240,10 @@ impl Widget for TabView {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -1627,6 +1622,139 @@ mod tests {
         tabs.apply_theme(&Theme::light());
         assert_eq!(tabs.style().bar_background, Theme::light().palette.surface);
         assert_eq!(tabs.style().active_text_color, Theme::light().palette.text);
+    }
+
+    #[test]
+    fn tab_color_style_change_repaints_without_reflowing_content() {
+        let mut tabs = TabView::new();
+        tabs.push_page(TabPage::new("First", Label::new("first content")));
+        tabs.push_page(TabPage::new("Second", Label::new("second content")));
+        let id = tabs.id();
+        let mut scene = crate::UiScene::new(tabs);
+        let size = Vec2::new(320., 240.);
+        scene.update(size, Default::default());
+        let before = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TabView>()
+                    .unwrap()
+                    .content_bounds()
+            })
+            .unwrap();
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let tabs = widget.as_any_mut().downcast_mut::<TabView>().unwrap();
+            let mut style = tabs.style().clone();
+            style.bar_background = math::Color32::from_rgb(33, 45, 57);
+            tabs.set_style(style);
+        });
+        let changed = scene.update(size, Default::default());
+        eprintln!(
+            "EUI_AUDIT tab_color_layout_passes={}",
+            changed.timings.layout_passes
+        );
+        assert_eq!(changed.timings.layout_passes, 0);
+        assert!(changed.mesh_changed);
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<TabView>()
+                .unwrap()
+                .content_bounds()),
+            Some(before)
+        );
+        assert!(!scene.update(size, Default::default()).mesh_changed);
+    }
+
+    #[test]
+    fn transient_tab_feedback_is_paint_but_selection_relayouts_and_retires_old_page() {
+        let mut tabs = TabView::new();
+        let first = Label::new("first");
+        let first_id = first.id();
+        let second = Label::new("second");
+        let second_id = second.id();
+        tabs.push_page(TabPage::new("First", first));
+        let next_tab = tabs.push_page(TabPage::new("Second", second));
+        let id = tabs.id();
+        let mut scene = crate::UiScene::new(tabs);
+        let size = Vec2::new(320., 240.);
+        scene.update(size, Default::default());
+        let positions = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<TabView>()
+                    .unwrap()
+                    .layouts
+                    .iter()
+                    .map(|layout| (layout.bounds.min + layout.bounds.max) * 0.5)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        for (position, pressed, released) in [
+            (positions[0], false, false),
+            (positions[0], true, false),
+            (positions[0], false, true),
+            (positions[1], true, false),
+        ] {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<TabView>()
+                    .unwrap()
+                    .update_interaction(EventState {
+                        pointer: Some(super::super::widget::PointerState {
+                            position,
+                            pressed,
+                            released,
+                        }),
+                        ..Default::default()
+                    });
+            });
+            assert_eq!(
+                scene.with_widget(id, Widget::invalidation),
+                Some(crate::WidgetInvalidation::Paint)
+            );
+            assert_eq!(
+                scene.update(size, Default::default()).timings.layout_passes,
+                0
+            );
+        }
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let tabs = widget.as_any_mut().downcast_mut::<TabView>().unwrap();
+            assert_eq!(
+                tabs.update_interaction(EventState {
+                    pointer: Some(super::super::widget::PointerState {
+                        position: positions[1],
+                        pressed: false,
+                        released: true
+                    }),
+                    ..Default::default()
+                }),
+                TabEvent::Selected(next_tab)
+            );
+        });
+        assert_eq!(
+            scene.with_widget(id, Widget::invalidation),
+            Some(crate::WidgetInvalidation::Layout)
+        );
+        assert_eq!(
+            scene.update(size, Default::default()).timings.layout_passes,
+            1
+        );
+        let visible = scene
+            .with_widget(id, |widget| {
+                let mut ids = Vec::new();
+                widget.visit_children(&mut |child| ids.push(child.id()));
+                ids
+            })
+            .unwrap();
+        assert!(!visible.contains(&first_id));
+        assert!(visible.contains(&second_id));
+        assert!(
+            scene.with_widget(first_id, |_| ()).is_some(),
+            "inactive page retains its original identity"
+        );
     }
 
     #[test]

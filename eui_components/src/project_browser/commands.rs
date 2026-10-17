@@ -141,19 +141,10 @@ impl ProjectBrowser {
         if !self.entry_can_mutate(&entry, |item| item.capabilities.delete) {
             return None;
         }
-        let confirmed = self.pending_delete.as_ref() == Some(&entry);
-        self.pending_delete = (!confirmed).then_some(entry.clone());
-        self.dirty = true;
         Some(ProjectBrowserAction::Explorer {
             source_id: entry.source_id,
-            action: if confirmed {
-                ProjectExplorerAction::DeleteConfirmed {
-                    key: entry.entry_key,
-                }
-            } else {
-                ProjectExplorerAction::DeleteImpactRequested {
-                    key: entry.entry_key,
-                }
+            action: ProjectExplorerAction::DeleteConfirmed {
+                key: entry.entry_key,
             },
         })
     }
@@ -472,12 +463,7 @@ impl ProjectBrowser {
                 item.label = "重命名".into();
             } else if item.id == self.context_delete {
                 item.enabled = delete_enabled;
-                item.label = if self.pending_delete.as_ref() == Some(&target) {
-                    "确认删除"
-                } else {
-                    "删除"
-                }
-                .into();
+                item.label = "删除".into();
             }
         }
         self.context_target = Some(target);

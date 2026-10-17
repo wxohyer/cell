@@ -1,0 +1,93 @@
+{
+  "measurements": [
+    {
+      "entries": 100,
+      "glyphs": 317,
+      "indices": 22188,
+      "mode": "Tiles",
+      "rasters": 28,
+      "render_into_mesh_us": {
+        "min": 8113.875,
+        "p50": 8668.916000000001,
+        "p95": 9375.5,
+        "samples": 16
+      },
+      "vertices": 14792
+    },
+    {
+      "entries": 1000,
+      "glyphs": 317,
+      "indices": 22188,
+      "mode": "Tiles",
+      "rasters": 28,
+      "render_into_mesh_us": {
+        "min": 8042.917,
+        "p50": 8606.333,
+        "p95": 9361.833,
+        "samples": 16
+      },
+      "vertices": 14792
+    },
+    {
+      "entries": 10000,
+      "glyphs": 317,
+      "indices": 22188,
+      "mode": "Tiles",
+      "rasters": 28,
+      "render_into_mesh_us": {
+        "min": 8127.834000000001,
+        "p50": 8822.583,
+        "p95": 9677.208,
+        "samples": 16
+      },
+      "vertices": 14792
+    },
+    {
+      "entries": 100,
+      "glyphs": 375,
+      "indices": 1740,
+      "mode": "List",
+      "rasters": 15,
+      "render_into_mesh_us": {
+        "min": 1838.417,
+        "p50": 2087.167,
+        "p95": 2248.916,
+        "samples": 16
+      },
+      "vertices": 1160
+    },
+    {
+      "entries": 1000,
+      "glyphs": 375,
+      "indices": 1740,
+      "mode": "List",
+      "rasters": 15,
+      "render_into_mesh_us": {
+        "min": 1817.041,
+        "p50": 1990.1250000000002,
+        "p95": 2316.917,
+        "samples": 16
+      },
+      "vertices": 1160
+    },
+    {
+      "entries": 10000,
+      "glyphs": 375,
+      "indices": 1740,
+      "mode": "List",
+      "rasters": 15,
+      "render_into_mesh_us": {
+        "min": 1822.1660000000002,
+        "p50": 2139.458,
+        "p95": 2386.625,
+        "samples": 16
+      },
+      "vertices": 1160
+    }
+  ],
+  "scope": "warm ProjectAssetView::render + Renderer::into_mesh; CPU only; debug test profile; excludes model/catalog setup, layout, first font initialization, Native/AX, and GPU upload",
+  "viewport": {
+    "height": 400.0,
+    "width": 840.0
+  }
+}

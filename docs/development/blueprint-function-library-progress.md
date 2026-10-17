@@ -1031,3 +1031,26 @@ signed1bba实际SHA/部署/pin分列，不重签、不用fa5/88。
 该首次write拒绝证据已齐，待Rootreviewcommit；其它M6阶段、Linux/完整OS及未提供专项不关闭。
 完整门、闭包和原件见
 [本版证据](../evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6C3d 外部AnimatorTask（Main继承与固定Web实际双轮收口）
+
+在C3c正式提交07c5b24a上按80路径接入最终同版C3d，冻结9561源3eb917c2…。
+本轮没有新测试/编译/Trunk：Native2890输入正规化hash8d03cd9f…和有效Wasm9059
+hashed09f8cb…严格等价，原组件与产物身份继承。App19、Scene2、r06export1所在1PASS3FAIL组、
+Console1、r07Actor3各保原source/exitcode，不混合成MainApp24；旧合同/helper/SDK与
+原JS87/Rust2分别列scope，未把Node探针当Editor。
+
+原r07Native/Bridge10文件/4签实际复核、signed30e固定身份。Native诊断r03与普通cold
+PID8137→9144均complete/监督exit0；同作者基线，每轮8完整Query、77原QA/copy、
+Stop/validated空Save/各会话history/cursor精确；跨session cursor不混同。
+r01clean+savedNone正式打开拒绝及startup副本证据、r02AX/present异常未接受保留。
+后两轮成功不称生产修复或旧异常根因已证；五Print为各轮实际采样，不声称精确延时/同时采样。
+
+本轮复用的固定14文件Web产品仍保留原C4global+Hostfix身份，有效Wasm组件同当前Main，
+NativeC4代码未接入。Root在18135重新绑定14HTTP，固定产品已实际同ActorQAfirst79bd5a5cbd4b/cold0873d266f5dc，
+两模型与各五Console samples、未授权拒绝/精确7cb授权、Stop/nochangesSave闭合，cold实际
+reload+正式Open完整project验证。每轮只有一runtime帧，不claim时序运动/完整Web作者Query/history，
+不称新Main构建；原02c68候选窗口、r02Native未接受异常仍独立。当前本阶段继承身份与本机
+实际窗口证据已齐，待Rootreviewcommit；未提供的专项、Linux/OS边界与其它M6阶段不关闭。详见
+[本版证据](../evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。

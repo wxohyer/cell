@@ -1,0 +1,55 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/run-r01/logs/native-app--actual-app-animator3.json",
+    "sha256": "80b616031049f5473d182712471f9f02fa57dfa402c07fbafa1bea1d30ec6afb",
+    "bytes": 2449,
+    "role": "original Actor3 meta, scope/old exit retained"
+  },
+  "fields": {
+    "stage": "native-app",
+    "step": {
+      "name": "actual-app-animator3",
+      "argv": [
+        "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-8798227f02d2860f",
+        "ui::library_external_animator_tests::",
+        "--test-threads=1",
+        "--nocapture",
+        "--ignored",
+        "--skip",
+        "export_saved_external_animator_qa_project_from_formal_commands"
+      ],
+      "expected_passed": 3,
+      "expected_ignored": 0,
+      "env": {
+        "CELL_FUNCTION_HELPER_SHA256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+        "CELL_HOST_TASK_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/host-task.cellfn",
+        "CELL_PUBLIC_NUMBER_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/public-number.cellfn",
+        "CELL_ANIMATOR_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/animator.cellfn",
+        "CELL_ANIMATOR_HOST_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/run-r01/qa/NativeAnimatorQA.cell"
+      },
+      "stdout": null,
+      "outputs": []
+    },
+    "source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+    "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "started_utc": "2026-10-17T00:11:02.091993+00:00",
+    "passed": true,
+    "effective_env_overrides": {
+      "CELL_FUNCTION_HELPER_SHA256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+      "CELL_HOST_TASK_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/host-task.cellfn",
+      "CELL_PUBLIC_NUMBER_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/public-number.cellfn",
+      "CELL_ANIMATOR_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/fixtures/animator.cellfn",
+      "CELL_ANIMATOR_HOST_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/run-r01/qa/NativeAnimatorQA.cell"
+    },
+    "exit": 0,
+    "log_sha256": "066375b8acf4ab72cea64a60cdce2219f9e035a957dc2b79001b6b5047ae3d86",
+    "test_counts": {
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    "outputs": {},
+    "source_equal": true,
+    "elapsed_seconds": 105.39110554200306
+  }
+}

@@ -1,0 +1,258 @@
+{
+  "scope": "original C3d contract/helper/SDK/guest receipts hashed and original identity inherited; no new execution or full-source stage claim",
+  "original_source_chain": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/actual-upstream-precursors.json",
+  "source_chain_sha256": "c6cbed4ab3f1fc76a69de5450fd72f1095cd34a2693e7e90d99c8a0d0cf225de",
+  "scopes": [
+    {
+      "original_scope": "contracts.passed.json",
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/contracts.passed.json",
+      "sha256": "8ad222f6119d6dd21310d2104154d7ad41b63c0aaf29c91db391515bc401900c",
+      "original_source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+      "steps": [
+        {
+          "name": "sdk-host_task",
+          "counts": {
+            "passed": 4,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--sdk-host_task.log",
+          "raw_sha256": "2c6b702c2c2ddfa13d80f8a33187fc2f4a7f1edc2ce9b0e65fd1d258b40e023f"
+        },
+        {
+          "name": "sdk-public_number_host",
+          "counts": {
+            "passed": 4,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--sdk-public_number_host.log",
+          "raw_sha256": "537b5c644f83c586e7a5fc901fb394580916686d78cd069f85295aac36e88106"
+        },
+        {
+          "name": "sdk-animator_host",
+          "counts": {
+            "passed": 4,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--sdk-animator_host.log",
+          "raw_sha256": "a7f2ea791c3dfbb1c9ddf51b31e52ba9fe7652eeca3e9242b604408650a88a72"
+        },
+        {
+          "name": "sdk-public_number_task",
+          "counts": {
+            "passed": 7,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--sdk-public_number_task.log",
+          "raw_sha256": "b3b090f66220cef3a9d42ed10b60218b67a71fb826fc8959dbc33254b5e358b3"
+        },
+        {
+          "name": "static-host_profile",
+          "counts": {
+            "passed": 2,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--static-host_profile.log",
+          "raw_sha256": "0b10c033e53db9750461db71b48c511449e596824155393210200c7b5dc7951c"
+        },
+        {
+          "name": "static-number_profile",
+          "counts": {
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--static-number_profile.log",
+          "raw_sha256": "de54c7b91daedee05678d90da0f9f1fea29d741636945f76b2f492b94d4776ab"
+        },
+        {
+          "name": "static-animator_profile",
+          "counts": {
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--static-animator_profile.log",
+          "raw_sha256": "f8500f9616c33203065a8d161e9cba1ba4e767dd54328c7480d4b48a12338c06"
+        },
+        {
+          "name": "runtime-public-number",
+          "counts": {
+            "passed": 8,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--runtime-public-number.log",
+          "raw_sha256": "7ae70921437384238f36b6d994ddef99ae4a33b46f9998020cef58bb84b97752"
+        },
+        {
+          "name": "runtime-animator-permit",
+          "counts": {
+            "passed": 5,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--runtime-animator-permit.log",
+          "raw_sha256": "560e922370c985218c3ebcf7cd51b2a6285335e3bbd9a556903bd756ea36d519"
+        },
+        {
+          "name": "compiler-exact-source",
+          "counts": {
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--compiler-exact-source.log",
+          "raw_sha256": "319e2c54299afe34821346c8631d75111b455a541713b5a3626aa27d04f68dad"
+        },
+        {
+          "name": "core-library-projection",
+          "counts": {
+            "passed": 13,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--core-library-projection.log",
+          "raw_sha256": "20179a28a6dc996eaa57b02c3565b68c05defb361a4671efdb00048f00dc9409"
+        },
+        {
+          "name": "compiler-library-context",
+          "counts": {
+            "passed": 15,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/contracts--compiler-library-context.log",
+          "raw_sha256": "407ddc7ce25b80852c7523db3e3eb42127e19eeb3ec0efc0c7eed926f7b33704"
+        }
+      ]
+    },
+    {
+      "original_scope": "helper-smoke.passed.json",
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/helper-smoke.passed.json",
+      "sha256": "363ea47be08379286c7b9f2656744268089d5f10864e44926ecdf96136b2df7d",
+      "original_source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+      "steps": [
+        {
+          "name": "real-native_process",
+          "counts": {
+            "passed": 6,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/helper-smoke--real-native_process.log",
+          "raw_sha256": "3393793ccf019662bbcbf47ea9f596f6ab9cea2f9985233af961a29ad3dac077"
+        },
+        {
+          "name": "real-real_process_profiles",
+          "counts": {
+            "passed": 10,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/helper-smoke--real-real_process_profiles.log",
+          "raw_sha256": "498ec2a150fccc1ed035de0e992e33233faeb26e2d892ca4865336f05d5a0004"
+        },
+        {
+          "name": "real-host_process",
+          "counts": {
+            "passed": 2,
+            "failed": 0,
+            "ignored": 1
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/helper-smoke--real-host_process.log",
+          "raw_sha256": "e391400553997569214ce8ef941943abe79c6c52ac8da310a95029a6f6df5f18"
+        },
+        {
+          "name": "real-number_process",
+          "counts": {
+            "passed": 4,
+            "failed": 0,
+            "ignored": 2
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/helper-smoke--real-number_process.log",
+          "raw_sha256": "1b04c35244b9f359f70730217e70e9e2ebca0d79cbb5f46ed24237b2b4b44cc0"
+        },
+        {
+          "name": "real-animator_process",
+          "counts": {
+            "passed": 5,
+            "failed": 0,
+            "ignored": 2
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/helper-smoke--real-animator_process.log",
+          "raw_sha256": "8b01f7311c7212f307b123772696fcfc72b2239b955d480e4a85170d46656072"
+        }
+      ]
+    },
+    {
+      "original_scope": "sdk-helper.passed.json",
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/sdk-helper.passed.json",
+      "sha256": "e8303a9a361e18c1062028621d3302dec54c3efa0c6ac01605b3bb5388119318",
+      "original_source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+      "steps": [
+        {
+          "name": "actual-sdk-host_process",
+          "counts": {
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/sdk-helper--actual-sdk-host_process.log",
+          "raw_sha256": "47456b707ba7612fdefde9fb5d1bd60bfe341d6752379117665139d335663473"
+        },
+        {
+          "name": "actual-sdk-number_process",
+          "counts": {
+            "passed": 2,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/sdk-helper--actual-sdk-number_process.log",
+          "raw_sha256": "4643f07e349a6a26bc77a5907d107601b70b18dfa1aaa7450e4301f94c95e151"
+        },
+        {
+          "name": "actual-sdk-animator_process",
+          "counts": {
+            "passed": 2,
+            "failed": 0,
+            "ignored": 0
+          },
+          "original_exit": 0,
+          "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/logs/sdk-helper--actual-sdk-animator_process.log",
+          "raw_sha256": "0e36b4c8d988270bf310cdf1d30c3bae00da0314732c096c5a29cef50e527a09"
+        }
+      ]
+    },
+    {
+      "original_scope": "guest-inventory.json",
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r01/run-r01/guest-inventory.json",
+      "sha256": "40dbb9547ffe3a7fb4647b797bdd63ba7edf76d637f3b0ed18bfc7b44360f2ce",
+      "original_source_head": null,
+      "steps": []
+    }
+  ]
+}

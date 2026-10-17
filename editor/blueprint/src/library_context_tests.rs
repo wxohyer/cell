@@ -1522,3 +1522,124 @@ fn c3c_external_public_number_tasks_require_exact_profile_source_and_public_impo
         );
     }
 }
+
+#[test]
+fn c3d_external_animator_tasks_require_exact_profile_source_and_binding_context() {
+    for seek in [false, true] {
+        let mut f = animator_fixture();
+        let mut library = (*f.entry.library).clone();
+        let spec = &mut library.functions[0];
+        spec.id = if seek { "seek_seconds" } else { "read_seconds" }.into();
+        spec.effect = CallableEffect::Write;
+        spec.call_kind = CallableKind::Task;
+        spec.query_epoch = QueryEpoch::None;
+        spec.parameters.clear();
+        spec.errors.clear();
+        spec.capabilities = vec![
+            if seek {
+                "animator.seek"
+            } else {
+                "animator.get_phase"
+            }
+            .into(),
+        ];
+        if !seek {
+            spec.inputs.clear();
+            spec.outputs = vec![CallablePortSpec {
+                key: "seconds".into(),
+                name: "Seconds".into(),
+                value_type: ScalarType::Number,
+                default: None,
+                constraints: ScalarConstraints::None,
+            }];
+        }
+        let function = spec.id.clone();
+        f.entry.reference.identity.function_id = function.clone();
+        f.entry.reference.identity.contract_digest =
+            cell_blueprint_function::contract_digest(&library, &function).unwrap();
+        f.entry.library = Arc::new(library);
+        f.entry.reference.implementation = ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "2".repeat(64)),
+            module_digest: format!("sha256:{}", "3".repeat(64)),
+            entry_key: 0,
+            abi_version: 1,
+            profile: ANIMATOR_TASK_WASM_PROFILE.into(),
+        };
+        let source = LibraryPackageSource {
+            project: cell_id::SystemIdGenerator.next_raw(),
+            asset: cell_id::SystemIdGenerator.next_raw(),
+            revision: cell_id::SystemIdGenerator.next_raw(),
+        };
+        f.entry.package_source = Some(source);
+        let definition = &mut f.document.definition;
+        definition.library_imports.clear();
+        definition.graphs[0].data = Default::default();
+        let graph = definition.graphs[0].id;
+        f.node = create_call(definition, graph, f.entry.clone(), [40., 30.]).unwrap();
+        set_target(&mut f.document, f.node, Some(f.first));
+        let before = f.document.clone();
+        let compiled = resolve_call(
+            &f.document.definition,
+            node(&f),
+            &[f.entry.clone()],
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(compiled.reference(), &f.entry.reference);
+        assert_eq!(compiled.package_source(), Some(source));
+        assert_eq!(compiled.context_target(), Some(f.first));
+        assert_eq!(compiled.public_context_import(), None);
+        assert_eq!(f.document, before);
+
+        let mut foreign = f.entry.clone();
+        foreign.package_source.as_mut().unwrap().revision = cell_id::SystemIdGenerator.next_raw();
+        assert!(
+            resolve_call(
+                &f.document.definition,
+                node(&f),
+                &[foreign],
+                &BTreeMap::new(),
+            )
+            .unwrap_err()
+            .contains("精确实现不可用")
+        );
+        let mut no_source_document = f.document.clone();
+        no_source_document.definition.library_imports[0].package_source = None;
+        let mut no_source_entry = f.entry.clone();
+        no_source_entry.package_source = None;
+        assert!(
+            resolve_call(
+                &no_source_document.definition,
+                &no_source_document.definition.graphs[0].data.nodes[0],
+                &[no_source_entry],
+                &BTreeMap::new(),
+            )
+            .is_err()
+        );
+        let mut public_target = f.document.clone();
+        let NodeProperty::LibraryCall(property) =
+            &mut public_target.definition.graphs[0].data.nodes[0].property
+        else {
+            unreachable!()
+        };
+        property.context_target = Some(LibraryContextTarget::PublicInterface {
+            import: cell_id::SystemIdGenerator.generate(),
+        });
+        assert!(
+            resolve_call(
+                &public_target.definition,
+                &public_target.definition.graphs[0].data.nodes[0],
+                &[f.entry.clone()],
+                &BTreeMap::new(),
+            )
+            .is_err()
+        );
+        let mut wrong_profile = f.entry.clone();
+        let ImplementationRef::Wasm { profile, .. } = &mut wrong_profile.reference.implementation
+        else {
+            unreachable!()
+        };
+        *profile = PUBLIC_NUMBER_TASK_WASM_PROFILE.into();
+        assert!(wrong_profile.validate().is_err());
+    }
+}

@@ -1202,3 +1202,153 @@ fn library_projection_builtin_contexts_remain_supported_and_wasm_bound_objects_r
         }
     }
 }
+
+fn animator_task_fixture(seek: bool) -> PublicNumberTaskFixture {
+    let mut f = public_number_task_fixture(seek);
+    f.library.id = "test.animator".into();
+    let spec = &mut f.library.functions[0];
+    spec.id = if seek { "seek_seconds" } else { "read_seconds" }.into();
+    spec.host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::Animator,
+    });
+    spec.capabilities = vec![
+        if seek {
+            "animator.seek"
+        } else {
+            "animator.get_phase"
+        }
+        .into(),
+    ];
+    f.reference.identity.function_id = spec.id.clone();
+    f.reference.identity.library = f.library.identity();
+    let ImplementationRef::Wasm { profile, .. } = &mut f.reference.implementation else {
+        unreachable!()
+    };
+    *profile = ANIMATOR_TASK_WASM_PROFILE.into();
+    f
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn library_projection_animator_wasm_task_preserves_binding_and_exact_source() {
+    for seek in [false, true] {
+        let f = animator_task_fixture(seek);
+        let mut ids = SequenceIdGenerator::new(77_990_000);
+        let target = ids.generate();
+        let call = CompiledLibraryCall::new_bound(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default(),
+            target,
+        )
+        .unwrap();
+        assert!(call.is_task());
+        assert_eq!(call.context_target(), Some(target));
+        assert_eq!(call.public_context_import(), None);
+        assert!(
+            !call
+                .input_types()
+                .contains_key(blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
+        );
+        assert_eq!(call.inputs().len(), usize::from(seek));
+        assert_eq!(call.outputs().len(), usize::from(!seek));
+        assert_eq!(call.package_source(), None);
+        let call = call
+            .with_error_mode(blueprint_definition::LibraryErrorMode::Propagate)
+            .unwrap()
+            .with_package_source(Some(f.package))
+            .unwrap();
+        assert_eq!(call.reference(), &f.reference);
+        assert_eq!(call.package_source(), Some(f.package));
+        for component in ["project", "asset", "revision"] {
+            let mut other = f.package;
+            match component {
+                "project" => other.project = ids.next_raw(),
+                "asset" => other.asset = ids.next_raw(),
+                _ => other.revision = ids.next_raw(),
+            }
+            assert_ne!(call.clone().with_package_source(Some(other)).unwrap(), call);
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn library_projection_animator_wasm_task_rejects_foreign_profile_context_and_capability() {
+    let f = animator_task_fixture(false);
+    let mut ids = SequenceIdGenerator::new(78_000_000);
+    let target = ids.generate();
+    assert!(
+        CompiledLibraryCall::new(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default(),
+        )
+        .is_err()
+    );
+    assert!(
+        CompiledLibraryCall::new_public_property(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default(),
+            f.import,
+        )
+        .is_err()
+    );
+    for profile in [
+        SCALAR_WASM_PROFILE,
+        TYPED_WASM_PROFILE,
+        BUFFER_WASM_PROFILE,
+        HOST_TASK_WASM_PROFILE,
+        PUBLIC_NUMBER_TASK_WASM_PROFILE,
+    ] {
+        let mut reference = f.reference.clone();
+        let ImplementationRef::Wasm {
+            profile: actual, ..
+        } = &mut reference.implementation
+        else {
+            unreachable!()
+        };
+        *actual = profile.into();
+        assert!(
+            CompiledLibraryCall::new_bound(
+                reference,
+                &f.library,
+                &f.digest,
+                Default::default(),
+                target,
+            )
+            .is_err(),
+            "foreign profile {profile}"
+        );
+    }
+    let mut widget = f.library.clone();
+    widget.functions[0].host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::UiWidget,
+    });
+    assert!(
+        CompiledLibraryCall::new_bound(
+            f.reference.clone(),
+            &widget,
+            &f.digest,
+            Default::default(),
+            target,
+        )
+        .is_err()
+    );
+    let mut wrong_capability = f.library.clone();
+    wrong_capability.functions[0].capabilities = vec!["ui.public_property.read".into()];
+    assert!(
+        CompiledLibraryCall::new_bound(
+            f.reference,
+            &wrong_capability,
+            &f.digest,
+            Default::default(),
+            target,
+        )
+        .is_err()
+    );
+}

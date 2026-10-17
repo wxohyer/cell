@@ -414,13 +414,13 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
                 )?;
             after.scene.attachment = applied.attachment;
         } else {
-            adapter.edit_document_for_owner_with_source(
+            adapter.edit_document_for_owner_with_sources(
                 asset,
                 &mut after.scene,
                 revision,
                 &translated,
                 true,
-                resolved,
+                descriptors,
             )?;
         }
         after.validate().map_err(prefab_error)?;

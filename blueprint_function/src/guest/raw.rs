@@ -288,10 +288,10 @@ pub struct GuestLibraryDescription {
 
 /// Both measuring and writing validate the contract class and fixed budgets.
 pub const fn raw_record_len(library: &StaticLibrary) -> usize {
-    record::<0>(library, false, false, false).position
+    record::<0>(library, false, false, false, false).position
 }
 pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
-    let writer = record::<N>(library, false, false, false);
+    let writer = record::<N>(library, false, false, false, false);
     assert!(
         N == writer.position,
         "raw guest record length does not match encoded data"
@@ -300,10 +300,10 @@ pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8;
 }
 
 pub const fn buffer_raw_record_len(library: &StaticLibrary) -> usize {
-    record::<0>(library, true, false, false).position
+    record::<0>(library, true, false, false, false).position
 }
 pub const fn encode_buffer_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
-    let writer = record::<N>(library, true, false, false);
+    let writer = record::<N>(library, true, false, false, false);
     assert!(N == writer.position, "buffer raw record length mismatch");
     writer.bytes
 }
@@ -460,6 +460,7 @@ pub(crate) const fn record<const N: usize>(
     buffer_profile: bool,
     host_task: bool,
     public_number: bool,
+    animator: bool,
 ) -> Writer<N> {
     assert!(
         !library.functions.is_empty() && library.functions.len() <= 256,
@@ -470,7 +471,9 @@ pub(crate) const fn record<const N: usize>(
         position: 0,
         buffer_profile,
     };
-    writer.bytes(if public_number {
+    writer.bytes(if animator {
+        b"CELLBAF1"
+    } else if public_number {
         b"CELLBNF1"
     } else if host_task {
         b"CELLBHF1"
@@ -492,7 +495,7 @@ pub(crate) const fn record<const N: usize>(
     while index < library.functions.len() {
         let function = &library.functions[index];
         assert!(
-            if public_number {
+            if public_number || animator {
                 matches!(function.effect, CallableEffect::Write)
             } else {
                 matches!(function.effect, CallableEffect::Compute)
@@ -504,7 +507,14 @@ pub(crate) const fn record<const N: usize>(
             "guest exports must be compute Tasks"
         );
         assert!(
-            if public_number {
+            if animator {
+                matches!(
+                    function.host_context,
+                    Some(HostContextSpec::BoundObject {
+                        object_kind: HostContextObjectKind::Animator
+                    })
+                )
+            } else if public_number {
                 matches!(
                     function.host_context,
                     Some(HostContextSpec::UiPublicPropertyNumber)
@@ -515,7 +525,9 @@ pub(crate) const fn record<const N: usize>(
             "guest raw cannot carry a bound Host context"
         );
         assert!(
-            if public_number {
+            if animator {
+                animator_static(function)
+            } else if public_number {
                 public_number_static(function)
             } else if host_task {
                 function.capabilities.len() == 1
@@ -546,7 +558,7 @@ pub(crate) const fn record<const N: usize>(
             None => writer.u8(0),
         }
         writer.text(function.description);
-        writer.u8(if public_number { 2 } else { 0 }); // exact effect
+        writer.u8(if public_number || animator { 2 } else { 0 }); // exact effect
         writer.u8(1); // task
         writer.u8(match function.determinism {
             CallableDeterminism::Unspecified => 0,
@@ -557,7 +569,7 @@ pub(crate) const fn record<const N: usize>(
         writer.fields(function.inputs, false, false);
         writer.fields(function.parameters, false, true);
         writer.fields(function.outputs, true, false);
-        if public_number {
+        if public_number || animator {
             writer.u32(1);
             writer.text(function.capabilities[0]);
         } else if host_task {
@@ -747,18 +759,21 @@ pub fn decode_buffer_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescrip
     decode_profile(bytes, true)
 }
 fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibraryDescription> {
-    decode_profile_host(bytes, buffer_profile, false, false)
+    decode_profile_host(bytes, buffer_profile, false, false, false)
 }
 pub(crate) fn decode_profile_host(
     bytes: &[u8],
     buffer_profile: bool,
     host_task: bool,
     public_number: bool,
+    animator: bool,
 ) -> NodeResult<GuestLibraryDescription> {
     if bytes.len() < 12
         || bytes.len() > RAW_RECORD_MAX_BYTES
         || &bytes[..8]
-            != if public_number {
+            != if animator {
+                b"CELLBAF1"
+            } else if public_number {
                 b"CELLBNF1"
             } else if host_task {
                 b"CELLBHF1"
@@ -877,7 +892,11 @@ pub(crate) fn decode_profile_host(
             });
         }
         let function = CallableSpec {
-            host_context: if public_number {
+            host_context: if animator {
+                Some(HostContextSpec::BoundObject {
+                    object_kind: HostContextObjectKind::Animator,
+                })
+            } else if public_number {
                 Some(HostContextSpec::UiPublicPropertyNumber)
             } else {
                 None
@@ -898,7 +917,9 @@ pub(crate) fn decode_profile_host(
             capabilities,
             errors,
         };
-        if public_number {
+        if animator {
+            crate::animator_host::task_spec(&function)?;
+        } else if public_number {
             crate::public_number_host::task_spec(&function)?;
         } else if host_task {
             crate::host_task::task_spec(&function)?;
@@ -946,6 +967,36 @@ const fn public_number_static(f: &StaticCallable) -> bool {
         && f.inputs.is_empty()
         && f.outputs.len() == 1;
     let write = same_text(f.capabilities[0], "ui.public_property.write")
+        && f.inputs.len() == 1
+        && f.outputs.is_empty();
+    if !(read || write) {
+        return false;
+    }
+    let mut i = 0;
+    while i < f.inputs.len() {
+        if !matches!(f.inputs[i].value_type, ScalarType::Number) {
+            return false;
+        }
+        i += 1
+    }
+    i = 0;
+    while i < f.outputs.len() {
+        if !matches!(f.outputs[i].value_type, ScalarType::Number) {
+            return false;
+        }
+        i += 1
+    }
+    true
+}
+
+const fn animator_static(f: &StaticCallable) -> bool {
+    if f.capabilities.len() != 1 || !f.parameters.is_empty() || !f.errors.is_empty() {
+        return false;
+    }
+    let read = same_text(f.capabilities[0], "animator.get_phase")
+        && f.inputs.is_empty()
+        && f.outputs.len() == 1;
+    let write = same_text(f.capabilities[0], "animator.seek")
         && f.inputs.len() == 1
         && f.outputs.is_empty();
     if !(read || write) {

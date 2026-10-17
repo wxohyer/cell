@@ -236,10 +236,34 @@ impl OwnedTaskContext {
     }
     /// Request one public Number write. The receiver and endpoint lease remain
     /// in Runtime; this task cannot complete before its typed acknowledgement.
+    pub fn animator_read(self) -> BlueprintTask<f64> {
+        BlueprintTask {
+            context: self,
+            fold: Box::new(PublicNumberReadWork {
+                value: None,
+                capability: "animator.get_phase",
+            }),
+            progress: None,
+        }
+    }
+    pub fn animator_seek(self, value: f64) -> BlueprintTask<()> {
+        BlueprintTask {
+            context: self,
+            fold: Box::new(PublicNumberWriteWork {
+                value,
+                capability: "animator.seek",
+                completed: false,
+            }),
+            progress: None,
+        }
+    }
     pub fn public_number_read(self) -> BlueprintTask<f64> {
         BlueprintTask {
             context: self,
-            fold: Box::new(PublicNumberReadWork { value: None }),
+            fold: Box::new(PublicNumberReadWork {
+                value: None,
+                capability: "ui.public_property.read",
+            }),
             progress: None,
         }
     }
@@ -248,6 +272,7 @@ impl OwnedTaskContext {
             context: self,
             fold: Box::new(PublicNumberWriteWork {
                 value,
+                capability: "ui.public_property.write",
                 completed: false,
             }),
             progress: None,
@@ -314,6 +339,7 @@ where
 }
 struct PublicNumberWriteWork {
     value: f64,
+    capability: &'static str,
     completed: bool,
 }
 impl Work<()> for PublicNumberWriteWork {
@@ -331,9 +357,7 @@ impl Work<()> for PublicNumberWriteWork {
             self.completed = true;
             return Ok(());
         }
-        if s.public_write_issued
-            || !s.declared.contains("ui.public_property.write")
-            || !self.value.is_finite()
+        if s.public_write_issued || !s.declared.contains(self.capability) || !self.value.is_finite()
         {
             drop(s);
             return c.fail(NodeError::invalid_contract(
@@ -360,6 +384,7 @@ impl Work<()> for PublicNumberWriteWork {
 }
 struct PublicNumberReadWork {
     value: Option<f64>,
+    capability: &'static str,
 }
 impl Work<f64> for PublicNumberReadWork {
     fn completed(&self) -> u64 {
@@ -376,7 +401,7 @@ impl Work<f64> for PublicNumberReadWork {
             self.value = Some(value);
             return Ok(());
         }
-        if s.public_read_issued || !s.declared.contains("ui.public_property.read") {
+        if s.public_read_issued || !s.declared.contains(self.capability) {
             drop(s);
             return c.fail(NodeError::invalid_contract(
                 "public read requires original once-only capability",
@@ -585,18 +610,25 @@ impl NativeTask {
         if let Err(e) = self.context.check() {
             result = Err(e);
         }
-        if self
-            .spec
-            .as_ref()
-            .is_some_and(|s| s.host_context == Some(HostContextSpec::UiPublicPropertyNumber))
-            && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"] {
-                self.context.0.borrow().public_read_issued
-            } else {
-                self.context.0.borrow().public_write_issued
-            })
+        if self.spec.as_ref().is_some_and(|s| {
+            matches!(
+                s.host_context,
+                Some(
+                    HostContextSpec::UiPublicPropertyNumber
+                        | HostContextSpec::BoundObject {
+                            object_kind: HostContextObjectKind::Animator
+                        }
+                )
+            )
+        }) && !(if (self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+            || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"])
         {
+            self.context.0.borrow().public_read_issued
+        } else {
+            self.context.0.borrow().public_write_issued
+        }) {
             result = self.context.fail(NodeError::invalid_contract(
-                "public writer completed without issuing its actual request",
+                "owned Host Task completed without issuing its actual request",
             ));
         }
         let mut s = self.context.0.borrow_mut();
@@ -758,6 +790,13 @@ impl NativeTask {
     }
 }
 pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
+    if spec.host_context
+        == Some(HostContextSpec::BoundObject {
+            object_kind: HostContextObjectKind::Animator,
+        })
+    {
+        return crate::animator_host::task_spec(spec);
+    }
     if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
         if spec.effect == CallableEffect::Write
             && spec.call_kind == CallableKind::Task

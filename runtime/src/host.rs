@@ -138,6 +138,20 @@ pub trait HostDispatcher {
             "bound library context is not authorized",
         ))
     }
+    fn library_animator_task_operation(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _operation: crate::LibraryAnimatorTaskOperation,
+        _context: &crate::LibraryObjectContext<'_>,
+    ) -> Result<f64, LibraryCallError> {
+        Err(LibraryCallError::new(
+            LibraryCallErrorKind::Permission,
+            "cell.library.animator_task_permission",
+            "Animator Task operation is not authorized",
+        ))
+    }
     /// One borrowed, Runtime-resolved UI public Number variable. Default policy
     /// denies access; the application must approve the exact frozen read grant.
     fn library_public_number_function(

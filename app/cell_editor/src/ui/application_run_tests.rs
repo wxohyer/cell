@@ -1999,3 +1999,210 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
         ui
     );
 }
+
+pub(super) fn start_application_run_until_terminal(app: &mut CellEditor) {
+    let (send, ready) = mpsc::channel();
+    let wake: eui_winit::HostWaker = Arc::new(move || {
+        let _ = send.send(());
+    });
+    app.project_controller
+        .set_host_completion_waker(wake.clone());
+    app.application_run_ui
+        .tasks
+        .set_completion_waker(Some(wake));
+    app.start_application_run().unwrap();
+    let sequence = app.application_run_ui.next_sequence;
+    // Resolve/freeze/install may produce multiple completion events. Keep
+    // the original 30-second total and consume the exact terminal sequence.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        eui_winit::EuiApplication::service_host_work(app);
+        // The real UI frame refreshes the live author/input gate after Open.
+        frame(app);
+        if let Some((completed, result)) = app.application_run_ui.automation_start_outcome.as_ref()
+            && *completed == sequence
+        {
+            assert!(
+                result.is_ok(),
+                "Run {sequence}: {result:?}; status={}",
+                app.application_run_ui.status
+            );
+            assert!(app.application_run_ui.shared.borrow().is_some());
+            break;
+        }
+        let now = std::time::Instant::now();
+        assert!(
+            now < deadline,
+            "Run {sequence} did not finish preparation: status={}; preparing={:?}; compile_pending={}; deferred={:?}; outcome={:?}",
+            app.application_run_ui.status,
+            app.application_run_ui
+                .preparing
+                .as_ref()
+                .map(|p| p.sequence),
+            app.application_run_ui.tasks.is_pending(),
+            app.application_run_ui
+                .deferred_start_input
+                .as_ref()
+                .map(|p| (p.sequence, p.retries)),
+            app.application_run_ui.automation_start_outcome
+        );
+        let remaining = deadline.saturating_duration_since(now);
+        let wait = if app.project_controller.breakpoint_load_pending() {
+            remaining
+        } else {
+            app.application_run_ui
+                .deferred_start_input
+                .as_ref()
+                .map_or(remaining, |pending| {
+                    remaining.min(
+                        pending
+                            .retry_at
+                            .saturating_duration_since(web_time::Instant::now()),
+                    )
+                })
+        };
+        match ready.recv_timeout(wait) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("Run {sequence} preparation wake disconnected")
+            }
+        }
+    }
+    frame(app);
+}
+
+#[test]
+fn application_output_console_survives_stop_project_switch_and_second_exclusive_run() {
+    fn active_contains(widget: &dyn eui::Widget, id: WidgetId) -> bool {
+        if !widget.visibility().participates_in_layout() {
+            return false;
+        }
+        if widget.id() == id {
+            return true;
+        }
+        let mut found = false;
+        widget.visit_children(&mut |child| found |= active_contains(child, id));
+        found
+    }
+    fn exercise(app: &mut CellEditor, asset: db::AssetId) {
+        let session = port(app);
+        let before = author(&session, asset);
+        let history = session.history_state().unwrap();
+        let cursor = session.author_cursor().unwrap();
+        start_application_run_until_terminal(app);
+        for visible in [true, false, true] {
+            assert!(app.execute_command_id("view.output-console"));
+            frame(app);
+            let (region, host, container) = app
+                .tool_view_owner("run-output")
+                .expect("retained output view owner during exclusive runtime");
+            let selected = app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(host, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .unwrap();
+                    (
+                        host.active_key().map(str::to_owned),
+                        host.is_visible(),
+                        widget.bounds(),
+                    )
+                })
+                .unwrap();
+            let mut geometry = None;
+            app.with_workbench_mut(|workbench| {
+                assert!(workbench.has_exclusive_body());
+                geometry = Some((
+                    workbench.exclusive_auxiliary_region(),
+                    workbench.region_bounds(region),
+                ));
+            });
+            let (auxiliary, bounds) = geometry.unwrap();
+            assert_eq!(
+                auxiliary == Some(region),
+                visible,
+                "auxiliary={auxiliary:?} region={region:?} host={selected:?} bounds={bounds:?}"
+            );
+            assert_eq!(
+                active_contains(
+                    app.declarative.runtime().scene().root(),
+                    app.run_output.log_source()
+                ),
+                visible,
+                "active console tree disagrees: auxiliary={auxiliary:?} host={selected:?} bounds={bounds:?}"
+            );
+            if visible {
+                assert_eq!(selected.0.as_deref(), Some(container.as_str()));
+                assert!(
+                    selected.1,
+                    "output host collapsed despite selected auxiliary: {selected:?}"
+                );
+                assert!(
+                    bounds.width() > 0. && bounds.height() > 0.,
+                    "auxiliary geometry: {bounds:?}"
+                );
+                assert!(
+                    selected.2.width() > 0. && selected.2.height() > 0.,
+                    "output host geometry: {selected:?}"
+                );
+                let output = app
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(app.run_output.root_id(), |widget| widget.bounds())
+                    .unwrap();
+                assert!(
+                    output.width() > 0. && output.height() > 0.,
+                    "output geometry: {output:?}; host={selected:?}"
+                );
+            }
+            assert_eq!(author(&session, asset), before);
+            assert_eq!(session.history_state().unwrap(), history);
+            assert_eq!(session.author_cursor().unwrap(), cursor);
+        }
+        app.stop_application_run();
+        frame(app);
+        app.with_workbench_mut(|workbench| {
+            assert!(!workbench.has_exclusive_body());
+            assert_eq!(workbench.exclusive_auxiliary_region(), None);
+        });
+        assert!(active_contains(
+            app.declarative.runtime().scene().root(),
+            app.run_output.log_source()
+        ));
+        assert_eq!(author(&session, asset), before);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(session.author_cursor().unwrap(), cursor);
+    }
+    let (_first_temp, mut app, first_ui, _) = ui_main();
+    let save = app.project_controller.save_project();
+    settle(&mut app, Some(save));
+    let (second_temp, mut second, second_ui, _) = ui_main();
+    let save = second.project_controller.save_project();
+    settle(&mut second, Some(save));
+    let second_project = second.project_controller.current_project_id();
+    let close = second.project_controller.close_project();
+    settle(&mut second, Some(close));
+    drop(second);
+    exercise(&mut app, first_ui);
+    let generation = app.project_controller.application_session_generation();
+    let opened = app
+        .project_controller
+        .open_project(crate::command::ProjectSelection::NativePath(
+            second_temp
+                .path()
+                .join("blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(opened));
+    assert_eq!(app.project_controller.current_project_id(), second_project);
+    assert_ne!(
+        app.project_controller.application_session_generation(),
+        generation
+    );
+    exercise(&mut app, second_ui);
+}

@@ -85,6 +85,64 @@ impl BoundScalarEffect for AnimatorAdapter<'_, '_> {
 }
 
 impl ApplicationRuntimeHost {
+    pub(super) fn authorize_external_animator(
+        &self,
+        scope: &InvocationScope,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        cell_blueprint_function::animator_host::task_spec(binding.spec())
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        self.function_tasks.authorize(binding)?;
+        if self.owners.get(&scope.owner).map(|o| o.0) != Some(OwnerKind::Scene) {
+            return Err(revoked());
+        }
+        self.object_access.authorize(
+            BoundLibraryKind::SceneAnimator,
+            scope.run,
+            &binding.spec().capabilities[0],
+        )
+    }
+    pub(super) fn invoke_external_animator(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        operation: cell_runtime::LibraryAnimatorTaskOperation,
+        context: &LibraryObjectContext<'_>,
+    ) -> Result<f64, LibraryCallError> {
+        self.authorize_external_animator(scope, binding)?;
+        if context.scope() != *scope
+            || context.call() != call
+            || context.binding() != binding
+            || binding.context_target() != Some(context.binding_id())
+            || context.endpoint_source().kind != ResourceKind::Scene
+        {
+            return Err(revoked());
+        }
+        let value = match operation {
+            cell_runtime::LibraryAnimatorTaskOperation::ReadSeconds => {
+                self.object_access.authorize(
+                    BoundLibraryKind::SceneAnimator,
+                    scope.run,
+                    crate::builtin_function_libraries::scene_animator::READ,
+                )?;
+                self.scene_host.library_animator_get_seconds(context)
+            }
+            cell_runtime::LibraryAnimatorTaskOperation::SeekSeconds(value) => {
+                self.object_access.authorize(
+                    BoundLibraryKind::SceneAnimator,
+                    scope.run,
+                    crate::builtin_function_libraries::scene_animator::WRITE,
+                )?;
+                self.scene_host
+                    .library_animator_set_seconds(context, value)
+                    .map(|_| 0.0)
+            }
+        };
+        self.authorize_external_animator(scope, binding)?;
+        value
+    }
+
     pub(super) fn authorize_scene_animator(
         &self,
         scope: &InvocationScope,

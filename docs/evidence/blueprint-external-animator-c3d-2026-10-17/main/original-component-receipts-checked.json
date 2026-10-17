@@ -1,0 +1,136 @@
+{
+  "scope": "original receipts individually checked and inherited only in stated scope; no same-global-source App24/main-new-run",
+  "receipts": [
+    {
+      "group": "native-app--original-app-scalar-helper",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/logs/native-app--original-app-scalar-helper.json",
+      "sha256": "43d925aa9499daa271713060fa91b1731c5001586d38bc67d1932710b578860f",
+      "actual_counts": {
+        "passed": 12,
+        "failed": 0,
+        "ignored": 0
+      },
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/source.json",
+      "scope": "original r02 App19 component, not final full global-source24",
+      "actual_meta_sha256": "43d925aa9499daa271713060fa91b1731c5001586d38bc67d1932710b578860f",
+      "actual_raw_sha256": "cb2c1d611fc96a09a6e3ecb9e890717e062e837329d8cfc1aea3dde34f85de70",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "native-app--formal-project-two-source",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/logs/native-app--formal-project-two-source.json",
+      "sha256": "406604eae6ea71997e11756d8df9451274bd144c9277fcbc69432bea5679a314",
+      "actual_counts": {
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/source.json",
+      "scope": "original r02 App19 component, not final full global-source24",
+      "actual_meta_sha256": "406604eae6ea71997e11756d8df9451274bd144c9277fcbc69432bea5679a314",
+      "actual_raw_sha256": "12eb7042fe625c806840f23893727a3bfdb34b6f2515817cade66647ecb928fd",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "native-app--actual-app-library_host_progress_tests",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/logs/native-app--actual-app-library_host_progress_tests.json",
+      "sha256": "e9b47428350b32e0251b2bb27422602e96c8b26e25f4e743020d9927e3b80c3b",
+      "actual_counts": {
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/source.json",
+      "scope": "original r02 App19 component, not final full global-source24",
+      "actual_meta_sha256": "e9b47428350b32e0251b2bb27422602e96c8b26e25f4e743020d9927e3b80c3b",
+      "actual_raw_sha256": "184ecb09f6fefe727f9051a1627d75e570a210f25ff1f9b38e98d8a82437593b",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "native-app--actual-app-library_external_number_tests",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/logs/native-app--actual-app-library_external_number_tests.json",
+      "sha256": "073a9a79821d2ee4f27085a71a63c0192f0c3af0f0b35efaffcaf40c04c464ff",
+      "actual_counts": {
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/source.json",
+      "scope": "original r02 App19 component, not final full global-source24",
+      "actual_meta_sha256": "073a9a79821d2ee4f27085a71a63c0192f0c3af0f0b35efaffcaf40c04c464ff",
+      "actual_raw_sha256": "70a459eef287d3ff1a8e9ea2759c8dd35b225c4946377dc614bce534669338ac",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "Scene2",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r04/run-r01/logs/scene-author--original-Animator-source-and-Prefab-boundary.json",
+      "sha256": "07f7035bc3e1be490d5ff96b011643e3c14d2fef0545c18bb12c908810b3f101",
+      "actual_counts": {
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      },
+      "scope": "original component source preserved",
+      "actual_meta_sha256": "07f7035bc3e1be490d5ff96b011643e3c14d2fef0545c18bb12c908810b3f101",
+      "actual_raw_sha256": "6334dff20777a46ff8889e4221ec71420c1c35a3ba0c38335d027fb371578b4a",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "Actor3",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/run-r01/logs/native-app--actual-app-animator3.json",
+      "sha256": "80b616031049f5473d182712471f9f02fa57dfa402c07fbafa1bea1d30ec6afb",
+      "actual_counts": {
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      },
+      "scope": "original component source preserved",
+      "actual_meta_sha256": "80b616031049f5473d182712471f9f02fa57dfa402c07fbafa1bea1d30ec6afb",
+      "actual_raw_sha256": "066375b8acf4ab72cea64a60cdce2219f9e035a957dc2b79001b6b5047ae3d86",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "Console1",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r06/run-r01/logs/native-app--console-second-exclusive-run.json",
+      "sha256": "b2958cae0eade51619077cb05b5b3c99f562cba42a77614ae11bfb83f2bd88a4",
+      "actual_counts": {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0
+      },
+      "scope": "original component source preserved",
+      "actual_meta_sha256": "b2958cae0eade51619077cb05b5b3c99f562cba42a77614ae11bfb83f2bd88a4",
+      "actual_raw_sha256": "5d28a68755ea3c1ac6ab8d4354ca316f4a93627495921baf2cc8ad44470feaa7",
+      "original_meta_exit": 0
+    },
+    {
+      "group": "r06 export1",
+      "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r06/run-r01/logs/native-app--actual-app-animator4.json",
+      "actual_group_counts": [
+        1,
+        3,
+        0
+      ],
+      "group_exit": 101,
+      "passed_case": "export_saved_external_animator_qa_project_from_formal_commands",
+      "scope": "only exporterPASS inherited; three failed Actor cases not relabelled",
+      "actual_meta_sha256": "4a90496ee685555b70f0538be0f3b4d6cdfcdf86cff95e1f2e430621b878b5fb",
+      "actual_raw_sha256": "dfe31644f7ea9909a9510867944208961ae7d8a726c3c074a91cb3a318813185",
+      "original_meta_exit": 101
+    }
+  ],
+  "three_later_production_differences": {
+    "production_changed_later": [
+      "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "editor/scene/src/project_adapter.rs",
+      "editor/scene/src/prefab.rs"
+    ],
+    "explanation": "Scene/Prefab source propagation and Blueprint SessionEdited non-Accepted diagnostic handling changed later; those are not erased when retaining App19 scope. Scene behavior/Actor setup covered by r04Scene2/r06export/Console/r07Actor components. Original App19 UI authoring follows AcceptedInSession paths; changed rejection branch is separate, not a new App19 result."
+  },
+  "r06_to_r07": {
+    "only_changed_file": "app/cell_editor/src/ui/library_external_animator_tests.rs",
+    "production_equal": true,
+    "exporter_does_not_call_changed_drain_helper": true,
+    "Actor3_explicit_retest": true
+  }
+}

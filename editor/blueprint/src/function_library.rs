@@ -1398,10 +1398,25 @@ pub(crate) fn resolve_call(
                 ImplementationRef::Wasm { profile, .. }
                     if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE
             );
+        let external_animator = actual.host_context
+            == Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::Animator,
+            })
+            && matches!(
+                property.context_target,
+                Some(blueprint_definition::LibraryContextTarget::Binding { .. })
+            )
+            && entry.package_source.is_some()
+            && matches!(
+                &reference.implementation,
+                ImplementationRef::Wasm { profile, .. }
+                    if profile == ANIMATOR_TASK_WASM_PROFILE
+            );
         if !matches!(reference.implementation, ImplementationRef::Builtin { .. })
             && !external_public_number
+            && !external_animator
         {
-            return Err("绑定对象上下文仅支持可信内置函数或精确公开 Number 外部 Task".into());
+            return Err("绑定对象上下文仅支持可信内置函数或精确受控外部 Task".into());
         }
         definition
             .validate_library_context_target(property)

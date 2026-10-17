@@ -1491,8 +1491,32 @@ impl ProjectController {
                         result
                     }
                     Ok(result) => {
+                        if let Some(diagnostic) = result.diagnostics.first() {
+                            let error = ProjectSessionPortError::from_command(
+                                "Blueprint session edit",
+                                diagnostic.code,
+                                diagnostic.message.clone(),
+                            );
+                            let code = if result.status
+                                == cell_project::ProjectSessionEditStatus::Conflict
+                            {
+                                ProjectSessionErrorCode::RevisionConflict
+                            } else {
+                                error.code()
+                            };
+                            return scene_controller_error(code, diagnostic.message.clone());
+                        }
+                        let code = match result.status {
+                            cell_project::ProjectSessionEditStatus::Conflict => {
+                                ProjectSessionErrorCode::RevisionConflict
+                            }
+                            cell_project::ProjectSessionEditStatus::Unsupported => {
+                                ProjectSessionErrorCode::Unsupported
+                            }
+                            _ => ProjectSessionErrorCode::InvalidRequest,
+                        };
                         return scene_controller_error(
-                            ProjectSessionErrorCode::RevisionConflict,
+                            code,
                             format!("{label} 未被项目会话接受：{:?}", result.status),
                         );
                     }

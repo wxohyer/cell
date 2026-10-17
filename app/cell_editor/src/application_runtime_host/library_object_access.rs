@@ -88,11 +88,14 @@ impl BoundLibraryKind {
             }
             Some(HostContextSpec::BoundObject {
                 object_kind: HostContextObjectKind::Animator,
-            }) if crate::builtin_function_libraries::scene_animator::authorize(
-                &input.library_catalog,
-                call,
-            )
-            .is_ok() =>
+            }) if (matches!(&call.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+                && cell_blueprint_function::animator_host::task_spec(call.spec()).is_ok()
+                && input.function_libraries.resolve(call).is_ok())
+                || crate::builtin_function_libraries::scene_animator::authorize(
+                    &input.library_catalog,
+                    call,
+                )
+                .is_ok() =>
             {
                 Some(Self::SceneAnimator)
             }

@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {submitPublicNumberFunctionTask,takeFunctionNumberRequest,replyFunctionNumberRequest,submitHostFunctionTask,takeFunctionHostRequest,replyFunctionHostRequest,setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
+  "\nreturn {submitAnimatorFunctionTask,takeFunctionAnimatorRequest,replyFunctionAnimatorRequest,submitPublicNumberFunctionTask,takeFunctionNumberRequest,replyFunctionNumberRequest,submitHostFunctionTask,takeFunctionHostRequest,replyFunctionHostRequest,setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -43,6 +43,7 @@ function harness() {
     }
     invokeHost(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,hostContext},signal);}
     invokePublicNumber(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,numberContext:hostContext},signal);}
+    invokeAnimator(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,animatorContext:hostContext},signal);}
     invokeTyped(handle,functionId,request,{signal}) {return controlled(metrics.invocations,{digest:handle.digest,functionId,typed:true},signal);}
     invokeBuffer(handle,functionId,request,inputs,{signal,outputCapacity}) {
       const copied=inputs.map(input=>({slot:input.slot,bytes:input.bytes.slice(0)}));
@@ -400,4 +401,16 @@ test("public Number typed ACK remains pending until original parent reply and la
  h.bridge.replyFunctionNumberRequest(task,1,1,0);await pending;assert.deepEqual(resolved,{status:1,value:0});assert.throws(()=>h.bridge.replyFunctionNumberRequest(task,1,0,0),/differs/);
  const second=h.metrics.invocations[0].numberContext.onNumberRequest({seq:1,op:2,value:0});h.bridge.cancelFunctionTask(task);assert.deepEqual(await second,{status:3,value:0});assert.equal(h.bridge.takeFunctionNumberRequest(task),undefined);
  h.bridge.closeFunctionTasks(h.host);
+});
+
+
+test("Animator read/seek callback owns one exact reply and cancelled context cannot be restored",async()=>{
+ const h=harness(),token=new Uint8Array(32);token[0]=4;
+ const task=h.bridge.submitAnimatorFunctionTask(h.host,new Uint8Array([1]),"digest","function",new Uint8Array([1]),token);
+ await h.load();await h.prepare();let ack=null;
+ const pending=h.metrics.invocations[0].animatorContext.onAnimatorRequest({seq:1,op:5,value:0.75}).then(r=>{ack=r;});
+ await flush();assert.equal(ack,null);assert.deepEqual(JSON.parse(h.bridge.takeFunctionAnimatorRequest(task)),{seq:1,op:5,value:0.75});assert.equal(h.bridge.takeFunctionAnimatorRequest(task),undefined);
+ assert.throws(()=>h.bridge.replyFunctionAnimatorRequest(task,2,0,0),/differs/);assert.throws(()=>h.bridge.replyFunctionAnimatorRequest(task,1,0,0.75),/differs/);
+ h.bridge.replyFunctionAnimatorRequest(task,1,0,0);await pending;assert.deepEqual(ack,{status:0,value:0});assert.throws(()=>h.bridge.replyFunctionAnimatorRequest(task,1,0,0),/differs/);
+ const second=h.metrics.invocations[0].animatorContext.onAnimatorRequest({seq:1,op:4,value:0});h.bridge.cancelFunctionTask(task);assert.deepEqual(await second,{status:3,value:0});assert.equal(h.bridge.takeFunctionAnimatorRequest(task),undefined);h.bridge.closeFunctionTasks(h.host);
 });

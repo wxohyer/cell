@@ -1138,3 +1138,16 @@ shared validator、bindgen及真正Web r2构建均通过。Native2870项完整�
 第三新Run先撤write再首次Activate，确切写路径被拒，StopSave无更改。该负向不宣称guest已执行、
 回滚/读取撤权/中途race或Web机器模型值。候选窗口和自动负向仍分源。见
 [本版证据](../../docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
+
+M6C3d 的[Scene Animator外部Task](docs/external-animator.md)沿原BindingId/Scene来源，由
+Runtime owned身份许可在safe point重建短借用proof，读sample.seconds、严格seek并保持
+原epoch与授权规则。Main现按最终同版80路径接入，Native2890与有效Wasm9059输入严格等价，
+保留原30e产品及App19/Scene2/export/Console/Actor各自实际scope，不制造Main新App24。
+本轮复用已修Host wrapper的固定Web产品及原JS87/Rust链2；其全局C4+fix身份保留，Native
+C4代码不进入Main或Wasm。Root须将18135切向该字节产品，重新核14HTTP资产后做同ActorQA
+first/cold及五值/StopSave，现已完成实际收证：新Run79bd5a5cbd4b/0873d266f5dc，
+同ActorQA两模型、各五Print、未授权拒绝与确切7cb授权、Stop/无更改Save。每轮仅一runtime帧，
+不称时序运动或新Main构建。原Native诊断r03与普通cold均complete/
+监督exit0、原作者/StopSave精确；旧02c68窗口与r02呈现异常保持原来源，未定因，不据后继
+成功宣称修复。当前身份、组件scope和待补字段见
+[本版证据](../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。

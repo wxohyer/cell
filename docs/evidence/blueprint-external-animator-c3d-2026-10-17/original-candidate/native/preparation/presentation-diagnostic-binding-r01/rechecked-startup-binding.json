@@ -1,0 +1,46 @@
+{
+  "scope": "AST-only binding method; explicit MODEL receipt and stub local writes; no process launch/Bridge/UI/Cargo/QA/current-journal writes",
+  "passed": 7,
+  "results": [
+    {
+      "name": "MODEL_exact_public_startup_binding_reads_only_no_open_Save_discard",
+      "pass": true,
+      "calls": [
+        "read-fresh",
+        "read-all77-guard",
+        "local-journal-save-stub"
+      ],
+      "actual_launch_claim": false
+    },
+    {
+      "name": "wrong_PID",
+      "pass": true,
+      "rejected": "actual frozen executable/PID/official startup environment receipt mismatch"
+    },
+    {
+      "name": "wrong_startup_path",
+      "pass": true,
+      "rejected": "actual frozen executable/PID/official startup environment receipt mismatch"
+    },
+    {
+      "name": "wrong_original_journal_hash",
+      "pass": true,
+      "rejected": "startup-copy must be explicit new actual instance; preserve exact old journal"
+    },
+    {
+      "name": "wrong_prior_instance",
+      "pass": true,
+      "rejected": "startup-copy must be explicit new actual instance; preserve exact old journal"
+    },
+    {
+      "name": "wrong_frozen_EXE_hash",
+      "pass": true,
+      "rejected": "actual frozen executable/PID/official startup environment receipt mismatch"
+    },
+    {
+      "name": "unknown_prior_write_in_current_journal_refuses_bind",
+      "pass": true,
+      "rejected": "new-instance fresh read-only journal required for startup-copy binding"
+    }
+  ]
+}

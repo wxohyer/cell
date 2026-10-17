@@ -46,6 +46,24 @@ extern "C" {
         status: u32,
         value: f64,
     ) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch,js_name=submitAnimatorFunctionTask)]
+    fn submit_animator(
+        host: &JsValue,
+        bytes: &Uint8Array,
+        digest: &str,
+        function: &str,
+        request: &Uint8Array,
+        token: &Uint8Array,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=takeFunctionAnimatorRequest)]
+    fn take_animator_request(task: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=replyFunctionAnimatorRequest)]
+    fn reply_animator_request(
+        task: &JsValue,
+        seq: u32,
+        status: u32,
+        value: f64,
+    ) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = takeFunctionTask)]
     fn take(task: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = cancelFunctionTask)]
@@ -90,7 +108,21 @@ impl Backend {
             module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
         let number_profile =
             module.section().profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE;
-        let task = if number_profile {
+        let animator_profile =
+            module.section().profile == cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE;
+        let task = if animator_profile {
+            let mut token = [0; 32];
+            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            submit_animator(
+                &self.host,
+                &Uint8Array::from(module.bytes().as_ref()),
+                module.digest(),
+                function,
+                &Uint8Array::from(request.as_slice()),
+                &Uint8Array::from(token.as_slice()),
+            )
+        } else if number_profile {
             let mut token = [0; 32];
             token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
             token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -277,7 +309,10 @@ impl Output {
         &self,
         binding: &CompiledLibraryCall,
     ) -> Result<OwnedOutputs, LibraryCallError> {
-        let decode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+        let decode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+        {
+            cell_blueprint_function::animator_host::decode_response
+        } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
         {
             cell_blueprint_function::public_number_host::decode_response
         } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
@@ -1015,5 +1050,56 @@ impl Task {
         value: f64,
     ) -> Result<(), LibraryCallError> {
         reply_number_request(&self.value, request.0.seq, status, value).map_err(js_error)
+    }
+}
+
+pub(super) struct AnimatorRequest(cell_blueprint_function::animator_host::GuestAnimatorRequest);
+impl AnimatorRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::animator_host::GuestAnimatorRequest, LibraryCallError>
+    {
+        Ok(self.0)
+    }
+}
+impl Task {
+    pub(super) fn animator_request(&mut self) -> Result<Option<AnimatorRequest>, LibraryCallError> {
+        let value = take_animator_request(&self.value).map_err(js_error)?;
+        if value.is_undefined() {
+            return Ok(None);
+        }
+        let text = value
+            .as_string()
+            .filter(|s| s.len() <= 128)
+            .ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "animator_task",
+                    "invalid Animator receipt",
+                )
+            })?;
+        let dto: NumberRequestReceipt = serde_json::from_str(&text).map_err(|_| {
+            failure(
+                LibraryCallErrorKind::Protocol,
+                "animator_task",
+                "Animator request fields differ",
+            )
+        })?;
+        let request = cell_blueprint_function::animator_host::GuestAnimatorRequest {
+            seq: dto.seq,
+            op: dto.op,
+            value: dto.value,
+        };
+        cell_blueprint_function::animator_host::GuestAnimatorRequest::decode(&request.encode())
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        Ok(Some(AnimatorRequest(request)))
+    }
+    pub(super) fn reply_animator(
+        &mut self,
+        request: AnimatorRequest,
+        status: u32,
+        value: f64,
+    ) -> Result<(), LibraryCallError> {
+        reply_animator_request(&self.value, request.0.seq, status, value).map_err(js_error)
     }
 }

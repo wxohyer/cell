@@ -620,3 +620,10 @@ Target 退役给原 SDK Task 结构化失败。原公共节点仅在旧 Host 完
 该独立源码切片的 `public::number_tests` 包含 12 项 Runtime/真实 SDK 回归；本工作区未执行
 Cargo、Native/Web 应用或视觉验收。中心测试、App grant/driver 与正式作者作品双端保存重开
 仍是后续独立门禁，不能据此宣称 B2c 已完成。
+
+M6C3d Animator外部Task使用原allocation/ticket签发的私有owned identity capture。完整plan
+在预算预留后复制，原program Arc/BindingId/source/object/作用域冻结；opaque permit无构造器、
+Clone或serde。每次safe point重验原VM悬挂后构造短借用对象context，仅Scene可用；并等待
+同Owner其它同步段释放。seek预留checked caller/global epoch，callback后失败也失效。
+完成、取消、debug退役、Owner/Run关闭均沿原Task生命周期清理capture和信用。此源码切片
+尚未执行中心Cargo/Native/Web门，实际Scene/guest接入与编译分别验收。

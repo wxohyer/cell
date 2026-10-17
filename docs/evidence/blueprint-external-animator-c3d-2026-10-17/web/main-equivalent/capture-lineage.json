@@ -1,0 +1,55 @@
+{
+  "original6paths": [
+    {
+      "path": "cold-runtime.jpeg",
+      "bytes": 82615,
+      "sha256": "45539481be51f7c45289856b47410b1b7fcdbda20336762fa57625a406d14c4c",
+      "selected": "web/main-equivalent/cold-runtime.jpeg",
+      "samebytes_alias": false
+    },
+    {
+      "path": "cold-stopped-saved.jpeg",
+      "bytes": 54484,
+      "sha256": "d24c83baa61d08ca0685eddaea1aed233fafbdac9a43cc4fcf4472be98922361",
+      "selected": "web/main-equivalent/cold-stopped-saved.jpeg",
+      "samebytes_alias": false
+    },
+    {
+      "path": "cold-ungranted-refusal.jpeg",
+      "bytes": 58575,
+      "sha256": "89030fe86751945393a5980c847ad4c63b47dbbf71c4499c192bc3afb5727d7c",
+      "selected": "web/main-equivalent/cold-ungranted-refusal.jpeg",
+      "samebytes_alias": false
+    },
+    {
+      "path": "first-runtime.jpeg",
+      "bytes": 81710,
+      "sha256": "3d7e5224aa7107aca2b3b58c49f81cd17b40bda9bff1b52bdf06cf913cfa921e",
+      "selected": "web/main-equivalent/first-runtime.jpeg",
+      "samebytes_alias": false
+    },
+    {
+      "path": "first-stopped-saved.jpeg",
+      "bytes": 54484,
+      "sha256": "d24c83baa61d08ca0685eddaea1aed233fafbdac9a43cc4fcf4472be98922361",
+      "selected": "web/main-equivalent/cold-stopped-saved.jpeg",
+      "samebytes_alias": true
+    },
+    {
+      "path": "ungranted-refusal.jpeg",
+      "bytes": 58575,
+      "sha256": "89030fe86751945393a5980c847ad4c63b47dbbf71c4499c192bc3afb5727d7c",
+      "selected": "web/main-equivalent/cold-ungranted-refusal.jpeg",
+      "samebytes_alias": true
+    }
+  ],
+  "unique_images": 4,
+  "aliases": "StopSaved samebytes pair; ungranted-refusal samebytes pair, not6independentcaptures",
+  "one_runtime_frame_per_Run": true,
+  "no_temporal_motion_or_exact_delay_or_fullWebQuery_history_claim": true,
+  "visible_only_short_Run_Owner": true,
+  "actual_images_inspected": [
+    "cold-runtime.jpeg",
+    "cold-stopped-saved.jpeg"
+  ]
+}

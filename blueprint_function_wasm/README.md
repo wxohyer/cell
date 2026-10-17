@@ -182,3 +182,16 @@ App桥与生产runner的组合回归位于
 Main C3c按最终同版源码接入，保留Native有效生产闭包与原cfgtest正文身份；两个独立测试模块
 声明排序以机械正规化证明等价，不为此重复大App编译。旧C3cWeb缺少后补Host factory修补，
 本轮共享validator及正式Web r2必须新建并实际验收；候选首轮/冷开与旧红仍保持原来源。
+
+## Scene Animator Host Task
+
+`cell.host.animator.task.v1` 显式提供一次 read_seconds 或 seek_seconds 的受控 Task 通路。
+Guest 仅拿本次 opaque token 和有限标量；原 SceneHost、短借用 proof、真实范围与授权仍由
+父安全点裁决，Prefab 不在本版允许范围。Native/Web 复用原监督与让出恢复，旧 profile 保持。
+[Animator 平台配方](docs/animator-host-task.md)分别列 SDK/实际 guest、平台参考 Host 与
+正式 SceneHost/App 待验收门，不能用编译或 Node doubles 代替。
+
+Main C3d已最小接入，保留最新Host wrapper和早期所有修补；Native模块机械等价及Wasm目标
+闭包相等只允许按原组件/产品身份复用，不等于新跑。C4差异受实际Native owner cfg和独立bin
+目标排除，不能只按文件名推断。本轮固定Web产品的新Actor字节版本窗口收据仍待Root完成，
+未提前接C4/DE，也不将旧呈现异常归因为已修复。

@@ -194,3 +194,8 @@ M6C3c `PUBLIC_NUMBER_TASK_WASM_PROFILE` 使用原公开Number上下文，单次r
 分别恰有read或write能力。read Task保守标Write effect/None epoch，不进入同步Query缓存；
 公开Property是否要求setter按真实write capability判断，因此只读Property可接read Task。
 旧Function、Builtin和原三host-free profile不扩张权限。机器schema同步这项精确Task形状。
+
+M6C3d `ANIMATOR_TASK_WASM_PROFILE` 为原BoundObject Animator增加精确单次read/seek
+Number Task形状（保守Write/None epoch，恰animator.get_phase或animator.seek，无params/
+errors）。UiWidget Task仍拒绝；旧同步Function和host-free profile不放宽。机器schema
+同步精确形状，Scene/Prefab及来源权限由Runtime持有。

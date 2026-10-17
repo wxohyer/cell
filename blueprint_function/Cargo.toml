@@ -46,3 +46,15 @@ test = false
 name = "public_number_vectors"
 path = "examples/public_number_vectors.rs"
 required-features = ["macros"]
+
+[[example]]
+name = "animator_guest"
+path = "examples/animator_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "animator_vectors"
+path = "examples/animator_vectors.rs"
+required-features = ["macros"]

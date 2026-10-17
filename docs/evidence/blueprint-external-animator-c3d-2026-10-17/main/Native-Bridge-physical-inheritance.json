@@ -1,0 +1,81 @@
+{
+  "scope": "original C3d products identity retained; static source equivalent reuse only, no new Main product/test",
+  "files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+      "size": 42835280
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Info.plist",
+      "sha256": "fe846cdd1acb29df0bcef864eb27bac41b8b8ee1f0a92d586992ab1aab0c8ec4",
+      "size": 1061
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+      "sha256": "a4e579778a56f50c9a8829aa6cb6630435b9d613a8dd196319a7f8a71b55893f",
+      "size": 343604000
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/Cell.icns",
+      "sha256": "53d3958c460773c75e9f90367f5bb07e708bf90fad3eee84b303b2d58bc9d21a",
+      "size": 396169
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-dev-build.json",
+      "sha256": "a4b8dc2fede85b0e0a5c6af30bbaf9bbdeb028f7319a00994d07a59abdc59caa",
+      "size": 1040
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-function-helper.json",
+      "sha256": "82ce3ab059c738ac7bb7c9b7afa0d9b4c488693facda0faf6464cb6f35109f93",
+      "size": 152
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/_CodeSignature/CodeResources",
+      "sha256": "61243fd8d2cc5756364831213ec162f64537c5cbd4a7c028807c36096d7a5432",
+      "size": 3172
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/Helpers/cell-function-runner",
+      "sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+      "size": 42835280
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+      "sha256": "ccd261866fe65215a24a787c310770b78058100eab29b269a857d0106588dde3",
+      "size": 14467104
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/manifest.json",
+      "sha256": "0f861177270586be1d9d8f368278a97eca3fbcd9432287448668437c6d864684",
+      "size": 926
+    }
+  ],
+  "count": 10,
+  "bytes": 444144184,
+  "strict_signatures": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app",
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/Helpers/cell-function-runner",
+      "exit": 0,
+      "stderr": ""
+    }
+  ],
+  "Native2890_hash": "8d03cd9ff109c4e980d245be18df642f7c4f0df734f2ffb8125e798c2d77e694",
+  "normalization": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/Native-production-cfgtest-equivalence.json"
+}

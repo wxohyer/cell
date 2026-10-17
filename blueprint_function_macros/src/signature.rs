@@ -27,11 +27,9 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
         ));
     }
     let owned_task = args.observations
-        || (args
-            .host_context
-            .as_ref()
-            .is_some_and(|s| s.value() == "ui_public_property_number")
-            && args.call == Call::Task
+        || (args.host_context.as_ref().is_some_and(|s| {
+            matches!(s.value().as_str(), "ui_public_property_number" | "animator")
+        }) && args.call == Call::Task
             && args.effect == Effect::Write);
     let mut parameters = vec![];
     let mut context = false;

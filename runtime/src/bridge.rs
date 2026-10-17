@@ -537,9 +537,24 @@ impl Host for RuntimeHost<'_> {
             }
             self.session.reserve_library_observation_call(scope, call)?;
         }
+        let animator_capture = if matches!(&binding.reference().implementation,blueprint_definition::function_library::ImplementationRef::Wasm{profile,abi_version:1,..} if profile==blueprint_definition::function_library::ANIMATOR_TASK_WASM_PROFILE)
+        {
+            Some(
+                self.session
+                    .prepare_animator_task_capture(scope, call, binding)?,
+            )
+        } else {
+            None
+        };
         let ticket = self
             .dispatcher
             .begin_library_task(scope, call, binding, args)?;
+        if let Some(capture) = animator_capture {
+            if let Err(error) = self.session.capture_animator_task(ticket, capture) {
+                self.dispatcher.cancel_task(scope, ticket);
+                return Err(error);
+            }
+        }
         if ticket.instance != scope.instance {
             self.dispatcher.cancel_task(scope, ticket);
             return Err(library_protocol("library task returned foreign ticket"));
@@ -800,6 +815,7 @@ impl Host for RuntimeHost<'_> {
         self.session
             .cancel_library_public_number_task(ticket, self.dispatcher);
         self.session.library_observations.remove_ticket(ticket);
+        self.session.library_animator_tasks.remove_ticket(ticket);
         self.session.library_bytes_inputs.remove(&ticket);
         self.session.library_typed_inputs.remove(&ticket);
         if self

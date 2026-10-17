@@ -133,3 +133,26 @@ impl Task {
         Err(unsupported())
     }
 }
+
+pub(super) struct AnimatorRequest;
+impl AnimatorRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::animator_host::GuestAnimatorRequest, LibraryCallError>
+    {
+        Err(unsupported())
+    }
+}
+impl Task {
+    pub(super) fn animator_request(&mut self) -> Result<Option<AnimatorRequest>, LibraryCallError> {
+        Ok(None)
+    }
+    pub(super) fn reply_animator(
+        &mut self,
+        _: AnimatorRequest,
+        _: u32,
+        _: f64,
+    ) -> Result<(), LibraryCallError> {
+        Err(unsupported())
+    }
+}

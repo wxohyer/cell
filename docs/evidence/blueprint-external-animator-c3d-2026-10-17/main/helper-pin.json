@@ -1,0 +1,20 @@
+{
+  "scope": "original signed30e actual SHA/signature/control deploy; no rebuild/resign/native test",
+  "archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r02/run-r01/pinned-helper/cell-function-runner",
+  "sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+  "deployments": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/Helpers/cell-function-runner",
+      "before_sha256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e",
+      "sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+      "codesign_strict_exit": 0
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/main-r01/pinned-helper/cell-function-runner",
+      "before_sha256": null,
+      "sha256": "30e0685c3f80d37b12786f0e0c8fa4a7fa98d023870308beb9b6f85c308c6713",
+      "codesign_strict_exit": 0
+    }
+  ],
+  "closure": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/run-r01/helper-component-closure.json"
+}

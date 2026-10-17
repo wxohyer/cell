@@ -44,11 +44,9 @@ pub(crate) fn function_with_sdk(
     let buffer_const = generated_ident(name, "__cell_blueprint_buffer_");
     let observations_const = generated_ident(name, "__cell_blueprint_observations_");
     let observations = args.observations
-        || (args
-            .host_context
-            .as_ref()
-            .is_some_and(|s| s.value() == "ui_public_property_number")
-            && args.call == Call::Task
+        || (args.host_context.as_ref().is_some_and(|s| {
+            matches!(s.value().as_str(), "ui_public_property_number" | "animator")
+        }) && args.call == Call::Task
             && args.effect == Effect::Write);
     let host_context_flag = generated_ident(name, "__cell_blueprint_host_context_");
     let has_host_context = args.host_context.is_some();
@@ -485,6 +483,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         typed_profile: _,
         host_task_profile,
         public_number_profile,
+        animator_profile,
         types: _,
     } = args;
     let name = name.unwrap_or_else(|| id.clone());
@@ -503,7 +502,9 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         quote!(new)
     };
-    let guest_constructor = if public_number_profile {
+    let guest_constructor = if animator_profile {
+        quote!(new_animator)
+    } else if public_number_profile {
         quote!(new_public_number)
     } else if host_task_profile {
         quote!(new_host_task)
@@ -512,7 +513,9 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         quote!(new)
     };
-    let raw_len = if public_number_profile {
+    let raw_len = if animator_profile {
+        quote!(animator_raw_record_len)
+    } else if public_number_profile {
         quote!(public_number_raw_record_len)
     } else if host_task_profile {
         quote!(host_task_raw_record_len)
@@ -521,7 +524,9 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         quote!(raw_record_len)
     };
-    let raw_encode = if public_number_profile {
+    let raw_encode = if animator_profile {
+        quote!(encode_animator_raw_library)
+    } else if public_number_profile {
         quote!(encode_public_number_raw_library)
     } else if host_task_profile {
         quote!(encode_host_task_raw_library)
@@ -530,7 +535,9 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         quote!(encode_raw_library)
     };
-    let section_name = if public_number_profile {
+    let section_name = if animator_profile {
+        "cell.blueprint.functions.raw.host.animator.v1"
+    } else if public_number_profile {
         "cell.blueprint.functions.raw.host.public_number.v1"
     } else if host_task_profile {
         "cell.blueprint.functions.raw.host.task.v1"
@@ -539,7 +546,13 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         "cell.blueprint.functions.raw.v1"
     };
-    let abi_exports = if public_number_profile {
+    let abi_exports = if animator_profile {
+        quote! {
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_abi_version()->i32{1}
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_alloc(n:i32)->i32{#sdk::animator_host::allocate(n as u32) as i32}
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_host_step(e:i32,p:i32,n:i32,r:i32,l:i32,d:i32)->i32{#sdk::animator_host::step(blueprint_guest_library,e as u32,p as u32,n as u32,r as u32,l as u32,d as u32)}
+        }
+    } else if public_number_profile {
         quote! {
           #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_abi_version()->i32{1}
           #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_alloc(n:i32)->i32{#sdk::public_number_host::allocate(n as u32) as i32}
@@ -628,13 +641,13 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
             }
             let __cell_host_contexts:&[bool]=&[#(#host_context_flags),*];let mut __cell_host_i=0;
             while __cell_host_i<__cell_host_contexts.len() {
-                ::std::assert!(!#guest || #public_number_profile || !__cell_host_contexts[__cell_host_i],"guest exports cannot borrow a bound Host context");
+                ::std::assert!(!#guest || #public_number_profile || #animator_profile || !__cell_host_contexts[__cell_host_i],"guest exports cannot borrow a bound Host context");
                 __cell_host_i+=1;
             }
             let __cell_observations:&[bool]=&[#(#observation_flags),*];
             let mut __cell_observation_i=0;
             while __cell_observation_i<__cell_observations.len() {
-                ::std::assert!((!#guest || #host_task_profile || #public_number_profile || !__cell_observations[__cell_observation_i]) && (!(#host_task_profile || #public_number_profile) || __cell_observations[__cell_observation_i]),"owned observation Tasks cannot be guest exports");
+                ::std::assert!((!#guest ||  #host_task_profile || #public_number_profile || #animator_profile || !__cell_observations[__cell_observation_i]) && (!( #host_task_profile || #public_number_profile || #animator_profile) || __cell_observations[__cell_observation_i]),"owned observation Tasks cannot be guest exports");
                 __cell_observation_i+=1;
             }
             let __cell_flags:&[bool]=&[#(#buffer_flags),*];let mut __cell_flag_i=0;while __cell_flag_i<__cell_flags.len(){::std::assert!(__cell_flags[__cell_flag_i]==#buffer_profile,"function context and library profile must match");__cell_flag_i+=1;}

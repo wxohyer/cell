@@ -1,0 +1,98 @@
+{
+  "kind": "C3d-Native-Animator-driver-preparation-only",
+  "created_utc": "2026-10-17T00:49:41.060550+00:00",
+  "source_head": "02c68caee5319aa50dd93dc7fa9fd7a105c463e9",
+  "source_dirty_frozen": true,
+  "source_snapshot_sha256": "407af060cc0e96b4c6d97f9366925c4a3802a09889ab9f577bd76f257979bc98",
+  "references_sha256": {
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/handoff-receipt.json": "f011faca24cbbb1e3361e6bc88192d5b420ad89ebb550bfb80a481b08190f602",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/product-receipt.json": "94634d2515f679567cc079e54d3e4eee82c150820a105d71ae2f3feaffa598a3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/artifact-inventory.json": "f34e6d6caf57d9ede4fae1e38f860dcd1d4a8f428b6fd648de095d1cf56eb569",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/source/snapshot.json": "407af060cc0e96b4c6d97f9366925c4a3802a09889ab9f577bd76f257979bc98",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/center-product-review-r01.json": "4eeb2e448072c1e54634c55e7f500b566c5776a5a5d220972738ce39e566def4",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/qa/NativeAnimatorQA.receipt.json": "c39a0fa27fed221c76133f75a69b7be36e12317240ae24da5a456364fa66e650"
+  },
+  "files_sha256": {
+    "animator_native.py": "352030089de11e955a39ca49c95e7e9470a0a92418357c387bd77ca739d2a918",
+    "recipe.md": "81ff523135f6211e522e737958f37abec3e69dd8db20068e810174c6d03222b9"
+  },
+  "source_reads_equal_frozen_snapshot": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell/app/cell_editor/src/ui/library_external_animator_tests.rs",
+      "frozen_sha256": "cc88ba9c80898cefa02ee70d85399bf135c4bd38dad6ad9c758e43df14df275e",
+      "actual_sha256": "cc88ba9c80898cefa02ee70d85399bf135c4bd38dad6ad9c758e43df14df275e",
+      "equal": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell/app/cell_editor/src/ui/automation_runtime.rs",
+      "frozen_sha256": "6fedd2b32b73231a4b2b89043ad77bae214768002ece2104d46241f7ab7f25c0",
+      "actual_sha256": "6fedd2b32b73231a4b2b89043ad77bae214768002ece2104d46241f7ab7f25c0",
+      "equal": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell/app/cell_editor/src/automation/runtime_schema.rs",
+      "frozen_sha256": "c702da42c52b88854a5d604f35c646344da88ad75769854112bf09f18c870ba2",
+      "actual_sha256": "c702da42c52b88854a5d604f35c646344da88ad75769854112bf09f18c870ba2",
+      "equal": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell/app/cell_editor/src/runtime_scene_host/library_animator.rs",
+      "frozen_sha256": "4dd8ea11d255911cbce9c929c44ef3ac8667ce304d54d4148522e99da2d3b05a",
+      "actual_sha256": "4dd8ea11d255911cbce9c929c44ef3ac8667ce304d54d4148522e99da2d3b05a",
+      "equal": true
+    }
+  ],
+  "qa_summary": {
+    "project": "project:01a1472d-3b72-7a52-8548-e59f831bf47c",
+    "scene_asset": "asset:01a1472d-3eff-7b93-bdc8-2fc4916a2a36",
+    "project_revision": 4,
+    "document_revision": 72,
+    "definition": "bpdefinition:01a1472d-4c86-7283-9c7d-e36f9ede88d1",
+    "bindings": [
+      {
+        "id": "bpbinding:01a1472d-4d2b-7f71-91d6-362540dbf73c",
+        "kind": "local_target",
+        "name": "Animator A"
+      },
+      {
+        "id": "bpbinding:01a1472d-4e2b-74a0-9311-f64fd932e666",
+        "kind": "local_target",
+        "name": "Animator B"
+      }
+    ],
+    "targets": {
+      "bpbinding:01a1472d-4d2b-7f71-91d6-362540dbf73c": {
+        "component": "scenecomponent:01a1472d-44b7-7861-84cd-1c74a2eea4ce",
+        "entity": "sceneentity:01a1472d-4288-7641-8dec-876ad88af9d7",
+        "kind": "component"
+      },
+      "bpbinding:01a1472d-4e2b-74a0-9311-f64fd932e666": {
+        "component": "scenecomponent:01a1472d-4895-7aa1-90fc-aec6fa603079",
+        "entity": "sceneentity:01a1472d-464c-7961-81d7-ec9ab996fb2f",
+        "kind": "component"
+      }
+    }
+  },
+  "package_digest_from_callable": [
+    "sha256:7cb1f10e2a7bcec3ce1227b6e81291b1fc987feebb55f423a7c418b422ca35c3"
+  ],
+  "checks": [
+    "AST only; script not imported/executed",
+    "Source hash matches r07 frozen for4relevant implementation/test files",
+    "Handoff/product/inventory/source digest relationships verified"
+  ],
+  "not_executed": [
+    "Bridge",
+    "UI",
+    "Cargo",
+    "native_product",
+    "QA writes",
+    "existing journal writes"
+  ],
+  "known_observation_gaps": [
+    "No Bridge Animator sample seconds",
+    "No Bridge Console raw values",
+    "Exact parent safety-point revocation timing has no production test hold"
+  ],
+  "scope": "Prepared actual source/access/quiescence + Root per-Run UI numeric/visual proof + author/history/Save/cold recipe; no acceptance claim"
+}

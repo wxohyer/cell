@@ -1,0 +1,97 @@
+{
+  "scope": "effective wasm32 production/source equivalence only; fixed global source contains Native C4 but no C4 Web capability. No Main C4/DE source imported",
+  "fixed_product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/products-v1/product-receipt.json",
+  "fixed_product_receipt_sha256": "d52a1b420cba8230876efb62e58ac2d0e8ca4b0063809e79c37d2e451e323b8e",
+  "fixed_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/source.json",
+  "fixed_source_sha256": "cb4e37053450d91ff16fcf37a7685b8e48634bf9bf574bb1992384ec5af081d3",
+  "proposed_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/proposed-source-map.json",
+  "all_code_toml_html_css_shader_differences": [
+    {
+      "path": "app/cell_editor/src/ui.rs",
+      "fixed": "8532b908aad43a10cfb8e163a1cf26a22886b9638e6c44c1266100b87ed97584",
+      "Main_C3d_proposed": "0b6ae0c4f7d03ca1ca9126b04cae9a6f4b8c7dcf54bc1ec47d2292ba6d7d8b8b"
+    },
+    {
+      "path": "app/cell_editor/web/function-task-host-actual.test.mjs",
+      "fixed": "4c43e037967289e51637fcbf23c9c22a60378c66abb3a90bc965edc8cc4ba919",
+      "Main_C3d_proposed": null
+    },
+    {
+      "path": "blueprint_function_wasm/src/bin/cell-function-runner.rs",
+      "fixed": "232702665bfef74335d03944d43486ccc7e5a6e076a566803d450459969659e5",
+      "Main_C3d_proposed": "601962a6b01bb8c77ca17065e1566abcfab3e807041efd195543033904c2999e"
+    },
+    {
+      "path": "blueprint_function_wasm/src/process/mod.rs",
+      "fixed": "37138ad16148ad7e2390602e9f1c0ffd720b0108dd1090f1ac761e1b8116960c",
+      "Main_C3d_proposed": "1031e8544b6f9d6c59615daa7420b68b59f4b593780603a1c9676116a5da765c"
+    },
+    {
+      "path": "blueprint_function_wasm/src/process/resource_policy.rs",
+      "fixed": "e61f1f6c1bb3de367de11fd8faf2b358f35092e1f9b49fd0406b75c4c8aeb9a0",
+      "Main_C3d_proposed": null
+    }
+  ],
+  "code_exclusion_reasons": {
+    "app/cell_editor/src/ui.rs": "three cfg(test) module declarations only; same bodies/paths; entirely omitted in productionWasm",
+    "app/cell_editor/web/function-task-host-actual.test.mjs": "separate Node test; not a production import or publishedindexcopy asset",
+    "blueprint_function_wasm/src/bin/cell-function-runner.rs": "dedicated Native binary target, not dependency lib or Web App; main Unix/nonwasm gate",
+    "blueprint_function_wasm/src/process/mod.rs": "lib.rs process gate all(unix,notwasm,native-process) excludes wholemodule onwasm",
+    "blueprint_function_wasm/src/process/resource_policy.rs": "only referenced through excluded Native process module and excluded helperbin"
+  },
+  "all_other_code_Cargo_root_inputs_assets_exact": true,
+  "effective_source_input_count": 9059,
+  "both_Web_effective_hash": "ed09f8cbe755611b3525fc0b85be3d7bfaf60904e111788755e99adb1b4e8a0d",
+  "input_map": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/Web-effective-input-map.json",
+  "C3d_index_includes_Animator_asset_and_no_Node_test_copy": true,
+  "all4_Node_suite_sources_byte_equal_to_actual87": true,
+  "actual87_original_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/js-bridge-and-runner.json",
+  "actual2_original_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/actual-linked-inputs-receipt.json",
+  "reuse_conditions": [
+    "Root confirms compiler target/features/Trunk flags/wasm-bindgen identity and product manifest/inventory",
+    "fresh actualMain C3d source matches this exact projection after C3c formalcommit+minimalstage",
+    "actual GUI receipt must bind the used product; do not infer latestRoot first/cold uses this product until editor finalreceipt resolves identity",
+    "retain original globalC4+Webfix source/product identity; only wasm-effective component equivalence claimed, not MainC4 source or Mainnewbinary",
+    "if using original02c68 r07Web instead, it predates Hostwrapperfix and is not whole-effective-source-equal; native/actor-specific component scope only"
+  ],
+  "no_rebuild_needed_solely_for_Native_C4_target_exclusions": true,
+  "no_fabricated_new_Node_Wasm_Trunk_or_GUI_pass": true,
+  "target_exclusion_evidence": {
+    "fixed_process_raw_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/target-exclusion-source/blueprint_function_wasm/src/process/mod.rs",
+    "process_diff_exactly_one_resource_pubmod": true,
+    "process_owner_cfg_exact": "#[cfg(all(unix, not(target_arch = \"wasm32\"), feature = \"native-process\"))] pub mod process",
+    "why_excluded": "not(target_arch=wasm32) is false under the actual wasm32-unknown-unknown production target; no native_process module is parsed into dependency lib; not a filename heuristic",
+    "resource_only_reference_route": "resource module only under excluded process owner plus dedicated native runner; exact raw copies retained",
+    "runner_Cargo_target": "[[bin]] cell-function-runner, path src/bin/cell-function-runner.rs, required native-process-profiles; actual Trunk builds cell_editor cdylib/its dependency libs, not dependency bins",
+    "ui_reason": "all three moved declarations have cfg(all(test,unix,notwasm)); production Cargo build has test=false and wasm target, and parent minus declarations/child byteproof is saved",
+    "Node_test_not_published": "exact index copy directives include onlyicons+runner/worker/host/number/animator/runtimeimages; no copy of .test.mjs or copy-dir web, actual14-file inventory excludes it",
+    "actual_Rust_reference_routes": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/Native-policy-reference-routes.txt"
+  },
+  "artifact_reverified_now": {
+    "inventory": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/products-v1/artifact-inventory.json",
+    "files": 14,
+    "bytes": 234921808,
+    "all_SHA_and_sizes_equal": true,
+    "no_compile_or_Wasm_execution": true
+  },
+  "actual_exports_static": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3d-preintegration-r01/product-Wasm-exports.json",
+    "count": 76,
+    "Host_session_and_Animator_session_present": true,
+    "resource_policy_or_helper_OSlimit_exports_absent": true,
+    "scope": "exports corroborate linked wrapper API; cfg graph is primary exclusion proof, absence of export alone not used to infer absence of internal code"
+  },
+  "configuration_boundary": {
+    "actual_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/full-web-editor-v2.json",
+    "actual_build_recipe": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/run-web-build.py",
+    "target": "wasm32-unknown-unknown",
+    "kind": "production cell_editor cdylib, not test and not native helperbin",
+    "all_Cargo_manifest_lock_toolchain_and_index_Trunk_source_equal": true,
+    "reuse_original_build_flags_and_bindgen_assets": true,
+    "Root_future_Main_source_check_required": true,
+    "runtime_origin_and_Actor_QA_grants_require_new_Root_GUI_receipts": true
+  },
+  "remaining_actual_requirement": "Root will rebind18135 to this exact fixed product then same ActorQA first+cold/StopSave; old02c68ActorUI remains original identity and cannot be relabelled",
+  "Root_approved_reuse_target_effective_product_components": true,
+  "all_other_observed_noncode_differences": "Markdown or docs/evidence only; no architectureJSON/runtime asset excluded by guess"
+}

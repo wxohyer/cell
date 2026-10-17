@@ -556,76 +556,164 @@
             }
           },
           "then": {
-            "properties": {
-              "effect": {
-                "enum": [
-                  "query",
-                  "write"
+            "oneOf": [
+              {
+                "properties": {
+                  "effect": {
+                    "enum": [
+                      "query",
+                      "write"
+                    ]
+                  },
+                  "call_kind": {
+                    "const": "function"
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  },
+                  "state_model": {
+                    "const": "invocation"
+                  },
+                  "inputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "parameters": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "outputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "capabilities": {
+                    "minItems": 1
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "effect": {
+                          "const": "query"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "query_epoch": {
+                          "const": "host_epoch"
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "query_epoch": {
+                          "const": "none"
+                        }
+                      }
+                    }
+                  }
                 ]
               },
-              "call_kind": {
-                "const": "function"
-              },
-              "determinism": {
-                "const": "unspecified"
-              },
-              "state_model": {
-                "const": "invocation"
-              },
-              "inputs": {
-                "items": {
-                  "properties": {
-                    "value_type": {
-                      "const": "number"
-                    }
-                  }
-                }
-              },
-              "parameters": {
-                "items": {
-                  "properties": {
-                    "value_type": {
-                      "const": "number"
-                    }
-                  }
-                }
-              },
-              "outputs": {
-                "items": {
-                  "properties": {
-                    "value_type": {
-                      "const": "number"
-                    }
-                  }
-                }
-              },
-              "capabilities": {
-                "minItems": 1
-              }
-            },
-            "allOf": [
               {
-                "if": {
-                  "properties": {
-                    "effect": {
-                      "const": "query"
+                "properties": {
+                  "host_context": {
+                    "properties": {
+                      "object_kind": {
+                        "const": "animator"
+                      }
+                    }
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "effect": {
+                    "const": "write"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  },
+                  "state_model": {
+                    "const": "invocation"
+                  },
+                  "parameters": {
+                    "maxItems": 0
+                  },
+                  "errors": {
+                    "maxItems": 0
+                  },
+                  "inputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
+                    }
+                  },
+                  "outputs": {
+                    "items": {
+                      "properties": {
+                        "value_type": {
+                          "const": "number"
+                        }
+                      }
                     }
                   }
                 },
-                "then": {
-                  "properties": {
-                    "query_epoch": {
-                      "const": "host_epoch"
+                "oneOf": [
+                  {
+                    "properties": {
+                      "inputs": {
+                        "maxItems": 0
+                      },
+                      "outputs": {
+                        "minItems": 1,
+                        "maxItems": 1
+                      },
+                      "capabilities": {
+                        "const": [
+                          "animator.get_phase"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "inputs": {
+                        "minItems": 1,
+                        "maxItems": 1
+                      },
+                      "outputs": {
+                        "maxItems": 0
+                      },
+                      "capabilities": {
+                        "const": [
+                          "animator.seek"
+                        ]
+                      }
                     }
                   }
-                },
-                "else": {
-                  "properties": {
-                    "query_epoch": {
-                      "const": "none"
-                    }
-                  }
-                }
+                ]
               }
             ]
           }

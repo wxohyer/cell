@@ -19,6 +19,7 @@ use native as platform;
 
 mod buffer;
 pub(super) mod builtin;
+mod external_animator;
 mod external_number;
 mod host_progress;
 mod public_number;
@@ -51,6 +52,7 @@ pub(super) fn supports_release_profile(
                     | TYPED_PROFILE
                     | cell_blueprint_function::HOST_TASK_WASM_PROFILE
                     | cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE
+                    | cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE
             )
         }
     }
@@ -71,6 +73,7 @@ struct Pending {
     completed: Option<Completion>,
     progress: Option<host_progress::ProgressPending>,
     number: Option<external_number::NumberPending>,
+    animator: Option<external_animator::AnimatorPending>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
 }
@@ -85,6 +88,8 @@ pub(super) struct FunctionTaskHost {
     state: RunState,
     progress_finished: Vec<(InvocationScope, EffectCallId, Option<LibraryCallErrorKind>)>,
     debug_scope: Option<InvocationScope>,
+    #[cfg(test)]
+    test_hold_animator_seek: bool,
 }
 impl FunctionTaskHost {
     pub(super) fn pending_external_len(&self) -> usize {
@@ -102,6 +107,8 @@ impl FunctionTaskHost {
             state: RunState::Preparing,
             progress_finished: Vec::new(),
             debug_scope: None,
+            #[cfg(test)]
+            test_hold_animator_seek: false,
         }
     }
     pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
@@ -154,7 +161,7 @@ impl FunctionTaskHost {
                 || self
                     .pending
                     .values()
-                    .any(|p| p.progress.is_some() || p.number.is_some()))
+                    .any(|p| p.progress.is_some() || p.number.is_some() || p.animator.is_some()))
         {
             self.notify_progress();
         }
@@ -307,6 +314,7 @@ impl FunctionTaskHost {
                     completed: None,
                     progress: None,
                     number: None,
+                    animator: None,
                     output: None,
                 },
             );
@@ -359,6 +367,7 @@ impl FunctionTaskHost {
                     completed: None,
                     progress: None,
                     number: None,
+                    animator: None,
                     output: None,
                 },
             );
@@ -404,6 +413,8 @@ impl FunctionTaskHost {
                 buffer: None,
                 typed: None,
                 completed: None,
+                animator: (profile == cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+                    .then(external_animator::AnimatorPending::default),
                 number: (profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
                     .then(external_number::NumberPending::default),
                 progress: (profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE)
@@ -462,15 +473,29 @@ impl FunctionTaskHost {
             if !pending.grant.is_active() {
                 pending.task.as_ref().unwrap().cancel();
                 pending.output = None;
-                pending.completed = Some(Err(failure(
-                    LibraryCallErrorKind::Permission,
-                    "execution_grant",
-                    "external package execution grant was revoked",
-                )));
+                let first = pending
+                    .completed
+                    .as_ref()
+                    .and_then(|r| r.as_ref().err())
+                    .filter(|e| e.kind != LibraryCallErrorKind::Business)
+                    .cloned()
+                    .or_else(|| pending.number.as_ref().and_then(|n| n.failure.clone()))
+                    .or_else(|| pending.animator.as_ref().and_then(|n| n.failure.clone()));
+                pending.completed = Some(Err(first.unwrap_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Permission,
+                        "execution_grant",
+                        "external package execution grant was revoked",
+                    )
+                })));
             }
             if pending.completed.is_none() {
                 if let Some(output) = pending.task.as_mut().unwrap().poll() {
-                    let parent_failure = pending.number.as_ref().and_then(|n| n.failure.clone());
+                    let parent_failure = pending
+                        .number
+                        .as_ref()
+                        .and_then(|n| n.failure.clone())
+                        .or_else(|| pending.animator.as_ref().and_then(|n| n.failure.clone()));
                     match output {
                         Ok(output) if parent_failure.is_some() => {
                             pending.completed = Some(Err(parent_failure.unwrap()));
@@ -664,7 +689,10 @@ fn request(
         })?;
         parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
-    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+    {
+        cell_blueprint_function::animator_host::encode_request
+    } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
     {
         cell_blueprint_function::public_number_host::encode_request
     } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)

@@ -387,7 +387,9 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     let buffer = section.profile == BUFFER_PROFILE;
     let host_task = matches!(
         section.profile.as_str(),
-        crate::section::HOST_TASK_PROFILE | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+        crate::section::HOST_TASK_PROFILE
+            | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+            | crate::section::ANIMATOR_TASK_PROFILE
     );
     if buffer {
         if imports.len() != BUFFER_IMPORTS.len() {

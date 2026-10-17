@@ -320,3 +320,10 @@ SDK guest、直接 Rust oracle 和独立故障模块，Node doubles 不代替实
 再恢复同一 Worker。新 `number-task.js` 随 `runner.js`/`worker.js` 发布；旧进度 Wire 不变。
 [完整合同与中心配方](../docs/public-number-host-task.md)区分真实 SDK 平台参考 Host 与正式
 Runtime endpoint/FIFO/授权验收，`number-probe.html` 不将前者冒称后者。
+
+## Scene Animator Host Task
+
+显式 `invokeAnimator` 使用父冻结 `WebAnimatorSession`，每 Task 一次 read/seek，请求等
+原 SceneHost 安全点和 typed ACK 后恢复同一 Worker；原 deadline/取消边界不变。
+发布须复制 `animator-task.js`；[Animator 平台与实际验收配方](../docs/animator-host-task.md)
+区分 `animator-probe.html` 平台参考值与真实 SceneHost/Prefab/短借用授权验证。

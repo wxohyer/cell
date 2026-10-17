@@ -13,7 +13,9 @@ pub use debug_inspection::{
     DebugVariableSite,
 };
 mod clock;
+mod library_animator_tasks;
 mod library_object_context;
+pub use library_animator_tasks::{LibraryAnimatorTaskOperation, LibraryAnimatorTaskPermit};
 mod library_observations;
 pub use library_object_context::LibraryObjectContext;
 mod library_types;

@@ -145,6 +145,37 @@ impl ProcessBackend {
         )
     }
     #[allow(clippy::too_many_arguments)]
+    pub fn submit_animator(
+        &self,
+        admission: Admission,
+        nonce: [u8; 16],
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        package_digest: [u8; 32],
+        source: [u8; 48],
+        request_wire: Vec<u8>,
+        execution_credit: Box<dyn Send>,
+        output_credit: Box<dyn Send>,
+        context: crate::controlled_host::Context,
+    ) -> Result<ProcessCall, ProcessError> {
+        if module.section().profile != crate::section::ANIMATOR_TASK_PROFILE {
+            return Err(protocol("Scene Animator Task profile required"));
+        }
+        self.submit_inner(
+            admission,
+            nonce,
+            module,
+            entry,
+            package_digest,
+            source,
+            request_wire,
+            BTreeMap::new(),
+            execution_credit,
+            output_credit,
+            Some(context),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
     fn submit_inner(
         &self,
         admission: Admission,
@@ -161,7 +192,9 @@ impl ProcessBackend {
     ) -> Result<ProcessCall, ProcessError> {
         if matches!(
             module.section().profile.as_str(),
-            crate::section::HOST_TASK_PROFILE | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+            crate::section::HOST_TASK_PROFILE
+                | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+                | crate::section::ANIMATOR_TASK_PROFILE
         ) != host.is_some()
         {
             return Err(protocol("explicit Host profile/context mismatch"));
@@ -179,6 +212,18 @@ impl ProcessBackend {
                         Default::default(),
                     )
                     .map_err(|_| protocol("invalid public Number input Wire"))?;
+                    (request_wire, inputs, 0, 0)
+                }
+                crate::section::ANIMATOR_TASK_PROFILE => {
+                    if !inputs.is_empty() {
+                        return Err(protocol("Scene Animator payload slots forbidden"));
+                    }
+                    cell_blueprint_function::animator_host::decode_request(
+                        callable,
+                        &request_wire,
+                        Default::default(),
+                    )
+                    .map_err(|_| protocol("invalid Scene Animator input Wire"))?;
                     (request_wire, inputs, 0, 0)
                 }
                 crate::section::HOST_TASK_PROFILE => {
@@ -264,7 +309,9 @@ impl ProcessBackend {
         )?
         .with_payload_slots(payloads, output_bytes, output_slots)?;
         if let Some(context) = host {
-            request = if module.section().profile == crate::section::PUBLIC_NUMBER_TASK_PROFILE {
+            request = if module.section().profile == crate::section::ANIMATOR_TASK_PROFILE {
+                request.with_animator_context(context)?
+            } else if module.section().profile == crate::section::PUBLIC_NUMBER_TASK_PROFILE {
                 request.with_number_context(context)?
             } else {
                 request.with_host(context)?
@@ -322,6 +369,17 @@ impl ProcessCall {
         self.task.reply_number(request, response)
     }
 
+    pub fn try_animator_request(&self) -> Option<crate::controlled_animator::Request> {
+        self.task.try_animator_request()
+    }
+    pub fn reply_animator(
+        &self,
+        request: crate::controlled_animator::Request,
+        response: crate::controlled_animator::Response,
+    ) -> Result<(), ProcessError> {
+        self.task.reply_animator(request, response)
+    }
+
     pub fn try_host_request(&self) -> Option<crate::controlled_host::Request> {
         self.task.try_host_request()
     }
@@ -358,6 +416,17 @@ impl ProcessCall {
                     {
                         check(
                             cell_blueprint_function::public_number_host::decode_response(
+                                callable,
+                                status,
+                                transport.control(),
+                                Default::default(),
+                            ),
+                            CheckedOutcome::Scalar,
+                        )?
+                    }
+                    crate::section::ANIMATOR_TASK_PROFILE if transport.payloads().is_empty() => {
+                        check(
+                            cell_blueprint_function::animator_host::decode_response(
                                 callable,
                                 status,
                                 transport.control(),
@@ -549,6 +618,7 @@ fn run_child(
         p::Profile::Buffer => crate::section::BUFFER_PROFILE,
         p::Profile::HostTask => crate::section::HOST_TASK_PROFILE,
         p::Profile::PublicNumberTask => crate::section::PUBLIC_NUMBER_TASK_PROFILE,
+        p::Profile::AnimatorTask => crate::section::ANIMATOR_TASK_PROFILE,
     };
     if module.section().profile != expected {
         return Err(native_protocol("module profile differs"));
@@ -560,7 +630,7 @@ fn run_child(
     }
     if matches!(
         job.profile,
-        p::Profile::HostTask | p::Profile::PublicNumberTask
+        p::Profile::HostTask | p::Profile::PublicNumberTask | p::Profile::AnimatorTask
     ) {
         let token = p::read_fixed::<{ crate::controlled_host::TOKEN_BYTES }>(
             &mut *input,

@@ -267,6 +267,7 @@ impl ApplicationRuntimeHost {
         self.drain_public_number_tasks(session)?;
         self.drain_external_progress(session)?;
         self.drain_external_number(session)?;
+        self.drain_external_animator(session)?;
         self.function_tasks.drain(session)?;
         for (scope, call, failure) in self.function_tasks.take_progress_finished() {
             self.diagnostics.finish(scope, &call, failure);
@@ -776,6 +777,10 @@ impl HostDispatcher for ApplicationRuntimeHost {
             }
             cell_blueprint_function::ImplementationRef::Wasm { .. } => {
                 self.function_tasks.authorize(binding)?;
+                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
+                {
+                    self.authorize_external_animator(scope, binding)?;
+                }
                 if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
                 {
                     self.authorize_external_public_number(scope, binding)?;
@@ -844,6 +849,17 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 ))
             }
         }
+    }
+
+    fn library_animator_task_operation(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        operation: cell_runtime::LibraryAnimatorTaskOperation,
+        context: &cell_runtime::LibraryObjectContext<'_>,
+    ) -> Result<f64, LibraryCallError> {
+        self.invoke_external_animator(scope, call, binding, operation, context)
     }
 
     fn library_public_number_function(

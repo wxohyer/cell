@@ -87,6 +87,7 @@ pub(crate) struct LibraryArgs {
     pub typed_profile: bool,
     pub host_task_profile: bool,
     pub public_number_profile: bool,
+    pub animator_profile: bool,
     pub types: Vec<Path>,
 }
 
@@ -395,10 +396,9 @@ impl Parse for FunctionArgs {
                 "compute Function cannot request host capabilities",
             ));
         }
-        let public_writer = host_context
-            .as_ref()
-            .is_some_and(|s: &LitStr| s.value() == "ui_public_property_number")
-            && call == Call::Task
+        let public_writer = host_context.as_ref().is_some_and(|s: &LitStr| {
+            matches!(s.value().as_str(), "ui_public_property_number" | "animator")
+        }) && call == Call::Task
             && effect == Effect::Write;
         if call == Call::Task && effect != Effect::Compute && !public_writer {
             return Err(syn::Error::new(
@@ -816,6 +816,7 @@ impl Parse for LibraryArgs {
         let mut typed_profile = false;
         let mut host_task_profile = false;
         let mut public_number_profile = false;
+        let mut animator_profile = false;
         let mut types = None;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
@@ -891,9 +892,14 @@ impl Parse for LibraryArgs {
                 "guest" => guest = input.parse::<syn::LitBool>()?.value,
                 "profile" => {
                     let profile: LitStr = input.parse()?;
+                    animator_profile = profile.value() == "cell.host.animator.task.v1";
                     host_task_profile = profile.value() == "cell.host.task.v1";
                     public_number_profile = profile.value() == "cell.host.public_number.task.v1";
                     match profile.value().as_str() {
+                        "cell.host.animator.task.v1" => {
+                            buffer_profile = false;
+                            typed_profile = false;
+                        }
                         "cell.host.public_number.task.v1" => {
                             buffer_profile = false;
                             typed_profile = false;
@@ -933,7 +939,7 @@ impl Parse for LibraryArgs {
                 input.parse::<Token![,]>()?;
             }
         }
-        if (host_task_profile || public_number_profile) && !guest {
+        if (host_task_profile || public_number_profile || animator_profile) && !guest {
             return Err(syn::Error::new(
                 Span::call_site(),
                 "Host Task profile requires explicit guest:true",
@@ -964,6 +970,7 @@ impl Parse for LibraryArgs {
             typed_profile,
             host_task_profile,
             public_number_profile,
+            animator_profile,
             types: types.unwrap_or_default(),
         })
     }

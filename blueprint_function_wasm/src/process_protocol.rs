@@ -28,6 +28,8 @@ pub enum Kind {
     HostReply = 14,
     NumberRequest = 15,
     NumberReply = 16,
+    AnimatorRequest = 17,
+    AnimatorReply = 18,
 }
 impl Kind {
     fn parse(tag: u16) -> io::Result<Self> {
@@ -48,6 +50,8 @@ impl Kind {
             14 => Self::HostReply,
             15 => Self::NumberRequest,
             16 => Self::NumberReply,
+            17 => Self::AnimatorRequest,
+            18 => Self::AnimatorReply,
             _ => return Err(invalid("unknown frame kind")),
         })
     }
@@ -59,6 +63,8 @@ impl Kind {
             Self::HostReply => crate::controlled_host::REPLY_BYTES,
             Self::NumberRequest => crate::controlled_number::REQUEST_BYTES,
             Self::NumberReply => crate::controlled_number::REPLY_BYTES,
+            Self::AnimatorRequest => crate::controlled_animator::REQUEST_BYTES,
+            Self::AnimatorReply => crate::controlled_animator::REPLY_BYTES,
             Self::Module => MAX_MODULE,
             Self::Control
             | Self::Candidate
@@ -78,6 +84,7 @@ pub enum Profile {
     Buffer = 3,
     HostTask = 4,
     PublicNumberTask = 5,
+    AnimatorTask = 6,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JobHeader {
@@ -121,6 +128,7 @@ impl JobHeader {
             3 => Profile::Buffer,
             4 => Profile::HostTask,
             5 => Profile::PublicNumberTask,
+            6 => Profile::AnimatorTask,
             _ => return Err(invalid("unknown profile")),
         };
         let module_bytes = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
@@ -136,7 +144,10 @@ impl JobHeader {
         let output_bytes = u32::from_le_bytes(bytes[133..137].try_into().unwrap());
         let output_slots = u32::from_le_bytes(bytes[137..141].try_into().unwrap());
         let max = match profile {
-            Profile::Scalar | Profile::HostTask | Profile::PublicNumberTask => 0,
+            Profile::Scalar
+            | Profile::HostTask
+            | Profile::PublicNumberTask
+            | Profile::AnimatorTask => 0,
             Profile::Typed => 1024 * 1024,
             Profile::Buffer => 16 * 1024 * 1024,
         };
@@ -146,7 +157,10 @@ impl JobHeader {
             || output_slots > 256
             || (matches!(
                 profile,
-                Profile::Scalar | Profile::HostTask | Profile::PublicNumberTask
+                Profile::Scalar
+                    | Profile::HostTask
+                    | Profile::PublicNumberTask
+                    | Profile::AnimatorTask
             ) && (input_slots != 0 || output_slots != 0))
             || (profile == Profile::Typed
                 && (control_bytes != 0 || input_slots > 1 || output_slots > 1))
@@ -310,6 +324,7 @@ impl Decoder {
                             | Kind::OutputChunk
                             | Kind::HostRequest
                             | Kind::NumberRequest
+                            | Kind::AnimatorRequest
                     )
                 {
                     return Err(invalid("stdout nonce/direction differs"));
@@ -580,7 +595,11 @@ mod host_direction_tests {
     }
     #[test]
     fn child_host_requests_require_direction_state_nonce_and_bound() {
-        for kind in [Kind::HostRequest, Kind::NumberRequest] {
+        for kind in [
+            Kind::HostRequest,
+            Kind::NumberRequest,
+            Kind::AnimatorRequest,
+        ] {
             let mut bytes = Vec::new();
             let body = vec![1; kind.limit()];
             write_frame(&mut bytes, kind, [7; 16], &body).unwrap();
@@ -601,7 +620,12 @@ mod host_direction_tests {
             rejects_before_body(oversized, &[kind]);
         }
         // Caller-supplied allowed kinds cannot reverse the transport direction.
-        for kind in [Kind::HostContext, Kind::HostReply, Kind::NumberReply] {
+        for kind in [
+            Kind::HostContext,
+            Kind::HostReply,
+            Kind::NumberReply,
+            Kind::AnimatorReply,
+        ] {
             rejects_before_body(header(kind, [7; 16], kind.limit()).unwrap(), &[kind]);
         }
     }

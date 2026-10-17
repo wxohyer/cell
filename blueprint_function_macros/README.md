@@ -184,3 +184,8 @@ read Task沿 `impure,call="task"` 标记，真实 `ctx.public_number_read()` 挂
 Number；write沿原 `public_number_write` 等原FIFO ack。两者均生成实际TaskFactory而非
 普通Compute包装；新raw/ABI和旧profile保持分离，见
 [SDK合同](../blueprint_function/docs-public-number-host-task.md)。
+
+M6C3d 显式 `guest:true,profile:"cell.host.animator.task.v1"` 只接受原
+`host_context="animator"` owned read/seek Tasks，真实ctx.animator_read/animator_seek
+等待原typed回执后恢复。new raw/ABI与旧profile分离；详
+[SDK合同](../blueprint_function/docs-animator-host-task.md)。

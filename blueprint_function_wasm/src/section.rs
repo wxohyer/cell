@@ -12,10 +12,17 @@ pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WA
 pub const HOST_TASK_PROFILE: &str = blueprint_definition::function_library::HOST_TASK_WASM_PROFILE;
 pub const PUBLIC_NUMBER_TASK_PROFILE: &str =
     blueprint_definition::function_library::PUBLIC_NUMBER_TASK_WASM_PROFILE;
+pub const ANIMATOR_TASK_PROFILE: &str =
+    blueprint_definition::function_library::ANIMATOR_TASK_WASM_PROFILE;
 pub fn supported_profile(profile: &str) -> bool {
     matches!(
         profile,
-        PROFILE | BUFFER_PROFILE | TYPED_PROFILE | HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE
+        PROFILE
+            | BUFFER_PROFILE
+            | TYPED_PROFILE
+            | HOST_TASK_PROFILE
+            | PUBLIC_NUMBER_TASK_PROFILE
+            | ANIMATOR_TASK_PROFILE
     )
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
@@ -140,7 +147,10 @@ impl ModuleSection {
                 .ok_or_else(|| invalid("entry names an absent function".into()))?;
             if function.call_kind != CallableKind::Task
                 || function.effect
-                    != if self.profile == PUBLIC_NUMBER_TASK_PROFILE {
+                    != if matches!(
+                        self.profile.as_str(),
+                        PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
+                    ) {
                         CallableEffect::Write
                     } else {
                         CallableEffect::Compute
@@ -148,7 +158,7 @@ impl ModuleSection {
                 || function.state_model != CallableStateModel::Invocation
                 || (!matches!(
                     self.profile.as_str(),
-                    HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE
+                    HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
                 ) && !function.capabilities.is_empty())
             {
                 return Err(invalid(

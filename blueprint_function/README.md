@@ -305,3 +305,7 @@ Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收
 M6C3c 的[公开 Number 外部 Task](docs-public-number-host-task.md)保留原公开接口上下文，
 新增单次 read Task 与外部 write Task 的专用 typed Host handshake。源码切片未代表平台或
 作品验收通过；目标、来源及 grant 仍由原 Runtime/组合根掌握。
+
+M6C3d 的[Animator外部Task](docs-animator-host-task.md)为read/seek各一次真实owned Task，
+沿原Animator上下文并等待typed父回执；Scene/Prefab边界、来源证明、范围和epoch由原
+Runtime/SceneHost掌握，SDK不制造对象权限。源码不代表实际双端Scene验收通过。

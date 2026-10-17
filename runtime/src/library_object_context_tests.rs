@@ -16,8 +16,65 @@ struct BoundHost {
     aliases: BTreeMap<RuntimeObjectHandle, RuntimeObjectHandle>,
     commands: Vec<HostOperation>,
     fail_command: bool,
+    animator_tickets: Vec<HostTaskHandle>,
 }
 impl HostDispatcher for BoundHost {
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        _: &CompiledLibraryCall,
+        _: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        let ticket = HostTaskHandle {
+            instance: scope.instance,
+            task: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        self.animator_tickets.push(ticket);
+        Ok(ticket)
+    }
+    fn library_animator_task_operation(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        operation: LibraryAnimatorTaskOperation,
+        context: &LibraryObjectContext<'_>,
+    ) -> Result<f64, LibraryCallError> {
+        assert_eq!(context.scope(), *scope);
+        assert_eq!(context.call(), call);
+        assert_eq!(context.binding(), binding);
+        self.seen.push((
+            context.object(),
+            context.source(),
+            context.state_epoch(),
+            call.clone(),
+        ));
+        match operation {
+            LibraryAnimatorTaskOperation::ReadSeconds => Ok(self.values[&context.object()]),
+            LibraryAnimatorTaskOperation::SeekSeconds(value) => {
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(LibraryCallError::new(
+                        LibraryCallErrorKind::Input,
+                        "test.animator.range",
+                        "range",
+                    ));
+                }
+                *self.values.get_mut(&context.object()).unwrap() = value;
+                if self.fail_write {
+                    Err(LibraryCallError::new(
+                        LibraryCallErrorKind::Unavailable,
+                        "test.animator.after_write",
+                        "changed then failed",
+                    ))
+                } else {
+                    Ok(0.0)
+                }
+            }
+        }
+    }
+
     fn authorize_library_call(
         &self,
         _: &InvocationScope,
@@ -211,6 +268,25 @@ fn fixture_model(
     command: Option<HostOperation>,
     shared: bool,
 ) -> Fixture {
+    fixture_model_async(
+        sum,
+        context_kind,
+        owner_kind,
+        endpoint_kind,
+        command,
+        shared,
+        false,
+    )
+}
+fn fixture_model_async(
+    sum: bool,
+    context_kind: HostContextObjectKind,
+    owner_kind: OwnerKind,
+    endpoint_kind: ResourceKind,
+    command: Option<HostOperation>,
+    shared: bool,
+    asynchronous: bool,
+) -> Fixture {
     let mut ids = SystemIdGenerator;
     let project = ids.next_raw();
     let code = resource(project, ResourceKind::BlueprintLibrary);
@@ -238,10 +314,18 @@ fn fixture_model(
         name: "same name".into(),
         category: "test".into(),
         description: String::new(),
-        effect,
-        call_kind: CallableKind::Function,
+        effect: if asynchronous {
+            CallableEffect::Write
+        } else {
+            effect
+        },
+        call_kind: if asynchronous {
+            CallableKind::Task
+        } else {
+            CallableKind::Function
+        },
         determinism: CallableDeterminism::Unspecified,
-        query_epoch: if effect == CallableEffect::Query {
+        query_epoch: if !asynchronous && effect == CallableEffect::Query {
             QueryEpoch::HostEpoch
         } else {
             QueryEpoch::None
@@ -303,9 +387,19 @@ fn fixture_model(
                 contract_version: "1.0.0".into(),
                 contract_digest: digest.clone(),
             },
-            implementation: ImplementationRef::Builtin {
-                implementation_release: "bound-runtime-test-1".into(),
-                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            implementation: if asynchronous {
+                ImplementationRef::Wasm {
+                    package_digest: format!("sha256:{}", "c".repeat(64)),
+                    module_digest: format!("sha256:{}", "d".repeat(64)),
+                    entry_key: if id == "read" { 0 } else { 1 },
+                    abi_version: 1,
+                    profile: ANIMATOR_TASK_WASM_PROFILE.into(),
+                }
+            } else {
+                ImplementationRef::Builtin {
+                    implementation_release: "bound-runtime-test-1".into(),
+                    targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+                }
             },
         };
         Arc::new(
@@ -337,7 +431,11 @@ fn fixture_model(
     graph.add_node(Node::new("begin_read", NodeKind::BeginPlay));
     graph.add_node(Node::new(
         "read",
-        NodeKind::LibraryFunction { call: read.clone() },
+        if asynchronous {
+            NodeKind::LibraryTask { call: read.clone() }
+        } else {
+            NodeKind::LibraryFunction { call: read.clone() }
+        },
     ));
     graph.add_node(Node::new(
         "return_read",
@@ -345,9 +443,18 @@ fn fixture_model(
             outputs: BTreeMap::from([(result.to_string(), ValueType::Float)]),
         },
     ));
-    graph
-        .connect_execution("begin_read", "then", "return_read")
-        .unwrap();
+    if asynchronous {
+        graph
+            .connect_execution("begin_read", "then", "read")
+            .unwrap();
+        graph
+            .connect_execution("read", "completed", "return_read")
+            .unwrap();
+    } else {
+        graph
+            .connect_execution("begin_read", "then", "return_read")
+            .unwrap();
+    }
     if sum {
         graph.add_node(Node::new("sum", NodeKind::Add));
         let output = read.outputs().keys().next().unwrap().to_string();
@@ -369,8 +476,14 @@ fn fixture_model(
     graph.add_node(Node::new("begin_write", NodeKind::BeginPlay));
     graph.add_node(Node::new(
         "write",
-        NodeKind::LibraryFunction {
-            call: write.clone(),
+        if asynchronous {
+            NodeKind::LibraryTask {
+                call: write.clone(),
+            }
+        } else {
+            NodeKind::LibraryFunction {
+                call: write.clone(),
+            }
         },
     ));
     graph.add_node(Node::new(
@@ -393,7 +506,11 @@ fn fixture_model(
         .connect_execution("begin_write", "then", "write")
         .unwrap();
     graph
-        .connect_execution("write", "then", "return_write")
+        .connect_execution(
+            "write",
+            if asynchronous { "completed" } else { "then" },
+            "return_write",
+        )
         .unwrap();
     graph
         .connect(
@@ -1771,3 +1888,6 @@ fn animator_context_shared_bound_stamp_is_reserved_as_a_combined_pair() {
         LibraryCallErrorKind::Budget
     );
 }
+
+#[path = "library_animator_task_tests.rs"]
+mod animator_task_tests;

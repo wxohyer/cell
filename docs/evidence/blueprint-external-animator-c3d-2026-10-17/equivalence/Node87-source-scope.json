@@ -1,0 +1,12 @@
+{
+  "counts_from_static_registrations": {
+    "blueprint_function_wasm/web/runner.test.mjs": 40,
+    "blueprint_function_wasm/web/worker.test.mjs": 20,
+    "app/cell_editor/web/function-tasks.test.mjs": 25,
+    "app/cell_editor/web/function-task-host-integration.test.mjs": 2
+  },
+  "sum": 87,
+  "raw_sources_equal_existing_actual87": true,
+  "original_actual_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/js-bridge-and-runner.json",
+  "new_test_run_here": false
+}

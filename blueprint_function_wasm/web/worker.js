@@ -1,3 +1,4 @@
+import { HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply } from "./host-task.js";
 // Trusted Cell host script. Guest bytes contain only statically checked Core WASM.
 // Each worker handles one preparation OR one invocation and is then terminated.
 const MAX_MODULE_BYTES = 8 * 1024 * 1024;
@@ -110,6 +111,74 @@ function invoke({ exports, entryKey, request, messageBytes, instantiateMs }) {
     request_bytes: request.byteLength,
     response_bytes: response.byteLength,
   } };
+}
+
+// The same guest instance remains suspended between real parent replies.
+function prepareHostInvocation(module, entryKey, request, context) {
+  if (!(module instanceof WebAssembly.Module) || !Number.isInteger(entryKey) || entryKey < 0 || entryKey > 0xffffffff ||
+      !(request instanceof ArrayBuffer) || !request.byteLength || request.byteLength > MAX_MESSAGE_BYTES ||
+      !(context instanceof ArrayBuffer) || context.byteLength !== HOST_TASK_LIMITS.tokenBytes || !new Uint8Array(context).some(Boolean)) throw new AbiError("invalid Host Task envelope");
+  const setup = now();
+  const exports = guestBoundary(() => new WebAssembly.Instance(module, {})).exports;
+  for (const name of ["cell_abi_version", "cell_alloc", "cell_host_step"]) if (typeof exports[name] !== "function") throw new AbiError(`missing Host Task export ${name}`);
+  memoryView(exports.memory);
+  const instantiateMs = now() - setup;
+  let started = null, requestPointer, descriptorPointer, replyPointer, requestRange, descriptorRange, replyRange;
+  let outstanding = null, sequence = 0, completed = 0n, total = null, processed = 0;
+  return { run(reply) {
+    if (started === null) {
+      if (reply !== undefined) throw new AbiError("unexpected initial Host reply");
+      started = now(); self.postMessage({type:"started", id:currentId, started});
+      if (guestBoundary(() => exports.cell_abi_version()) !== 1) throw new AbiError("Host Task version differs");
+      requestPointer = guestBoundary(() => exports.cell_alloc(request.byteLength)) >>> 0;
+      descriptorPointer = guestBoundary(() => exports.cell_alloc(8)) >>> 0;
+      replyPointer = guestBoundary(() => exports.cell_alloc(16)) >>> 0;
+      const memory = memoryView(exports.memory);
+      requestRange = range(requestPointer, request.byteLength, memory.length, "Host Task input");
+      descriptorRange = range(descriptorPointer, 8, memory.length, "Host Task descriptor");
+      replyRange = range(replyPointer, 16, memory.length, "Host Task reply");
+      if (overlap(requestRange, descriptorRange) || overlap(requestRange, replyRange) || overlap(descriptorRange, replyRange)) throw new AbiError("Host Task allocator overlaps");
+      memory.set(new Uint8Array(request), requestPointer);
+    } else {
+      try { validateReply(new Uint8Array(reply), outstanding); } catch (e) { throw new AbiError(e.message); }
+      memoryView(exports.memory).set(new Uint8Array(reply), replyPointer);
+    }
+    memoryView(exports.memory).fill(0, descriptorRange[0], descriptorRange[1]);
+    const status = guestBoundary(() => exports.cell_host_step(entryKey|0, requestPointer|0, request.byteLength|0,
+      reply === undefined ? 0 : replyPointer|0, reply === undefined ? 0 : 16, descriptorPointer|0));
+    const memory = memoryView(exports.memory), descriptor = new DataView(memory.buffer, descriptorPointer, 8);
+    const pointer = descriptor.getUint32(0,true), length = descriptor.getUint32(4,true);
+    if (length > MAX_MESSAGE_BYTES) throw new AbiError("Host Task response exceeds budget", "budget");
+    const responseRange = range(pointer, length, memory.length, "Host Task response");
+    if (overlap(responseRange, requestRange) || overlap(responseRange, descriptorRange) || overlap(responseRange, replyRange)) throw new AbiError("Host Task response aliases protected regions");
+    if (status === 2) {
+      if (length !== 24) throw new AbiError("Host Task progress length differs");
+      let next;
+      try { next = progress(memory.slice(pointer, pointer+length)); } catch (e) { throw new AbiError(e.message); }
+      if (next.seq !== sequence+1 || next.completed < completed || (total !== null && next.total !== total) ||
+          (processed += HOST_TASK_LIMITS.requestBytes+HOST_TASK_LIMITS.replyBytes) > HOST_TASK_LIMITS.bytes) throw new AbiError("Host Task progress order/budget differs");
+      sequence = next.seq; completed = next.completed; total = next.total; outstanding = next;
+      const wire = new Uint8Array(HOST_TASK_LIMITS.requestBytes);
+      wire.set(new Uint8Array(context)); wire.set(memory.subarray(pointer,pointer+length), HOST_TASK_LIMITS.tokenBytes);
+      return {yield: wire};
+    }
+    if (status !== 0 && status !== 1) throw new AbiError("invalid Host Task terminal status");
+    return { status, response: memory.slice(pointer,pointer+length), started, finished: now(), metrics: {
+      instantiate_ms: instantiateMs, abi_ms:now()-started, memory_bytes:memory.byteLength,
+      request_bytes:request.byteLength, response_bytes:length, host_requests:sequence, host_bytes:processed,
+    }};
+  }};
+}
+function runPendingHost(reply) {
+  const result = pendingInvocation.run(reply);
+  if (result.yield) {
+    phase = "awaiting_host";
+    self.postMessage({type:"host_request",id:currentId,request:result.yield.buffer}, [result.yield.buffer]);
+  } else {
+    phase = "complete"; pendingInvocation = null;
+    self.postMessage({type:"result",id:currentId,status:result.status,response:result.response.buffer,
+      started:result.started,finished:result.finished,metrics:result.metrics}, [result.response.buffer]);
+  }
 }
 
 // Independently bounded cell.buffer.v1 imports. These tables belong to this
@@ -256,12 +325,21 @@ function fail(error) {
 }
 
 self.onmessage = async ({ data }) => {
+  if (phase === "awaiting_host") {
+    try {
+      if (data?.type !== "host_reply" || data.id !== currentId || Object.keys(data).length !== 3 ||
+          !(data.reply instanceof ArrayBuffer) || data.reply.byteLength !== HOST_TASK_LIMITS.guestReplyBytes) throw new AbiError("invalid Host Task resume envelope");
+      phase = "executing"; runPendingHost(data.reply);
+    } catch (error) { fail(error); }
+    return;
+  }
   if (phase === "awaiting_go") {
     try {
       if (data?.type !== "go" || data.id !== currentId || Object.keys(data).length !== 2) {
         throw new AbiError("invalid execution permit");
       }
       phase = "executing";
+      if (pendingInvocation.hostTask) { runPendingHost(); return; }
       const invocation = pendingInvocation;
       pendingInvocation = null;
       const result = invocation.run ? invocation.run() : invoke(invocation);
@@ -291,7 +369,9 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "invoke") {
       // The profile forbids start sections. Instantiating and checking exports
       // here runs no guest export; wait for the supervisor's timed permit.
-      pendingInvocation = data.profile === "cell.buffer.v1" ?
+      pendingInvocation = data.profile === HOST_TASK_PROFILE ?
+        Object.assign(prepareHostInvocation(data.module,data.entry_key,data.request,data.host_context), {hostTask:true}) :
+        data.profile === "cell.buffer.v1" ?
         prepareBufferInvocation(data.module, data.entry_key, data.request, data.inputs, data.output_capacity) :
         prepareInvocation(data.module, data.entry_key, data.request, data.profile);
       phase = "awaiting_go";

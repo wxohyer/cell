@@ -483,6 +483,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         guest,
         buffer_profile,
         typed_profile: _,
+        host_task_profile,
         types: _,
     } = args;
     let name = name.unwrap_or_else(|| id.clone());
@@ -501,27 +502,41 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
     } else {
         quote!(new)
     };
-    let guest_constructor = if buffer_profile {
+    let guest_constructor = if host_task_profile {
+        quote!(new_host_task)
+    } else if buffer_profile {
         quote!(new_buffer)
     } else {
         quote!(new)
     };
-    let raw_len = if buffer_profile {
+    let raw_len = if host_task_profile {
+        quote!(host_task_raw_record_len)
+    } else if buffer_profile {
         quote!(buffer_raw_record_len)
     } else {
         quote!(raw_record_len)
     };
-    let raw_encode = if buffer_profile {
+    let raw_encode = if host_task_profile {
+        quote!(encode_host_task_raw_library)
+    } else if buffer_profile {
         quote!(encode_buffer_raw_library)
     } else {
         quote!(encode_raw_library)
     };
-    let section_name = if buffer_profile {
+    let section_name = if host_task_profile {
+        "cell.blueprint.functions.raw.host.task.v1"
+    } else if buffer_profile {
         "cell.blueprint.functions.raw.buffer.v1"
     } else {
         "cell.blueprint.functions.raw.v1"
     };
-    let abi_exports = if buffer_profile {
+    let abi_exports = if host_task_profile {
+        quote! {
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_abi_version()->i32{1}
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_alloc(n:i32)->i32{#sdk::host_task::allocate(n as u32) as i32}
+          #[cfg(target_arch="wasm32")] #[unsafe(no_mangle)] pub extern "C" fn cell_host_step(e:i32,p:i32,n:i32,r:i32,l:i32,d:i32)->i32{#sdk::host_task::step(blueprint_guest_library,e as u32,p as u32,n as u32,r as u32,l as u32,d as u32)}
+        }
+    } else if buffer_profile {
         quote! {
             #[cfg(target_arch="wasm32")]
             #[unsafe(no_mangle)]pub extern "C" fn cell_buffer_abi_version()->i32{1}
@@ -604,7 +619,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
             let __cell_observations:&[bool]=&[#(#observation_flags),*];
             let mut __cell_observation_i=0;
             while __cell_observation_i<__cell_observations.len() {
-                ::std::assert!(!#guest || !__cell_observations[__cell_observation_i],"owned observation Tasks cannot be guest exports");
+                ::std::assert!((!#guest || #host_task_profile || !__cell_observations[__cell_observation_i]) && (!#host_task_profile || __cell_observations[__cell_observation_i]),"owned observation Tasks cannot be guest exports");
                 __cell_observation_i+=1;
             }
             let __cell_flags:&[bool]=&[#(#buffer_flags),*];let mut __cell_flag_i=0;while __cell_flag_i<__cell_flags.len(){::std::assert!(__cell_flags[__cell_flag_i]==#buffer_profile,"function context and library profile must match");__cell_flag_i+=1;}

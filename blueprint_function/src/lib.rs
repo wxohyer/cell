@@ -7,6 +7,7 @@ pub mod buffer;
 mod canonical;
 mod error;
 pub mod guest;
+pub mod host_task;
 mod native;
 mod scalar;
 mod static_author;

@@ -210,7 +210,12 @@ impl OwnedTaskContext {
             ));
         }
         // Both counters are part of the shared transport/value budget.
-        let sequence = self.reserve(PROGRESS_CAPABILITY, label.len() + 16)?;
+        let capability = if self.0.borrow().declared.contains(HOST_PROGRESS_CAPABILITY) {
+            HOST_PROGRESS_CAPABILITY
+        } else {
+            PROGRESS_CAPABILITY
+        };
+        let sequence = self.reserve(capability, label.len() + 16)?;
         self.0.borrow_mut().outbox.push(TaskObservation {
             sequence,
             kind: TaskObservationKind::Progress {
@@ -426,10 +431,16 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             }
             let done = self.fold.completed();
             let total = self.fold.total();
-            // ceil(k*total/32) thresholds, de-duplicated for totals below 32.
+            // Host profile reserves one of 32 exchanges for the initial zero.
+            let milestones = if c.0.borrow().declared.contains(HOST_PROGRESS_CAPABILITY) {
+                31
+            } else {
+                32
+            };
             if let Some(label) = &self.progress
                 && (done == total
-                    || done.saturating_mul(32) / total > before.saturating_mul(32) / total)
+                    || done.saturating_mul(milestones) / total
+                        > before.saturating_mul(milestones) / total)
                 && let Err(e) = c.progress(label, done, total)
             {
                 return (work, Some(Err(e)));
@@ -644,10 +655,9 @@ pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
     if spec.call_kind != CallableKind::Task
         || spec.effect != CallableEffect::Compute
         || spec.state_model != CallableStateModel::Invocation
-        || spec
-            .capabilities
-            .iter()
-            .any(|s| s != LOG_CAPABILITY && s != PROGRESS_CAPABILITY)
+        || spec.capabilities.iter().any(|s| {
+            s != LOG_CAPABILITY && s != PROGRESS_CAPABILITY && s != HOST_PROGRESS_CAPABILITY
+        })
     {
         return Err(NodeError::invalid_contract(
             "owned Task requires scalar compute/invocation and only explicit diagnostic capabilities",

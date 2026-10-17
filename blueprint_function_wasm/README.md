@@ -157,3 +157,16 @@ fuel、原deadline和取消状态在Store数据中保留，退出后仍检查迟
 fault6/0、实际 Wasmtime helper8/0、旧 Native API 三专项及 shared/Web wasm 编译已通过；
 它不切换现有 App 后端。实现边界、完整业务错误、typed/buffer 分块与阶段证据见
 [三 profile 子进程适配](docs/native-process-profiles.md)。
+
+## 显式受控进度 Host Task
+
+`cell.host.task.v1` 是独立无 imports 的 cooperative Task ABI，SDK 的真实 finite-fold 进度
+通过 yield/request/reply/resume 路径接入原 Native 监督器与 Web Worker。旧三 profile 不开放
+Host，UI 公开 Number 与 Animator 业务仍属后续切片。本版实现和实际 guest/负向验收配方见
+[受控进度 Host Task](docs/controlled-host-task.md)；所有实际中心验收仍单独记录。
+
+正式 Web App 的 Host progress session 经同一个已初始化的 `WebValidatedModule` wrapper
+创建，不额外要求全局 `WebHostSession` constructor，也不创建第二个 validator 实例。
+wrapper再次核验确切profile、函数与32字节上下文；原序号、ACK、预算与截止不变。
+App桥与生产runner的组合回归位于
+`app/cell_editor/web/function-task-host-integration.test.mjs`，仍不代替本轮正式Web Editor验收。

@@ -1,0 +1,32 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/static-host.json",
+    "bytes": 2734042,
+    "sha256": "750358b978d45bd593dfe37db48c817ceed9b10aedade897cebb46ac6ec5b185",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "static-host",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--no-default-features",
+      "--test",
+      "host_profile",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:10:48.010842+00:00",
+    "elapsed_seconds": 107.55052287501167,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "fe79c95b2fc588328eb48d363203a483aadc9a7d8c1daadc3246adb6b74ef80b"
+  }
+}

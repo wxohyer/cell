@@ -1,0 +1,31 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-no-run.json",
+    "bytes": 2734032,
+    "sha256": "1745ed7cc42fb0cd5cfb54afa04ea1502e35b4f0134564fe9c43db9770f30365",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "App-no-run",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "memory-first-authoring",
+      "--lib",
+      "--no-run",
+      "--message-format=json-render-diagnostics"
+    ],
+    "start_utc": "2026-10-17T02:23:39.366817+00:00",
+    "elapsed_seconds": 602.3013051249873,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "1fdd4b043d2dbc548870ccad73e7238fc3186fa3f7ca8bc7d948a6bcb399d2cf"
+  }
+}

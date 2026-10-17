@@ -1,0 +1,20 @@
+--- frozen-C3b-ui.rs
++++ Main-C3b-ui.rs
+@@ -72,8 +72,6 @@
+ mod function_library_integration;
+ #[cfg(all(test, not(target_arch = "wasm32")))]
+ mod function_library_integration_tests;
+-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+-mod library_host_progress_tests;
+ #[path = "ui/graph_navigation.rs"]
+ mod graph_navigation;
+ #[cfg(all(test, not(target_arch = "wasm32")))]
+@@ -90,6 +88,8 @@
+ #[cfg(all(test, not(target_arch = "wasm32")))]
+ #[path = "ui/library_diagnostic_tests.rs"]
+ mod library_diagnostic_tests;
++#[cfg(all(test, unix, not(target_arch = "wasm32")))]
++mod library_host_progress_tests;
+ #[cfg(all(test, unix, not(target_arch = "wasm32")))]
+ mod library_public_number_tests;
+ #[cfg(all(test, unix, not(target_arch = "wasm32")))]

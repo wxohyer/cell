@@ -5,6 +5,7 @@
 extern crate self as cell_blueprint_function_wasm;
 
 pub mod cli;
+pub mod controlled_host;
 pub mod pack;
 pub mod package;
 pub mod profile;
@@ -24,5 +25,7 @@ pub mod process;
 /// C1 framing is shared and carries no execution/authorization authority.
 pub mod process_protocol;
 
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process-profiles"))]
+mod controlled_native;
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process-profiles"))]
 pub mod real_profiles;

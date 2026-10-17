@@ -970,3 +970,37 @@ Root批准的PR/Doc/snapshot三header差异，无semantic，当前Run内Query/hi
 不称机器Unicode字节读回，跨session cursor UUID不同分列。Linux实机未跑、Typed面板UX及
 无Run AudioXrun观察未做生产修复/根因确认。最终9010-source生产闭包复核只是旧v1字节等价
 与Main38确切cfgtest来源，不是新重建/重测；C3b与整个M6C/M6继续开放。
+
+## 2026-10-17 M6C3b 外部诊断进度 Task（Main 自动门与本机双端运行/冷开通过）
+
+在C3a正式提交上接入显式 `cell.host.task.v1`：真实SDK有限循环通过有界让出、原opaque
+permit与ACK接入既有Runtime观测、Console和进度投影；原完整来源、授权、FIFO、暂停、
+撤权、Stop和实际reap信用边界保持。SDK/profile/helper/Worker/App实现与实际门配方见
+[外部Host进度](../../app/cell_editor/docs/external-host-progress.md)和
+[平台合同](../../blueprint_function_wasm/docs/controlled-host-task.md)。
+
+同时回植实际Web App暴露的factory接缝修补：Host session由同一个已链接wrapper创建，
+不再索取App未注入的全局constructor；保留profile、函数、token、序号和回执校验。
+加入生产App桥与runner组合回归，不能以Node传输适配代替正式Web Editor运行。
+
+本轮Main在C3a提交18ae30b2+63 staged、9315项冻结源c1563232…上实际通过129项，
+0 failed/ignored：合同21、真实平台19、同App binary16、JS73；每门source前后精确一致。
+SDK首-vv确认正确Main rustc来源、无unexpected Fresh/错误root；原protocol配方7→本版实际5
+计数红和纠正proof保留，不补未来测试。App仅一次no-run，后续同binary跑12+2+2。
+
+原冻结Native/Bridge的10文件hash/size及4strict签名实际复核，Main正常Native生产闭包相等，
+仅wasm-only与cfg(test)模块排序差异不进入Native产品，原fa5签名helper受控部署/pin不重签。
+据此保留原产品来源复用；不冒称新Native构建/重跑。原Native正向与正常Quit后的新进程冷开
+已实际验证8390656、4096/4096 Accepted，每轮6完整Query/history/cursor/Stop/noopSave精确；
+QA漏17空目录knownfailed、新明确open及唯一SetMain/Save作者基线单列，原QA24文件不变。
+
+真正Main Web r2已构建。Trunk原中断无exitcode，只续同源同BASE/build新label至exit0，
+旧129/sharedvalidator/bindgen不重复；原partial日志不覆盖。旧Host context实际红及最窄
+factory修补来源保留，最新C4组合Web正向/cold为其独立反馈；真正Main r2首轮/冷开现已实际完成：新Run suffix068a6d71f070/80a81d2a9fe7均
+8390656一次、4096/4096 Accepted/项目完成，授权拒绝与确切grant、Stop/Save分列，
+HTTP12/12身份绑定，冷footer无更改。六原图路径含两组相同bytes别名，四唯一图与Root
+运行收据分别保留；不称Web机器Query/history/cursor精确不变。
+当前本机本阶段必要门、产品、双端正向及冷开证据闭合，Linux实机/完整OS边界与其它M6版本
+不在此结论内；源码尚由Root最终review/commit。详见
+[本版精选证据](../evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
+C3c公开Number、C3d外部Animator、C4资源策略及D/E源码没有提前接入。

@@ -1,3 +1,4 @@
+import {HOST_TASK_PROFILE, HOST_TASK_LIMITS} from "./host-task.js";
 // Browser host for cell.scalar.v1. Importing this module does not start a guest.
 export const SCALAR_PROBE_LIMITS = Object.freeze({
   active: 2, queued: 16, preparing: 1, prepareQueued: 4,
@@ -242,7 +243,8 @@ export class WasmTaskExecutor {
 
   invoke(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,false);}
   invokeTyped(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,true);}
-  #invokeData(handle, functionId, request, { signal, onStarted } = {}, typed) {
+  invokeHost(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,false,true);}
+  #invokeData(handle, functionId, request, { signal, onStarted, hostContext } = {}, typed, host = false) {
     if (this.#closed) return Promise.reject(new WasmTaskError("unavailable", "executor is closed"));
     if (signal?.aborted) return Promise.reject(new WasmTaskError("cancelled", "task cancelled"));
     if (this.#active.size >= this.#limits.active && this.#taskQueue.length >= this.#limits.queued) {
@@ -253,16 +255,24 @@ export class WasmTaskExecutor {
     if (!entry || entry.token !== token.token) {
       return Promise.reject(new WasmTaskError("unavailable", "module handle belongs to another executor or was evicted"));
     }
-    let bytes, entryKey;
+    let bytes, entryKey, hostSession, hostContextBytes, onProgress;
     const validationStarted = clock();
     try {
-      if (entry.descriptor.section.profile !== (typed ? "cell.typed.v1" : "cell.scalar.v1")) throw new WasmTaskError("input", "invocation profile differs from frozen module");
+      if (entry.descriptor.section.profile !== (host ? HOST_TASK_PROFILE : typed ? "cell.typed.v1" : "cell.scalar.v1")) throw new WasmTaskError("input", "invocation profile differs from frozen module");
       bytes = requestBytes(request, typed ? TYPED_TASK_LIMITS.messageBytes : this.#limits.messageBytes);
-      entryKey = typed ? entry.wrapper.validate_typed_request(functionId, bytes) : entry.wrapper.validate_request(functionId, bytes);
+      entryKey = host ? entry.wrapper.validate_host_request(functionId,bytes) : typed ? entry.wrapper.validate_typed_request(functionId, bytes) : entry.wrapper.validate_request(functionId, bytes);
+      if (host) {
+        if (typeof hostContext?.onProgress !== "function") throw new WasmTaskError("unavailable", "trusted progress context required");
+        hostContextBytes = ownedBytes(hostContext.token, HOST_TASK_LIMITS.tokenBytes, "Host context");
+        if (hostContextBytes.length !== HOST_TASK_LIMITS.tokenBytes) throw new WasmTaskError("input", "Host context must be 32 bytes");
+        hostSession = entry.wrapper.host_session(functionId, hostContextBytes);
+        onProgress = hostContext.onProgress;
+      }
     } catch (error) { return Promise.reject(bridgeError("input", error)); }
     entry.users += 1; // queued calls also pin their exact contract/module
     this.#touch(entry);
     return this.#admit("invoke", { entry, functionId, entryKey, bytes, onStarted, typed,
+      hostSession, hostContextBytes, onProgress,
       requestValidationMs: clock() - validationStarted }, signal);
   }
 
@@ -356,7 +366,7 @@ export class WasmTaskExecutor {
       job.abort = () => this.#finish(job, null, new WasmTaskError("cancelled", `${type} cancelled`));
       signal?.addEventListener("abort", job.abort, { once: true });
       (type === "prepare" ? this.#prepareQueue : this.#taskQueue).push(job);
-      if (type === "prepare") {
+      if (type === "prepare" || job.hostSession) {
         // Admission, queue wait, compile and acceptance share one preparation
         // deadline. Expired queued work releases its sealed Rust wrapper too.
         this.#arm(job, job.queuedAt + this.#limits.prepareMs, "module preparation deadline exceeded");
@@ -375,7 +385,7 @@ export class WasmTaskExecutor {
 
   #start(job) {
     if (job.done) return;
-    if (job.type === "prepare" && clock() >= job.deadline) {
+    if ((job.type === "prepare" || job.hostSession) && clock() >= job.deadline) {
       this.#finish(job, null, new WasmTaskError("timeout", "queued module preparation expired"));
       return;
     }
@@ -383,7 +393,7 @@ export class WasmTaskExecutor {
     job.dispatchedAt = clock();
     // Preparation/instantiation is separate from the guest's execution budget.
     if (job.type === "invoke") {
-      this.#arm(job, job.dispatchedAt + this.#limits.prepareMs, "worker instantiation deadline exceeded");
+      this.#arm(job, job.hostSession ? job.queuedAt + this.#limits.prepareMs : job.dispatchedAt + this.#limits.prepareMs, "worker instantiation deadline exceeded");
     }
     try {
       job.worker = new Worker(this.#workerUrl, { type: "module", name: `cell-scalar-${job.type}-${job.id}` });
@@ -399,8 +409,10 @@ export class WasmTaskExecutor {
         job.worker.postMessage({ type: "invoke", id: job.id, module: job.entry.module,
           entry_key: job.entryKey, request: job.bytes.buffer,
           ...(job.typed ? {profile: "cell.typed.v1"} : {}),
+          ...(job.hostSession ? {profile:HOST_TASK_PROFILE,host_context:job.hostContextBytes.buffer} : {}),
           ...(job.buffers ? {profile: "cell.buffer.v1", inputs: job.buffers, output_capacity: job.outputCapacity} : {}) },
-          [job.bytes.buffer, ...(job.buffers ?? []).map(b => b.bytes)]);
+          [job.bytes.buffer, ...(job.hostContextBytes ? [job.hostContextBytes.buffer] : []), ...(job.buffers ?? []).map(b => b.bytes)]);
+        job.hostContextBytes = null;
         job.buffers = null;
       }
       job.bytes = null;
@@ -455,7 +467,7 @@ export class WasmTaskExecutor {
         // and instantiation used the separate preparation window; delivery of
         // go, guest execution and result acceptance now share this fixed one.
         job.executionIssuedAt = receivedAt;
-        this.#arm(job, receivedAt + this.#limits.wallMs, "guest wall-clock deadline exceeded");
+        this.#arm(job, job.hostSession ? Math.min(job.queuedAt+this.#limits.prepareMs+this.#limits.wallMs, receivedAt+this.#limits.wallMs) : receivedAt + this.#limits.wallMs, "guest wall-clock deadline exceeded");
         job.worker.postMessage({ type: "go", id: job.id });
       } else if (data.type === "started") {
         const receivedAt = clock();
@@ -469,6 +481,24 @@ export class WasmTaskExecutor {
         job.onStarted?.(Object.freeze({ id: job.id, started: job.started,
           clock_domain: "worker.performance.now", host_go_ms: job.executionIssuedAt,
           module_digest: job.entry.digest }));
+      } else if (data.type === "host_request") {
+        if (!job.hostSession || job.executionIssuedAt === null || job.started === null || job.hostAwaiting ||
+            !exactKeys(data,["type","id","request"])) throw new WasmTaskError("protocol","unordered or foreign Host request");
+        const bytes = actualByteView(data.request);
+        if (bytes.byteLength !== HOST_TASK_LIMITS.requestBytes) throw new WasmTaskError("protocol","Host request byte length differs");
+        const progress = freezeTree(JSON.parse(job.hostSession.accept_request(bytes)));
+        job.hostAwaiting = true;
+        // The callback schedules/validates parent-owned work; no guest runs while
+        // its Promise is outstanding, and the original deadline never renews.
+        Promise.resolve().then(() => job.done ? undefined : job.onProgress(progress)).then(accepted => {
+          if (job.done) return;
+          if (clock() >= job.deadline) throw new WasmTaskError("timeout","late Host reply rejected");
+          if (typeof accepted !== "boolean") throw new WasmTaskError("protocol","Host progress reply must explicitly accept or deny");
+          const reply = job.hostSession.reply(accepted);
+          if (!(reply instanceof Uint8Array) || reply.byteLength !== HOST_TASK_LIMITS.guestReplyBytes) throw new WasmTaskError("protocol","invalid trusted Host reply");
+          job.hostAwaiting = false;
+          job.worker.postMessage({type:"host_reply",id:job.id,reply:reply.buffer},[reply.buffer]);
+        }).catch(error => { if (!job.done) this.#finish(job,null,bridgeError("protocol",error)); });
       } else {
         this.#completeInvocation(job, data);
       }
@@ -504,7 +534,7 @@ export class WasmTaskExecutor {
     const receivedAt = clock();
     const bufferProfile = job.entry.descriptor.section.profile === "cell.buffer.v1";
     if (!exactKeys(data, ["type", "id", "status", "response", "started", "finished", "metrics", ...(bufferProfile ? ["buffers"] : [])]) ||
-        data.type !== "result" || job.executionIssuedAt === null || job.started === null || data.started !== job.started ||
+        data.type !== "result" || job.hostAwaiting || job.executionIssuedAt === null || job.started === null || data.started !== job.started ||
         !Number.isFinite(data.finished) || data.finished < data.started ||
         ![0, 1].includes(data.status)) {
       throw clockProtocolError("invalid or unordered invocation response", job, data, receivedAt, "result");
@@ -538,14 +568,14 @@ export class WasmTaskExecutor {
         }
         buffers = data.buffers;
       }
-      if (bufferProfile || typed) {
+      if (bufferProfile || typed || job.hostSession) {
         // The synchronous guest returned and its Worker is terminated before
         // acceptance/Promise completion. No input table or guest memory survives.
         job.worker.onmessage = null; job.worker.onerror = null; job.worker.onmessageerror = null;
         job.worker.terminate(); job.worker = null;
       }
       const validated = bufferProfile ? job.entry.wrapper.validate_buffer_response(job.functionId, data.status, bytes, buffers) :
-        (typed ? job.entry.wrapper.validate_typed_response(job.functionId, data.status, bytes) : job.entry.wrapper.validate_response(job.functionId, data.status, bytes));
+        (job.hostSession ? job.entry.wrapper.validate_host_response(job.functionId,data.status,bytes) : typed ? job.entry.wrapper.validate_typed_response(job.functionId, data.status, bytes) : job.entry.wrapper.validate_response(job.functionId, data.status, bytes));
       const wire = freezeTree(JSON.parse(validated));
       if (clock() >= job.deadline) throw new WasmTaskError("timeout", "validated response arrived too late");
       const outputCapacity = (buffers ?? []).reduce((n,b) => n+b.bytes.byteLength,0);
@@ -598,6 +628,7 @@ export class WasmTaskExecutor {
     if (job.entry) job.entry.users -= 1;
     job.wrapper?.free();
     job.wrapper = null;
+    job.hostSession?.free(); job.hostSession = null; job.hostContextBytes = null; job.onProgress = null;
     if (job.buffers && job.bytes?.buffer?.byteLength) job.bytes.buffer.transfer(0);
     job.bytes = null;
     for (const buffer of job.buffers ?? []) if (buffer.bytes.byteLength) buffer.bytes.transfer(0);
@@ -1039,4 +1070,29 @@ export async function runBufferProbe({executor,plan,loadModule,loadInput,onCase=
   report.pass=[...report.cases,...report.faults,...report.lifecycle].every(v=>v.pass)&&
     ["active","queued","preparing","prepareQueued","stagingBytes","outputTransportBytes","inputTransportBytes","outputReservedBytes"].every(k=>report.statistics[k]===0);
   return report;
+}
+
+/** Explicit real-guest acceptance harness. The probe's trusted parent only ACKs
+ * diagnostic progress; it has no Runtime or business Host authority. */
+export async function runHostVectors(executor, moduleBytes, moduleDigest, vectors) {
+  const handle = await executor.prepare(moduleBytes, moduleDigest);
+  const results = [];
+  const fromHex = text => {
+    if (typeof text !== "string" || text.length > 2*SCALAR_PROBE_LIMITS.messageBytes ||
+        text.length % 2 || !/^[0-9a-f]+$/.test(text)) throw new WasmTaskError("input","invalid bounded vector hex");
+    return Uint8Array.from(text.match(/../g), n => parseInt(n,16));
+  };
+  if (!Array.isArray(vectors) || vectors.length > 64) throw new WasmTaskError("input","finite Host vector table required");
+  for (const vector of vectors) {
+    const progress = [];
+    const token = crypto.getRandomValues(new Uint8Array(HOST_TASK_LIMITS.tokenBytes));
+    const result = await executor.invokeHost(handle,vector.function_id ?? "sum",fromHex(vector.request_hex),{
+      hostContext:{token,onProgress: value => {progress.push(value); return true;}}
+    });
+    const expected = JSON.parse(decoder.decode(fromHex(vector.expected_response_hex)));
+    if (!equivalent(result.wire,expected) || progress.length < 1 || progress.length > HOST_TASK_LIMITS.requests ||
+        progress.some(value => value.total !== String(vector.iterations))) throw new WasmTaskError("protocol","actual Host guest differs from direct Rust vector");
+    results.push({iterations:vector.iterations,module_digest:moduleDigest,progress,result});
+  }
+  return Object.freeze(results);
 }

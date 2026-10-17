@@ -1118,3 +1118,12 @@ Native/wasm 全目标编译已通过，不代替浏览器交互、GPU 像素或 
 正式冻结输入中，每个行为程序必须具有同键的 `InstanceBindingPlan` 和匹配的精确代码来源；
 缺失计划直接拒绝，不再回退到具体绑定登记。静态 UI/Scene/Prefab 没有行为程序时仍可准备、
 绑定对象和公开 UI slots。构造公开属性只消费已登记的类型化签名；不猜测标量兼容类型。
+
+M6C3b 显式外部 Host Task 进度接入原 Run 诊断授权、原 Runtime 观测许可与 completion FIFO。
+Main 本版129项实际测试通过（合同21、平台19、App16、JS73，0 failed/ignored），
+真正 Main Web r2 产品已构建；冻结 Native 产品经 Main 生产闭包等价及实际文件/签名复核后复用，
+原实际首轮及正常 Quit 后新进程冷开均显示8390656、4096/4096 Accepted，作者Query、
+history/cursor、Stop及空Save保持。真正Main r2已实际完成Web首轮与冷开：每轮8390656一次、4096/4096 Accepted、项目完成，
+Stop/Save已做，冷开footer无更改。最新C4组合反馈与旧红仍单列，不扩写Web机器作者查询。协议见
+[外部进度接入](docs/external-host-progress.md)，本轮来源、实际门、历史红与产品边界见
+[本版证据](../../docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。

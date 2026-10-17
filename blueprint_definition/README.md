@@ -185,3 +185,7 @@ Number 字段，三 guest profile 拒绝所有 Some 上下文，累计预算按�
 复制只重写本地 ImportId / BlueprintPinId，不改外国公开声明身份。
 公开目标的 import 必须引用 Resource binding；`LibraryRequirements` 还要求其真实资源类别为 UI，
 不接受 Local UiWidget、Scene、Prefab 或 Blueprint 资源要求。这些校验仍不代替 Runtime 端点授权。
+M6C3b 新增显式 `HOST_TASK_WASM_PROFILE` (`cell.host.task.v1`) 和
+`HOST_PROGRESS_CAPABILITY` (`cell.host.progress`)；复用原 ImplementationRef 与 CallableSpec，
+只允许无业务 Context 的 scalar Compute Task/Invocation/None epoch 和恰好这项 capability。
+旧三 profile 仍拒绝任何 Host capability；纯结构接纳不等于当前 Run 授权或平台实际执行。

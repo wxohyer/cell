@@ -126,6 +126,7 @@ impl ApplicationRuntimeHost {
         }
         self.diagnostics.revoke();
         self.function_tasks.revoke_builtins();
+        self.function_tasks.revoke_external_progress();
         Ok(())
     }
     pub(super) fn authorize_builtin_diagnostics(
@@ -140,6 +141,12 @@ impl ApplicationRuntimeHost {
             || !self.owners.contains_key(&scope.owner)
         {
             return Err(denied());
+        }
+        if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+        {
+            cell_blueprint_function::host_task::task_spec(binding.spec())
+                .map_err(crate::builtin_function_libraries::sdk_error)?;
+            return self.function_tasks.authorize(binding);
         }
         crate::builtin_function_libraries::diagnostic::authorize(
             &self.input.library_catalog,

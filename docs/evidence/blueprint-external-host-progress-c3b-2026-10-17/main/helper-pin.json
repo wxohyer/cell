@@ -1,0 +1,27 @@
+{
+  "mode": "actual archived signed fa5 controlled deploy; no re-sign, never88",
+  "archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental/run-r01/pinned-helper/cell-function-runner",
+  "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+  "deployments": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-runner",
+      "previous_sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "strict_signature_exit": 0
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/Helpers/cell-function-runner",
+      "previous_sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "strict_signature_exit": 0
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/pinned-helper/cell-function-runner",
+      "previous_sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+      "strict_signature_exit": 0
+    }
+  ],
+  "source_sha256": "c15632321e0dfe219bd13c36e0a0745926fa4fc5e0dbb68d76964a0df56f0b45",
+  "source_head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791"
+}

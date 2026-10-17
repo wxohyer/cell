@@ -1,0 +1,31 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-validator.json",
+    "bytes": 2734044,
+    "sha256": "1968ee5ec3abc65f94cceb22e9648c69008844b066ebccdf5561d1153c756f3f",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "shared-validator",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "build",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_blueprint_function_wasm",
+      "--no-default-features",
+      "--features",
+      "web-backend",
+      "--target",
+      "wasm32-unknown-unknown"
+    ],
+    "start_utc": "2026-10-17T02:37:14.200478+00:00",
+    "elapsed_seconds": 190.98952695800108,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "a2e641410c7ead107f22d6ceb175217bca5a8ccf254ed77e2f70612851e28f8b"
+  }
+}

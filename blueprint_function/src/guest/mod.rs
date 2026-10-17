@@ -19,6 +19,8 @@ use crate::{
     *,
 };
 
+pub use crate::host_task::{encode_host_task_raw_library, host_task_raw_record_len};
+
 pub const ABI_VERSION: u32 = 1;
 
 /// An executor-only table in the exact order of blueprint_library!'s explicit
@@ -29,6 +31,66 @@ pub struct GuestLibrary {
 }
 
 impl GuestLibrary {
+    pub fn new_host_task(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+    ) -> NodeResult<Self> {
+        if callables.is_empty() {
+            return Err(NodeError::invalid_contract(
+                "Host guest requires nonempty explicit exports",
+            ));
+        }
+        let library = NativeLibrary::new(
+            identity,
+            name,
+            description,
+            callables.clone(),
+            "guest-host-task".into(),
+            vec![LibraryTarget::Native, LibraryTarget::Web],
+        )?;
+        for c in &callables {
+            crate::host_task::task_spec(&c.spec)?;
+            if !matches!(c.invoker, NativeInvoker::TaskFactory(_)) {
+                return Err(NodeError::invalid_contract(
+                    "Host guest requires real TaskFactory",
+                ));
+            }
+        }
+        Ok(Self {
+            spec: library.spec().clone(),
+            callables,
+        })
+    }
+    pub(crate) fn start_host_task(
+        &self,
+        entry: u32,
+        args: CallArguments,
+    ) -> NodeResult<NativeTask> {
+        let c = self
+            .callables
+            .get(entry as usize)
+            .ok_or_else(|| NodeError::invalid_input("unknown host entry"))?;
+        let NativeInvoker::TaskFactory(f) = c.invoker else {
+            return Err(NodeError::invalid_contract("not TaskFactory"));
+        };
+        crate::task::start(
+            c.spec.clone(),
+            args,
+            TaskLimits {
+                max_observations: 32,
+                max_observation_bytes: 4096,
+                invocation: InvocationLimits {
+                    host_calls: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            TaskCancellation::new(),
+            f,
+        )
+    }
     pub fn new(
         identity: LibraryIdentity,
         name: String,

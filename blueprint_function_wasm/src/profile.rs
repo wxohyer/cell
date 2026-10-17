@@ -385,6 +385,7 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     let section = section
         .ok_or_else(|| ModuleError::new(ModuleErrorKind::Section, "callable section is absent"))?;
     let buffer = section.profile == BUFFER_PROFILE;
+    let host_task = section.profile == crate::section::HOST_TASK_PROFILE;
     if buffer {
         if imports.len() != BUFFER_IMPORTS.len() {
             return Err(profile("buffer profile requires exactly eight imports"));
@@ -404,8 +405,11 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     for (name, (kind, index)) in &exports {
         match name.as_str() {
             "memory" if *kind == ExternalKind::Memory && *index == 0 => {}
-            "cell_abi_version" | "cell_alloc" | "cell_invoke"
-                if !buffer && *kind == ExternalKind::Func =>
+            "cell_abi_version" | "cell_alloc" | "cell_invoke" | "cell_host_step"
+                if !buffer
+                    && *kind == ExternalKind::Func
+                    && (name != "cell_invoke" || !host_task)
+                    && (name != "cell_host_step" || host_task) =>
             {
                 let ty = functions
                     .get(*index as usize)
@@ -414,6 +418,7 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
                 let count = match name.as_str() {
                     "cell_abi_version" => 0,
                     "cell_alloc" => 1,
+                    "cell_host_step" => 6,
                     _ => 4,
                 };
                 if ty.params().len() != count
@@ -448,6 +453,8 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     }
     let required: &[&str] = if buffer {
         &["memory", "cell_buffer_abi_version", "cell_buffer_invoke"]
+    } else if host_task {
+        &["memory", "cell_abi_version", "cell_alloc", "cell_host_step"]
     } else {
         &["memory", "cell_abi_version", "cell_alloc", "cell_invoke"]
     };

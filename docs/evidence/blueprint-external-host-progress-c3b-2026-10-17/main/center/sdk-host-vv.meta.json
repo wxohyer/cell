@@ -1,0 +1,32 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-host-vv.json",
+    "bytes": 2734016,
+    "sha256": "75951b94904ff260490d025c435575b47867a8d54a28200e89b426202c2e0a4c",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "sdk-host-vv",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-vv",
+      "-p",
+      "cell_blueprint_function",
+      "--test",
+      "host_task",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "start_utc": "2026-10-17T02:04:54.495078+00:00",
+    "elapsed_seconds": 181.28994899999816,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "3d7e27f3c091017a7ff4efc5d4eff369b6e25e8062e0e459a0ffe60c1e050145"
+  }
+}

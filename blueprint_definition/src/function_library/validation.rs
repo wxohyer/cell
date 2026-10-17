@@ -754,7 +754,10 @@ impl ExactCallableRef {
                 if *abi_version != 1
                     || !matches!(
                         profile.as_str(),
-                        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE
+                        SCALAR_WASM_PROFILE
+                            | BUFFER_WASM_PROFILE
+                            | TYPED_WASM_PROFILE
+                            | HOST_TASK_WASM_PROFILE
                     )
                 {
                     return Err(reject(
@@ -853,9 +856,34 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
             "named fields require a typed profile; scalar/buffer reject them",
         ));
     }
+    if profile == HOST_TASK_WASM_PROFILE {
+        if function.call_kind != CallableKind::Task
+            || function.effect != CallableEffect::Compute
+            || function.host_context.is_some()
+            || function.state_model != CallableStateModel::Invocation
+            || function.query_epoch != QueryEpoch::None
+            || function.capabilities != [HOST_PROGRESS_CAPABILITY]
+            || function
+                .inputs
+                .iter()
+                .chain(&function.outputs)
+                .any(|p| p.value_type == ScalarType::Bytes)
+            || function
+                .parameters
+                .iter()
+                .any(|p| p.value_type == ScalarType::Bytes)
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidImplementation,
+                "implementation.profile",
+                "Host Task requires invocation scalar compute Task and exact progress capability",
+            ));
+        }
+        return Ok(());
+    }
     if !matches!(
         profile,
-        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE
+        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE | HOST_TASK_WASM_PROFILE
     ) || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()

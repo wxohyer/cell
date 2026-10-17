@@ -288,10 +288,10 @@ pub struct GuestLibraryDescription {
 
 /// Both measuring and writing validate the contract class and fixed budgets.
 pub const fn raw_record_len(library: &StaticLibrary) -> usize {
-    record::<0>(library, false).position
+    record::<0>(library, false, false).position
 }
 pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
-    let writer = record::<N>(library, false);
+    let writer = record::<N>(library, false, false);
     assert!(
         N == writer.position,
         "raw guest record length does not match encoded data"
@@ -300,10 +300,10 @@ pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8;
 }
 
 pub const fn buffer_raw_record_len(library: &StaticLibrary) -> usize {
-    record::<0>(library, true).position
+    record::<0>(library, true, false).position
 }
 pub const fn encode_buffer_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
-    let writer = record::<N>(library, true);
+    let writer = record::<N>(library, true, false);
     assert!(N == writer.position, "buffer raw record length mismatch");
     writer.bytes
 }
@@ -455,7 +455,11 @@ impl<const N: usize> Writer<N> {
     }
 }
 
-const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -> Writer<N> {
+pub(crate) const fn record<const N: usize>(
+    library: &StaticLibrary,
+    buffer_profile: bool,
+    host_task: bool,
+) -> Writer<N> {
     assert!(
         !library.functions.is_empty() && library.functions.len() <= 256,
         "guest library requires 1 to 256 explicit exports"
@@ -465,7 +469,13 @@ const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -
         position: 0,
         buffer_profile,
     };
-    writer.bytes(if buffer_profile { BUFFER_MAGIC } else { MAGIC });
+    writer.bytes(if host_task {
+        b"CELLBHF1"
+    } else if buffer_profile {
+        BUFFER_MAGIC
+    } else {
+        MAGIC
+    });
     writer.u32(0);
     writer.text(library.id);
     writer.text(library.namespace);
@@ -491,7 +501,12 @@ const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -
             "guest raw cannot carry a bound Host context"
         );
         assert!(
-            function.capabilities.is_empty(),
+            if host_task {
+                function.capabilities.len() == 1
+                    && same_text(function.capabilities[0], HOST_PROGRESS_CAPABILITY)
+            } else {
+                function.capabilities.is_empty()
+            },
             "guest exports cannot request Host capabilities"
         );
         assert!(
@@ -526,7 +541,12 @@ const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -
         writer.fields(function.inputs, false, false);
         writer.fields(function.parameters, false, true);
         writer.fields(function.outputs, true, false);
-        writer.u32(0); // no capabilities in scalar guest
+        if host_task {
+            writer.u32(1);
+            writer.text(HOST_PROGRESS_CAPABILITY);
+        } else {
+            writer.u32(0);
+        }
         assert!(
             function.errors.len() <= 64,
             "guest function exceeds 64 business errors"
@@ -708,9 +728,23 @@ pub fn decode_buffer_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescrip
     decode_profile(bytes, true)
 }
 fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibraryDescription> {
+    decode_profile_host(bytes, buffer_profile, false)
+}
+pub(crate) fn decode_profile_host(
+    bytes: &[u8],
+    buffer_profile: bool,
+    host_task: bool,
+) -> NodeResult<GuestLibraryDescription> {
     if bytes.len() < 12
         || bytes.len() > RAW_RECORD_MAX_BYTES
-        || &bytes[..8] != if buffer_profile { BUFFER_MAGIC } else { MAGIC }
+        || &bytes[..8]
+            != if host_task {
+                b"CELLBHF1"
+            } else if buffer_profile {
+                BUFFER_MAGIC
+            } else {
+                MAGIC
+            }
     {
         return Err(invalid("invalid raw guest record header or size"));
     }
@@ -838,7 +872,9 @@ fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibrary
             capabilities,
             errors,
         };
-        if buffer_profile {
+        if host_task {
+            crate::host_task::task_spec(&function)?;
+        } else if buffer_profile {
             crate::buffer::task_spec(&function)?;
         } else {
             crate::wire::task_spec(&function)?;
@@ -857,4 +893,19 @@ fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibrary
         .validate(Default::default())
         .map_err(|error| invalid(error.to_string()))?;
     Ok(GuestLibraryDescription { library, entries })
+}
+
+const fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }

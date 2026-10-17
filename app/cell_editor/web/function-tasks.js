@@ -21,6 +21,7 @@ function clearPreparationTimer(task) {
 // Notifications are hints only. In particular typed/buffer outcomes are not
 // takeable until finally has retired execution and transferred resource leases.
 function notifyTaskReady(task) {
+  if(task.hostProgress?.pending&&!task.hostProgress.pending.notified&&typeof task.onReady==="function"){task.hostProgress.pending.notified=true;task.onReady();}
   if (!task.terminal || task.running || task.readyNotified || typeof task.onReady !== "function") return;
   if (task.buffer && task.executionRelease) return;
   task.readyNotified = true;
@@ -28,7 +29,7 @@ function notifyTaskReady(task) {
 }
 export function setFunctionTaskWake(task, callback) {
   task.onReady = typeof callback === "function" ? callback : null;
-  if (task.onReady) { task.readyNotified = false; notifyTaskReady(task); }
+  if (task.onReady) { task.readyNotified = false;if(task.hostProgress?.pending)task.hostProgress.pending.notified=false; notifyTaskReady(task); }
 }
 function finishTask(task, outcome) {
   if (task.terminal || task.host.closed) return;
@@ -45,6 +46,7 @@ function failTask(task, error) {
   if (task.terminal || task.host.closed) return;
   finishTask(task, {error:normalized(error)});
   // Seal before abort: the executor's rejection cannot publish a second result.
+  if(task.hostProgress?.pending){const pending=task.hostProgress.pending;task.hostProgress.pending=null;pending.resolve(false);}
   task.controller.abort();
 }
 function failLoading(host, error) {
@@ -129,7 +131,10 @@ function startTask(task) {
       if (performance.now() >= task.deadline) { preparationTimeout(task); return; }
       clearPreparationTimer(task);
       task.phase = "invoking";
-      const promise = task.buffer ? executor.invokeBuffer(handle,task.functionId,task.request,task.inputs,
+      const promise = task.hostProgress ? executor.invokeHost(handle,task.functionId,task.request,{signal:task.controller.signal,hostContext:{token:task.hostProgress.token,onProgress:progress=>new Promise(resolve=>{
+        if(task.terminal||host.closed||task.hostProgress.pending){resolve(false);return;}
+        task.hostProgress.pending={progress:Object.freeze({...progress}),resolve,taken:false,notified:false};notifyTaskReady(task);
+      })}}) : task.buffer ? executor.invokeBuffer(handle,task.functionId,task.request,task.inputs,
         {signal:task.controller.signal,outputCapacity:task.outputCapacity}) :
         (task.typed ? executor.invokeTyped(handle, task.functionId, task.request, {signal:task.controller.signal}) : executor.invoke(handle, task.functionId, task.request, {signal:task.controller.signal}));
       if(task.buffer)clearBufferInputs(task);
@@ -183,11 +188,11 @@ export function createFunctionTasks(factory) {
   }).catch(error => failLoading(host, error));
   return host;
 }
-export function submitFunctionTask(host, bytes, digest, functionId, request) {
+export function submitFunctionTask(host, bytes, digest, functionId, request,hostToken=null) {
   if (host.closed) throw new Error("function host is closed");
   if (host.tasks.size >= MAX_TASKS || bytes.length > MAX_MODULE || request.length > MAX_WIRE) throw new Error("function host admission budget exceeded");
   const task = {host, controller:new AbortController(), terminal:false, outcome:null, bytes, request,
-    digest, functionId, phase:"loading", deadline:performance.now()+PREPARATION_MS, timer:null};
+    digest, functionId, hostProgress:hostToken===null?null:{token:hostToken,pending:null},phase:"loading", deadline:performance.now()+PREPARATION_MS, timer:null};
   host.tasks.add(task);
   if (host.loadState === "failed") {
     failTask(task, host.loadError);
@@ -207,6 +212,7 @@ export function takeFunctionTask(task) {
   return outcome;
 }
 export function cancelFunctionTask(task) {
+  if(task.hostProgress?.pending){const pending=task.hostProgress.pending;task.hostProgress.pending=null;pending.resolve(false);}
   if(task.typed){task.cancelled=true;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);task.controller.abort();task.bytes=null;task.request=null;if(!task.running){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}task.host.tasks.delete(task);notifyTaskReady(task);return;}
   if(task.buffer){
     task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
@@ -286,3 +292,17 @@ export function submitTypedFunctionTask(host,bytes,digest,functionId,request,cal
 export function takeTypedFunctionTask(task){if(!task.terminal||task.running||task.outcome===null)return undefined;const outcome=task.outcome;task.outcome=null;task.host.tasks.delete(task);return outcome;}
 export function typedFunctionResultMetadata(outcome){if(outcome.disposed)throw new Error("typed result disposed");return JSON.stringify(outcome.error?{error:outcome.error}:{status:outcome.status,wire:outcome.wire,module_digest:outcome.module_digest,function_id:outcome.function_id});}
 export function disposeTypedFunctionResult(outcome){disposeTypedOutcome(outcome);}
+
+export function submitHostFunctionTask(host,bytes,digest,functionId,request,token){
+ if(!(token instanceof Uint8Array)||token.length!==32||token.every(b=>b===0))throw new Error("Host context requires parent token32");
+ return submitFunctionTask(host,bytes,digest,functionId,request,token.slice());
+}
+export function takeFunctionHostRequest(task){
+ const p=task.hostProgress?.pending;if(!p||p.taken||task.terminal||task.host.closed)return undefined;
+ p.taken=true;return JSON.stringify(p.progress);
+}
+export function replyFunctionHostRequest(task,seq,accepted){
+ const p=task.hostProgress?.pending;
+ if(!p||!p.taken||p.progress.seq!==seq||typeof accepted!=="boolean"||task.terminal||task.host.closed)throw new Error("Host acknowledgement differs from current pending exchange");
+ task.hostProgress.pending=null;p.resolve(accepted);
+}

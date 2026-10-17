@@ -526,7 +526,9 @@ impl Host for RuntimeHost<'_> {
         };
         let observations = binding.spec().capabilities.iter().any(|capability| {
             capability == LIBRARY_LOG_CAPABILITY || capability == LIBRARY_PROGRESS_CAPABILITY
-        });
+        }) || (matches!(&binding.reference().implementation,blueprint_definition::function_library::ImplementationRef::Wasm{profile,abi_version:1,..} if profile==blueprint_definition::function_library::HOST_TASK_WASM_PROFILE)
+            && binding.spec().capabilities
+                == [blueprint_definition::function_library::HOST_PROGRESS_CAPABILITY]);
         if observations {
             if binding.spec().effect
                 != blueprint_definition::function_library::CallableEffect::Compute

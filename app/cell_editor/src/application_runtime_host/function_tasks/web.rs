@@ -15,6 +15,19 @@ extern "C" {
         function: &str,
         request: &Uint8Array,
     ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = submitHostFunctionTask)]
+    fn submit_host(
+        host: &JsValue,
+        bytes: &Uint8Array,
+        digest: &str,
+        function: &str,
+        request: &Uint8Array,
+        token: &Uint8Array,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = takeFunctionHostRequest)]
+    fn take_host_request(task: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = replyFunctionHostRequest)]
+    fn reply_host_request(task: &JsValue, seq: u32, accepted: bool) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = takeFunctionTask)]
     fn take(task: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = cancelFunctionTask)]
@@ -55,13 +68,29 @@ impl Backend {
         function: &str,
         request: Vec<u8>,
     ) -> Result<Task, LibraryCallError> {
-        let task = submit(
-            &self.host,
-            &Uint8Array::from(module.bytes().as_ref()),
-            module.digest(),
-            function,
-            &Uint8Array::from(request.as_slice()),
-        )
+        let host_profile =
+            module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
+        let task = if host_profile {
+            let mut token = [0; 32];
+            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            submit_host(
+                &self.host,
+                &Uint8Array::from(module.bytes().as_ref()),
+                module.digest(),
+                function,
+                &Uint8Array::from(request.as_slice()),
+                &Uint8Array::from(token.as_slice()),
+            )
+        } else {
+            submit(
+                &self.host,
+                &Uint8Array::from(module.bytes().as_ref()),
+                module.digest(),
+                function,
+                &Uint8Array::from(request.as_slice()),
+            )
+        }
         .map_err(js_error)?;
         Ok(Task {
             wake: None,
@@ -215,7 +244,13 @@ impl Output {
         &self,
         binding: &CompiledLibraryCall,
     ) -> Result<OwnedOutputs, LibraryCallError> {
-        wire::decode_response(
+        let decode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+        {
+            cell_blueprint_function::host_task::decode_response
+        } else {
+            wire::decode_response
+        };
+        decode(
             binding.spec(),
             self.status,
             self.wire.as_bytes(),
@@ -814,3 +849,77 @@ impl Drop for TypedOutput {
 #[cfg(test)]
 #[path = "typed_web_tests.rs"]
 mod typed_web_tests;
+
+pub(super) struct HostRequest(cell_blueprint_function::host_task::GuestRequest);
+impl HostRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::host_task::GuestRequest, LibraryCallError> {
+        Ok(self.0)
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostProgressReceipt {
+    seq: u32,
+    completed: String,
+    total: String,
+}
+impl Task {
+    pub(super) fn host_request(&mut self) -> Result<Option<HostRequest>, LibraryCallError> {
+        let value = take_host_request(&self.value).map_err(js_error)?;
+        if value.is_undefined() {
+            return Ok(None);
+        }
+        let text = value
+            .as_string()
+            .filter(|s| s.len() <= 128)
+            .ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "host_progress",
+                    "invalid Host progress receipt",
+                )
+            })?;
+        let dto: HostProgressReceipt = serde_json::from_str(&text).map_err(|_| {
+            failure(
+                LibraryCallErrorKind::Protocol,
+                "host_progress",
+                "Host progress fields differ",
+            )
+        })?;
+        let counter = |text: &str| -> Result<u64, LibraryCallError> {
+            let n = text.parse::<u64>().map_err(|_| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "host_progress",
+                    "Host counter invalid",
+                )
+            })?;
+            if n.to_string() != text {
+                return Err(failure(
+                    LibraryCallErrorKind::Protocol,
+                    "host_progress",
+                    "Host counter noncanonical",
+                ));
+            }
+            Ok(n)
+        };
+        let request = cell_blueprint_function::host_task::GuestRequest {
+            seq: dto.seq,
+            op: 1,
+            completed: counter(&dto.completed)?,
+            total: counter(&dto.total)?,
+        };
+        cell_blueprint_function::host_task::GuestRequest::decode(&request.encode())
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        Ok(Some(HostRequest(request)))
+    }
+    pub(super) fn reply_host(
+        &mut self,
+        request: HostRequest,
+        accepted: bool,
+    ) -> Result<(), LibraryCallError> {
+        reply_host_request(&self.value, request.0.seq, accepted).map_err(js_error)
+    }
+}

@@ -568,3 +568,43 @@ test("typed explicit profile uses shared lifecycle and terminates before strict 
 test("typed cancellation retires queued and active jobs without accepting a late output",async()=>{
  fixture();const executor=new WasmTaskExecutor({validator:{WebValidatedModule:TypedValidator},limits:{active:1}});const handle=await executor.prepare(bytes,digest("a"));const controller=new AbortController();const first=executor.invokeTyped(handle,"f",request,{signal:controller.signal}).catch(error=>error);const queued=executor.invokeTyped(handle,"f",request).catch(error=>error);const worker=invocations()[0];worker.start();const stale=worker.onmessage;controller.abort();assert.equal((await first).kind,"cancelled");executor.close();assert.equal((await queued).kind,"cancelled");stale({data:{type:"result",id:worker.message.id}});assert.equal(executor.statistics.accepted,0);assert.equal(executor.statistics.typedStagingBytes,0);
 });
+
+class HostValidator extends Validator {
+  descriptor_json(){return JSON.stringify({module_digest:this.digest,section:{profile:"cell.host.task.v1"}});}
+  validate_host_request(id,bytes){return this.validate_request(id,bytes);}
+  validate_host_response(id,status,bytes){return this.validate_response(id,status,bytes);}
+  host_session(id,token){assert.equal(id,"f");return new HostSessionMock(token);}
+}
+class HostSessionMock {
+  constructor(token){this.token=new Uint8Array(token);this.sequence=0;this.pending=null;this.freed=false;}
+  accept_request(bytes){
+    assert.equal(this.freed,false);assert.equal(bytes.byteLength,56);
+    assert.deepEqual(bytes.slice(0,32),this.token);
+    const view=new DataView(bytes.buffer,bytes.byteOffset+32,24),seq=view.getUint32(0,true),completed=view.getBigUint64(8,true),total=view.getBigUint64(16,true);
+    assert.equal(this.pending,null);assert.equal(seq,++this.sequence);assert.equal(view.getUint32(4,true),1);assert.ok(completed<=total&&total>0n);
+    this.pending={seq,completed,total};return JSON.stringify({seq,completed:String(completed),total:String(total)});
+  }
+  reply(accepted){assert.ok(this.pending);const bytes=new Uint8Array(16),view=new DataView(bytes.buffer);view.setUint32(0,this.pending.seq,true);view.setUint32(4,accepted?0:1,true);view.setBigUint64(8,this.pending.completed,true);this.pending=null;return bytes;}
+  free(){assert.equal(this.freed,false);this.freed=true;}
+}
+function hostFixture(limits={}){WorkerMock.workers=[];WorkerMock.autoPrepare=true;globalThis.Worker=WorkerMock;return new WasmTaskExecutor({validator:{WebValidatedModule:HostValidator},limits});}
+function progressBytes({token=8,seq=1,completed=1n,total=1n}={}){const bytes=new Uint8Array(56);bytes.fill(token,0,32);const view=new DataView(bytes.buffer,32);view.setUint32(0,seq,true);view.setUint32(4,1,true);view.setBigUint64(8,completed,true);view.setBigUint64(16,total,true);return bytes.buffer;}
+test("Host Task yields once, awaits actual parent acceptance and resumes same Worker without resetting deadline",async()=>{
+ const executor=hostFixture(),handle=await executor.prepare(bytes,digest("a"));let reply;const answer=new Promise(resolve=>{reply=resolve;});let calls=0;
+ const task=executor.invokeHost(handle,"f",request,{hostContext:{token:new Uint8Array(32).fill(8),onProgress:p=>{calls++;assert.deepEqual(p,{seq:1,completed:"1",total:"1"});return answer;}}});
+ const worker=invocations()[0];worker.start();worker.emit({type:"host_request",request:progressBytes()});await tick();assert.equal(calls,1);assert.notEqual(worker.message.type,"host_reply");assert.equal(executor.statistics.accepted,0);
+ reply(true);await tick();assert.equal(worker.message.type,"host_reply");assert.equal(new DataView(worker.message.reply).getUint32(4,true),0);worker.result();await task;assert.equal(worker.terminated,true);assert.equal(calls,1);executor.close();
+});
+test("Host Task cancellation drops delayed parent reply and never resumes retired Worker",async()=>{
+ const executor=hostFixture(),handle=await executor.prepare(bytes,digest("a")),controller=new AbortController();let reply;const answer=new Promise(resolve=>{reply=resolve;});
+ const task=executor.invokeHost(handle,"f",request,{signal:controller.signal,hostContext:{token:new Uint8Array(32).fill(8),onProgress:()=>answer}}).catch(error=>error);
+ const worker=invocations()[0];worker.start();worker.emit({type:"host_request",request:progressBytes()});await tick();controller.abort();reply(true);await tick();assert.equal((await task).kind,"cancelled");assert.equal(worker.terminated,true);assert.notEqual(worker.message.type,"host_reply");assert.equal(executor.statistics.accepted,0);executor.close();
+});
+test("Host Task rejects wrong context, duplicate request and missing reply within original deadline",async()=>{
+ for(const mode of["token","duplicate","missing"]){
+  const executor=hostFixture({wallMs:20}),handle=await executor.prepare(bytes,digest("a"));
+  const task=executor.invokeHost(handle,"f",request,{hostContext:{token:new Uint8Array(32).fill(8),onProgress:()=>new Promise(()=>{})}}).catch(error=>error);
+  const worker=invocations()[0];worker.start();worker.emit({type:"host_request",request:progressBytes({token:mode==="token"?9:8})});if(mode==="duplicate")worker.emit({type:"host_request",request:progressBytes()});
+  const failure=await task;assert.equal(failure.kind,mode==="missing"?"timeout":"protocol");assert.equal(worker.terminated,true);assert.equal(executor.statistics.accepted,0);executor.close();
+ }
+});

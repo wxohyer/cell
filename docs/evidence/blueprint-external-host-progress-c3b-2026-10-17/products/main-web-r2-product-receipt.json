@@ -1,0 +1,212 @@
+{
+  "schema": "cell.m6.Main_C3b.Web_r2.product.v1",
+  "created_utc": "2026-10-17T03:12:27.993118+00:00",
+  "scope": "genuine Main C3b source with earliest Host wrapper session fix; no C3c/d/C4/D/E. New product, no previous product overwrite.",
+  "workspace": "/Volumes/App/worktrees/09ff/Cell",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "source_head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+  "staged_paths": 63,
+  "source_files": 9315,
+  "source_sha256": "c15632321e0dfe219bd13c36e0a0745926fa4fc5e0dbb68d76964a0df56f0b45",
+  "index_patch_sha256": "ceb40d99bdabfc2cabcede4cfb12f03be9f7dede6e5f13b94f88e247002a8851",
+  "future_task_assets_absent": true,
+  "linked_App_host_session_and_WASM_export_present": true,
+  "actual_test_counts": {
+    "JS": 73,
+    "contracts": 21,
+    "platform": 19,
+    "App": 16
+  },
+  "protocol_count_note": "original external recipe7; actual Main has5 tests; original mismatch retained, no future tests added or green rerun",
+  "gates": {
+    "sdk-host-vv": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-host-vv.json",
+      "sha256": "75951b94904ff260490d025c435575b47867a8d54a28200e89b426202c2e0a4c",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-host-vv.log",
+      "raw_sha256": "3d7e27f3c091017a7ff4efc5d4eff369b6e25e8062e0e459a0ffe60c1e050145",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 181.28994899999816
+    },
+    "sdk-public-number": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-public-number.json",
+      "sha256": "eb6adfa3a27fc62214e50a1de5cb501299fb8101575b500c86b014fb682efcf4",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/sdk-public-number.log",
+      "raw_sha256": "82767d1fc3bdc0fb4104a9e6a1e3586242bd6e77872a9f4e0144e451a5abd669",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 40.64829029099201
+    },
+    "macro-host": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/macro-host.json",
+      "sha256": "bf8a3bcd3db4bdb62b72004d2b2fb12a79e3fa6ba4c2d16e94ac8dfa0b425098",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/macro-host.log",
+      "raw_sha256": "342d7020bb4a4a8fba3a430e34e1009c6de598ae02d8184a0e030199cd37817a",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 44.0268083330011
+    },
+    "static-host": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/static-host.json",
+      "sha256": "750358b978d45bd593dfe37db48c817ceed9b10aedade897cebb46ac6ec5b185",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/static-host.log",
+      "raw_sha256": "fe79c95b2fc588328eb48d363203a483aadc9a7d8c1daadc3246adb6b74ef80b",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 107.55052287501167
+    },
+    "runtime-host": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/runtime-host.json",
+      "sha256": "b93be1b89ece637c25bf7993cc49fb7a5b974955d4d8eee5b2763a0a708f6779",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/runtime-host.log",
+      "raw_sha256": "3612ed2d76967d5fd2440bfc6636762b32d3102ad9e6eac52b614915f8a442cd",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 96.63285312500375
+    },
+    "protocol-host": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/protocol-host.json",
+      "sha256": "e27250f2d4e3fdc6330cb392513d642852e0fa4da40c2a1901352015f58aedb2",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/protocol-host.log",
+      "raw_sha256": "757a19f1ca09566a76f8990105beae4a3dd21c7b9e3201f30accb984be3a378e",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 43.155743208000786
+    },
+    "formal-inspect-original-package": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/formal-inspect-original-package.json",
+      "sha256": "ad28e3c9c16c89f8b1dbc639724b97bb1341d902b87149891dc865cb445c12d4",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/formal-inspect-original-package.log",
+      "raw_sha256": "64af1f405b7a55b9ae81ad780933bb172be165a867f2968525eeece89c1e01d7",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 1.574886250004056
+    },
+    "platform-no-run": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/platform-no-run.json",
+      "sha256": "baacdc19e91e4315af37fc124ca54cc967cf5c9bf5893c67907a1be67ed863bd",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/platform-no-run.log",
+      "raw_sha256": "74443f487b1bb35ec93eb603b5c69593001fd308fedebde45efb568738fc60ae",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 131.68362491599692
+    },
+    "actual-native_process": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-native_process.json",
+      "sha256": "571278dcadcf0bfffa167e05a34262b0446a072e19dc89ada101b35f23564855",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-native_process.log",
+      "raw_sha256": "f6d431e430f572a1e69e357ae7b9a3ebafa34f3d04d2df7354308be44e8b8512",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 70.44343274999119
+    },
+    "actual-real_process_profiles": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-real_process_profiles.json",
+      "sha256": "2b0d55e9e52fb466e272d69749861e683c66bbb2cef2a78cf2cda82950392d66",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-real_process_profiles.log",
+      "raw_sha256": "74a1de24d89e04413aed583751c4f9851d4d1350d34942ca40b0f34bbb6a4e31",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 78.46217687499302
+    },
+    "actual-host_process": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-host_process.json",
+      "sha256": "4aca4f099a5b1bd955453223059ba009022d32e4f564164753a384926838438b",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/actual-host_process.log",
+      "raw_sha256": "a3dd79b7c74182cd902244ed6617e8d5e34f385cc7d011b23943c2c4f8091746",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 58.004997916999855
+    },
+    "environment-lfs": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/environment-lfs.json",
+      "sha256": "3f5b0064e261577079945490e5d0bfa72fb3566750882593ebc93603c8cb0c4d",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/environment-lfs.log",
+      "raw_sha256": "07e86dbfb5a3a630db302321c5ed3996695c2917f2991d45708cdbcd0a754d2e",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 1.9595995840063551
+    },
+    "App-no-run": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-no-run.json",
+      "sha256": "1745ed7cc42fb0cd5cfb54afa04ea1502e35b4f0134564fe9c43db9770f30365",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-no-run.log",
+      "raw_sha256": "1fdd4b043d2dbc548870ccad73e7238fc3186fa3f7ca8bc7d948a6bcb399d2cf",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 602.3013051249873
+    },
+    "App-original-helper12": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-original-helper12.json",
+      "sha256": "bffa6c3e6ee698a7194925ad2941dfe4fdf7b292268b1dc02142a9dd401e8f16",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-original-helper12.log",
+      "raw_sha256": "1ec76bd2865b61440af65432036a4a410a4bbac119b8398f465d1961a362753d",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 35.79625812500308
+    },
+    "App-formal-source2": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-formal-source2.json",
+      "sha256": "172059eec63affa86255715cd56f972b8cf5b726b231cc1c037ea00d3b1840aa",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-formal-source2.log",
+      "raw_sha256": "f3d5fdecfb2ed8b1b719dd24494092009f8d3dc21f6e11d6be81182ab7f43703",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 5.277183999991394
+    },
+    "App-HostProgress2": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-HostProgress2.json",
+      "sha256": "afb94b8e0068e00f0859afdd3923d9e4415ceeb636922f6f3e085bdf0f97f7a5",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/App-HostProgress2.log",
+      "raw_sha256": "bfc647703ea3fc4ebed61d336a11abbaae562ef2ae2be1b43396bf0dee85316e",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 53.6536427079991
+    },
+    "shared-validator": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-validator.json",
+      "sha256": "1968ee5ec3abc65f94cceb22e9648c69008844b066ebccdf5561d1153c756f3f",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-validator.log",
+      "raw_sha256": "a2e641410c7ead107f22d6ceb175217bca5a8ccf254ed77e2f70612851e28f8b",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 190.98952695800108
+    },
+    "shared-bindgen": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-bindgen.json",
+      "sha256": "b120143a179439d565b9831a6ebd5666357fd09cc7aa193f5bce9571f4484d45",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-bindgen.log",
+      "raw_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 1.9468437500036089
+    },
+    "Main-C3b-Web-r2-resume-r02": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/Main-C3b-Web-r2-resume-r02.json",
+      "sha256": "7cbd1224e8c051f4e369924d67604309eabd046d5273cdb3c32f91c8f0e61a34",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/Main-C3b-Web-r2-resume-r02.log",
+      "raw_sha256": "060ebe6d43f10d555f89042dd1c099315f57bde991fa445bd630b55f91b2fe00",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 197.881482124998
+    },
+    "js73": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/js73.json",
+      "sha256": "a96a7ea743666de7e86905bd7812b992b43dadb8665bcb9e9bd9ce4c2e5ec55b",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/js73.log",
+      "raw_sha256": "d73270002e7bac4033257a5b3fc84ba2a4e0cdedbfe8f3d08e2c286ad013f3eb",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 4.266107917006593
+    }
+  },
+  "interrupted_Trunk_original": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/Main-Trunk-interrupted-r01.json",
+  "helper_pin": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+  "helper": "original signed fa5 actual hash/strict verification, controlled deploy and pin; no resign",
+  "Native_Bridge": "original frozen C3b products physically verified and normal Native production closure identical; original metadata retained, no rebuild",
+  "web_product": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/products-r2/web-dist",
+  "inventory_sha256": "4abc9b208b88f6b2628395e5a15509399a2a4d0326a418cc13b7fdf088e56a5b",
+  "Main_Web_GUI": "pending Root same-origin reload/OpenWeb/grant/Run/cold; latest C4-combination actual green remains separately scoped",
+  "formal_QA": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/qa/NativeHostProgressQA.cell",
+  "formal_QA_inventory_sha256": "c928d5d162e94503ba5073e03e2eb6a86ab833b3242c573a56f206d230a6f5dd"
+}

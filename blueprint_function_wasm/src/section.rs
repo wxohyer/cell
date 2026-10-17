@@ -9,8 +9,12 @@ use std::{collections::BTreeSet, fmt, marker::PhantomData};
 pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PROFILE;
 pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
 pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WASM_PROFILE;
+pub const HOST_TASK_PROFILE: &str = blueprint_definition::function_library::HOST_TASK_WASM_PROFILE;
 pub fn supported_profile(profile: &str) -> bool {
-    matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)
+    matches!(
+        profile,
+        PROFILE | BUFFER_PROFILE | TYPED_PROFILE | HOST_TASK_PROFILE
+    )
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
 pub const MAX_SECTION_BYTES: usize = 1024 * 1024;
@@ -135,7 +139,7 @@ impl ModuleSection {
             if function.call_kind != CallableKind::Task
                 || function.effect != CallableEffect::Compute
                 || function.state_model != CallableStateModel::Invocation
-                || !function.capabilities.is_empty()
+                || (self.profile != HOST_TASK_PROFILE && !function.capabilities.is_empty())
             {
                 return Err(invalid(
                     "guest profile requires host-free compute Tasks with invocation state".into(),

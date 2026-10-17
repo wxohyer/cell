@@ -172,3 +172,8 @@ Write 明确使用 `impure, call="task"`、首 owned `OwnedTaskContext`，返回
 调用 `context.public_number_write(value)`。Writer 不声明 `reads="host"` 或 `observations=true`，
 不能混用 buffer/typed adapter。宏生成真实 `NativeInvoker::TaskFactory`，该上下文的任意 guest
 导出继续由统一 Host context seal 拒绝。Number 别名仍按解析后的 sealed scalar 类型验证。
+
+M6C3b 的显式 `guest:true,profile:"cell.host.task.v1"` 要求所有导出为真正的
+`observations=true` TaskFactory，capability 恰为 `cell.host.progress`，生成独立 Host Task
+raw section 与 `cell_host_step`。进度仍来自 finite-fold 成功工作计数；原三种 guest profile
+继续拒绝 observation adapter。实现与待验收边界见 [SDK 合同](../blueprint_function/docs-host-task.md)。

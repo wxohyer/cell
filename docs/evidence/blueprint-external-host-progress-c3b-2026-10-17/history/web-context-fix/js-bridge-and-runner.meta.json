@@ -1,0 +1,26 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/js-bridge-and-runner.json",
+    "bytes": 2650279,
+    "sha256": "d213490b960bd57dc5d0653341dc12d4c57a4fcdf1cb7fc55d93f5ace48a63c4",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "js-bridge-and-runner",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell",
+    "argv": [
+      "node",
+      "--test",
+      "app/cell_editor/web/function-tasks.test.mjs",
+      "app/cell_editor/web/function-task-host-integration.test.mjs",
+      "blueprint_function_wasm/web/runner.test.mjs",
+      "blueprint_function_wasm/web/worker.test.mjs"
+    ],
+    "start_utc": "2026-10-17T01:34:55.429345+00:00",
+    "elapsed_seconds": 0.8850925840088166,
+    "exit": 0,
+    "head": "a5b7f59b2b7dbfeaf76ea9afd9dfac932354dc6a",
+    "source_equal": true,
+    "log_sha256": "ecaf1b2d5dc955b25bca1a016dd5d89f66bbbd786d2d136be7f16720ba09e46a"
+  }
+}

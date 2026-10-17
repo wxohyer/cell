@@ -19,6 +19,7 @@ use native as platform;
 
 mod buffer;
 pub(super) mod builtin;
+mod host_progress;
 mod public_number;
 mod typed;
 #[cfg(target_arch = "wasm32")]
@@ -42,7 +43,13 @@ pub(super) fn supports_release_profile(
     use cell_blueprint_function_wasm::section::{BUFFER_PROFILE, PROFILE, TYPED_PROFILE};
     match target {
         LibraryTarget::Native | LibraryTarget::Web => {
-            matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)
+            matches!(
+                profile,
+                PROFILE
+                    | BUFFER_PROFILE
+                    | TYPED_PROFILE
+                    | cell_blueprint_function::HOST_TASK_WASM_PROFILE
+            )
         }
     }
 }
@@ -60,6 +67,7 @@ struct Pending {
     buffer: Option<buffer::BufferPending>,
     typed: Option<typed::TypedPending>,
     completed: Option<Completion>,
+    progress: Option<host_progress::ProgressPending>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
 }
@@ -72,6 +80,7 @@ pub(super) struct FunctionTaskHost {
     pub(in crate::application_runtime_host) public_number: public_number::PublicNumberTasks,
     retained: usize,
     state: RunState,
+    progress_finished: Vec<(InvocationScope, EffectCallId, Option<LibraryCallErrorKind>)>,
     debug_scope: Option<InvocationScope>,
 }
 impl FunctionTaskHost {
@@ -88,6 +97,7 @@ impl FunctionTaskHost {
             public_number: Default::default(),
             retained: 0,
             state: RunState::Preparing,
+            progress_finished: Vec::new(),
             debug_scope: None,
         }
     }
@@ -136,7 +146,9 @@ impl FunctionTaskHost {
             self.close();
         } else if previous != state
             && state == RunState::Running
-            && (self.builtin.len() > 0 || self.public_number.len() > 0)
+            && (self.builtin.len() > 0
+                || self.public_number.len() > 0
+                || self.pending.values().any(|p| p.progress.is_some()))
         {
             self.notify_progress();
         }
@@ -287,6 +299,7 @@ impl FunctionTaskHost {
                         self.debug_scope == Some(*scope),
                     )),
                     completed: None,
+                    progress: None,
                     output: None,
                 },
             );
@@ -337,6 +350,7 @@ impl FunctionTaskHost {
                         work
                     }),
                     completed: None,
+                    progress: None,
                     output: None,
                 },
             );
@@ -382,6 +396,8 @@ impl FunctionTaskHost {
                 buffer: None,
                 typed: None,
                 completed: None,
+                progress: (profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+                    .then(host_progress::ProgressPending::default),
                 output: None,
             },
         );
@@ -480,8 +496,17 @@ impl FunctionTaskHost {
                 );
                 break;
             }
-            match session.complete_library_task(*ticket, result.clone()) {
-                Ok(()) => removed.push(*ticket),
+            match session.complete_library_task_with_outcome(*ticket, result.clone()) {
+                Ok(outcome) => {
+                    if pending.progress.is_some() {
+                        self.progress_finished.push((
+                            pending.scope,
+                            pending.call.clone(),
+                            outcome.error_kind,
+                        ));
+                    }
+                    removed.push(*ticket);
+                }
                 Err(error) if error.kind == RuntimeErrorKind::Budget => {}
                 Err(error) if error.kind == RuntimeErrorKind::InvalidHandle => {
                     removed.push(*ticket)
@@ -576,6 +601,7 @@ impl FunctionTaskHost {
             }
         }
         self.pending.clear();
+        self.progress_finished.clear();
         self.retained = 0;
         self.backend.take();
         self.debug_scope = None;
@@ -621,7 +647,13 @@ fn request(
         })?;
         parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
-    wire::encode_request(
+    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+    {
+        cell_blueprint_function::host_task::encode_request
+    } else {
+        wire::encode_request
+    };
+    encode(
         binding.spec(),
         &CallArguments { inputs, parameters },
         wire::WireLimits::default(),

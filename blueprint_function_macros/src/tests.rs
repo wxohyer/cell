@@ -248,3 +248,18 @@ fn generated_code_parses_for_owned_aliases_multioutput_and_raw_names() {
     syn::parse2::<syn::File>(expand::library_with_sdk(library, quote!(::renamed_sdk)).unwrap())
         .unwrap();
 }
+
+#[test]
+fn external_host_task_profile_is_explicit_and_keeps_old_guest_abi_separate() {
+    let base = r#"id:"org.test.host",namespace:"61927cbb-a97d-4467-9577-fe230e3c92ca",version:"1.0.0",functions:[fold],profile:"cell.host.task.v1""#;
+    assert!(syn::parse_str::<LibraryArgs>(base).is_err());
+    let parsed = syn::parse_str::<LibraryArgs>(&format!("{base},guest:true")).unwrap();
+    assert!(parsed.host_task_profile);
+    let generated = expand::library_with_sdk(parsed, quote!(sdk))
+        .unwrap()
+        .to_string();
+    assert!(generated.contains("cell_host_step"));
+    assert!(!generated.contains("fn cell_invoke"));
+    assert!(generated.contains("new_host_task"));
+    assert!(generated.contains("raw.host.task.v1"));
+}

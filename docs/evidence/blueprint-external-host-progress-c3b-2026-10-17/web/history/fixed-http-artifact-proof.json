@@ -1,0 +1,64 @@
+{
+  "observed_utc": "2026-10-17T01:47:05.555252+00:00",
+  "origin": "http://127.0.0.1:18126/",
+  "previous_own_server_pid": 47680,
+  "previous_server_stopped_signal": "SIGINT",
+  "new_own_server_session": 11231,
+  "product": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/products-v1",
+  "product_receipt_sha256": "d52a1b420cba8230876efb62e58ac2d0e8ca4b0063809e79c37d2e451e323b8e",
+  "same_origin_browser_persisted_project_reused_through_normal_Open_Web_Project": true,
+  "no_direct_IndexedDB_or_author_file_edits": true,
+  "scope": "latest C4 composition + earliest C3b fix, not original C3b exact source r2",
+  "HTTP_files_exact": [
+    {
+      "path": "web-dist/cell-function-wasm/animator-task.js",
+      "bytes": 1338,
+      "sha256": "cbe36851a1aa7041d7dc5cc698586f61b859ccb1e9a9c50abdb6f3b9d05504be"
+    },
+    {
+      "path": "web-dist/cell-function-wasm/host-task.js",
+      "bytes": 1390,
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c"
+    },
+    {
+      "path": "web-dist/cell-function-wasm/number-task.js",
+      "bytes": 1333,
+      "sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a"
+    },
+    {
+      "path": "web-dist/cell-function-wasm/runner.js",
+      "bytes": 68146,
+      "sha256": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53"
+    },
+    {
+      "path": "web-dist/cell-function-wasm/worker.js",
+      "bytes": 23137,
+      "sha256": "d4d0052e68d1ef5c0974910671a8c5e54302c2b1918cf2068cb376ac2da4fc16"
+    },
+    {
+      "path": "web-dist/cell_editor-bec9c81edf4564ec.js",
+      "bytes": 233188,
+      "sha256": "db30db0973140452fbd256221645e7a078bf783846b5a5c27b7df65c7f4c5763"
+    },
+    {
+      "path": "web-dist/cell_editor-bec9c81edf4564ec_bg.wasm",
+      "bytes": 232440783,
+      "sha256": "73a8eff6df65fe6d2629a65b547311b7669d4c0fa31aeec17e2b961471577556"
+    },
+    {
+      "path": "web-dist/index.html",
+      "bytes": 13015,
+      "sha256": "d261c86f9853b1bd3cd969943dad6308c064bc14728865ac258365e66f549a95"
+    },
+    {
+      "path": "web-dist/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "bytes": 557,
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59"
+    },
+    {
+      "path": "web-dist/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "bytes": 22482,
+      "sha256": "65118c348b52a2d8f5aca3d9cb81dd0af7b1afcd6ce2a0169292df6b4fc97496"
+    }
+  ]
+}

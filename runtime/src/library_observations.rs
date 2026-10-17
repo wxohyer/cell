@@ -341,7 +341,17 @@ impl RunSession {
                 {
                     return Err(protocol("library progress is not monotonic work"));
                 }
-                (LIBRARY_PROGRESS_CAPABILITY, label.len())
+                (
+                    if matches!(&binding.reference().implementation, blueprint_definition::function_library::ImplementationRef::Wasm{profile,abi_version:1,..} if profile==blueprint_definition::function_library::HOST_TASK_WASM_PROFILE)
+                        && binding.spec().capabilities
+                            == [blueprint_definition::function_library::HOST_PROGRESS_CAPABILITY]
+                    {
+                        blueprint_definition::function_library::HOST_PROGRESS_CAPABILITY
+                    } else {
+                        LIBRARY_PROGRESS_CAPABILITY
+                    },
+                    label.len(),
+                )
             }
         };
         if !binding
@@ -363,7 +373,15 @@ impl RunSession {
             })
             .ok_or_else(budget)?;
         self.validate_runtime_message_allocation(&record.scope, bytes)?;
-        let call_usage = record.usage.admit(bytes, 64, 64 * 1024)?;
+        let call_usage = record.usage.admit(
+            bytes,
+            if capability == blueprint_definition::function_library::HOST_PROGRESS_CAPABILITY {
+                32
+            } else {
+                64
+            },
+            64 * 1024,
+        )?;
         let invocation_usage = self
             .library_observations
             .invocations

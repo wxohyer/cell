@@ -1,0 +1,22 @@
+{
+  "actual_summaries": [
+    [
+      5,
+      0,
+      0
+    ]
+  ],
+  "actual_passed": 5,
+  "ignored": 0,
+  "original_external_recipe_expected": 7,
+  "corrected_by_current_source_test_registrations": 5,
+  "source_code": "blueprint_function_wasm/src/process_protocol.rs",
+  "scope": "C3b only; no Number/Animator direction tests in this source",
+  "actual_gate_exit": 0,
+  "source_equal": true,
+  "original_recipe_preserved": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3b-integration/verification-plan.json",
+  "runner_count_assertion_failure_not_production_failure": true,
+  "old_execute_sha256": "4f47e23a2d6a6ff39d62c162f1b54dccb7eab2b2ceaa2b54673ae9711ef02989",
+  "new_execute_sha256": "6c8ac7bd43043484bb3801683c3cd48a496f64f64077005828f6f54ecdd1ac69",
+  "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/protocol-host.log"
+}

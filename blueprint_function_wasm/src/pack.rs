@@ -34,6 +34,20 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
             }
         }
         if let Payload::CustomSection(section) = &payload {
+            if section.name() == cell_blueprint_function::host_task::RAW_SECTION_NAME {
+                if raw.is_some() {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Section,
+                        "multiple SDK raw records are forbidden",
+                    ));
+                }
+                raw = Some(
+                    cell_blueprint_function::host_task::decode_raw_library(section.data())
+                        .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?,
+                );
+                raw_profile = crate::section::HOST_TASK_PROFILE;
+                continue;
+            }
             if section.name() == cell_blueprint_function::typed::raw::RAW_SECTION_NAME {
                 if raw.is_some() {
                     return Err(ModuleError::new(

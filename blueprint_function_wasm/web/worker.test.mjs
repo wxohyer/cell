@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {BUFFER_TASK_LIMITS} from "./runner.js";
+import {HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply} from "./host-task.js";
 
-const source = await readFile(new URL("./worker.js", import.meta.url), "utf8");
+const source = (await readFile(new URL("./worker.js", import.meta.url), "utf8")).replace(/^import .*\n/, "");
 const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
 const reply = new TextEncoder().encode('{"wire_version":1,"outputs":{}}');
 
@@ -39,7 +40,7 @@ async function run({ version = 1, allocation, invocation, grow = false, hostMemo
     get() { throw new RangeError("host memory projection failed"); },
   });
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError,
+  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply,
     WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory,
       RuntimeError: WebAssembly.RuntimeError, CompileError: WebAssembly.CompileError,
       Instance: class { constructor() { this.exports = exports; } },
@@ -131,7 +132,7 @@ test("real WebAssembly recursion exhaustion is a trap at the guest export bounda
     error => error instanceof RangeError || error instanceof WebAssembly.RuntimeError);
   const messages = [];
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, WebAssembly });
+  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply, WebAssembly });
   vm.runInContext(source, realm, { filename: "worker.js" });
   await self.onmessage({ data: { id: 1, type: "invoke", module: recursive, entry_key: 0,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
@@ -151,7 +152,7 @@ async function runBuffer(body, input = new Uint8Array([1,2,3]), outputCapacity=B
   const memory = new WebAssembly.Memory({initial:1, maximum:512});
   const messages = [];
   const self = {postMessage: message => messages.push(message)};
-  const realm = vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,
+  const realm = vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
     WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,
       RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,
       Instance:class {constructor(_module,imports) {this.exports={memory,cell_buffer_abi_version:()=>1,
@@ -246,4 +247,31 @@ test("typed data Worker has explicit 1 MiB response ceiling and keeps scalar cei
   assert.equal(messages.at(-1).type,accepted?"result":"host_error");if(!accepted)assert.equal(messages.at(-1).kind,"budget");
  }
  const {messages}=await run({profile:"unknown"});assert.equal(messages.at(-1).type,"host_error");
+});
+
+async function hostWorker({badSequence=false,deny=false}={}){
+ const memory=new WebAssembly.Memory({initial:1,maximum:512}),messages=[];let allocations=0,steps=0;
+ const exports={memory,cell_abi_version:()=>1,cell_alloc:()=>[128,512,768][allocations++],
+  cell_host_step:(_entry,_input,_len,_reply,_replyLen,desc)=>{
+   steps++;const view=new DataView(memory.buffer);
+   if(steps===1){view.setUint32(1024,badSequence?2:1,true);view.setUint32(1028,1,true);view.setBigUint64(1032,1n,true);view.setBigUint64(1040,1n,true);view.setUint32(desc,1024,true);view.setUint32(desc+4,24,true);return 2;}
+   new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
+  }};
+ const self={postMessage:value=>messages.push(value)};
+ const realm=vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
+  WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
+ vm.runInContext(source,realm,{filename:"worker.js"});
+ await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:HOST_TASK_PROFILE,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});
+ assert.equal(steps,0);await self.onmessage({data:{type:"go",id:1}});
+ if(messages.at(-1)?.type==="host_request"){
+  assert.equal(steps,1);const wire=new Uint8Array(16),view=new DataView(wire.buffer);view.setUint32(0,1,true);view.setUint32(4,deny?1:0,true);view.setBigUint64(8,1n,true);
+  await self.onmessage({data:{type:"host_reply",id:1,reply:wire.buffer}});
+ }
+ return{messages,steps};
+}
+test("cooperative Host Worker yields without blocking and resumes the same real state only after ACK",async()=>{
+ const{messages,steps}=await hostWorker();assert.deepEqual(messages.map(value=>value.type),["ready","started","host_request","result"]);assert.equal(steps,2);assert.equal(messages[2].request.byteLength,56);
+});
+test("Host Worker rejects counter sequence and denial before another guest step",async()=>{
+ for(const options of[{badSequence:true},{deny:true}]){const{messages,steps}=await hostWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(steps,1);assert.ok(messages.every(value=>value.type!=="result"));}
 });

@@ -1,5 +1,5 @@
 //! Opt-in C1 Unix supervisor. No Runtime/Project authority and no production ABI switch.
-use crate::{ValidatedModule, process_protocol as wire};
+use crate::{ValidatedModule, controlled_host as host, process_protocol as wire};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -159,6 +159,7 @@ pub struct Request {
     module: Arc<ValidatedModule>,
     control: Vec<u8>,
     inputs: std::collections::BTreeMap<u32, Vec<u8>>,
+    host: Option<host::Context>,
 }
 impl Request {
     pub fn new(
@@ -186,6 +187,7 @@ impl Request {
             crate::section::PROFILE => wire::Profile::Scalar,
             crate::section::TYPED_PROFILE => wire::Profile::Typed,
             crate::section::BUFFER_PROFILE => wire::Profile::Buffer,
+            crate::section::HOST_TASK_PROFILE => wire::Profile::HostTask,
             _ => return Err(error(ErrorKind::Protocol, "request profile not supported")),
         };
         let header = wire::JobHeader {
@@ -209,6 +211,7 @@ impl Request {
             module,
             control,
             inputs: Default::default(),
+            host: None,
         })
     }
     pub fn with_payloads(
@@ -227,6 +230,16 @@ impl Request {
             output_slots,
         )
     }
+    pub fn with_host(mut self, context: host::Context) -> Result<Self, ProcessError> {
+        if self.header.profile != wire::Profile::HostTask {
+            return Err(error(
+                ErrorKind::Protocol,
+                "Host context forbidden for host-free profile",
+            ));
+        }
+        self.host = Some(context);
+        Ok(self)
+    }
     pub fn with_payload_slots(
         mut self,
         inputs: std::collections::BTreeMap<u32, Vec<u8>>,
@@ -234,7 +247,7 @@ impl Request {
         output_slots: usize,
     ) -> Result<Self, ProcessError> {
         let max = match self.header.profile {
-            wire::Profile::Scalar => 0,
+            wire::Profile::Scalar | wire::Profile::HostTask => 0,
             wire::Profile::Typed => 1024 * 1024,
             wire::Profile::Buffer => 16 * 1024 * 1024,
         };
@@ -314,14 +327,40 @@ impl Receipt {
         }
     }
 }
+struct HostExchange {
+    session: host::Session,
+    pending: Option<host::Request>,
+    delivered: bool,
+    notified: bool,
+    responded: bool,
+    response: Option<[u8; host::REPLY_BYTES]>,
+    deadline: Instant,
+}
 struct Shared {
     cancel: AtomicBool,
     phase: AtomicU8,
     receipt: Mutex<Receipt>,
+    host: Mutex<Option<HostExchange>>,
     pid: AtomicUsize,
     quarantined: Arc<AtomicBool>,
 }
 impl Shared {
+    fn host_notification(&self) -> Option<CompletionWaker> {
+        let wake = self
+            .receipt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .wake
+            .clone();
+        let mut host = self.host.lock().unwrap_or_else(|e| e.into_inner());
+        let exchange = host.as_mut()?;
+        if exchange.pending.is_some() && !exchange.notified && wake.is_some() {
+            exchange.notified = true;
+            wake
+        } else {
+            None
+        }
+    }
     fn phase(&self, p: Phase) {
         self.phase.store(p as u8, Ordering::Release)
     }
@@ -330,7 +369,8 @@ pub struct ProcessTask {
     shared: Arc<Shared>,
 }
 impl ProcessTask {
-    /// Only terminal publication after actual reap (or a later registration) wakes.
+    /// A pending bounded Host request wakes once; terminal publication wakes only
+    /// after actual reap. Later registration cannot lose either notification.
     /// Callback runs outside locks and may only notify the caller's event loop.
     pub fn set_completion_waker(&self, wake: Option<CompletionWaker>) {
         let notification = {
@@ -345,6 +385,64 @@ impl ProcessTask {
         if let Some(wake) = notification {
             wake();
         }
+        if let Some(wake) = self.shared.host_notification() {
+            wake();
+        }
+    }
+    /// Safepoint polling only; no callback enters the caller's RunSession.
+    pub fn try_host_request(&self) -> Option<host::Request> {
+        if self.shared.cancel.load(Ordering::Acquire)
+            || matches!(
+                self.phase(),
+                Phase::Reaping | Phase::ReapOverdue | Phase::Deliverable
+            )
+        {
+            return None;
+        }
+        let mut state = self.shared.host.lock().unwrap_or_else(|e| e.into_inner());
+        let exchange = state.as_mut()?;
+        if exchange.delivered || Instant::now() >= exchange.deadline {
+            return None;
+        }
+        let request = exchange.pending?;
+        exchange.delivered = true;
+        Some(request)
+    }
+    pub fn reply_host(
+        &self,
+        request: host::Request,
+        response: host::Response,
+    ) -> Result<(), ProcessError> {
+        let mut state = self.shared.host.lock().unwrap_or_else(|e| e.into_inner());
+        let exchange = state.as_mut().ok_or(error(
+            ErrorKind::Protocol,
+            "host-free call has no Host exchange",
+        ))?;
+        if self.shared.cancel.load(Ordering::Acquire)
+            || matches!(
+                self.phase(),
+                Phase::Reaping | Phase::ReapOverdue | Phase::Deliverable
+            )
+            || Instant::now() >= exchange.deadline
+        {
+            return Err(error(ErrorKind::Cancelled, "cancelled or late Host reply"));
+        }
+        if exchange.pending != Some(request) || !exchange.delivered || exchange.responded {
+            return Err(error(
+                ErrorKind::Protocol,
+                "foreign or duplicate Host reply",
+            ));
+        }
+        let bytes = response.encode();
+        host::Response::decode(&request, &bytes).map_err(|_| {
+            error(
+                ErrorKind::Protocol,
+                "Host reply does not match outstanding request",
+            )
+        })?;
+        exchange.response = Some(bytes);
+        exchange.responded = true;
+        Ok(())
     }
     pub fn cancel(&self) {
         self.shared.cancel.store(true, Ordering::Release)
@@ -412,6 +510,12 @@ impl Supervisor {
         execution_credit: Box<dyn Send>,
         output_credit: Box<dyn Send>,
     ) -> Result<ProcessTask, ProcessError> {
+        if (request.header.profile == wire::Profile::HostTask) != request.host.is_some() {
+            return Err(error(
+                ErrorKind::Protocol,
+                "explicit Host profile/context mismatch",
+            ));
+        }
         if request.header.profile == wire::Profile::Typed
             && (request.inputs.len() != 1
                 || !request.inputs.contains_key(&1)
@@ -445,6 +549,15 @@ impl Supervisor {
             cancel: AtomicBool::new(false),
             phase: AtomicU8::new(Phase::Queued as u8),
             receipt: Mutex::new(Receipt::default()),
+            host: Mutex::new(request.host.map(|context| HostExchange {
+                session: host::Session::new(context),
+                pending: None,
+                delivered: false,
+                notified: false,
+                responded: false,
+                response: None,
+                deadline: admission.at + TOTAL,
+            })),
             pid: AtomicUsize::new(0),
             quarantined: self.quarantined.clone(),
         });
@@ -578,6 +691,9 @@ struct Sender {
     chunk_part: usize,
 }
 impl Sender {
+    fn done(&self, request: &Request) -> bool {
+        self.part >= if request.host.is_some() { 9 } else { 7 }
+    }
     fn step(&mut self, input: &mut UnixStream, request: &Request, ready: bool) -> io::Result<bool> {
         if self.part == 2 && !ready {
             return Ok(false);
@@ -631,15 +747,17 @@ impl Sender {
             0 => (wire::Kind::Job, job.len()),
             2 => (wire::Kind::Module, request.module.bytes().len()),
             4 => (wire::Kind::Control, request.control.len()),
-            6 => (wire::Kind::InputsEnd, 0),
+            6 if request.host.is_some() => (wire::Kind::HostContext, host::TOKEN_BYTES),
+            6 | 8 => (wire::Kind::InputsEnd, 0),
             _ => (wire::Kind::InputsEnd, 0),
         };
         let header = wire::header(kind, request.nonce, length)?;
         let bytes: &[u8] = match self.part {
-            0 | 2 | 4 | 6 => &header,
+            0 | 2 | 4 | 6 | 8 => &header,
             1 => &job,
             3 => request.module.bytes().as_ref(),
             5 => &request.control,
+            7 if request.host.is_some() => request.host.as_ref().unwrap().token(),
             _ => return Ok(true),
         };
         if self.offset < bytes.len() {
@@ -653,8 +771,10 @@ impl Sender {
             self.part += 1;
             self.offset = 0;
         }
-        if self.part == 7 {
-            input.shutdown(std::net::Shutdown::Write)?;
+        if self.done(request) {
+            if request.host.is_none() {
+                input.shutdown(std::net::Shutdown::Write)?;
+            }
             Ok(true)
         } else {
             Ok(false)
@@ -764,6 +884,7 @@ fn supervise(
     let mut stderr_eof = false;
     let mut exit = None;
     let mut killed = false;
+    let mut host_reply: Option<([u8; wire::HEADER_BYTES + host::REPLY_BYTES], usize)> = None;
     loop {
         let now = Instant::now();
         let elapsed = now.duration_since(admission.at);
@@ -786,7 +907,7 @@ fn supervise(
             shared.quarantined.store(true, Ordering::Release);
             shared.phase(Phase::ReapOverdue);
         }
-        if failure.is_none() && sender.part < 7 {
+        if failure.is_none() && !sender.done(request) {
             // Bound work per tick without imposing one 5 ms sleep per chunk header/body.
             for _ in 0..32 {
                 match sender.step(&mut owned.input, request, ready) {
@@ -812,6 +933,57 @@ fn supervise(
                 }
             }
         }
+        if failure.is_none() && prepared_at.is_some() && request.host.is_some() {
+            if host_reply.is_none() {
+                if let Some(body) = shared
+                    .host
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                    .and_then(|state| state.response.take())
+                {
+                    let mut bytes = [0; wire::HEADER_BYTES + host::REPLY_BYTES];
+                    bytes[..wire::HEADER_BYTES].copy_from_slice(
+                        &wire::header(wire::Kind::HostReply, request.nonce, host::REPLY_BYTES)
+                            .map_err(|_| error(ErrorKind::Protocol, "Host reply frame invalid"))?,
+                    );
+                    bytes[wire::HEADER_BYTES..].copy_from_slice(&body);
+                    host_reply = Some((bytes, 0));
+                }
+            }
+            if let Some((bytes, offset)) = host_reply.as_mut() {
+                match owned.input.write(&bytes[*offset..]) {
+                    Ok(0) => {
+                        failure = Some(error(ErrorKind::Io, "Host reply pipe closed"));
+                    }
+                    Ok(n) => {
+                        *offset += n;
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => {
+                        failure = Some(error(ErrorKind::Io, "Host reply transport failed"));
+                    }
+                }
+                if *offset == bytes.len() {
+                    host_reply = None;
+                    if let Some(exchange) = shared
+                        .host
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_mut()
+                    {
+                        exchange.pending = None;
+                        exchange.delivered = false;
+                        exchange.responded = false;
+                        exchange.notified = false;
+                    }
+                }
+            }
+        }
         if !stdout_eof {
             for _ in 0..4 {
                 let allowed: &[wire::Kind] = if terminal {
@@ -820,6 +992,13 @@ fn supervise(
                     &[wire::Kind::Ready]
                 } else if prepared_at.is_none() {
                     &[wire::Kind::Prepared, wire::Kind::Failed]
+                } else if request.host.is_some() {
+                    &[
+                        wire::Kind::HostRequest,
+                        wire::Kind::Candidate,
+                        wire::Kind::CandidateStatus1,
+                        wire::Kind::Failed,
+                    ]
                 } else {
                     &[
                         wire::Kind::OutputChunk,
@@ -845,10 +1024,46 @@ fn supervise(
                                 shared.phase(Phase::Sending);
                             }
                             wire::Kind::Prepared
-                                if ready && sender.part == 7 && prepared_at.is_none() =>
+                                if ready && sender.done(request) && prepared_at.is_none() =>
                             {
                                 prepared_at = Some(Instant::now());
                                 shared.phase(Phase::Executing);
+                                if let Some(host) = shared
+                                    .host
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .as_mut()
+                                {
+                                    host.deadline =
+                                        (admission.at + TOTAL).min(Instant::now() + EXECUTE);
+                                }
+                            }
+                            wire::Kind::HostRequest
+                                if prepared_at.is_some() && request.host.is_some() =>
+                            {
+                                let accepted = {
+                                    let mut state =
+                                        shared.host.lock().unwrap_or_else(|e| e.into_inner());
+                                    let exchange = state.as_mut().unwrap();
+                                    if exchange.pending.is_some() {
+                                        false
+                                    } else if let Ok(request) =
+                                        exchange.session.request(&frame.body)
+                                    {
+                                        exchange.pending = Some(request);
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                };
+                                if !accepted {
+                                    failure.get_or_insert(error(
+                                        ErrorKind::Protocol,
+                                        "Host request token/order/budget differs",
+                                    ));
+                                } else if let Some(wake) = shared.host_notification() {
+                                    wake();
+                                }
                             }
                             wire::Kind::OutputChunk if prepared_at.is_some() => {
                                 if payloads
@@ -868,6 +1083,18 @@ fn supervise(
                             wire::Kind::Candidate | wire::Kind::CandidateStatus1
                                 if prepared_at.is_some() && payloads.complete() =>
                             {
+                                if shared
+                                    .host
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .as_ref()
+                                    .is_some_and(|state| state.pending.is_some())
+                                {
+                                    failure.get_or_insert(error(
+                                        ErrorKind::Protocol,
+                                        "candidate precedes outstanding Host reply",
+                                    ));
+                                }
                                 status = i32::from(frame.kind == wire::Kind::CandidateStatus1);
                                 let typed = request.header.profile == wire::Profile::Typed;
                                 if (status == 1 && !payloads.values().is_empty())
@@ -974,7 +1201,10 @@ fn supervise(
         // buffers enough to consume the unchanged preparation deadline.
         let mut pending = [
             libc::pollfd {
-                fd: if failure.is_none() && sender.part < 7 && (sender.part != 2 || ready) {
+                fd: if failure.is_none()
+                    && ((!sender.done(request) && (sender.part != 2 || ready))
+                        || host_reply.is_some())
+                {
                     owned.input.as_raw_fd()
                 } else {
                     -1

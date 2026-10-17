@@ -89,9 +89,35 @@ impl Backend {
             )
         })?;
         let digest = module.digest().to_owned();
-        let task = self
-            .backend
-            .submit(
+        let host_profile =
+            module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
+        let task = if host_profile {
+            if !inputs.is_empty() {
+                return Err(failure(
+                    LibraryCallErrorKind::Protocol,
+                    "host_inputs",
+                    "Host scalar Task cannot carry buffers",
+                ));
+            }
+            let mut token = [0; 32];
+            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            let context = cell_blueprint_function_wasm::controlled_host::Context::new(token)
+                .map_err(crate::builtin_function_libraries::sdk_error)?;
+            self.backend.submit_host(
+                launch.admission,
+                launch.nonce,
+                module,
+                entry,
+                launch.package,
+                launch.source,
+                request,
+                execution,
+                output,
+                context,
+            )
+        } else {
+            self.backend.submit(
                 launch.admission,
                 launch.nonce,
                 module,
@@ -103,7 +129,8 @@ impl Backend {
                 execution,
                 output,
             )
-            .map_err(map_error)?;
+        }
+        .map_err(map_error)?;
         Ok(Call { task, digest })
     }
     pub(super) fn submit(
@@ -382,4 +409,34 @@ fn map_error(error: ProcessError) -> LibraryCallError {
         _ => (LibraryCallErrorKind::Protocol, "process_protocol"),
     };
     failure(kind, code, error.message)
+}
+
+pub(super) struct HostRequest(cell_blueprint_function_wasm::controlled_host::Request);
+impl HostRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::host_task::GuestRequest, LibraryCallError> {
+        self.0
+            .guest()
+            .map_err(crate::builtin_function_libraries::sdk_error)
+    }
+}
+impl Task {
+    pub(super) fn host_request(&mut self) -> Result<Option<HostRequest>, LibraryCallError> {
+        Ok(self.0.task.try_host_request().map(HostRequest))
+    }
+    pub(super) fn reply_host(
+        &mut self,
+        request: HostRequest,
+        accepted: bool,
+    ) -> Result<(), LibraryCallError> {
+        let response = request
+            .0
+            .response(accepted)
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        self.0
+            .task
+            .reply_host(request.0, response)
+            .map_err(map_error)
+    }
 }

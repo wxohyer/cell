@@ -1,0 +1,74 @@
+{
+  "source_product": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/products-r2/product-receipt.json",
+  "product_receipt_sha256": "f4465e3113e96cf80be4b2f3d4c41867d867573314869442b18c1dd503044c0f",
+  "actual_http_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/center-main-web-r2-r01/http-artifact-proof.json",
+  "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9",
+  "tab": "1849945021",
+  "url": "http://127.0.0.1:18126/",
+  "main": "New Blueprint.bp",
+  "package_digest": "99a35bbeb752bc2af8ba6f83b1423300694bc0f966e5a1941076945775021fd4",
+  "first": {
+    "run_visible_suffix": "068a6d71f070",
+    "owner_visible_suffix": "b1915355eecb/1",
+    "console_values": [
+      "8390656"
+    ],
+    "print_count": 1,
+    "progress": "4096/4096",
+    "output": "Accepted",
+    "ungranted_refused": true,
+    "explicit_grant": true,
+    "run_status_visible": "completed",
+    "stop_save_performed": true,
+    "screenshot": "actual-run-output.jpeg"
+  },
+  "cold": {
+    "run_visible_suffix": "80a81d2a9fe7",
+    "owner_visible_suffix": "3dd5382b10f1/1",
+    "console_values": [
+      "8390656"
+    ],
+    "print_count": 1,
+    "progress": "4096/4096",
+    "output": "Accepted",
+    "ungranted_refused": true,
+    "explicit_grant": true,
+    "run_status_visible": "completed",
+    "stop_save_performed": true,
+    "save_footer": "no changes to save",
+    "screenshot": "cold-actual-run-output.jpeg"
+  },
+  "scope": "Actual Main C3b r2 canvas Editor and perRun visible Console. Same-origin normal reload/OpenWebProject. No Web full Query/history/cursor equality asserted. Prior C4 composition success remains separate; no future Number/Animator code in this r2 product.",
+  "screenshots": [
+    {
+      "path": "actual-run-output.jpeg",
+      "sha256": "dfaa89ada7d5e4b33fec4a7072a799fe673efcf4ce1978af69b2c726d7319a42",
+      "bytes": 52529
+    },
+    {
+      "path": "cold-actual-run-output.jpeg",
+      "sha256": "cf0b5aee730aba2f3ec416029a502ea26f1ae0189e2d155a5af8e5b3cf5ba2e2",
+      "bytes": 52534
+    },
+    {
+      "path": "cold-stopped-saved.jpeg",
+      "sha256": "70003fb1fc0a641c2daa33340260497798d643be1b7c1d0bffa846dc775357f7",
+      "bytes": 50785
+    },
+    {
+      "path": "cold-ungranted-refusal.jpeg",
+      "sha256": "60f07f99a2df70a14f5419bebba359ab8539fc18a5bfb36f73f96dd629b654ea",
+      "bytes": 54746
+    },
+    {
+      "path": "stopped-saved.jpeg",
+      "sha256": "70003fb1fc0a641c2daa33340260497798d643be1b7c1d0bffa846dc775357f7",
+      "bytes": 50785
+    },
+    {
+      "path": "ungranted-refusal.jpeg",
+      "sha256": "60f07f99a2df70a14f5419bebba359ab8539fc18a5bfb36f73f96dd629b654ea",
+      "bytes": 54746
+    }
+  ]
+}

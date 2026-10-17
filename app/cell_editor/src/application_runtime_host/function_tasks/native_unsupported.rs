@@ -93,3 +93,20 @@ impl BufferOutput {
         Err(unsupported())
     }
 }
+
+pub(super) struct HostRequest;
+impl HostRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::host_task::GuestRequest, LibraryCallError> {
+        Err(unsupported())
+    }
+}
+impl Task {
+    pub(super) fn host_request(&mut self) -> Result<Option<HostRequest>, LibraryCallError> {
+        Ok(None)
+    }
+    pub(super) fn reply_host(&mut self, _: HostRequest, _: bool) -> Result<(), LibraryCallError> {
+        Err(unsupported())
+    }
+}

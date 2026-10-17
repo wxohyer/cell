@@ -23,6 +23,9 @@ pub enum Kind {
     InputChunk = 9,
     OutputChunk = 10,
     CandidateStatus1 = 11,
+    HostContext = 12,
+    HostRequest = 13,
+    HostReply = 14,
 }
 impl Kind {
     fn parse(tag: u16) -> io::Result<Self> {
@@ -38,12 +41,18 @@ impl Kind {
             9 => Self::InputChunk,
             10 => Self::OutputChunk,
             11 => Self::CandidateStatus1,
+            12 => Self::HostContext,
+            13 => Self::HostRequest,
+            14 => Self::HostReply,
             _ => return Err(invalid("unknown frame kind")),
         })
     }
     pub fn limit(self) -> usize {
         match self {
             Self::Job | Self::Ready => JOB_BYTES,
+            Self::HostContext => crate::controlled_host::TOKEN_BYTES,
+            Self::HostRequest => crate::controlled_host::REQUEST_BYTES,
+            Self::HostReply => crate::controlled_host::REPLY_BYTES,
             Self::Module => MAX_MODULE,
             Self::Control
             | Self::Candidate
@@ -61,6 +70,7 @@ pub enum Profile {
     Scalar = 1,
     Typed = 2,
     Buffer = 3,
+    HostTask = 4,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JobHeader {
@@ -102,6 +112,7 @@ impl JobHeader {
             1 => Profile::Scalar,
             2 => Profile::Typed,
             3 => Profile::Buffer,
+            4 => Profile::HostTask,
             _ => return Err(invalid("unknown profile")),
         };
         let module_bytes = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
@@ -117,7 +128,7 @@ impl JobHeader {
         let output_bytes = u32::from_le_bytes(bytes[133..137].try_into().unwrap());
         let output_slots = u32::from_le_bytes(bytes[137..141].try_into().unwrap());
         let max = match profile {
-            Profile::Scalar => 0,
+            Profile::Scalar | Profile::HostTask => 0,
             Profile::Typed => 1024 * 1024,
             Profile::Buffer => 16 * 1024 * 1024,
         };
@@ -125,7 +136,8 @@ impl JobHeader {
             || output_bytes as usize > max
             || input_slots > 256
             || output_slots > 256
-            || (profile == Profile::Scalar && (input_slots != 0 || output_slots != 0))
+            || (matches!(profile, Profile::Scalar | Profile::HostTask)
+                && (input_slots != 0 || output_slots != 0))
             || (profile == Profile::Typed
                 && (control_bytes != 0 || input_slots > 1 || output_slots > 1))
         {
@@ -192,6 +204,23 @@ pub fn read_frame(mut reader: impl Read) -> io::Result<(Kind, [u8; 16], Vec<u8>)
     body.resize(len, 0);
     reader.read_exact(&mut body)?;
     Ok((k, n, body))
+}
+/// Exact small request/reply frame: reject identity/kind/length in the header
+/// before reading a body, with no heap allocation or generic frame-size fallback.
+pub fn read_fixed<const N: usize>(
+    mut reader: impl Read,
+    expected: Kind,
+    nonce: [u8; 16],
+) -> io::Result<[u8; N]> {
+    let mut header = [0; HEADER_BYTES];
+    reader.read_exact(&mut header)?;
+    let (kind, got, length) = parse(&header)?;
+    if kind != expected || got != nonce || length != N {
+        return Err(invalid("fixed frame identity/kind/length differs"));
+    }
+    let mut bytes = [0; N];
+    reader.read_exact(&mut bytes)?;
+    Ok(bytes)
 }
 pub struct Frame {
     pub kind: Kind,
@@ -269,6 +298,7 @@ impl Decoder {
                             | Kind::CandidateStatus1
                             | Kind::Failed
                             | Kind::OutputChunk
+                            | Kind::HostRequest
                     )
                 {
                     return Err(invalid("stdout nonce/direction differs"));
@@ -512,5 +542,56 @@ mod payload_tests {
                 .is_err()
         );
         assert_eq!(decoder.body_capacity(), 0);
+    }
+}
+
+#[cfg(test)]
+mod host_direction_tests {
+    use super::*;
+    struct HeaderOnly<'a>(&'a [u8]);
+    impl Read for HeaderOnly<'_> {
+        fn read(&mut self, destination: &mut [u8]) -> io::Result<usize> {
+            assert!(!self.0.is_empty(), "rejected frame must not read its body");
+            let count = destination.len().min(self.0.len());
+            destination[..count].copy_from_slice(&self.0[..count]);
+            self.0 = &self.0[count..];
+            Ok(count)
+        }
+    }
+    fn rejects_before_body(bytes: [u8; HEADER_BYTES], allowed: &[Kind]) {
+        let mut decoder = Decoder::new([7; 16]);
+        let error = decoder
+            .read_allowed(&mut HeaderOnly(&bytes), allowed)
+            .err()
+            .expect("invalid direction/state/nonce/length must reject");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(decoder.body_capacity(), 0, "reject before body allocation");
+    }
+    #[test]
+    fn child_host_requests_require_direction_state_nonce_and_bound() {
+        for kind in [Kind::HostRequest] {
+            let mut bytes = Vec::new();
+            let body = vec![1; kind.limit()];
+            write_frame(&mut bytes, kind, [7; 16], &body).unwrap();
+            let mut decoder = Decoder::new([7; 16]);
+            let frame = decoder
+                .read_allowed(&mut io::Cursor::new(bytes), &[kind])
+                .unwrap()
+                .unwrap();
+            assert_eq!(frame.kind, kind);
+            assert_eq!(frame.body, body);
+            rejects_before_body(
+                header(kind, [7; 16], kind.limit()).unwrap(),
+                &[Kind::Candidate],
+            );
+            rejects_before_body(header(kind, [8; 16], kind.limit()).unwrap(), &[kind]);
+            let mut oversized = header(kind, [7; 16], kind.limit()).unwrap();
+            oversized[28..].copy_from_slice(&(kind.limit() as u32 + 1).to_le_bytes());
+            rejects_before_body(oversized, &[kind]);
+        }
+        // Caller-supplied allowed kinds cannot reverse the transport direction.
+        for kind in [Kind::HostContext, Kind::HostReply] {
+            rejects_before_body(header(kind, [7; 16], kind.limit()).unwrap(), &[kind]);
+        }
     }
 }

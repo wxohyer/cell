@@ -294,3 +294,10 @@ Pending 且不重复耗工作单位。Runtime 原目标 FIFO 产生 typed ack �
 `PublicNumberWriteFailure`；下一 poll 才产生最终结果。重复、提前、取消后的 ack 拒绝且不能
 恢复成功。导出请求占一次 Host call 与 8 bytes；请求发出和 ack 消费各占一个工作单位。
 Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收不由该 SDK 接缝代替。
+
+## 显式外部 Host Task（M6C3b，待中心验收）
+
+`cell.host.task.v1` 复用原 finite-fold 诊断工作计数，增加逐次 ACK 的 cooperative guest
+入口；metadata、严格 wire、实际 factory、raw record 和单次完成仍由 SDK 同一合同负责。
+能力只开放 `cell.host.progress`，旧三 profile 保持无 Host。完整 ABI、负向边界及平台门见
+[Host Task 合同](docs-host-task.md)。这份源码切片尚不等于 Native/Web/App 验收通过。

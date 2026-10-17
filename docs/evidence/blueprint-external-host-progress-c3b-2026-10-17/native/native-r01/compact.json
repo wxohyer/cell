@@ -1,0 +1,491 @@
+{
+  "scope": "Frozen C3b products-v1 actual Native, not newly staged Main automated acceptance",
+  "journal": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/center-native-driver-prep-r01/runs/native-r01/journal.json",
+    "bytes": 9538950,
+    "sha256": "099c2f312dd94548296da02c7de0a55ece022d9b7c55aea74438fa63644cded4",
+    "role": "full original journal retained by reference; no large query copy"
+  },
+  "stage": "complete",
+  "artifact": {
+    "executable_sha256_on_disk": "e5ea334a90d35ef21a8d6f0ea816adfccaa50595edca039f680891db49b338e9",
+    "bridge_cli_sha256_on_disk": "44ffbe38dfc83c3e673559d966dfb0ef2cbc09ca95a33939622917eb0ec4b6a2",
+    "product_receipt_sha256": "1cb1e32237181e72cde4c396b8a0493c2db6c0c19eede1d0e01dae45e84516ba",
+    "shared_driver_sha256": "53990e8a0412c95965edc32e1c043c405dffcdb5f4c2503698a7fc46a93f8e94"
+  },
+  "instance_info": {
+    "build": "cell_editor 0.1.0:343149680:1792185447599964404",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "c6b69d52-099b-451a-bcad-9ecdef01732e",
+    "pid": 89433,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/c6b69d52-099b-451a-bcad-9ecdef01732e.sock",
+    "started_unix_ms": 1792201881056
+  },
+  "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+  "source_identity": {
+    "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9",
+    "asset": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+    "session_generation": 2
+  },
+  "run_start_instances": [
+    {
+      "faulted": false,
+      "handle": {
+        "generation": 1,
+        "instance": "bpinstance:01a14793-a603-7273-8688-0dbbdc91ed10",
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a14793-a601-78f1-aeb6-c6a2ed6f77eb",
+          "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7"
+        }
+      },
+      "owner_state": "ready",
+      "queued_events": 0,
+      "source": {
+        "asset": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+        "definition": "bpdefinition:ba8489b0-c1f3-5526-b317-6ee7af02f37c",
+        "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9"
+      },
+      "tasks": 1,
+      "waiting": 1
+    }
+  ],
+  "baseline_headers": {
+    "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9",
+    "asset": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+    "project_revision": 3,
+    "document_revision": 6,
+    "dirty": false,
+    "read_only": false
+  },
+  "baseline_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+  "history_baseline": {
+    "history": {
+      "can_redo": false,
+      "can_undo": true,
+      "redo_len": 0,
+      "undo_len": 1
+    },
+    "saved_through": {
+      "seq": 1,
+      "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+    }
+  },
+  "full_queries": [
+    {
+      "key": "read-0052-run-author-exact",
+      "operation": "f04dd4b2-115a-464e-af6e-933212efacdd",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    },
+    {
+      "key": "read-0064-run-author-exact",
+      "operation": "8c32cad8-5930-4bcf-8b54-bc22851a8f82",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    },
+    {
+      "key": "read-0091-run-author-exact",
+      "operation": "6673dd99-f885-4682-94ba-8235e2e9cd8b",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    },
+    {
+      "key": "read-0097-run-author-exact",
+      "operation": "cbfe5680-932a-4ff4-a0c0-e98412a9e3eb",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    },
+    {
+      "key": "read-0106-run-author-exact",
+      "operation": "c30fe348-d5b2-41ba-9bc8-8acec6c97ab9",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    },
+    {
+      "key": "read-0115-run-author-exact",
+      "operation": "8da42d8d-c4fa-47f3-b79b-3d486f54e69f",
+      "result_canonical_sha256": "3a286222426c66ab4ef4c7402336156714fa3ca7b59726c4f454e5937c922218",
+      "equal_full_baseline": true,
+      "next_cursor": null
+    }
+  ],
+  "natural_observation": {
+    "active_seconds": 3.989665541,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14793-a603-7273-8688-0dbbdc91ed10",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14793-a601-78f1-aeb6-c6a2ed6f77eb",
+            "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+          "definition": "bpdefinition:ba8489b0-c1f3-5526-b317-6ee7af02f37c",
+          "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": false,
+      "grant_generation": 1
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14793-a601-78f1-aeb6-c6a2ed6f77eb",
+          "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14793-a603-7273-8688-0dbbdc91ed10",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14793-a601-78f1-aeb6-c6a2ed6f77eb",
+              "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7"
+            }
+          }
+        ],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      }
+    ],
+    "public_number_access": null,
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 3,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 2,
+        "name": "main",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+        "size": {
+          "height": 581.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 3,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+    "scene_animator_access": null,
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "completed",
+    "tasks": 0,
+    "ui": [],
+    "ui_value_access": null,
+    "waiting": 0
+  },
+  "stop": {
+    "method": "run-stop",
+    "body": {
+      "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7"
+    },
+    "state": "completed",
+    "last": {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "value": {
+        "operation": "14c50609-3bfa-409e-b49e-4060f3190400",
+        "receipt": {
+          "result": {
+            "author_history_changed": false,
+            "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+            "state": "stopped"
+          },
+          "state": "completed"
+        },
+        "runtime_preparation": null,
+        "session_generation": 2
+      }
+    },
+    "operation": "14c50609-3bfa-409e-b49e-4060f3190400",
+    "result": {
+      "author_history_changed": false,
+      "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+      "state": "stopped"
+    }
+  },
+  "final_noop_save": {
+    "method": "saveall",
+    "body": {
+      "expected_revision": 3
+    },
+    "state": "completed",
+    "last": {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "value": {
+        "operation": "11a6800f-b876-41cd-afc6-fb2be8fe2443",
+        "receipt": {
+          "result": {
+            "command": {
+              "command_id": "projectcmd:01a14794-d420-7653-a64e-082d3fb2eabb",
+              "diagnostics": [],
+              "diff": {
+                "changes": [],
+                "from_revision": 3,
+                "history": {
+                  "can_redo": false,
+                  "can_undo": true,
+                  "redo_len": 0,
+                  "undo_len": 1
+                },
+                "to_revision": 3
+              },
+              "history": {
+                "can_redo": false,
+                "can_undo": true,
+                "redo_len": 0,
+                "undo_len": 1
+              },
+              "revision": 3,
+              "status": "validated"
+            },
+            "saved_through": {
+              "seq": 1,
+              "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+            }
+          },
+          "state": "completed"
+        },
+        "runtime_preparation": null,
+        "session_generation": 2
+      }
+    },
+    "operation": "11a6800f-b876-41cd-afc6-fb2be8fe2443",
+    "result": {
+      "command": {
+        "command_id": "projectcmd:01a14794-d420-7653-a64e-082d3fb2eabb",
+        "diagnostics": [],
+        "diff": {
+          "changes": [],
+          "from_revision": 3,
+          "history": {
+            "can_redo": false,
+            "can_undo": true,
+            "redo_len": 0,
+            "undo_len": 1
+          },
+          "to_revision": 3
+        },
+        "history": {
+          "can_redo": false,
+          "can_undo": true,
+          "redo_len": 0,
+          "undo_len": 1
+        },
+        "revision": 3,
+        "status": "validated"
+      },
+      "saved_through": {
+        "seq": 1,
+        "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+      }
+    }
+  },
+  "console_proof": {
+    "run": "bprun:01a14793-a601-78f1-aeb6-c6968615afe7",
+    "text": "8390656",
+    "print_count": 1,
+    "progress": {
+      "completed": 4096,
+      "total": 4096,
+      "phase": "accepted"
+    },
+    "evidence": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/center-native-driver-prep-r01/runs/native-r01/actual-run-output.jpeg"
+    ],
+    "visible_run_suffix": "c6968615afe7",
+    "scope": "Root actual Native Run Console and progress before Stop"
+  },
+  "unknown_operation_states": [],
+  "author_setup": {
+    "review": {
+      "expires_in_seconds": 300,
+      "prepared": "74994741-21fb-436c-9d14-dd02ccd3952b",
+      "review": {
+        "affected_assets": [
+          "asset:01a14684-0830-7351-b3c3-3dbd6760e407"
+        ],
+        "asset": null,
+        "authorization_requirements": [
+          {
+            "capability": "asset.view",
+            "scope": "project/project:01a14684-072d-7a40-a605-1fb38451cfb9/asset/asset:01a14684-0830-7351-b3c3-3dbd6760e407"
+          },
+          {
+            "capability": "asset.view",
+            "scope": "project/project:01a14684-072d-7a40-a605-1fb38451cfb9/asset/asset:428968b6-7314-5173-bd54-dee883656ebb"
+          },
+          {
+            "capability": "project.resource.set_entrypoint",
+            "scope": "project/project:01a14684-072d-7a40-a605-1fb38451cfb9"
+          },
+          {
+            "capability": "project.resource.set_entrypoint",
+            "scope": "project/project:01a14684-072d-7a40-a605-1fb38451cfb9/asset/asset:01a14684-0830-7351-b3c3-3dbd6760e407"
+          }
+        ],
+        "changes": [
+          {
+            "after": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+            "before": null,
+            "change": "entrypoint_changed",
+            "role": "main"
+          }
+        ],
+        "command_id": "projectcmd:01a14793-4c52-7bc2-a63f-9c87551e09d6",
+        "expected_edit": {
+          "seq": 0,
+          "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+        },
+        "expected_revision": 2,
+        "is_reconciliation": false,
+        "project": "project:01a14684-072d-7a40-a605-1fb38451cfb9"
+      }
+    },
+    "result": {
+      "changes": [
+        {
+          "after": "asset:01a14684-0830-7351-b3c3-3dbd6760e407",
+          "before": null,
+          "change": "entrypoint_changed",
+          "role": "main"
+        }
+      ],
+      "command_id": "projectcmd:01a14793-4c52-7bc2-a63f-9c87551e09d6",
+      "diagnostics": [],
+      "from": {
+        "seq": 0,
+        "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+      },
+      "history": {
+        "can_redo": false,
+        "can_undo": true,
+        "redo_len": 0,
+        "undo_len": 1
+      },
+      "published_revision": 2,
+      "status": "accepted_in_session",
+      "to": {
+        "seq": 1,
+        "session": "projectedit:01a14792-f4b8-7863-b4a7-1ea753637800"
+      }
+    }
+  },
+  "known_failed_operations": {
+    "open-copy": {
+      "method": "project-open",
+      "body": {
+        "locator": {
+          "kind": "desktop_path",
+          "value": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/qa-copies/NativeHostProgressQA.cell"
+        },
+        "access": "writable",
+        "expected_session_generation": 1
+      },
+      "state": "failed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "49bfc580-d60f-4bd7-8c8c-392ed1dae363",
+          "receipt": {
+            "error": {
+              "code": "lifecycle_failed",
+              "message": "project store open project failed: required project path is missing: \"/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/qa-copies/NativeHostProgressQA.cell/Content/UI\""
+            },
+            "state": "failed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 1
+        }
+      },
+      "operation": "49bfc580-d60f-4bd7-8c8c-392ed1dae363"
+    }
+  },
+  "known_failed_open_supersession": {
+    "supersedes_key": "open-copy",
+    "original_operation": "49bfc580-d60f-4bd7-8c8c-392ed1dae363",
+    "original_terminal": {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "value": {
+        "operation": "49bfc580-d60f-4bd7-8c8c-392ed1dae363",
+        "receipt": {
+          "error": {
+            "code": "lifecycle_failed",
+            "message": "project store open project failed: required project path is missing: \"/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/qa-copies/NativeHostProgressQA.cell/Content/UI\""
+          },
+          "state": "failed"
+        },
+        "runtime_preparation": null,
+        "session_generation": 1
+      }
+    },
+    "condition_change_evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/center-native-driver-prep-r01/copy-dir-repair-r01/repair-result.json",
+    "condition_change_sha256": "3741d0543e18438406213c39700a5eecc28945d69024f6147075dc9b325951b4",
+    "ack": {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "value": {
+        "acknowledged": true,
+        "operation": "49bfc580-d60f-4bd7-8c8c-392ed1dae363",
+        "session_generation": 1
+      }
+    }
+  },
+  "actual_copy_open_key": "open-copy-attempt-2"
+}

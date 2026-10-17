@@ -1,0 +1,55 @@
+{
+  "observed_utc": "2026-10-17T01:31:24.362825+00:00",
+  "origin": "http://127.0.0.1:18126/",
+  "scope": "HTTP files exact frozen candidate, not proof of business execution",
+  "files": [
+    {
+      "path": "cell-function-wasm/host-task.js",
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "bytes": 1390,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "cell-function-wasm/runner.js",
+      "sha256": "bcde6e911fc20e4a369d04753db77201969bfe53ddf02f301281abf172f5e409",
+      "bytes": 62221,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "cell-function-wasm/worker.js",
+      "sha256": "e1c3cd39112d7df67d843670d63fb68420b044df543055c7bc237d4ba0f5af34",
+      "bytes": 21872,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "cell_editor-b087cbd4714707d1.js",
+      "sha256": "4299184aa9fe71a3b011b8843ade60706fe568bfff22879e8b9d5ac9d89d7669",
+      "bytes": 221400,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "cell_editor-b087cbd4714707d1_bg.wasm",
+      "sha256": "9f95585e241595602397a4fa0e7afbe606a2c21406a679a07e2f54e5f8f3e3f9",
+      "bytes": 232089622,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "index.html",
+      "sha256": "a5b18d35d12c67ac1917b52fd3e29612e6ec294837acbf93076d60850496b411",
+      "bytes": 13005,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "bytes": 557,
+      "HTTP_equals_frozen": true
+    },
+    {
+      "path": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "sha256": "c19bee541b4d2354ad30462daf18f5156b53a6748ed1b3a876f5a4d8a81d8529",
+      "bytes": 18454,
+      "HTTP_equals_frozen": true
+    }
+  ]
+}

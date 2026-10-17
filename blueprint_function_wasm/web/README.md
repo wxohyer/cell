@@ -303,3 +303,12 @@ scalar 的 64 KiB 门不扩大。integer 保留十进制字符串，名义候选
 `runProbe` 通过 plan 的显式 `profile: "cell.typed.v1"` 选择该入口，记录同一真实 module digest
 和 typed 限制。实际 Chrome 门使用 `tests/typed_web.rs` 的 `--include-ignored`，服务需与
 测试 iframe 的 COEP 配置一致，report postMessage 必须定向到实际 parent origin。
+
+## Cooperative Host Task
+
+新增 `invokeHost` 显式处理 `cell.host.task.v1` 的真实诊断进度。Worker 在 status2 返回事件
+循环，父 Rust `WebHostSession` 核验并等待原安全点 async ACK 后恢复同一实例；无同步父调用、
+SharedArrayBuffer 或新增 COOP/COEP 前置。旧三 profile 保持原合同。
+完整 API、原截止/取消与真实 SDK browser probe 在
+[受控进度 Host Task](../docs/controlled-host-task.md)。`host-probe.html` 消费同字节真实
+SDK guest、直接 Rust oracle 和独立故障模块，Node doubles 不代替实际 Chrome 验收。

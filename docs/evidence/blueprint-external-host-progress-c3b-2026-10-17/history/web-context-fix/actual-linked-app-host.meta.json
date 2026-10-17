@@ -1,0 +1,23 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/web-host-context-fix-r01/logs/actual-linked-app-host.json",
+    "bytes": 2650123,
+    "sha256": "b57027a7ccb5b34b11dc1d80325936c8d47cd35ada0d39a54fdda2c4e045666e",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "actual-linked-app-host",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell",
+    "argv": [
+      "node",
+      "--test",
+      "app/cell_editor/web/function-task-host-actual.test.mjs"
+    ],
+    "start_utc": "2026-10-17T01:35:49.011303+00:00",
+    "elapsed_seconds": 3.6923645839997334,
+    "exit": 0,
+    "head": "a5b7f59b2b7dbfeaf76ea9afd9dfac932354dc6a",
+    "source_equal": true,
+    "log_sha256": "6dd0c7557c02dabeefa103f9d49f31a7d74b90fdda8bcd142089e81a3c4a090c"
+  }
+}

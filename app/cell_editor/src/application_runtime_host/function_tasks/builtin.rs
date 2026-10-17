@@ -382,7 +382,12 @@ impl FunctionTaskHost {
         scope: &InvocationScope,
         ticket: HostTaskHandle,
     ) -> Option<&EffectCallId> {
-        self.builtin.call(scope, ticket)
+        self.builtin.call(scope, ticket).or_else(|| {
+            self.pending
+                .get(&ticket)
+                .filter(|p| p.scope == *scope && p.progress.is_some())
+                .map(|p| &p.call)
+        })
     }
     pub(in crate::application_runtime_host) fn begin_builtin(
         &mut self,

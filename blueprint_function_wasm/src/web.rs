@@ -102,6 +102,42 @@ impl WebValidatedModule {
         }
         String::from_utf8(encoded).map_err(|failure| error("cell.wasm.protocol", failure))
     }
+    pub fn validate_host_request(&self, function_id: &str, bytes: &[u8]) -> Result<u32, JsValue> {
+        self.require_profile(crate::section::HOST_TASK_PROFILE)?;
+        let (entry, spec) = self.resolve(function_id)?;
+        cell_blueprint_function::host_task::decode_request(spec, bytes, Default::default())
+            .map_err(node_error)?;
+        Ok(entry)
+    }
+    /// Construct the trusted progress exchange through the same linked module
+    /// factory used by the App; no second WASM instance or global constructor.
+    pub fn host_session(&self, function_id: &str, token: &[u8]) -> Result<WebHostSession, JsValue> {
+        self.require_profile(crate::section::HOST_TASK_PROFILE)?;
+        self.resolve(function_id)?;
+        WebHostSession::new(token)
+    }
+    pub fn validate_host_response(
+        &self,
+        function_id: &str,
+        status: i32,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        self.require_profile(crate::section::HOST_TASK_PROFILE)?;
+        let (_, spec) = self.resolve(function_id)?;
+        let result = cell_blueprint_function::host_task::decode_response(
+            spec,
+            status,
+            bytes,
+            Default::default(),
+        );
+        let (checked, encoded) =
+            cell_blueprint_function::host_task::encode_response(spec, result, Default::default())
+                .map_err(node_error)?;
+        if checked != status {
+            return Err(error("cell.wasm.protocol", "Host Task status differs"));
+        }
+        String::from_utf8(encoded).map_err(|e| error("cell.wasm.protocol", e))
+    }
     /// Strict nominal data path, guarded by the actual frozen typed profile.
     pub fn validate_typed_request(&self, function_id: &str, bytes: &[u8]) -> Result<u32, JsValue> {
         self.require_profile(crate::section::TYPED_PROFILE)?;
@@ -297,4 +333,45 @@ fn transport_table(array: &js_sys::Array, output: bool) -> Result<BTreeMap<u32, 
         table.insert(slot, length as usize);
     }
     Ok(table)
+}
+
+/// One bounded progress exchange owned by the trusted parent executor.
+#[wasm_bindgen]
+pub struct WebHostSession {
+    session: crate::controlled_host::Session,
+    pending: Option<crate::controlled_host::Request>,
+}
+#[wasm_bindgen]
+impl WebHostSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(token: &[u8]) -> Result<WebHostSession, JsValue> {
+        let bytes: [u8; 32] = token
+            .try_into()
+            .map_err(|_| error("cell.wasm.protocol", "Host context must be 32 bytes"))?;
+        let context = crate::controlled_host::Context::new(bytes).map_err(node_error)?;
+        Ok(Self {
+            session: crate::controlled_host::Session::new(context),
+            pending: None,
+        })
+    }
+    pub fn accept_request(&mut self, bytes: &[u8]) -> Result<String, JsValue> {
+        if self.pending.is_some() {
+            return Err(error(
+                "cell.wasm.protocol",
+                "Host reply is still outstanding",
+            ));
+        }
+        let request = self.session.request(bytes).map_err(node_error)?;
+        let guest = request.guest().map_err(node_error)?;
+        self.pending = Some(request);
+        Ok(serde_json::json!({"seq":guest.seq,"completed":guest.completed.to_string(),"total":guest.total.to_string()}).to_string())
+    }
+    pub fn reply(&mut self, accepted: bool) -> Result<Vec<u8>, JsValue> {
+        let request = self
+            .pending
+            .take()
+            .ok_or_else(|| error("cell.wasm.protocol", "no outstanding Host request"))?;
+        let response = request.response(accepted).map_err(node_error)?;
+        Ok(response.guest_bytes().to_vec())
+    }
 }

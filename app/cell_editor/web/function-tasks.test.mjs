@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
+  "\nreturn {submitHostFunctionTask,takeFunctionHostRequest,replyFunctionHostRequest,setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -41,6 +41,7 @@ function harness() {
     invoke(handle, functionId, request, {signal}) {
       return controlled(metrics.invocations, {digest:handle.digest, functionId}, signal);
     }
+    invokeHost(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,hostContext},signal);}
     invokeTyped(handle,functionId,request,{signal}) {return controlled(metrics.invocations,{digest:handle.digest,functionId,typed:true},signal);}
     invokeBuffer(handle,functionId,request,inputs,{signal,outputCapacity}) {
       const copied=inputs.map(input=>({slot:input.slot,bytes:input.bytes.slice(0)}));
@@ -363,4 +364,25 @@ test("running cancellation wake follows actual buffer and typed resource retirem
   h.bridge.cancelFunctionTask(task);assert.equal(wakes,0);await flush();assert.equal(wakes,1);
   h.bridge.setFunctionTaskWake(task,null);h.bridge.closeFunctionTasks(h.host);await flush();assert.equal(wakes,1);
  }
+});
+
+
+test("external Host progress waits for one exact ACK and cancellation seals the callback",async()=>{
+ const h=harness(),token=new Uint8Array(32);token[0]=1;
+ const task=h.bridge.submitHostFunctionTask(h.host,new Uint8Array([1]),"digest","function",new Uint8Array([1]),token);
+ let wakes=0;h.bridge.setFunctionTaskWake(task,()=>wakes++);
+ await h.load();await h.prepare();
+ let completed=false;
+ const waiting=h.metrics.invocations[0].hostContext.onProgress({seq:1,completed:"0",total:"4096"}).then(accepted=>{completed=accepted;});
+ await flush();assert.equal(completed,false);assert.equal(wakes,1);
+ assert.deepEqual(JSON.parse(h.bridge.takeFunctionHostRequest(task)),{seq:1,completed:"0",total:"4096"});
+ assert.equal(h.bridge.takeFunctionHostRequest(task),undefined);
+ assert.throws(()=>h.bridge.replyFunctionHostRequest(task,2,true),/differs/);
+ h.bridge.replyFunctionHostRequest(task,1,true);await waiting;assert.equal(completed,true);
+ assert.throws(()=>h.bridge.replyFunctionHostRequest(task,1,true),/differs/);
+ let denied=null;const pending=h.metrics.invocations[0].hostContext.onProgress({seq:2,completed:"132",total:"4096"}).then(a=>{denied=a;});
+ await flush();h.bridge.cancelFunctionTask(task);await pending;assert.equal(denied,false);
+ assert.equal(h.bridge.takeFunctionHostRequest(task),undefined);
+ assert.throws(()=>h.bridge.replyFunctionHostRequest(task,2,true),/differs/);
+ h.bridge.closeFunctionTasks(h.host);
 });

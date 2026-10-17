@@ -1,0 +1,26 @@
+{
+  "app/cell_editor/web/function-task-host-actual.test.mjs": {
+    "before": null,
+    "after": "4c43e037967289e51637fcbf23c9c22a60378c66abb3a90bc965edc8cc4ba919"
+  },
+  "app/cell_editor/web/function-task-host-integration.test.mjs": {
+    "before": null,
+    "after": "c5a9589c78b0a4d3fd387482986b0fcd37f3e0c3ae5ee5676bc6f00121b3a524"
+  },
+  "blueprint_function_wasm/README.md": {
+    "before": "32f1275dacb8e5edbe31e0bf06f1b15334fa5ebe3e8b23c8a90aad63b97c6e87",
+    "after": "3ff1460ae0fa2d58a87b4087af9188afbc03aae0c2889059bfeb74f40a1644a9"
+  },
+  "blueprint_function_wasm/src/web.rs": {
+    "before": "bb65f86dda58303360fcf521610abc7dea4eaaadd4b50b6af2dcf6dd553d4975",
+    "after": "c2cf824cfff0d80d5841e3955e96db51652efaa5680815fe79cfe7704be46539"
+  },
+  "blueprint_function_wasm/web/runner.js": {
+    "before": "dcf9975947cdce8a6e6628b9b1e8973a369e97f0cfaadd0e374098ddd0d221b5",
+    "after": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53"
+  },
+  "blueprint_function_wasm/web/runner.test.mjs": {
+    "before": "d12df42c799b4dc4e5a6d124fba7fd55fb8bbb26431edf4ab5599e1468540d75",
+    "after": "4dd410b66955782ce88684b3efabfee4765d66bcf72b8635a413e52b31425889"
+  }
+}

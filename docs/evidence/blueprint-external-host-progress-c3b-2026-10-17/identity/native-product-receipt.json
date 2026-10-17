@@ -1,0 +1,78 @@
+{
+  "schema": "cell.m6.c3b.development_products.v1",
+  "created_utc": "2026-10-16T21:34:52.379536+00:00",
+  "scope": "C3b development candidate Native/Bridge/Web Editor frozen; build and metadata/signature verification only",
+  "workspace": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/Cell",
+  "target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "source_head": "854d30065305efd3f7589fcc7de9e844964d793d",
+  "source_dirty": true,
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/source/snapshot.json",
+  "source_snapshot_sha256": "5d748e895b93b64ec989ab6b25364fc3b1237266a0e848497c45f7448d35974d",
+  "full_source_equal": true,
+  "future_phase_absence_checked": true,
+  "native_bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.process.m6c3bv1",
+  "bridge": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge/bin/cell_editor_bridge",
+  "web_dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/web-dist",
+  "helper_sha256": "fa534807bce3d52767c1c1a1722d07b080a2686885608583cf171d1859c97d25",
+  "helper_mode": "reuse original already signed fa53; no helper build/resign",
+  "gates": {
+    "native": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-native-v1.json",
+      "meta_sha256": "84b42da0957909e29d4233dd7ae28a49f0b5d88297a73f163c7ad4d000d11d6b",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-native-v1.log",
+      "raw_log_sha256": "03ae334706541854921aa9f87e318ae49af1f9a666c5ae8a5e372f12fa2fda19",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 103.92800608299149
+    },
+    "bridge": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-bridge-v1.json",
+      "meta_sha256": "bc1739aa1fb2073b80625b797ef8b50ed09b6b351820e942908fecd31806b3f5",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-bridge-v1.log",
+      "raw_log_sha256": "34d0585c6879a3a925fede2dce494e6ea73e14ba4bfb0d482eda2563779dca9e",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 15.749894959008088
+    },
+    "web": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-web-v1.json",
+      "meta_sha256": "294dc10fd6a1130ef538190e7e65fa005efa21cf8c2e5f9b3c1e6bc7370c538b",
+      "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c3b-product-web-v1.log",
+      "raw_log_sha256": "87223bb72e1f222ceb9bb5f3b87817cfda7ec89ca0d532423a6a47c241fb0385",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 721.0330985420005
+    }
+  },
+  "native_verify": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/native-final-verify.json",
+  "bridge_verify": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/bridge-verify.json",
+  "web_verify": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/web-verify.json",
+  "signature_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/signatures.json",
+  "artifact_inventory": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/products-v1/artifact-inventory.json",
+  "artifact_inventory_sha256": "8ae11987607b4c7c7bf2e988fe490989f2ed186501a59d03981b6df4fbfe63eb",
+  "standalone_actual_Chrome_hostprobe": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental-v3/final-probe-receipt.json",
+  "actual_App16_precursor": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c3b-next/supplemental-v3/actual-App16-precursors.json",
+  "pending": [
+    "actual Native App project Run/cold/save/reopen UI",
+    "actual Web Editor formal import/Run/cold/save/reopen UI",
+    "formal version acceptance/Main commit"
+  ],
+  "source_release_requires": "explicit ownership handoff; later phase captures a development snapshot, never pick synthetic source snapshot to Main",
+  "recipe_sha256": {
+    "product-actions.py": "d78cd5f4c0f50a0094c3c7eaa39bd50b312e5a062bd7562fbf542a60c38d145a",
+    "build-web.py": "9119a1c607f137274b3b40d7057b4275b40b0d33b4a8a21fef071a92f904b65c",
+    "web-build-command.json": "01efca7fd8ddc16a973e7db2013a25db199e45700a03129dd3de5c7b940acb44",
+    "finalize-products.py": "4fc829dd0e530191ba06b843b98b954ae37602067472387fe3c8e0f1f8aef59e",
+    "serve-web-editor.py": "3e5c00928905b8129fb5e12e7f7e272ff7cd0c2303701545a3dbb3e9e8b0f862",
+    "README.md": "fe9cb036c0c35fcd02139ce6a4e416f600eb93ef51c06d598a5600fe4b3b16e2"
+  },
+  "verification_receipts_sha256": {
+    "native-final-verify.json": "fb1b3014ba433ff47ece795f0df8d280560eebf62c22e41b7836ee674d0dddbd",
+    "bridge-verify.json": "59358fa2e7364dd87925e3a1390b7f101c905b9981cb3f3cfdb85804ab94d98f",
+    "web-verify.json": "894ee767865edc8bb367964e31bda6bc230fb5a4fbad55e3b909e7247727935b",
+    "signatures.json": "e5e4916b68aad7edd286084c58574ed3555d4f25443ba8d1be699b48a447ae12",
+    "QA-copies.json": "c33cc6dfaecc87b0cb35a7383124b3cca5536947adb14f4b8b10fcc7f9a5b65d",
+    "native-helper-reuse.json": "82a25c60581ed15311ba2a1c1f71e73c1e40e7e9b9b931a39989ca6d10043244"
+  }
+}

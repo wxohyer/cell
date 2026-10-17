@@ -68,9 +68,81 @@ impl ProcessBackend {
         execution_credit: Box<dyn Send>,
         output_credit: Box<dyn Send>,
     ) -> Result<ProcessCall, ProcessError> {
+        self.submit_inner(
+            admission,
+            nonce,
+            module,
+            entry,
+            package_digest,
+            source,
+            request_wire,
+            inputs,
+            execution_credit,
+            output_credit,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_host(
+        &self,
+        admission: Admission,
+        nonce: [u8; 16],
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        package_digest: [u8; 32],
+        source: [u8; 48],
+        request_wire: Vec<u8>,
+        execution_credit: Box<dyn Send>,
+        output_credit: Box<dyn Send>,
+        context: crate::controlled_host::Context,
+    ) -> Result<ProcessCall, ProcessError> {
+        self.submit_inner(
+            admission,
+            nonce,
+            module,
+            entry,
+            package_digest,
+            source,
+            request_wire,
+            BTreeMap::new(),
+            execution_credit,
+            output_credit,
+            Some(context),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn submit_inner(
+        &self,
+        admission: Admission,
+        nonce: [u8; 16],
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        package_digest: [u8; 32],
+        source: [u8; 48],
+        request_wire: Vec<u8>,
+        inputs: BTreeMap<u32, Vec<u8>>,
+        execution_credit: Box<dyn Send>,
+        output_credit: Box<dyn Send>,
+        host: Option<crate::controlled_host::Context>,
+    ) -> Result<ProcessCall, ProcessError> {
+        if (module.section().profile == crate::section::HOST_TASK_PROFILE) != host.is_some() {
+            return Err(protocol("explicit Host profile/context mismatch"));
+        }
         let callable = spec(&module, entry).map_err(|_| protocol("exact entry missing"))?;
         let (control, payloads, output_bytes, output_slots) =
             match module.section().profile.as_str() {
+                crate::section::HOST_TASK_PROFILE => {
+                    if !inputs.is_empty() {
+                        return Err(protocol("Host Task payloads forbidden"));
+                    }
+                    cell_blueprint_function::host_task::decode_request(
+                        callable,
+                        &request_wire,
+                        Default::default(),
+                    )
+                    .map_err(|_| protocol("invalid Host Task scalar request"))?;
+                    (request_wire, inputs, 0, 0)
+                }
                 crate::section::PROFILE => {
                     if !inputs.is_empty() {
                         return Err(protocol("scalar payloads forbidden"));
@@ -132,7 +204,7 @@ impl ProcessBackend {
                 }
                 _ => return Err(protocol("unsupported profile")),
             };
-        let request = Request::new(
+        let mut request = Request::new(
             nonce,
             module.clone(),
             entry,
@@ -141,6 +213,9 @@ impl ProcessBackend {
             control,
         )?
         .with_payload_slots(payloads, output_bytes, output_slots)?;
+        if let Some(context) = host {
+            request = request.with_host(context)?;
+        }
         let task = self
             .supervisor
             .launch(admission, request, execution_credit, output_credit)?;
@@ -182,6 +257,17 @@ pub struct ProcessCall {
     task: ProcessTask,
 }
 impl ProcessCall {
+    pub fn try_host_request(&self) -> Option<crate::controlled_host::Request> {
+        self.task.try_host_request()
+    }
+    pub fn reply_host(
+        &self,
+        request: crate::controlled_host::Request,
+        response: crate::controlled_host::Response,
+    ) -> Result<(), ProcessError> {
+        self.task.reply_host(request, response)
+    }
+
     pub fn set_completion_waker(&self, wake: Option<Arc<dyn Fn() + Send + Sync + 'static>>) {
         self.task.set_completion_waker(wake);
     }
@@ -202,6 +288,15 @@ impl ProcessCall {
                     spec(&self.module, self.entry).map_err(|_| protocol("exact entry missing"))?;
                 let status = transport.status();
                 let outcome = match self.module.section().profile.as_str() {
+                    crate::section::HOST_TASK_PROFILE if transport.payloads().is_empty() => check(
+                        cell_blueprint_function::host_task::decode_response(
+                            callable,
+                            status,
+                            transport.control(),
+                            Default::default(),
+                        ),
+                        CheckedOutcome::Scalar,
+                    )?,
                     crate::section::PROFILE if transport.payloads().is_empty() => check(
                         wire::decode_response(
                             callable,
@@ -374,6 +469,7 @@ fn run_child(
         p::Profile::Scalar => crate::section::PROFILE,
         p::Profile::Typed => crate::section::TYPED_PROFILE,
         p::Profile::Buffer => crate::section::BUFFER_PROFILE,
+        p::Profile::HostTask => crate::section::HOST_TASK_PROFILE,
     };
     if module.section().profile != expected {
         return Err(native_protocol("module profile differs"));
@@ -382,6 +478,31 @@ fn run_child(
     let control = frame(input, p::Kind::Control, nonce)?;
     if control.len() != job.control_bytes as usize {
         return Err(native_protocol("control length differs"));
+    }
+    if job.profile == p::Profile::HostTask {
+        let token = p::read_fixed::<{ crate::controlled_host::TOKEN_BYTES }>(
+            &mut *input,
+            p::Kind::HostContext,
+            nonce,
+        )
+        .map_err(native_protocol)?;
+        let context = crate::controlled_host::Context::new(token).map_err(native_protocol)?;
+        if !frame(input, p::Kind::InputsEnd, nonce)?.is_empty() {
+            return Err(native_protocol("Host Task InputsEnd must be empty"));
+        }
+        let (status, response) = crate::controlled_native::run(
+            &module, job.entry, &control, context, nonce, input, output,
+        )?;
+        return send(
+            output,
+            if status == 1 {
+                p::Kind::CandidateStatus1
+            } else {
+                p::Kind::Candidate
+            },
+            nonce,
+            &response,
+        );
     }
     let mut payloads = p::Payloads::default();
     loop {

@@ -22,3 +22,15 @@ required-features = ["macros"]
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+
+[[example]]
+name = "host_task_guest"
+path = "examples/host_task_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "host_task_vectors"
+path = "examples/host_task_vectors.rs"
+required-features = ["macros"]

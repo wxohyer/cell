@@ -85,6 +85,7 @@ pub(crate) struct LibraryArgs {
     pub guest: bool,
     pub buffer_profile: bool,
     pub typed_profile: bool,
+    pub host_task_profile: bool,
     pub types: Vec<Path>,
 }
 
@@ -433,7 +434,7 @@ impl Parse for FunctionArgs {
                 || capabilities.iter().any(|v| {
                     !matches!(
                         v.value().as_str(),
-                        "cell.diagnostic.log" | "cell.diagnostic.progress"
+                        "cell.diagnostic.log" | "cell.diagnostic.progress" | "cell.host.progress"
                     )
                 }))
         {
@@ -812,6 +813,7 @@ impl Parse for LibraryArgs {
         let mut guest = false;
         let mut buffer_profile = false;
         let mut typed_profile = false;
+        let mut host_task_profile = false;
         let mut types = None;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
@@ -887,7 +889,12 @@ impl Parse for LibraryArgs {
                 "guest" => guest = input.parse::<syn::LitBool>()?.value,
                 "profile" => {
                     let profile: LitStr = input.parse()?;
+                    host_task_profile = profile.value() == "cell.host.task.v1";
                     match profile.value().as_str() {
+                        "cell.host.task.v1" => {
+                            buffer_profile = false;
+                            typed_profile = false;
+                        }
                         "cell.scalar.v1" => {
                             buffer_profile = false;
                             typed_profile = false;
@@ -919,6 +926,12 @@ impl Parse for LibraryArgs {
                 input.parse::<Token![,]>()?;
             }
         }
+        if host_task_profile && !guest {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "Host Task profile requires explicit guest:true",
+            ));
+        }
         if typed_profile && types.is_none() {
             return Err(syn::Error::new(
                 Span::call_site(),
@@ -942,6 +955,7 @@ impl Parse for LibraryArgs {
             guest,
             buffer_profile,
             typed_profile,
+            host_task_profile,
             types: types.unwrap_or_default(),
         })
     }

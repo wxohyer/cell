@@ -1,0 +1,28 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/logs/shared-bindgen.json",
+    "bytes": 2734173,
+    "sha256": "b120143a179439d565b9831a6ebd5666357fd09cc7aa193f5bce9571f4484d45",
+    "role": "compact meta; original full maps retained externally"
+  },
+  "original_json_fields": {
+    "label": "shared-bindgen",
+    "cwd": "/Volumes/App/worktrees/09ff/Cell",
+    "argv": [
+      "wasm-bindgen",
+      "/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/cell_blueprint_function_wasm.wasm",
+      "--target",
+      "web",
+      "--out-name",
+      "cell_blueprint_function_wasm",
+      "--out-dir",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/products-r2/shared-validator"
+    ],
+    "start_utc": "2026-10-17T02:40:37.772864+00:00",
+    "elapsed_seconds": 1.9468437500036089,
+    "exit": 0,
+    "head": "18ae30b2cd4e0f27f6e7a3a70a0ee68c0fabb791",
+    "source_equal": true,
+    "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

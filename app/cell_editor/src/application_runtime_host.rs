@@ -265,7 +265,12 @@ impl ApplicationRuntimeHost {
             .synchronize_gate(session.observe().state);
         self.drain_builtin_diagnostics(session)?;
         self.drain_public_number_tasks(session)?;
-        self.function_tasks.drain(session)
+        self.drain_external_progress(session)?;
+        self.function_tasks.drain(session)?;
+        for (scope, call, failure) in self.function_tasks.take_progress_finished() {
+            self.diagnostics.finish(scope, &call, failure);
+        }
+        Ok(())
     }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
         self.synchronize_gate(session.observe().state)
@@ -869,6 +874,10 @@ impl HostDispatcher for ApplicationRuntimeHost {
             return self
                 .function_tasks
                 .begin_builtin(scope, call, binding, arguments);
+        }
+        if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+        {
+            self.authorize_library_observations(scope, call, binding)?;
         }
         self.function_tasks.begin(scope, call, binding, arguments)
     }

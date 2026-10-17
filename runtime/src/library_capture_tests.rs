@@ -135,6 +135,15 @@ fn fixture_with_capabilities(
     execution: ExecutionLimits,
     capabilities: Vec<String>,
 ) -> Fixture {
+    fixture_with_observation_implementation(capture, ready_items, execution, capabilities, None)
+}
+fn fixture_with_observation_implementation(
+    capture: bool,
+    ready_items: usize,
+    execution: ExecutionLimits,
+    capabilities: Vec<String>,
+    profile: Option<&str>,
+) -> Fixture {
     let mut ids = SequenceIdGenerator::new(206_100_000);
     let library = LibrarySpec {
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
@@ -183,10 +192,19 @@ fn fixture_with_capabilities(
             contract_version: "1.0.0".into(),
             contract_digest: digest.clone(),
         },
-        implementation: ImplementationRef::Builtin {
-            implementation_release: "runtime-test-1".into(),
-            targets: vec![LibraryTarget::Native, LibraryTarget::Web],
-        },
+        implementation: profile.map_or_else(
+            || ImplementationRef::Builtin {
+                implementation_release: "runtime-test-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+            |profile| ImplementationRef::Wasm {
+                package_digest: digest.clone(),
+                module_digest: digest.clone(),
+                entry_key: 0,
+                abi_version: 1,
+                profile: profile.into(),
+            },
+        ),
     };
     let call = Arc::new(
         CompiledLibraryCall::new(reference, &library, &digest, Default::default())
@@ -1105,4 +1123,165 @@ fn library_observation_poll_revalidation_checks_pause_revocation_and_consumed_ti
             .revalidate_library_observation_permit(&permit, &f.host)
             .is_err()
     );
+}
+
+#[test]
+fn external_host_progress_uses_original_opaque_permit_and_exact_profile() {
+    // A Builtin with only the new external capability has a real suspended
+    // ticket, but Runtime must never mint an observation permit for it.
+    let mut unobserved = fixture_with_observation_implementation(
+        false,
+        128,
+        Default::default(),
+        vec![HOST_PROGRESS_CAPABILITY.into()],
+        None,
+    );
+    let ticket = unobserved.start();
+    assert!(
+        unobserved
+            .session
+            .scheduler
+            .host_tickets
+            .contains_key(&ticket)
+    );
+    let task = unobserved
+        .session
+        .scheduler
+        .host_tickets
+        .get(&ticket)
+        .unwrap();
+    assert!(
+        unobserved.session.scheduler.tasks[task]
+            .vm
+            .suspended_library_call()
+            .is_some()
+    );
+    let error = unobserved
+        .session
+        .prepare_library_observation_permit(ticket, &unobserved.host)
+        .unwrap_err();
+    assert_eq!(error.kind, LibraryCallErrorKind::Protocol);
+    assert_eq!(error.code, "cell.library.observation_protocol");
+    assert!(unobserved.host.observations.is_empty());
+
+    for external in [false, true] {
+        let mut capabilities = vec![HOST_PROGRESS_CAPABILITY.into()];
+        if !external {
+            // Mint a legitimate opaque permit through the old log capability.
+            // It must still deny external progress on this Builtin identity.
+            capabilities.push(LIBRARY_LOG_CAPABILITY.into());
+        }
+        let mut f = fixture_with_observation_implementation(
+            false,
+            128,
+            Default::default(),
+            capabilities,
+            external.then_some(HOST_TASK_WASM_PROFILE),
+        );
+        let ticket = f.start();
+        let permit = f
+            .session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .unwrap();
+        let progress = |sequence, completed| LibraryObservation {
+            sequence,
+            kind: LibraryObservationKind::Progress {
+                completed,
+                total: 10,
+                label: "external".into(),
+            },
+        };
+        let accepted = f
+            .session
+            .accept_library_observation(&permit, progress(1, 0), &mut f.host);
+        if !external {
+            assert_eq!(accepted.unwrap_err().kind, LibraryCallErrorKind::Permission);
+            assert!(f.host.observations.is_empty());
+            continue;
+        }
+        accepted.unwrap();
+        assert!(
+            f.session
+                .accept_library_observation(&permit, progress(1, 0), &mut f.host)
+                .is_err()
+        );
+        assert!(
+            f.session
+                .accept_library_observation(&permit, observation_log(2), &mut f.host)
+                .is_err()
+        );
+        f.host.observations_allowed = false;
+        assert_eq!(
+            f.session
+                .accept_library_observation(&permit, progress(2, 1), &mut f.host)
+                .unwrap_err()
+                .kind,
+            LibraryCallErrorKind::Permission
+        );
+        assert_eq!(f.host.observations.len(), 1);
+        f.host.observations_allowed = true;
+        f.session.stop(&mut f.host);
+        assert!(
+            f.session
+                .accept_library_observation(&permit, progress(2, 1), &mut f.host)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn external_host_progress_has_32_events_without_changing_builtin_64_event_limit() {
+    for external in [true, false] {
+        let cap = if external {
+            HOST_PROGRESS_CAPABILITY
+        } else {
+            LIBRARY_PROGRESS_CAPABILITY
+        };
+        let mut f = fixture_with_observation_implementation(
+            false,
+            128,
+            Default::default(),
+            vec![cap.into()],
+            external.then_some(HOST_TASK_WASM_PROFILE),
+        );
+        let ticket = f.start();
+        let permit = f
+            .session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .unwrap();
+        let limit = if external { 32 } else { 64 };
+        for sequence in 1..=limit {
+            f.session
+                .accept_library_observation(
+                    &permit,
+                    LibraryObservation {
+                        sequence,
+                        kind: LibraryObservationKind::Progress {
+                            completed: sequence,
+                            total: 100,
+                            label: "bounded".into(),
+                        },
+                    },
+                    &mut f.host,
+                )
+                .unwrap();
+        }
+        let error = f
+            .session
+            .accept_library_observation(
+                &permit,
+                LibraryObservation {
+                    sequence: limit + 1,
+                    kind: LibraryObservationKind::Progress {
+                        completed: limit + 1,
+                        total: 100,
+                        label: "bounded".into(),
+                    },
+                },
+                &mut f.host,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, LibraryCallErrorKind::Budget);
+        assert_eq!(f.host.observations.len(), limit as usize);
+    }
 }

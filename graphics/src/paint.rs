@@ -28,6 +28,46 @@ fn expand_rect(rect: Rect, amount: f32) -> Rect {
     Rect::from_min_max(rect.min - padding, rect.max + padding)
 }
 
+/// Only cull proven disjoint geometry in the current paint coordinate space. Touching edges,
+/// unbounded captures and invalid/unknown bounds retain the existing paint behavior.
+fn bounds_outside_clip(bounds: Rect, clip: Option<Rect>) -> bool {
+    let Some(clip) = clip else {
+        return false;
+    };
+    if !finite_paint_point(bounds.min)
+        || !finite_paint_point(bounds.max)
+        || bounds.min.x > bounds.max.x
+        || bounds.min.y > bounds.max.y
+        || [clip.min.x, clip.min.y, clip.max.x, clip.max.y]
+            .iter()
+            .any(|value| value.is_nan())
+    {
+        return false;
+    }
+    bounds.max.x < clip.min.x
+        || bounds.min.x > clip.max.x
+        || bounds.max.y < clip.min.y
+        || bounds.min.y > clip.max.y
+}
+
+fn points_outside_clip(points: impl IntoIterator<Item = Vec2>, clip: Option<Rect>) -> bool {
+    if clip.is_none() {
+        return false;
+    }
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for point in points {
+        if !finite_paint_point(point) {
+            return false;
+        }
+        min.x = min.x.min(point.x);
+        min.y = min.y.min(point.y);
+        max.x = max.x.max(point.x);
+        max.y = max.y.max(point.y);
+    }
+    bounds_outside_clip(Rect::from_min_max(min, max), clip)
+}
+
 mod geometry;
 
 use geometry::{
@@ -541,7 +581,7 @@ impl UiMeshBuilder {
         stroke: Option<Stroke>,
         clip: Option<Rect>,
     ) -> &mut Self {
-        if let Some(color) = fill {
+        if let Some(color) = fill.filter(|_| !bounds_outside_clip(rect, clip)) {
             let base = self.mesh.vertices.len() as u32;
             let corners = rect.corners();
             for corner in corners {
@@ -579,6 +619,9 @@ impl UiMeshBuilder {
         data: [f32; 4],
         clip: Option<Rect>,
     ) -> &mut Self {
+        if bounds_outside_clip(rect, clip) {
+            return self;
+        }
         let base = self.mesh.vertices.len() as u32;
         let corners = [
             (
@@ -1030,6 +1073,9 @@ impl UiMeshBuilder {
         let center = (shadow_rect.min + shadow_rect.max) * 0.5;
         let half = size * 0.5;
         let outer = expand_rect(shadow_rect, blur + 1.0);
+        if bounds_outside_clip(outer, clip) {
+            return self;
+        }
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         for position in [
@@ -1072,6 +1118,9 @@ impl UiMeshBuilder {
         let center = (rect.min + rect.max) * 0.5;
         let half = rect.size() * 0.5;
         let outer = expand_rect(rect, feather.max(0.0) * 0.5 + stroke_width * 0.5);
+        if bounds_outside_clip(outer, clip) {
+            return;
+        }
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         let positions = [
@@ -1430,13 +1479,16 @@ impl UiMeshBuilder {
     }
 
     pub fn add_text_quad(&mut self, quad: GlyphQuad) -> &mut Self {
-        let start = self.mesh.glyphs.len();
-        self.mesh.glyphs.push(quad);
-        self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
-        self
+        self.add_glyph(quad)
     }
 
     pub fn add_glyph(&mut self, quad: GlyphQuad) -> &mut Self {
+        if bounds_outside_clip(
+            Rect::from_min_max(quad.min, quad.max),
+            Some(Rect::from_min_max(quad.clip_min, quad.clip_max)),
+        ) {
+            return self;
+        }
         let start = self.mesh.glyphs.len();
         self.mesh.glyphs.push(quad);
         self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
@@ -1813,6 +1865,34 @@ impl UiMeshBuilder {
             return;
         }
 
+        // These are the actual emitted rings, including AA and oversized inset strokes.
+        // Logical shape bounds (or a guessed half-width) cannot safely bound this ink.
+        let fringe = |offset: f32| {
+            if feather <= f32::EPSILON || offset.abs() <= f32::EPSILON {
+                return None;
+            }
+            let offset = if offset >= 0.0 {
+                offset + feather
+            } else {
+                offset - feather
+            };
+            let points = offset_polygon(ring, offset);
+            (points.len() == count).then_some(points)
+        };
+        let outer_feather = fringe(outer_offset);
+        let inner_feather = fringe(inner_offset);
+        if points_outside_clip(
+            outer
+                .iter()
+                .chain(&inner)
+                .chain(outer_feather.iter().flatten())
+                .chain(inner_feather.iter().flatten())
+                .copied(),
+            clip,
+        ) {
+            return;
+        }
+
         let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         for &pos in &outer {
@@ -1840,67 +1920,51 @@ impl UiMeshBuilder {
 
         if feather > f32::EPSILON {
             let transparent = stroke.color.with_alpha(0);
-            if outer_offset.abs() > f32::EPSILON {
-                let outer_feather_offset = if outer_offset >= 0.0 {
-                    outer_offset + feather
-                } else {
-                    outer_offset - feather
-                };
-                let outer_feather = offset_polygon(ring, outer_feather_offset);
-                if outer_feather.len() == count {
-                    let base_feather = self.mesh.vertices.len() as u32;
-                    for &pos in &outer_feather {
-                        self.mesh
-                            .vertices
-                            .push(Vertex::new(pos, transparent).with_clip(clip));
-                    }
-                    for i in 0..count {
-                        let next = (i + 1) % count;
-                        let outer_i = base + i as u32;
-                        let outer_next = base + next as u32;
-                        let feather_i = base_feather + i as u32;
-                        let feather_next = base_feather + next as u32;
-                        self.mesh.indices.extend_from_slice(&[
-                            outer_i,
-                            feather_i,
-                            outer_next,
-                            outer_next,
-                            feather_i,
-                            feather_next,
-                        ]);
-                    }
+            if let Some(outer_feather) = outer_feather {
+                let base_feather = self.mesh.vertices.len() as u32;
+                for &pos in &outer_feather {
+                    self.mesh
+                        .vertices
+                        .push(Vertex::new(pos, transparent).with_clip(clip));
+                }
+                for i in 0..count {
+                    let next = (i + 1) % count;
+                    let outer_i = base + i as u32;
+                    let outer_next = base + next as u32;
+                    let feather_i = base_feather + i as u32;
+                    let feather_next = base_feather + next as u32;
+                    self.mesh.indices.extend_from_slice(&[
+                        outer_i,
+                        feather_i,
+                        outer_next,
+                        outer_next,
+                        feather_i,
+                        feather_next,
+                    ]);
                 }
             }
 
-            if inner_offset.abs() > f32::EPSILON {
-                let inner_feather_offset = if inner_offset >= 0.0 {
-                    inner_offset + feather
-                } else {
-                    inner_offset - feather
-                };
-                let inner_feather = offset_polygon(ring, inner_feather_offset);
-                if inner_feather.len() == count {
-                    let base_feather = self.mesh.vertices.len() as u32;
-                    for &pos in &inner_feather {
-                        self.mesh
-                            .vertices
-                            .push(Vertex::new(pos, transparent).with_clip(clip));
-                    }
-                    for i in 0..count {
-                        let next = (i + 1) % count;
-                        let inner_i = inner_base + i as u32;
-                        let inner_next = inner_base + next as u32;
-                        let feather_i = base_feather + i as u32;
-                        let feather_next = base_feather + next as u32;
-                        self.mesh.indices.extend_from_slice(&[
-                            inner_i,
-                            inner_next,
-                            feather_i,
-                            inner_next,
-                            feather_next,
-                            feather_i,
-                        ]);
-                    }
+            if let Some(inner_feather) = inner_feather {
+                let base_feather = self.mesh.vertices.len() as u32;
+                for &pos in &inner_feather {
+                    self.mesh
+                        .vertices
+                        .push(Vertex::new(pos, transparent).with_clip(clip));
+                }
+                for i in 0..count {
+                    let next = (i + 1) % count;
+                    let inner_i = inner_base + i as u32;
+                    let inner_next = inner_base + next as u32;
+                    let feather_i = base_feather + i as u32;
+                    let feather_next = base_feather + next as u32;
+                    self.mesh.indices.extend_from_slice(&[
+                        inner_i,
+                        inner_next,
+                        feather_i,
+                        inner_next,
+                        feather_next,
+                        feather_i,
+                    ]);
                 }
             }
         }
@@ -2043,6 +2107,10 @@ fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
     let scale = (1.0 / miter.dot(previous_normal).abs().max(1.0e-3)).min(4.0);
     miter * scale
 }
+
+#[cfg(test)]
+#[path = "paint/clipping_tests.rs"]
+mod clipping_tests;
 
 #[cfg(test)]
 mod tests {

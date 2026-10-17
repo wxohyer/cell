@@ -12,6 +12,9 @@ CPU 二维绘制数据、SVG 规范化和有界三角化。依赖 math，不拥�
 - `paint_image::PaintImage`：帧持有共享几何或显式光栅对照；绘制时仅追加四顶点占位，GPU 在原顺序合成。
   准备图像按旋转后四边形的包围盒与 clip 做保守剔除；完全不可见时不保留来源或生成占位网格，
   部分可见仍由原片元裁剪，旋转后进入视口的图像继续绘制。
+  普通矩形填充、采样 quad、analytic 圆角与阴影也按实际发出的外缘剔除；闭合描边联合
+  outer/inner/AA fringe 全部顶点判定，字形按自己的 quad/clip 判定。此过程不跳过 Widget 绘制或
+  改动布局、文本语义和离屏可访问节点；无 clip 的捕获保留完整源网格，局部相交与 AA/阴影外延不裁掉。
 - `legacy::svg_icon`：旧 path SVG 兼容实现。现有直接 SVG 控件继续沿用其受限能力；新消费者使用 SvgDocument。
 - `export`：UiMesh 的 OBJ 调试导出。EUI Widget 快照与 glTF 诊断导出仍归 EUI。
 

@@ -1318,7 +1318,17 @@ mod tests {
         select.render(&mut renderer);
         assert_eq!(renderer.clip_rect(), None);
         let mesh = renderer.into_mesh();
-        let glyphs = &mesh.glyphs[..label.len()];
+        // Only visible label quads enter the mesh. The arrow is painted
+        // separately after restoring the ancestor clip and must remain present.
+        let (glyphs, chrome): (Vec<&cell_graphics::paint::GlyphQuad>, Vec<_>) =
+            mesh.glyphs.iter().partition(|glyph| {
+                glyph.clip_min.y == select.field_bounds.min.y
+                    && glyph.clip_max.y == select.field_bounds.max.y
+            });
+        assert_eq!(chrome.len(), 1);
+        assert!(chrome[0].min.x >= select.field_bounds.max.x - select.style.action_width);
+        assert!(!glyphs.is_empty());
+        assert!(glyphs.len() < label.chars().count());
         let first = &glyphs[0];
         assert!(glyphs.iter().all(|glyph| glyph.min.y == first.min.y));
         assert!(glyphs.iter().all(|glyph| {
@@ -1326,11 +1336,18 @@ mod tests {
                 && glyph.clip_max.y == select.field_bounds.max.y
                 && glyph.clip_max.x <= select.field_bounds.max.x - select.style.action_width
         }));
+        assert!(glyphs.iter().all(|glyph| {
+            glyph.max.x >= glyph.clip_min.x
+                && glyph.min.x <= glyph.clip_max.x
+                && glyph.max.y >= glyph.clip_min.y
+                && glyph.min.y <= glyph.clip_max.y
+        }));
         assert_eq!(
             select.selected_option().map(SelectOption::label),
             Some(label.as_str())
         );
         assert_eq!(select.value(), Some("model"));
+        assert_eq!(select.semantics().value.as_deref(), Some(label.as_str()));
     }
 
     fn keyboard(select: &mut Select, edit: TextEditState) -> SelectEvent {

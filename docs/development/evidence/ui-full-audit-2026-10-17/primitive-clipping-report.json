@@ -1,0 +1,223 @@
+{
+  "baseline": "31b308a5689350935b23ae45d37a528f9c37bf36",
+  "before": {
+    "cases": [
+      {
+        "case": "rect-fill",
+        "vertices": 4,
+        "indices": 6,
+        "glyphs": 0,
+        "cpu_payload_bytes": 248,
+        "compiled_gpu_stream_bytes": 296
+      },
+      {
+        "case": "sampled-quad",
+        "vertices": 4,
+        "indices": 6,
+        "glyphs": 0,
+        "cpu_payload_bytes": 248,
+        "compiled_gpu_stream_bytes": 296
+      },
+      {
+        "case": "analytic-fill-and-stroke",
+        "vertices": 8,
+        "indices": 12,
+        "glyphs": 0,
+        "cpu_payload_bytes": 496,
+        "compiled_gpu_stream_bytes": 592
+      },
+      {
+        "case": "shadow",
+        "vertices": 4,
+        "indices": 6,
+        "glyphs": 0,
+        "cpu_payload_bytes": 248,
+        "compiled_gpu_stream_bytes": 296
+      },
+      {
+        "case": "stroke-middle",
+        "vertices": 16,
+        "indices": 72,
+        "glyphs": 0,
+        "cpu_payload_bytes": 1184,
+        "compiled_gpu_stream_bytes": 1376
+      },
+      {
+        "case": "stroke-inside",
+        "vertices": 12,
+        "indices": 48,
+        "glyphs": 0,
+        "cpu_payload_bytes": 864,
+        "compiled_gpu_stream_bytes": 1008
+      },
+      {
+        "case": "stroke-outside",
+        "vertices": 12,
+        "indices": 48,
+        "glyphs": 0,
+        "cpu_payload_bytes": 864,
+        "compiled_gpu_stream_bytes": 1008
+      },
+      {
+        "case": "glyph",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 1,
+        "cpu_payload_bytes": 52,
+        "compiled_gpu_stream_bytes": 296
+      },
+      {
+        "case": "text-quad",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 1,
+        "cpu_payload_bytes": 52,
+        "compiled_gpu_stream_bytes": 296
+      }
+    ],
+    "totals": {
+      "vertices": 60,
+      "indices": 198,
+      "glyphs": 2,
+      "cpu_payload_bytes": 4256,
+      "compiled_gpu_stream_bytes": 5464
+    },
+    "log_sha256": "8287404a694f6287312da51afd1d651cdfe25c6b0b7ce962d9dcc4e394ca9adb"
+  },
+  "after": {
+    "cases": [
+      {
+        "case": "rect-fill",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "sampled-quad",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "analytic-fill-and-stroke",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "shadow",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "stroke-middle",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "stroke-inside",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "stroke-outside",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "glyph",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      },
+      {
+        "case": "text-quad",
+        "vertices": 0,
+        "indices": 0,
+        "glyphs": 0,
+        "cpu_payload_bytes": 0,
+        "compiled_gpu_stream_bytes": 0
+      }
+    ],
+    "totals": {
+      "vertices": 0,
+      "indices": 0,
+      "glyphs": 0,
+      "cpu_payload_bytes": 0,
+      "compiled_gpu_stream_bytes": 0
+    },
+    "log_sha256": "21b65254530cc6f969abba74cad7c72ac67dc6a30f762563a3a719939aafc0c1"
+  },
+  "gpu_stream_measurement": "CPU mesh counts expanded using existing repr(C) GpuVertex ABI (68 bytes) and glyph 4-vertex/6-index compilation; not a GPU timestamp or independently sampled transfer counter",
+  "validation": {
+    "graphics": {
+      "passed": 64,
+      "failed": 0,
+      "ignored": 0,
+      "log": "primitive-clipping-graphics-after.log"
+    },
+    "eui_before_root_test_update": {
+      "passed": 648,
+      "failed": 1,
+      "ignored": 1,
+      "failure": "Select regression slices first 60 glyphs though only 17 visible glyphs (incl. independent arrow) remain; Root owns cfg(test) correction",
+      "log": "primitive-clipping-eui-after.log"
+    },
+    "gpu": {
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0,
+      "adapter": "Apple M4 / Metal",
+      "elapsed_seconds": 18.03,
+      "log": "primitive-clipping-gpu-after.log"
+    },
+    "eui_final": {
+      "passed": 649,
+      "failed": 0,
+      "ignored": 1,
+      "log": "primitive-final-eui-tests.log"
+    },
+    "components_final": {
+      "passed": 315,
+      "failed": 0
+    },
+    "ui_frontend_final": {
+      "passed": 167,
+      "failed": 0,
+      "ignored": 1
+    },
+    "host_final": {
+      "passed": 7,
+      "failed": 0
+    },
+    "wasm": {
+      "cell_editor_and_ui_showcase": "passed"
+    }
+  },
+  "production_frozen": true,
+  "source_files": [
+    "graphics/src/paint.rs",
+    "graphics/README.md",
+    "graphics/src/paint/clipping_tests.rs"
+  ]
+}

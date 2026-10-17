@@ -167,3 +167,20 @@ Editor 二进制 SHA-256 与正式 Release 逐字节一致，外层深度严格�
 首次资源加载另有10个无输入 Layout，所有滚轮输入帧本身 Layout=0；
 这是缩略图完成触发的另一条刷新链，仍在修正。材质连续切换还发现持久Busy错误，
 也在独立修复。因此本阶段只交付组件库残留债修正，整轮Native验收尚未结束。
+
+## 屏外普通图元的 CPU 剔除
+
+补齐普通填充、采样quad、analytic圆角/阴影、闭合描边和字形的保守clip剔除。
+按实际发出的外缘判定，保留局部相交、AA/阴影外延、无clip捕获和异常坐标的原路径。
+不按Widget bounds跳过子树，不裁掉文本语义或可访问节点。
+
+9个完全屏外图元案例原有60顶点、198索引、2字形，现均为0；
+原CPU payload4256B、按现有GPU顶点ABI计算的stream5464B均归零。
+这些是固定fixture的计数，不是整个编辑器GPU耗时或进程内存结论。
+[实现范围与回归](primitive-clipping-audit.md)、[前后原始计数和验证](primitive-clipping-report.json)。
+
+graphics64通过，Metal image_raster5通过，最终EUI649通过/1忽略、components315通过、
+UI frontend167通过/1忽略、Host7通过、Editor+Showcase wasm检查通过。
+Select旧测试错误假定屏外60字符仍全生成glyph，已调整为检验可见字形与独立箭头；
+完整文本和语义值仍保留。真实Native已检查UI层级、属性、资源列表显示和滚动；
+前述冷缩略图重复Layout仍单独处理，不能由本阶段推导整轮验收完成。

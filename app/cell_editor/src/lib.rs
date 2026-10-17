@@ -52,6 +52,7 @@ pub mod run_input;
 mod run_output;
 mod run_release;
 mod runtime_camera_input;
+pub mod runtime_options;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
@@ -111,6 +112,12 @@ use eui_winit::{PlatformCapabilities, WindowSpec, run_app};
 pub use ui::CellEditor;
 
 pub fn run() -> anyhow::Result<()> {
+    let options = runtime_options::RuntimeOptions::platform().map_err(anyhow::Error::msg)?;
+    run_with_runtime_options(options)
+}
+/// Freeze runtime policy once for this process/page, before opening any Project.
+pub fn run_with_runtime_options(options: runtime_options::RuntimeOptions) -> anyhow::Result<()> {
+    options.freeze().map_err(anyhow::Error::msg)?;
     let platform = PlatformCapabilities::current();
     let mut spec = WindowSpec::new(ui::APPLICATION_NAME, (1440, 900)).with_min_size(900, 620);
     #[cfg(not(target_arch = "wasm32"))]

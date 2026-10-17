@@ -2,7 +2,7 @@
 
 > 日期：2026-10-15。基线 `39fff1666dc8cd613632e152ae2abcb89384308d`。
 > 用户已要求五类全部推进、逐版验收，并已批准本方案“按方案实施，从 M6A 开始”。
-> 当前 M6A 的 compute Task 显式捕获切片已实现并通过双端验收；
+> 2026-10-16 早期阶段快照（以下历史状态保留）：M6A 的 compute Task 显式捕获切片已实现并通过双端验收；
 > [M6B1 受控诊断 Task](blueprint-function-library-m6b1-plan.md)已完成双端验收，见
 > [本版证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
 > [M6B2a 真实 UI 对象绑定](blueprint-function-library-m6b2-plan.md)已完成双端实际验收，见[证据](../evidence/blueprint-ui-value-2026-10-16/README.md)，
@@ -10,6 +10,22 @@
 > Web作者证据限制与Native未知同正文事务单列；M6C–M6E 继续中心验收，M6整体未完成。
 > 总设计见[统一设计](../architecture/blueprint-function-library-design.md)，历史验收见
 > [阶段进展](blueprint-function-library-progress.md)。本方案涉及运行语义与格式，先审查再实施。
+
+## 2026-10-17 本轮交付范围
+
+本轮按版本接入D4同步声明错误、D5受控调试与E4显式实例选择；早期快照不再表示当前阻塞状态。
+[D4证据](../evidence/blueprint-sync-business-d4-2026-10-17/README.md)记录独立错误profile、Capture、
+作者与双端必要流程；[D5证据](../evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)记录原driver epoch、
+暂停/规范四步/Continue/Stop及保存冷开，原来源与失败分别保留。
+[E4证据](../evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)本轮Native两模式六Button/保存冷开与Webr11v1首Fresh/qualified七0、Save冷开/重授/撤权已完成，
+共享Console v2双端无作者页Output选择/Copy及唯一mount0均已验；原Webr10两轮Fresh拒绝、Qualified七0仍各保原产品。
+默认Fresh，显式资格单槽不改权威。Native保持2ms，Web本轮调整为4ms共享advance，
+8192/poll256/epoch/首次工作一次锚定保持，不是每Function续期或性能优化，无ABI/作品迁移。
+
+原D4 Web冷首与保存冷开首Run均有软2ms Timeout，有限独立后继Run成功不能改称冷首通过；
+这属于原2ms政策历史范围，不能以E4新的Web4ms政策重标为通过。系统Timeout不可捕获为Business，
+仍不承诺零超时、硬实时或性能收益。
+本段只陈述本轮已核实阶段，未把路线图其它能力或未来优化宣成完成；历史设计与原验收记录继续保留。
 
 ## 1 本次范围与立项基线
 

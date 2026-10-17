@@ -18,11 +18,24 @@ pub(crate) struct PreparedSyncImplementation {
     pub code: Arc<PlatformCode>,
     pub grant: FunctionExecutionGrant,
 }
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct PreparedSyncLibraries {
+    pub(crate) reuse_mode: cell_blueprint_function_wasm::sync_execution::ReuseMode,
     pub(crate) implementations: Vec<PreparedSyncImplementation>,
 }
+impl Default for PreparedSyncLibraries {
+    fn default() -> Self {
+        Self {
+            implementations: Vec::new(),
+            reuse_mode: crate::runtime_options::frozen().sync_instance_reuse,
+        }
+    }
+}
 impl PreparedSyncLibraries {
+    /// Frozen application-session execution policy; unrelated to author revisions or grants.
+    pub fn reuse_mode(&self) -> cell_blueprint_function_wasm::sync_execution::ReuseMode {
+        self.reuse_mode
+    }
     pub(crate) async fn push(
         &mut self,
         package: &ValidatedPackage,

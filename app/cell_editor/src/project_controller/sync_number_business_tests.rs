@@ -8,7 +8,7 @@ use cell_blueprint_function_wasm::{
 };
 const CODE: &str = "org.cell.qa.sync_number.negative";
 const MESSAGE: &str = "冻结声明：输入必须为非负数";
-fn archive() -> Vec<u8> {
+pub(super) fn archive() -> Vec<u8> {
     let mut library: LibrarySpec = serde_json::from_str(include_str!(
         "../../../../blueprint_definition/fixtures/function_library/scalar-library.json"
     ))

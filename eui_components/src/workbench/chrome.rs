@@ -1,7 +1,83 @@
 use super::*;
 
 impl Workbench {
+    fn remember_activity_selection(&mut self) {
+        self.activity_selection = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+            .map(|activity| {
+                (
+                    activity.active_key().map(str::to_owned),
+                    activity.active_target().unwrap_or_default(),
+                    activity.sidebar_visible(),
+                )
+            });
+    }
+
+    pub(super) fn prepare_activity_event(&mut self, target: WidgetId) {
+        let Some(activity) = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+        else {
+            return;
+        };
+        if activity.id() != target || activity.active_target() != Some(ActivityTarget::Panel) {
+            return;
+        }
+        let Some(selected_panel) = self
+            .panel
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .and_then(SideBarHost::active_key)
+        else {
+            return;
+        };
+        if Some(selected_panel) == activity.active_key() {
+            return;
+        }
+        // An independently selected panel has no active activity yet. Clear only the
+        // stale highlight before the real activity handles input, so choosing the same
+        // old item selects its page instead of emitting a misleading collapse intent.
+        self.activity_bar
+            .as_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<ActivityBar>()
+            .unwrap()
+            .set_active_key(None);
+        self.remember_activity_selection();
+    }
+
+    pub(super) fn sync_changed_activity_selection(&mut self) -> bool {
+        let changed = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+            .is_some_and(|activity| {
+                self.activity_selection.as_ref().is_none_or(|old| {
+                    old.0.as_deref() != activity.active_key()
+                        || old.1 != activity.active_target().unwrap_or_default()
+                        || old.2 != activity.sidebar_visible()
+                })
+            });
+        changed && self.sync_layout_from_activity()
+    }
+
     pub(super) fn sync_activity_from_layout(&mut self) {
+        // Layout visibility is not a new activity choice. Propagate a changed key
+        // before acknowledging it, but do not replay an unchanged key over a tab.
+        let pending_choice = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+            .is_some_and(|activity| {
+                self.activity_selection.as_ref().is_none_or(|old| {
+                    old.0.as_deref() != activity.active_key()
+                        || old.1 != activity.active_target().unwrap_or_default()
+                })
+            });
         if let Some(activity) = self
             .activity_bar
             .as_mut()
@@ -14,6 +90,11 @@ impl Workbench {
                 }
             };
             activity.set_sidebar_visible(visible);
+        }
+        if pending_choice {
+            self.sync_layout_from_activity();
+        } else {
+            self.remember_activity_selection();
         }
     }
 
@@ -41,6 +122,7 @@ impl Workbench {
         if !matched_panel_activity {
             self.sync_activity_from_layout();
         }
+        self.remember_activity_selection();
     }
 
     pub(super) fn sync_bars_from_layout(&mut self) {
@@ -179,6 +261,7 @@ impl Workbench {
             self.dirty = true;
             self.layout_dirty = true;
         }
+        self.remember_activity_selection();
         changed
     }
 

@@ -486,6 +486,8 @@ pub struct Workbench {
     chrome: WorkbenchChrome,
     layout_state: WorkbenchLayoutState,
     activity_bar: Option<WidgetRef>,
+    // Last synchronized activity choice, not an authority over independent panel tabs.
+    activity_selection: Option<(Option<String>, ActivityTarget, bool)>,
     primary_side_bar: WidgetRef,
     editor: WidgetRef,
     secondary_side_bar: WidgetRef,
@@ -584,6 +586,7 @@ impl Workbench {
             chrome: WorkbenchChrome::default(),
             layout_state: WorkbenchLayoutState::default(),
             activity_bar: None,
+            activity_selection: None,
             primary_side_bar,
             editor,
             secondary_side_bar,
@@ -1617,6 +1620,9 @@ impl Widget for Workbench {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Capture {
+            self.prepare_activity_event(ctx.target());
+        }
         if self.exclusive_body.is_some() {
             return;
         }
@@ -1830,7 +1836,7 @@ impl Widget for Workbench {
                 ctx.apply_widget_update(self.update_splitters(interaction));
             }
         }
-        if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
+        if ctx.phase() == UiEventPhase::Bubble && self.sync_changed_activity_selection() {
             ctx.request_layout();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind

@@ -1,0 +1,154 @@
+{
+  "scope": "read-only correction of E4 expected runtime mount result; no product or author repair",
+  "original_seed": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-work-window-fix-r03/app/ReuseQA.cell/Content/New UI.eui",
+  "actual_saved_author_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/qa-copies/E4R6ButtonQA.cell/Content/New UI.eui",
+  "seed_and_actual_original_four_nodes_three_edges_variables_exact_equal": true,
+  "graph": "bpgraph:01a148a9-8243-7942-9e88-f6327b7710b0",
+  "original_mount_entry": "bpnode:01a148a9-8243-7942-9e88-f66570e17c6f",
+  "original_mount_call": "bpnode:01a148a9-82fa-7172-b83d-d6ebc523574c",
+  "retained_override": {
+    "bpport:5ebcd9e3-fc44-5891-b71e-8b99b9f1e7df": {
+      "kind": "number",
+      "value": 3.0
+    }
+  },
+  "effective_connected_variable": {
+    "id": "bpvariable:01a148a9-8767-7b20-b92a-e4eeb39769ed",
+    "name": "E4 actual input",
+    "data_type": "number",
+    "default": {
+      "kind": "number",
+      "value": 0.0
+    }
+  },
+  "original_mount_edges": [
+    {
+      "from_node": "bpnode:01a148a9-8243-7942-9e88-f66570e17c6f",
+      "from_pin": "bppin:8282ddb5-5a70-5d75-9205-4e16449df4a7",
+      "to_node": "bpnode:01a148a9-83b2-71d0-83fa-6c61fcf0e156",
+      "to_pin": "bppin:a73912f3-8bbc-5805-b738-37bb0dd517ef"
+    },
+    {
+      "from_node": "bpnode:01a148a9-82fa-7172-b83d-d6ebc523574c",
+      "from_pin": "bppin:87bca393-7d50-5db6-9b75-28d9d3182b3e",
+      "to_node": "bpnode:01a148a9-83b2-71d0-83fa-6c61fcf0e156",
+      "to_pin": "bppin:30791d7e-bc19-5db9-91f6-89f350d2ba59"
+    },
+    {
+      "from_node": "bpnode:01a148a9-87f4-7002-8d39-690d16368019",
+      "from_pin": "bppin:01a148a9-8870-7a00-9f54-5bf575482d52",
+      "to_node": "bpnode:01a148a9-82fa-7172-b83d-d6ebc523574c",
+      "to_pin": "bppin:6f464e61-2d0c-5cf9-9845-0885a686ddeb"
+    }
+  ],
+  "connection_precedence_source": "editor/blueprint/src/program_compiler.rs:1124-1135 skips default when input connection exists; library_tests.rs:75+ existing override/connection regression",
+  "activate_handler": {
+    "id": "bphandler:01a148d2-58f8-7513-a4c6-9caa8870fc57",
+    "event": "bpevent:01a148d2-58f8-7513-a4c6-9c9e0a47bc44",
+    "graph": "bpgraph:01a148a9-8243-7942-9e88-f6327b7710b0",
+    "entry": "bpnode:01a148d2-58f8-7513-a4c6-9cb405b9e484",
+    "target": "bpbinding:01a148d2-58f8-7513-a4c6-9cccc0814f98",
+    "host_event": "ui.activate"
+  },
+  "activate_target_binding": {
+    "bpbinding:01a148d2-58f8-7513-a4c6-9cccc0814f98": {
+      "kind": "widget",
+      "node": "uinode:01a148d2-4dbf-7921-82b2-04d639c17e9e"
+    }
+  },
+  "new_call": {
+    "id": "bpnode:01a148d2-654e-74c1-ad55-e0de39bedf8d",
+    "template": "library_call",
+    "title": "线性插值",
+    "enabled": true,
+    "property": {
+      "kind": "library_call",
+      "value": {
+        "import": "bplibraryimport:01a148a9-82fa-7172-b83d-d6d3ee97f644",
+        "function_id": "lerp",
+        "input_overrides": {
+          "bpport:5ebcd9e3-fc44-5891-b71e-8b99b9f1e7df": {
+            "kind": "number",
+            "value": 0.0
+          }
+        },
+        "parameter_overrides": {}
+      }
+    },
+    "format_text_arguments": 1,
+    "pins": [
+      "bppin:589055e8-83fa-53e7-88e4-c331b7981a40",
+      "bppin:1a7a5967-59ab-5a7c-a4b0-2ac74a9b2eab"
+    ],
+    "dynamic_pins": [
+      {
+        "id": "bpport:5ebcd9e3-fc44-5891-b71e-8b99b9f1e7df",
+        "label": "起点",
+        "data_type": "number",
+        "direction": "input",
+        "port": "bpport:5ebcd9e3-fc44-5891-b71e-8b99b9f1e7df"
+      },
+      {
+        "id": "bpport:0d1f58dd-bd83-5703-89e4-ae75e6252cd2",
+        "label": "结果",
+        "data_type": "number",
+        "direction": "output",
+        "port": "bpport:0d1f58dd-bd83-5703-89e4-ae75e6252cd2"
+      }
+    ]
+  },
+  "new_print": {
+    "id": "bpnode:01a148e3-88fe-74b0-88f7-bdd31985bf51",
+    "template": "print_string"
+  },
+  "new_button_edges": [
+    {
+      "from_node": "bpnode:01a148d2-58f8-7513-a4c6-9cb405b9e484",
+      "from_pin": "bppin:69bf9db4-8b15-5009-9807-7165a9106861",
+      "to_node": "bpnode:01a148e3-88fe-74b0-88f7-bdd31985bf51",
+      "to_pin": "bppin:87c66a42-c87d-5e9e-9b02-3b0bb54c37a4"
+    },
+    {
+      "from_node": "bpnode:01a148d2-654e-74c1-ad55-e0de39bedf8d",
+      "from_pin": "bppin:1a7a5967-59ab-5a7c-a4b0-2ac74a9b2eab",
+      "to_node": "bpnode:01a148e3-88fe-74b0-88f7-bdd31985bf51",
+      "to_pin": "bppin:21bdeb01-1c0c-5a0b-bafc-259ff0b56491"
+    }
+  ],
+  "previous_expected": [
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "correct_expected": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "actual_r06": "only oneConsole0; consistent with mount alone, not accepted sixButton events",
+  "error_class": "acceptance expected-value derivation error; no demonstrated author/production graph defect",
+  "old_contract_and_receipts": "preserved unchanged; this correction supersedes expectation only",
+  "coordinate_scope": {
+    "observer": "runtime region local logical units, not native screenshot/window pixels",
+    "render_source": "application_run_surface.rs:410 translates by live.regions rect.min; pointer route subtracts rect.min at601",
+    "initial_project_bounds_source": "ui/application_run.rs:1490 excludes Workbench title_bar_height",
+    "reported_running_screenshot": "acceptance agent observed original CUA tool image2880x1800, Button physical bboxx0..145/y70..137; not separately saved",
+    "reported_actual_clicks": [
+      36,
+      51
+    ],
+    "candidate_physical_center": [
+      72,
+      103
+    ],
+    "unverified": "CUA native window-relative Vec2 units not independently proven from saved schema; next Run needs saved live screenshot and explicit coordinate mapping, no blind retry"
+  }
+}

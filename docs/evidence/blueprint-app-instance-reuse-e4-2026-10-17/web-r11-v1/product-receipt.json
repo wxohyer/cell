@@ -1,0 +1,125 @@
+{
+  "scope": "E4 r11 Run output panel stability UI candidate; original r10 backend matrix/diagnostics retained under original scope, new UI acceptance pending",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/source.json",
+  "source_sha256": "803acfe7526247d535968b4eed083f8ccf89657facc4076b001578aac346672f",
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/logs/Web-Editor-product.json",
+  "gate_sha256": "83e3252bb0f86297e9b581f8c14605873f2c18804d83a1a6e5708b6b99d4d526",
+  "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist",
+  "assets": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/app-icons/apple-touch-icon.png",
+      "relative": "app-icons/apple-touch-icon.png",
+      "size": 37195,
+      "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/app-icons/favicon.png",
+      "relative": "app-icons/favicon.png",
+      "size": 1442,
+      "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/app-icons/favicon.svg",
+      "relative": "app-icons/favicon.svg",
+      "size": 715,
+      "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell-function-wasm/animator-task.js",
+      "relative": "cell-function-wasm/animator-task.js",
+      "size": 1338,
+      "sha256": "cbe36851a1aa7041d7dc5cc698586f61b859ccb1e9a9c50abdb6f3b9d05504be"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell-function-wasm/host-task.js",
+      "relative": "cell-function-wasm/host-task.js",
+      "size": 1390,
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell-function-wasm/number-task.js",
+      "relative": "cell-function-wasm/number-task.js",
+      "size": 1333,
+      "sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell-function-wasm/runner.js",
+      "relative": "cell-function-wasm/runner.js",
+      "size": 68146,
+      "sha256": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell-function-wasm/worker.js",
+      "relative": "cell-function-wasm/worker.js",
+      "size": 23137,
+      "sha256": "d4d0052e68d1ef5c0974910671a8c5e54302c2b1918cf2068cb376ac2da4fc16"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell_editor-ff2b22abe5e1774c.js",
+      "relative": "cell_editor-ff2b22abe5e1774c.js",
+      "size": 224424,
+      "sha256": "61e594a381cc449f7129adbc360aead647f4596780368a1b920fb888679db691"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/cell_editor-ff2b22abe5e1774c_bg.wasm",
+      "relative": "cell_editor-ff2b22abe5e1774c_bg.wasm",
+      "size": 101513522,
+      "sha256": "2b4d5268a8860d6e72d467fd2b205839e34fc70c8238222a7327cbd24cb5b612"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/index.html",
+      "relative": "index.html",
+      "size": 13015,
+      "sha256": "aebc1b8e504b74eca54a0d7e04a52c1081b13df6e4556c3a7b774c45447fc5bf"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "relative": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "size": 557,
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "relative": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "size": 22482,
+      "sha256": "65118c348b52a2d8f5aca3d9cb81dd0af7b1afcd6ce2a0169292df6b4fc97496"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/products/web-dist/web-splash-cosmic-ark-v7.png",
+      "relative": "web-splash-cosmic-ark-v7.png",
+      "size": 2077087,
+      "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903"
+    }
+  ],
+  "serve_url": "http://127.0.0.1:18210/",
+  "serve_argv": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/serve-web.py"
+  ],
+  "qa": "formal saved own phase QA; E4 uses authored new seed37 Button project with mount precedence correction; never D3 plain30 for E4",
+  "acceptance": "two modes actual policy/Console stability, visible zero and select-Copy; retain original r10 Fresh deadline evidence and Qualified7zero, no backend component matrix repetition",
+  "QA_current_source_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-core-timeout-diagnostic-r10/qa-source-current-r01.json",
+  "qa_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/qa-copies/E4NewSeedButtonQA.cell",
+  "qa_correction": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e4-main-closeout-prep-r01/mount-precedence-correction.json",
+  "expected_outputs": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "modes": {
+    "Fresh": "http://127.0.0.1:18210/",
+    "qualified-one-slot": "http://127.0.0.1:18210/?sync_reuse=qualified-one-slot"
+  },
+  "scheduling_policy": {
+    "Web_shared_advance_ms": 4,
+    "Native_shared_advance_ms": 2,
+    "instruction_total": 8192,
+    "poll_cap": 256,
+    "epoch_once_anchor_no_renewal": true
+  },
+  "profile": "unchanged r08/r09 web-dev global2 SDK3 Core3, assertions and overflow true; Native products unchanged"
+}

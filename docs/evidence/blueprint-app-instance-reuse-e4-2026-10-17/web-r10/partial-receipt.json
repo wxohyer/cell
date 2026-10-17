@@ -1,0 +1,101 @@
+{
+  "status": "r10-frozen-partial-Fresh-two-soft-deadline-events-Qualified-seven0",
+  "product_delivery": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-core-timeout-diagnostic-r10/delivery.json",
+  "module": "cell_editor-2e4984479f79b0ea_bg.wasm",
+  "budget_policy": "original Web2ms; not r11 Web4ms",
+  "qa_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r10/web/qa/E4NewSeedButtonQA.cell",
+  "qa_files": 61,
+  "project": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+  "UI_asset": "asset:01a148a9-822a-7641-b4b1-c6c67a165902",
+  "package_prefix": "04b6a693e747",
+  "Fresh": [
+    {
+      "run": "908b9da8d0ae",
+      "real_Button_events_sent": 6,
+      "visible_zero_count": 6,
+      "failed_Button_event": 6,
+      "error": "system original advance Deadline",
+      "core_gate": {
+        "stage": "check",
+        "overdue_us": 4650,
+        "state": 4,
+        "execution": 0,
+        "slice": 2
+      },
+      "sdk_timing_us": {
+        "stage": "instance_setup",
+        "wall": 1935,
+        "admission_elapsed": 5385,
+        "pre_instance": 195,
+        "instance": 2755,
+        "guest": null
+      }
+    },
+    {
+      "run": "90f295c05d1b",
+      "only_authorized_newRun_control": true,
+      "real_Button_events_sent": 6,
+      "visible_zero_count": 6,
+      "failed_Button_event": 1,
+      "error": "system original advance Deadline",
+      "core_gate": {
+        "stage": "check",
+        "overdue_us": 695,
+        "state": 4,
+        "execution": 0,
+        "slice": 2
+      },
+      "sdk_timing_us": {
+        "stage": "instance_setup",
+        "wall": 1980,
+        "admission_elapsed": 2590,
+        "pre_instance": 40,
+        "instance": 2500,
+        "guest": null
+      }
+    }
+  ],
+  "Qualified": {
+    "URL": "http://127.0.0.1:18210/?sync_reuse=qualified-one-slot",
+    "run": "669e6ca62874",
+    "real_Button_events": 6,
+    "console_zeros": 7,
+    "owner": "66bb969ccc5d/1",
+    "normal_stop": true
+  },
+  "all_runs_normal_stop": true,
+  "author_writes": 0,
+  "input_contract": {
+    "CSS": [
+      1710,
+      896
+    ],
+    "canvas_backing": [
+      3420,
+      1792
+    ],
+    "button_target_CSS": [
+      36,
+      51
+    ],
+    "each_event_separate_tool_with_AX_or_screenshot_frame": true,
+    "no_public_frame_id_claim": true
+  },
+  "Output_bug": "without active author page, view Output was reset toProject on Bubble; opening existing NewUI author page allowed stable selection/copy; Root confirmed production fix pending",
+  "stale_clipboard_file": "fresh-copy-stale-D5-clipboard.txt intentionally preserved, not E4 evidence",
+  "full_Web_query_or_instance_machine_identity": false,
+  "remaining": "r11 new Web4ms policy+Output fix actual two modes/savecold/grant; no further2ms Runs authorized",
+  "files_sha256": {
+    "qualified-seven-zero.png": "eeb1bd723ac0c7e47fa7cf9f9fd9daba29e98d0b71d8638492b37041761f45a8",
+    "tab-current-target.png": "dca2ae75b132aa417ae1410e9ea04806875deb73f418da59a3362521f6dfb553",
+    "fresh-copy-stale-D5-clipboard.txt": "ad154d82da8273fb6142b24fb23f456fb27b398745e67c94eec1e12c35b55017",
+    "fresh-runtime-button.png": "d761d27c1898cf7639f0c7886a54d85712a0710e5ee9dbb3a8e0210de5d2e03b",
+    "fresh-original-and-control.png": "fac979efb7fb172d646b1307acccdb18d06583d0ac5a41744b93f8b25aeea4af",
+    "copy-receipt.json": "6f45cac43a3665483d697b10fcd25c70ebca04af1cc3edf002034feb52154fb2",
+    "qualified-raw.txt": "394af52f0bf22dd586498be35c2d8d84ac7cdb9acf73baecbf8d5c8d4eaa2f18",
+    "cdp-current-target.png": "f61ca111aba7e50d0d1f3b7712ba5cf4463902374fe1fda02d6db998a5a1adf4",
+    "after-stop-project-panel.png": "65d8393676856ca84d19d1a62fce8d6cf07e65a52e1b08d248b81fc043c0bb8c",
+    "fresh-six-events-with-timeout.png": "4856af97d6d50d2e77a1b4c1e5a8b1de93007d7eb77f301d4a27020e3a6dd549",
+    "fresh-original-and-control-raw.txt": "31455b6cd26d782219bbdb7e6fe6b7e3a415d5311ed3768b9e9558349e9c0e1c"
+  }
+}

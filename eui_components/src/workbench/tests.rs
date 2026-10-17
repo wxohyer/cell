@@ -3300,3 +3300,314 @@ fn bounded_inspector_ancestor_slots_preserve_active_workbench_and_sidebar_struct
         }
     }
 }
+
+#[test]
+fn independent_output_panel_survives_real_input_and_project_activity_reselects_then_toggles() {
+    fn pointer(
+        scene: &mut UiScene,
+        size: Vec2,
+        position: Vec2,
+        down: bool,
+        up: bool,
+    ) -> eui::UiFrame {
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: down,
+                    released: up,
+                }),
+                pointer_pressed: down,
+                ..UiInput::default()
+            },
+        )
+    }
+    fn click(scene: &mut UiScene, size: Vec2, point: Vec2) -> eui::UiFrame {
+        pointer(scene, size, point, true, false);
+        pointer(scene, size, point, false, true)
+    }
+    fn panel_state(scene: &UiScene, root: WidgetId) -> (String, bool) {
+        scene
+            .with_widget(root, |widget| {
+                let w = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    w.panel()
+                        .as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .unwrap()
+                        .active_key()
+                        .unwrap()
+                        .to_owned(),
+                    w.layout_state().panel_visible,
+                )
+            })
+            .unwrap()
+    }
+    let document = eui::Button::new("Documents");
+    let document_id = document.id();
+    let mut log = crate::LogView::new();
+    log.set_rows((1..=9).map(|n| {
+        crate::LogEntry::new(
+            n,
+            crate::LogKind::Info,
+            format!("console original line {n}: 7"),
+        )
+    }));
+    log.set_follow_tail(false);
+    let log_id = log.id();
+    let mut panel = SideBarHost::new();
+    let panel_id = panel.id();
+    panel.add_page("project", "PROJECT", Box::new(document));
+    panel.add_page("run-output", "OUTPUT", Box::new(log));
+    assert!(panel.set_active_key("project"));
+    let mut primary = SideBarHost::new();
+    primary.add_page("structure", "STRUCTURE", Box::new(Label::new("author")));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "structure",
+        "Structure",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.add_item(
+        ActivityItem::new("project", "Project", ActivityIcon::glyph("P"))
+            .with_target(ActivityTarget::Panel),
+    );
+    activity.set_active_key(Some("project"));
+    let editor = Label::new("editor background");
+    let editor_id = editor.id();
+    let mut w = Workbench::new(
+        Box::new(primary),
+        Box::new(editor),
+        Box::new(Label::new("secondary")),
+        Box::new(panel),
+    );
+    w.set_activity_bar(Some(Box::new(activity)));
+    let root = w.id();
+    let size = Vec2::new(1710.0, 896.0);
+    let mut scene = UiScene::new(w);
+    scene.update(size, UiInput::default());
+    assert_eq!(panel_state(&scene, root), ("project".into(), true));
+
+    // Same programmatic operation as View -> Output; Output has no ActivityItem.
+    scene.with_widget_mut(panel_id, |widget| {
+        assert!(
+            widget
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>()
+                .unwrap()
+                .set_active_key("run-output")
+        );
+    });
+    scene.update(size, UiInput::default());
+    let background = scene
+        .with_widget(editor_id, |widget| {
+            let bounds = widget.bounds();
+            (bounds.min + bounds.max) * 0.5
+        })
+        .unwrap();
+    // The editor Label does not consume the event. Its real Bubble reaches Workbench.
+    pointer(&mut scene, size, background, false, false);
+    assert_eq!(
+        panel_state(&scene, root),
+        ("run-output".into(), true),
+        "an unrelated background Bubble must preserve the independent Output page"
+    );
+    let point = scene
+        .with_widget(log_id, |widget| {
+            let log = widget.as_any().downcast_ref::<crate::LogView>().unwrap();
+            log.bounds().min
+                + Vec2::new(
+                    log.style().message_offset + 10.0,
+                    log.style().content_padding + log.style().row_height * 0.5,
+                )
+        })
+        .unwrap();
+    pointer(&mut scene, size, point, false, false);
+    assert_eq!(panel_state(&scene, root), ("run-output".into(), true));
+    let clicked = click(&mut scene, size, point);
+    assert!(!clicked.actions.iter().any(|a| a.source == document_id));
+    assert_eq!(panel_state(&scene, root), ("run-output".into(), true));
+    let selected = scene
+        .with_widget(log_id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<crate::LogView>()
+                .unwrap()
+                .selected_original_text(4096)
+        })
+        .unwrap();
+    assert!(selected.is_some_and(|text| text.contains("console original line")));
+    scene.request_focus_next(); // Tab traverses the active tree, not the hidden Project page.
+    scene.update(size, UiInput::default());
+    assert_eq!(panel_state(&scene, root), ("run-output".into(), true));
+
+    let project_activity = scene
+        .with_widget(root, |widget| {
+            let bar = widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            let r = bar.item_bounds_for_key("project").unwrap();
+            (r.min + r.max) * 0.5
+        })
+        .unwrap();
+    let selected_project = click(&mut scene, size, project_activity);
+    assert_eq!(panel_state(&scene, root), ("project".into(), true));
+    assert!(
+        selected_project
+            .actions
+            .iter()
+            .any(|a| a.kind == UiActionKind::SelectionChanged)
+    );
+    click(&mut scene, size, project_activity);
+    assert_eq!(panel_state(&scene, root), ("project".into(), false));
+    click(&mut scene, size, project_activity);
+    assert_eq!(panel_state(&scene, root), ("project".into(), true));
+
+    // A real panel tab selection is independent too, even with Project highlighted.
+    let output_tab = scene
+        .with_widget(panel_id, |widget| {
+            let tabs = widget
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap()
+                .tabs();
+            let page = tabs
+                .pages()
+                .iter()
+                .find(|p| p.key() == Some("run-output"))
+                .unwrap();
+            let r = tabs.tab_bounds(page.id()).unwrap();
+            (r.min + r.max) * 0.5
+        })
+        .unwrap();
+    click(&mut scene, size, output_tab);
+    pointer(&mut scene, size, point, false, false);
+    assert_eq!(panel_state(&scene, root), ("run-output".into(), true));
+
+    // Existing programmatic ActivityBar choices still synchronize on the next input.
+    scene.with_widget_mut(root, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<Workbench>()
+            .unwrap()
+            .activity_bar_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<ActivityBar>()
+            .unwrap()
+            .set_active_key(Some("structure"));
+    });
+    pointer(&mut scene, size, point, false, false);
+    scene
+        .with_widget(root, |widget| {
+            let w = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert_eq!(
+                w.primary_side_bar()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap()
+                    .active_key(),
+                Some("structure")
+            );
+            assert!(w.layout_state().primary_side_bar_visible);
+            assert_eq!(
+                w.panel()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap()
+                    .active_key(),
+                Some("run-output")
+            );
+        })
+        .unwrap();
+}
+
+#[test]
+fn activity_initial_and_programmatic_choices_propagate_before_visibility_acknowledges_them() {
+    for target in [ActivityTarget::PrimarySideBar, ActivityTarget::Panel] {
+        let mut primary = SideBarHost::new();
+        primary.add_page("first", "FIRST", Box::new(Label::new("first")));
+        primary.add_page("second", "SECOND", Box::new(Label::new("second")));
+        let mut panel = SideBarHost::new();
+        panel.add_page("first", "FIRST", Box::new(Label::new("first")));
+        panel.add_page("second", "SECOND", Box::new(Label::new("second")));
+        let mut activity = ActivityBar::new();
+        for key in ["first", "second"] {
+            activity.add_item(
+                ActivityItem::new(key, key, ActivityIcon::glyph("A")).with_target(target),
+            );
+        }
+        activity.set_active_key(Some("second"));
+        let mut w = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(panel),
+        );
+        w.set_activity_bar(Some(Box::new(activity)));
+        let root = w.id();
+        let size = Vec2::new(1200.0, 800.0);
+        let mut scene = UiScene::new(w);
+        scene.update(size, UiInput::default());
+        let point = scene
+            .with_widget(root, |widget| {
+                let r = widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .region_bounds(WorkbenchRegion::Editor);
+                (r.min + r.max) * 0.5
+            })
+            .unwrap();
+        let move_input = UiInput {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        };
+        scene.update(size, move_input.clone());
+        let selected = |scene: &UiScene| {
+            scene
+                .with_widget(root, |widget| {
+                    let w = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                    let host = match target {
+                        ActivityTarget::PrimarySideBar => w.primary_side_bar(),
+                        ActivityTarget::Panel => w.panel(),
+                    };
+                    host.as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .unwrap()
+                        .active_key()
+                        .unwrap()
+                        .to_owned()
+                })
+                .unwrap()
+        };
+        assert_eq!(selected(&scene), "second");
+        scene.with_widget_mut(root, |widget| {
+            let w = widget.as_any_mut().downcast_mut::<Workbench>().unwrap();
+            w.activity_bar_mut()
+                .unwrap()
+                .as_any_mut()
+                .downcast_mut::<ActivityBar>()
+                .unwrap()
+                .set_active_key(Some("first"));
+            let other = match target {
+                ActivityTarget::PrimarySideBar => WorkbenchRegion::Panel,
+                ActivityTarget::Panel => WorkbenchRegion::PrimarySideBar,
+            };
+            w.set_region_visible(other, false);
+        });
+        scene.update(size, move_input);
+        assert_eq!(selected(&scene), "first");
+    }
+}

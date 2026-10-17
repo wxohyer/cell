@@ -14,6 +14,9 @@ impl CellEditor {
             && current != Some((old.0, old.1))
         {
             self.function_execution_approvals.revoke_project(old.0);
+            if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                live.host.retire_revoked_sync_instances();
+            }
             self.function_libraries.detach();
             self.function_catalog_scope = None;
             self.function_catalog_retries = 0;
@@ -219,6 +222,9 @@ impl CellEditor {
             crate::function_package_execution::FunctionPackageExecutionAction::Revoke => {
                 self.function_execution_approvals
                     .revoke(intent.project, &intent.package_digest);
+                if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                    live.host.retire_revoked_sync_instances();
+                }
                 Ok("已撤销此函数包执行授权；尚未接纳的运算会取消".into())
             }
         }

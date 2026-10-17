@@ -1,0 +1,66 @@
+{
+  "scope": "E4r11v2 UI initialization/Output stability candidate; actual Webpending; originalv1 two modes backend4ms exact-source results preserved",
+  "head": "c46aba502643a73902081da507b7bee8fb71d8ad",
+  "module": [
+    {
+      "relative": "cell_editor-4f65ded1d99c205_bg.wasm",
+      "url": "http://127.0.0.1:18210/cell_editor-4f65ded1d99c205_bg.wasm",
+      "status": 200,
+      "size": 101514102,
+      "sha256": "22018654e1c514ee9c612b221979265519f9791f82fcd3c0eb3a2a82c96b982e",
+      "content_type": "application/wasm"
+    }
+  ],
+  "server_session": 36339,
+  "modes": {
+    "Fresh": "http://127.0.0.1:18210/",
+    "qualified-one-slot": "http://127.0.0.1:18210/?sync_reuse=qualified-one-slot"
+  },
+  "files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/source.json",
+      "sha256": "02e43b8dbbd20411952892f8d179b4d657c8dddb0fcea38c1838857f51221b1f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/incremental.patch",
+      "sha256": "36da041dbe7eb55ddc167a62d4caa1a10f56a664b894268fefe49e1482ff09d5"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/web-product-receipt.json",
+      "sha256": "e3eab9965019411ff3b9bfb7f3139236425566a5598f601b276582dbe33ad2e2"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/server-change.json",
+      "sha256": "b89456dc12092d6d6ebdbf657094df9fa59c7f0bb9957d1e0fb51bbe33f989fa"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/server-change-http14.json",
+      "sha256": "e0b26d8dab32d3bac8223271813d4e615b3c7987be1b7cd728e8f48c1c3aa13f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/logs/Web-Editor-product.json",
+      "sha256": "c81d73a6ccaf0fb55983a0c2a872bbbc1567bd10414f67a9788f95a4313bed55"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/actual-UI-recompile-proof.json",
+      "sha256": "b709d67f77289a7c3643efb7f5415e79b1ef1ffa67e4ebdcaff56465cfc8f9da"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/shared-UI8-inheritance.json",
+      "sha256": "b415d998143e74bf111d7f8ce33a6cc3f40ed5536ee90f673ce34373ae93b1a4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/shared-causal-supplement-reference.json",
+      "sha256": "34378b2cf4b7b9af06baef96f3345cf9e99024b8edd2d4ced3925b55d9a2c8e4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11-v2/shared-policy1-inheritance.json",
+      "sha256": "0b1bdbae2aca0edccf721e9f3a62efbaae23d48f994ec3ced2d6a5e14938b3ce"
+    }
+  ],
+  "QA_current_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-core-timeout-diagnostic-r10/qa-source-current-r01.json",
+  "tests": "UI8+policy1 actual Native shared logic inherited under exact respective source scope; later cfgtest causal supplement separate, not part productc46testbytes; no new Webunit/backend matrix run",
+  "actual_remaining": "only UI initialization/nondefault selection and Output stable/visible0/selectCopy; do not repeat backend sixevents",
+  "policy": "same Web4ms/Native2ms asv1,8192/256/epoch/onceanchor unchanged",
+  "build_state": "BASE/build idlehold; no further Cargo"
+}

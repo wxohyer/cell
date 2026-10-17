@@ -1183,3 +1183,11 @@ M6D5 [同步Function调试](docs/sync-debug-budget.md)沿用现有暂停/步入/
 旧Native r03完整Debug/13项与新r06普通7/父2项分别留源；Webr10规范高层4步单7/手动Stop、
 独立Continue Run7、Save冷开普通7已取得实际证据。原Deadline与unknown3不改绿、不猜因果；
 Web无机器clock/完整作者查询，原空白Runtime图不称可见7。见[本阶段证据](../../docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
+
+
+M6E4 [App同步实例复用](docs/sync-instance-reuse.md)默认Fresh，显式qualified-one-slot按完整身份保留单槽。
+Native r06两模式/保存冷开与Web r11v1首两模式七0、Save冷开/重授/撤权均已实际完成，内部1+5只引组件1。
+共享Console修复保独立Output选择及Activity初始化，v2双端无作者页Output真实选择/Copy及唯一mount0已验，不改挂旧后端结果。
+平台政策Native2ms/Web4ms跨builtin+sync共享advance，8192/poll256/epoch/onceanchor保持，无call续期或性能收益。
+原Web2ms typed拒绝保历史；37为最初无Button导出，当前保存Button源61文件。见
+[E4证据](../../docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。

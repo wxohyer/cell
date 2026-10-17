@@ -70,7 +70,19 @@ pub(super) fn build_from_archive(
     AssetId,
     blueprint_editor::LibraryCatalogEntry,
 ) {
-    let (temp, mut controller, asset) = fixture();
+    build_from_archive_in_fixture(archive, fixture())
+}
+/// Reuse the same formal import/author/save recipe with a real owning asset.
+pub(super) fn build_from_archive_in_fixture(
+    archive: Vec<u8>,
+    fixture: (tempfile::TempDir, ProjectController, AssetId),
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    blueprint_editor::LibraryCatalogEntry,
+) {
+    let (temp, mut controller, asset) = fixture;
     let project = controller.current_project_id().unwrap();
     let (_, revision, _) = controller.application_run_source().unwrap();
     let result = controller.import_function_package(
@@ -121,9 +133,16 @@ pub(super) fn build_from_archive(
         .id;
     let input = derive_port_id(
         entry.library.namespace,
-        "affine",
+        &entry.reference.identity.function_id,
         CallablePortRole::Input,
-        "a",
+        &entry
+            .library
+            .functions
+            .iter()
+            .find(|spec| spec.id == entry.reference.identity.function_id)
+            .unwrap()
+            .inputs[0]
+            .key,
     )
     .unwrap();
     edit(
@@ -153,9 +172,16 @@ pub(super) fn build_from_archive(
     );
     let output = derive_port_id(
         entry.library.namespace,
-        "affine",
+        &entry.reference.identity.function_id,
         CallablePortRole::Output,
-        "result",
+        &entry
+            .library
+            .functions
+            .iter()
+            .find(|spec| spec.id == entry.reference.identity.function_id)
+            .unwrap()
+            .outputs[0]
+            .key,
     )
     .unwrap();
     let output_pin = node

@@ -1,0 +1,79 @@
+{
+  "status": "r11-v1 necessary actual complete; v2 UI-only followup separate",
+  "product_delivery": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-web-run-output-stability-r11/delivery.json",
+  "module": "cell_editor-ff2b22abe5e1774c_bg.wasm",
+  "policy": {
+    "Web_advance_wall_ms": 4,
+    "Native_advance_wall_ms": 2,
+    "execution_budget": 8192,
+    "poll_interval": 256,
+    "onceanchor_no_renew": true,
+    "policy_change_not_performance_optimization": true
+  },
+  "project": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+  "UIasset": "asset:01a148a9-822a-7641-b4b1-c6c67a165902",
+  "QA": "same origin saved full61 Button project; no reimport or author writes",
+  "modes": [
+    {
+      "mode": "Fresh",
+      "URL": "http://127.0.0.1:18210/",
+      "run": "f5702541d496",
+      "owner": "9ba199f94be8/1",
+      "Button_events": 6,
+      "console_zeros": 7,
+      "first_run": true,
+      "normal_stop": true,
+      "raw": "fresh-seven-zero-raw.txt"
+    },
+    {
+      "mode": "qualified-one-slot",
+      "URL": "http://127.0.0.1:18210/?sync_reuse=qualified-one-slot",
+      "run": "0c061711bbf9",
+      "owner": "0c2b7dec03f7/1",
+      "Button_events": 6,
+      "console_zeros": 7,
+      "first_run": true,
+      "normal_stop": true,
+      "raw": "qualified-seven-zero-raw.txt"
+    }
+  ],
+  "Output_fix_actual": {
+    "no_active_author_page": true,
+    "activity_project_before": true,
+    "View_Output_then_next_real_LogView_input_stays_Output": true,
+    "select_all_Copy_original_success": true,
+    "both_modes": true
+  },
+  "save_cold": {
+    "manual_project_save": true,
+    "normal_reload_Open_same_project_exact_regrant": true,
+    "cold_first_run": "374740759d78",
+    "console_zeros": 2,
+    "real_Button_events": 1,
+    "normal_stop": true,
+    "visible_Button_hierarchy_preserved": true,
+    "screenshot": "cold-mount-button-zero.png"
+  },
+  "revoke": {
+    "exact_package": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+    "next_preparation": "terminal approval required denial; no guest",
+    "screenshot": "revoke-denied.png"
+  },
+  "unknowns_limits": [
+    "No full Web author/history/cursor Query or machine BehaviorInstance ID; same visible Run/Owner and actual events, formal backend1+5 separate.",
+    "Original Web2ms r10 Fresh timeouts preserved under original product/policy; not relabeled4ms green.",
+    "New UI-v2 initialization/output-only product needs narrow followup, no repeat backend full modes."
+  ],
+  "old2ms_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r10/web/partial-receipt.json",
+  "files_sha256": {
+    "cold-mount-button-raw.txt": "b0c1f215aeb5ed5755bbe92d54071d40995e474840f8e30e22bfc8b63f166fe6",
+    "qualified-output-stable-selected.png": "e932d42f1d3ba851cdc4f103661eaedb4f1398f3524d929669e803b4d2090003",
+    "cold-mount-button-zero.png": "53344dd434605c95cd964109affc644f107c6656aafbb7b4db6ad35079c52979",
+    "revoke-denied.png": "ea4a9d04abd97564ba57ea4af5e29ad4a5544030a46819ea6dbaf7e3a7b05917",
+    "cold-revoke-raw.txt": "3756f502c94ea3b3ab746ce543366681b05e1bd71186bf948b0f187e01b0e792",
+    "cold-author-Button.png": "c629a1b14d7fb6f094eabcc6f7f10e5a31bf5e19d15b2907612e9f6df4b77a1f",
+    "fresh-seven-zero-raw.txt": "6d94f01b75cc11463d84e14e6c23580244ad9f1e28bbe31c39223ab13aeb245f",
+    "fresh-output-stable-selected.png": "5a84fa1c19a51336e843af422ab27f8e21d4b7d974b86052db9044779c7396e7",
+    "qualified-seven-zero-raw.txt": "dece5a8ed8cfb2ada68f073045af11985c358ca297f3dc7df2121751c52dfef3"
+  }
+}

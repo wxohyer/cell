@@ -199,6 +199,13 @@ impl LibraryAdvanceDriver {
     }
 }
 
+// App platform scheduling policy; one shared window per original advance.
+// Instruction/poll limits and the first-actual-work anchor remain unchanged.
+#[cfg(target_arch = "wasm32")]
+const LIBRARY_ADVANCE_WALL: std::time::Duration = std::time::Duration::from_millis(4);
+#[cfg(not(target_arch = "wasm32"))]
+const LIBRARY_ADVANCE_WALL: std::time::Duration = std::time::Duration::from_millis(2);
+
 pub(crate) struct BuiltinAdvanceBudget {
     remaining: usize,
     work_deadline: Option<web_time::Instant>,
@@ -249,12 +256,18 @@ impl BuiltinAdvanceBudget {
         self.work_deadline_at(web_time::Instant::now())
     }
     fn work_deadline_at(&mut self, now: web_time::Instant) -> Option<web_time::Instant> {
+        self.work_deadline_for_wall_at(now, LIBRARY_ADVANCE_WALL)
+    }
+    #[inline(always)]
+    fn work_deadline_for_wall_at(
+        &mut self,
+        now: web_time::Instant,
+        wall: std::time::Duration,
+    ) -> Option<web_time::Instant> {
         if self.remaining == 0 {
             return None;
         }
-        let deadline = *self
-            .work_deadline
-            .get_or_insert_with(|| now + std::time::Duration::from_millis(2));
+        let deadline = *self.work_deadline.get_or_insert_with(|| now + wall);
         (now < deadline).then_some(deadline)
     }
     pub(crate) fn work_allowance(&mut self) -> usize {
@@ -289,6 +302,75 @@ mod tests {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
 
     #[test]
+    fn platform_wall_policies_share_epoch_anchor_and_instruction_exhaustion() {
+        use std::time::Duration;
+        for millis in [2, 4] {
+            let wall = Duration::from_millis(millis);
+            let mut driver = LibraryAdvanceDriver::default();
+            let mut budget = BuiltinAdvanceBudget::default();
+            let first_work = web_time::Instant::now() + Duration::from_secs(30);
+            assert_eq!(budget.work_deadline_for_wall_at(first_work, wall), None);
+            driver.begin_frame();
+            let epoch = driver.work_epoch().unwrap();
+            budget.begin_for_epoch(epoch);
+            // Empty/control turns reserve identity/credit but never anchor a clock.
+            for _ in 0..2 {
+                budget.begin_for_epoch(driver.work_epoch().unwrap());
+                assert_eq!(
+                    budget.snapshot_for_test(),
+                    (Some(epoch.sequence), 8192, None)
+                );
+            }
+            let deadline = budget.work_deadline_for_wall_at(first_work, wall).unwrap();
+            assert!(budget.consume(256));
+            budget.begin_for_epoch(epoch);
+            // Re-entering through another trusted slice does not extend the window,
+            // even if a different policy duration were supplied after anchoring.
+            assert_eq!(
+                budget.work_deadline_for_wall_at(
+                    first_work + Duration::from_millis(1),
+                    Duration::from_secs(1)
+                ),
+                Some(deadline)
+            );
+            assert_eq!(
+                budget.work_deadline_for_wall_at(first_work + Duration::from_millis(2), wall),
+                if millis == 4 { Some(deadline) } else { None }
+            );
+            assert_eq!(budget.remaining, 8192 - 256);
+            assert_eq!(budget.work_deadline_for_wall_at(deadline, wall), None);
+            budget.begin_for_epoch(epoch);
+            assert_eq!(
+                budget.work_deadline_for_wall_at(deadline + Duration::from_secs(1), wall),
+                None
+            );
+            assert_eq!(budget.work_deadline, Some(deadline));
+            driver.end_frame();
+            driver.begin_frame();
+            let next = driver.work_epoch().unwrap();
+            assert_ne!(next, epoch);
+            budget.begin_for_epoch(next);
+            assert_eq!(
+                budget.snapshot_for_test(),
+                (Some(next.sequence), 8192, None)
+            );
+            let next_work = first_work + Duration::from_secs(2);
+            let next_deadline = budget.work_deadline_for_wall_at(next_work, wall).unwrap();
+            assert_eq!(next_deadline.duration_since(next_work), wall);
+            assert!(!budget.consume(257));
+            for _ in 0..32 {
+                assert!(budget.consume(256));
+            }
+            assert_eq!(budget.remaining, 0);
+            assert_eq!(budget.work_deadline_for_wall_at(next_work, wall), None);
+            budget.begin_for_epoch(next);
+            assert_eq!(budget.work_deadline_for_wall_at(next_work, wall), None);
+            assert_eq!(budget.work_deadline, Some(next_deadline));
+            assert!(!budget.consume(1));
+        }
+    }
+
+    #[test]
     fn service_debug_and_two_normal_advances_share_one_original_epoch() {
         let mut driver = LibraryAdvanceDriver::default();
         let mut budget = BuiltinAdvanceBudget::default();
@@ -302,7 +384,7 @@ mod tests {
         let original_deadline = budget.work_deadline_at(service_at).unwrap();
         assert_eq!(
             original_deadline.duration_since(service_at),
-            std::time::Duration::from_millis(2)
+            LIBRARY_ADVANCE_WALL
         );
         assert!(budget.consume(256));
         let consumed = budget.snapshot_for_test();
@@ -325,10 +407,7 @@ mod tests {
         );
         let next_work = original_deadline + std::time::Duration::from_secs(30);
         let deadline = budget.work_deadline_at(next_work).unwrap();
-        assert_eq!(
-            deadline.duration_since(next_work),
-            std::time::Duration::from_millis(2)
-        );
+        assert_eq!(deadline.duration_since(next_work), LIBRARY_ADVANCE_WALL);
         assert!(deadline > original_deadline);
         driver.end_frame();
     }
@@ -347,10 +426,7 @@ mod tests {
         budget.begin_for_epoch(epoch);
         let first_work = web_time::Instant::now() - std::time::Duration::from_secs(1);
         let expired = budget.work_deadline_at(first_work).unwrap();
-        assert_eq!(
-            expired.duration_since(first_work),
-            std::time::Duration::from_millis(2)
-        );
+        assert_eq!(expired.duration_since(first_work), LIBRARY_ADVANCE_WALL);
         budget.begin_for_epoch(epoch);
         assert_eq!(budget.work_deadline, Some(expired));
         assert_eq!(budget.work_allowance(), 0);
@@ -486,10 +562,7 @@ mod tests {
         let deadline = budget
             .work_deadline_at(factory)
             .expect("armed factory admission");
-        assert_eq!(
-            deadline.duration_since(factory),
-            std::time::Duration::from_millis(2)
-        );
+        assert_eq!(deadline.duration_since(factory), LIBRARY_ADVANCE_WALL);
         assert_eq!(budget.remaining, 8192);
     }
 

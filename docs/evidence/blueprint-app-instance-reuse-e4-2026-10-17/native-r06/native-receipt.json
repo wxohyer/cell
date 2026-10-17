@@ -1,0 +1,83 @@
+{
+  "status": "native-required-actual-complete-web-pending",
+  "artifact": {
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "executable_sha256": "4a15fd8ff348107a83cba7ec01eacac4f71f32487bb5b71b9c8c195c9ac5c590",
+    "bridge": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+    "bridge_sha256": "ccd261866fe65215a24a787c310770b78058100eab29b269a857d0106588dde3",
+    "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e4-native-prelink-opt3-r06/handoff.json",
+    "product_receipt_sha256": "15a7669605050efa9e911b4d6d1c28d854f0f2309ae9a02d18e36ca7f5341542",
+    "contract_sha256": "96efafaedb0af8004ab173c384d669589aa4ec82bfbffffc7d40dabd4e8b706d",
+    "engine_sha256": "53990e8a0412c95965edc32e1c043c405dffcdb5f4c2503698a7fc46a93f8e94",
+    "client_sha256": "1200931d0d94eb25c49e0260698ac11322d1a1a2c25747de05c329d0e1c3a583",
+    "script_sha256": "e37a66a10504b71c650a6a148134dd384f9daabd348d894ae07b27940f965921",
+    "qa_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/qa-copies/E4R6ButtonQA.cell"
+  },
+  "mode_processes": {
+    "fresh": {
+      "run": "bprun:01a1493a-0b81-7e31-a764-eafc5a361577",
+      "mouse_events": 6,
+      "visible_zero_count": 7,
+      "normal_stop": true,
+      "normal_quit_exit": 0,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/fresh-corrected-six-events.png"
+    },
+    "qualified-one-slot": {
+      "run": "bprun:01a14941-b076-7263-95c1-e7347afe2501",
+      "mouse_events": 6,
+      "visible_zero_count": 7,
+      "normal_stop": true,
+      "normal_quit_exit": 0,
+      "same_instance_before_after": true,
+      "faulted_instances_after": 0,
+      "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/qualified-six-events.png",
+      "warning": "Audio Xrun buffer underrun/overrun separately visible"
+    }
+  },
+  "mouse_coordinates_screenshot_pixels": [
+    72,
+    103
+  ],
+  "expectation_correction": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e4-main-closeout-prep-r01/mount-precedence-correction.json",
+  "old_missed_inputs": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/fresh-partial-receipt.json",
+  "qualified_author_full_query_equal": true,
+  "saved_baseline": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-qualified-r06/saved-baseline.json",
+  "saved_revision": {
+    "project": 8,
+    "document": 17,
+    "dirty": false
+  },
+  "cold": {
+    "pid": 65507,
+    "instance": "5d55cd2c-d0fb-4263-9302-f24f25f5c08e",
+    "same_process_no_restart": true,
+    "original_discovery_delay_record_retained": true,
+    "normal_open_and_exact_regrant": true,
+    "complete_author_equal_saved_before_after": true,
+    "run": "bprun:01a14947-426a-7b23-b69e-423f4556e88a",
+    "visible_console_values": [
+      0,
+      0
+    ],
+    "real_button_events": 1,
+    "normal_stop": true,
+    "screenshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/e4/acceptance-r06/cold-mount-button-zero.png",
+    "journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/runs/native-qualified-cold-r06/journal.json"
+  },
+  "limits": "GUI七0不代表内部created/reused；正式组件1+5另scope。旧错误mount3预期/六miss/未grant failed operation均保留。",
+  "cleanup": {
+    "d4_r06_normal_quit_exit": 0,
+    "d5_r06_normal_quit_exit": 0,
+    "old_e4_r03_process_absent": true,
+    "e4_r06_pid65507_kept_stopped": true
+  },
+  "files_sha256": {
+    "fresh-corrected-six-events.png": "6d62fe949a91270372e676957ff90eebbdd6963bb274b65b4cf620bf333f498c",
+    "qualified-six-events.png": "f324f744c295893dcd095d6c0e2a03331370701751ae15ee88e3fe7705f0d6ec",
+    "cold-mount-button-zero.png": "ced33ac353cd2de94ba5550c26aadf5ec6f47f251b4469c27482cdc2d28460f8",
+    "qualified-seven-zero-top.png": "158bd4b4325a0f4ee4073d1f1bcc385551bc1f1c15fff33a3a8ba674d302b393",
+    "qualified-running.png": "2d052215c09893d6a0fadaa77eabbe1962e231e410f384c1279b8050508e5bfd",
+    "fresh-six-clicks-actual-console.png": "da3212cc06739aaa31030a77a976b62e86f5c8f1b1451609dfefb339ffb3c85f",
+    "fresh-corrected-running.png": "f21c892902d105aa2d150dfab41c3d50f66f636b1e3ae0815d8b0f49d1a5b3c8"
+  }
+}

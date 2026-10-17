@@ -1,0 +1,9 @@
+开始：运行 · New UI.eui  ·  UI · New UI.eui · Run:4356e406af99 · Owner:— · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:4356e406af99 · Owner:be1c96032e6d/1 · Asset:c6c67a165902
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+声音输出警告：Audio Xrun: A buffer underrun or overrun occurred.  ·  应用 · 声音输出设备 · Run:4356e406af99 · Owner:— · Asset:—
+运行已停止，记录已保留。  ·  UI · New UI.eui · Run:4356e406af99 · Owner:— · Asset:c6c67a165902

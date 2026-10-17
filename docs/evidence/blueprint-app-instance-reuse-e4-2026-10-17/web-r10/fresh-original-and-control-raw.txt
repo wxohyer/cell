@@ -1,0 +1,18 @@
+开始：运行 · New UI.eui  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:— · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:e088535dcbd5/1 · Asset:c6c67a165902
+cell.library.sync_timeout: original application advance deadline expired; core_gate={stage:check,overdue_us:4650,state:4,execution:0,slice:2}; web_sync_diagnostic={sdk_kind:Deadline,sdk_message:invocation expired during instance setup; host_timing={stage:instance_setup,wall_us:1935,admission_elapsed_us:5385,sdk_pre_instance_us:195,instance_us:2755,guest_us:null},execution:0,slice:2}  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:— · Asset:c6c67a165902
+运行已停止，记录已保留。  ·  UI · New UI.eui · Run:908b9da8d0ae · Owner:— · Asset:c6c67a165902
+开始：运行 · New UI.eui  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:— · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+cell.library.sync_timeout: original application advance deadline expired; core_gate={stage:check,overdue_us:695,state:4,execution:0,slice:2}; web_sync_diagnostic={sdk_kind:Deadline,sdk_message:invocation expired during instance setup; host_timing={stage:instance_setup,wall_us:1980,admission_elapsed_us:2590,sdk_pre_instance_us:40,instance_us:2500,guest_us:null},execution:0,slice:2}  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:— · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+0  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:91132caacebd/1 · Asset:c6c67a165902
+运行已停止，记录已保留。  ·  UI · New UI.eui · Run:90f295c05d1b · Owner:— · Asset:c6c67a165902

@@ -26,6 +26,7 @@ mod library_public_number;
 mod library_scene_animator;
 mod library_sync_number;
 mod library_ui_value;
+mod sync_instance_factory;
 pub(crate) use library_object_access::{
     PublicNumberAccessSnapshot, SceneAnimatorAccess, SceneAnimatorAccessSnapshot,
     UiValueAccessSnapshot,
@@ -179,6 +180,21 @@ impl ApplicationRuntimeHost {
                 .into(),
         })
     }
+    pub(crate) fn retire_revoked_sync_instances(&mut self) {
+        self.sync_number.retire_revoked();
+    }
+    #[cfg(test)]
+    pub(crate) fn sync_instance_statistics(
+        &self,
+    ) -> cell_blueprint_function_wasm::sync_execution::Statistics {
+        self.sync_number.statistics()
+    }
+    #[cfg(test)]
+    pub(crate) fn sync_last_metrics(
+        &self,
+    ) -> Option<&cell_blueprint_function_wasm::sync_execution::CallMetrics> {
+        self.sync_number.last_metrics()
+    }
     pub(crate) fn synchronize_gate(
         &mut self,
         state: RunState,
@@ -203,6 +219,7 @@ impl ApplicationRuntimeHost {
             .collect::<Vec<_>>();
         for owner in closed {
             self.function_tasks.retire_owner(owner);
+            self.sync_number.retire_owner(owner);
             self.diagnostics.retire_owner(owner);
             self.scene_host.retire_owner(owner);
             self.owners.remove(&owner);
@@ -805,14 +822,18 @@ impl HostDispatcher for ApplicationRuntimeHost {
         input: f64,
         meter: LibrarySyncMeter,
     ) -> Result<f64, LibraryCallError> {
-        self.authorize_library_call(scope, binding)?;
-        let deadline = self.builtin_advance.work_deadline().ok_or_else(|| {
-            LibraryCallError::new(
+        if let Err(error) = self.authorize_library_call(scope, binding) {
+            self.sync_number.retire_instances();
+            return Err(error);
+        }
+        let Some(deadline) = self.builtin_advance.work_deadline() else {
+            self.sync_number.retire_instances();
+            return Err(LibraryCallError::new(
                 LibraryCallErrorKind::Timeout,
                 "cell.sync.advance_expired",
                 "original application advance has no remaining work admission",
-            )
-        })?;
+            ));
+        };
         self.sync_number
             .invoke(scope, call, binding, input, meter, deadline)
     }
@@ -1053,6 +1074,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
     fn retire_owner(&mut self, owner: OwnerHandle) {
         self.diagnostics.retire_owner(owner);
         self.function_tasks.retire_owner(owner);
+        self.sync_number.retire_owner(owner);
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);

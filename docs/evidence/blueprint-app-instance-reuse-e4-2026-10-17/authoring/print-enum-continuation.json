@@ -1,0 +1,22 @@
+{
+  "scope": "external enum correction after exact terminal Failed prepare; no RPC or QA writes",
+  "source_discovery_operation": "cde6f6ba-bfcf-4568-9c35-b3c1f2827388",
+  "source_discovery_journal_key": "read-0088-create-print-discover",
+  "legal_enum": "blueprint.output.print_string",
+  "owner_source": "2743045b37c52617025ef5a396a2ebdeee15ba03:editor/blueprint/src/semantics.rs NodeTemplate::PrintString registry",
+  "failed_operation": "fa21e712-1cb9-4254-8a1f-bd9e7506796b",
+  "failed_receipt": {
+    "error": {
+      "code": "invalid_request",
+      "message": "invalid choice for blueprint.node_kind"
+    },
+    "state": "failed"
+  },
+  "old_script_sha256": "c533f8ea9c49d7ab1be06690f7e62e4177cf532d2c46dcbea7221279601bbd5f",
+  "new_script_sha256": "e37a66a10504b71c650a6a148134dd384f9daabd348d894ae07b27940f965921",
+  "new_step": "create-print-r02",
+  "prior_four_completed_steps_preserved": true,
+  "repair_tool": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/e4-author-driver-r01/print-enum-r02/continue_failed_print.py",
+  "AST": true,
+  "RPC": false
+}

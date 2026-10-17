@@ -21,13 +21,17 @@
 
 - 原包来源、发布、模块、入口和合同必须匹配；同名或同摘要的另一资源不能替代当前绑定来源。
 - D3不提供同步业务错误捕获；权限、预算、取消、trap与非法输出按原系统错误处理。
-- Native/Web当前使用 Fresh 实例。准备阶段编译模块，同步求值不等待 Worker或Promise；
-  不能将模块缓存称为实例复用。
+- D3 r3使用Fresh实例。当前App仍默认Fresh，后续[E4显式单槽选择](sync-instance-reuse.md)另列完整身份与清理条件；
+  准备阶段编译模块，同步求值不等待Worker或Promise，不能将模块缓存称为实例复用。
 - 同一次advance首次真实factory/poll/sync admission才锚定2ms，后续工作共享原截止、不续期；
   空队列不计时，8192步预算保持。2ms是检查点之间的预算，不是任意实例化/导出调用可抢占的硬实时保证。即使普通输入，也可能在执行检查点因原截止被拒绝。
 
+上述2ms为D3 r3的原验收政策；当前App在[E4平台政策](sync-instance-reuse.md)中区分Native2ms与Web4ms，
+均跨builtin/同步Function共享原advance且不按call续期，8192/poll256/epoch保持，原D3失败记录不重标。
+
 底层证书与受限guest规则见[同步profile合同](../../../blueprint_function_wasm/docs/sync-number-function-d2.md)。
-本版不扩大到D4错误分支、D5调试预算接线或E4实例复用。
+D3原阶段记录不扩大到[D4错误分支](sync-number-business-errors.md)、[D5调试预算](sync-debug-budget.md)
+或[E4实例复用](sync-instance-reuse.md)，后续接入与实际证据在各阶段单列。
 
 ## 验证记录
 

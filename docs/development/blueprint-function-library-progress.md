@@ -9,6 +9,8 @@
 > B2b 已完成分层回归、Native/Web v3 实际运行与保存冷重开；B2c 已完成本版双端功能运行与保存冷开，
 > Web作者操作/Query限制与Native未知同正文事务另列；M6C–M6E 正集中验收，M6整体保持开放。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
+> 上述M6早期快照保留；2026-10-17本轮D4/D5必要流程已提交，E4后端双端及共享Console最终双端实际已完成，
+> 详见文末对应阶段。路线图其它能力不据此关闭，冷首2ms拒绝与性能结论限制保持。
 
 ## 2026-10-13 基线同步
 
@@ -1168,3 +1170,29 @@ Webr10 served18210的本阶段必要实际已完成：规范高层4Step866353b60
 history/cursor，不借Native补填；2ms/8192不变，无硬实时或全部Run成功保证。
 用法见[同步调试](../../app/cell_editor/docs/sync-debug-budget.md)，
 范围见[本阶段证据](../evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6E4 App显式同步实例复用（必要实际与共享Console收口）
+
+D5正式e562ff4c后接13个App Rust/Python路径，保D4预链接/lease/profile/Hostbindings/诊断与D5driver；
+另接批准的App policy1file及Workbench UI3file。Main17code对最终Native2bad/Webc46各16全文件相等，
+两例外分别是cfgwasm失败detail和cfgtest-only causal补充，不称全workspace或新Main二进制等价。
+默认Fresh；显式资格单槽按完整Run/Owner/Instance/source/grant保留，原VM最终门、累计账本与退池保持。
+
+Root已向用户明确平台政策：Native仍2ms，Web改4ms跨builtin/sync共享advance，8192/poll256/epoch/一次锚定
+保持，不按call续期，非性能优化，无ABI/作品迁移。原Webr10两Fresh各六0+一typed Deadline、Qualified七0保历史；
+D4/D5旧2ms结果不改绿。确定性双策略1/0、UI相关8/0及后继直接Bubble因果旧0/1→真重编新1/0分源，不叠总数。
+
+Native旧274同binary7/0、新r06组件1/0、两模式同Run六Button七0及fullauthor/保存冷开各留原scope；
+内部Fresh6/qualified1+5只引组件1。Webr11v1源3a9c首Freshf570/Qualified0c06各七0/Stop、无active作者页Output
+选Copy稳定，Save/cold3747两0、精确重授与撤权拒绝完成。Webv2源c46仅UI补验：唯一mount4a4d输出0/Stop，
+真实Move/press/release/SelectAllCopy仍Output，不重标或重跑v1后端。Nativev2唯一4356e406af99 mount0/Stop、无作者页Output真实点击/SelectAll/Copy持续稳定，OS原文匹配。
+其9条含6AudioXrun INFO；旧65507 Quit超时unknown未重发/kill/删lock，不称无诊断或crash。
+
+共享Console修复使Activity变化才覆盖panel，记忆前先传播未处理选择，保Project重选/toggle/初始化。
+原UI红3387/3389是初始fixture；真正旧生产3411背景Move/Bubble因果红另列，0.66s旧artifact复测不算通过。
+当前Button Web源61，NativeR6快照63排两lease后61/61同；37仅最初无Button导出。mount变量default0连线优先override3，
+P8D17clean、SavedHeadg8保持。Web无fullquery/history/cursor/机器Instance，GUI七0不推内部池计数。
+原坐标miss/首3误期/遗漏grantFailed不重放/43s发现延迟及AudioXrun各保原件，不称crash或Bridge缺功能。
+不保证零超时、硬实时、无条件冷可用或性能收益。见[App用法](../../app/cell_editor/docs/sync-instance-reuse.md)和
+[E4最终证据](../evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。

@@ -1,0 +1,333 @@
+//! Platform-neutral per-invocation identity, cancellation and semantic budgets.
+//! No guest state or application authority is minted by these data/guard types.
+use crate::sync_policy::{
+    CertifiedSyncModule, MAX_EXECUTION_UNITS, MAX_INIT_UNITS, MAX_OUTPUT_BYTES, OUTPUT_BYTES,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+    time::Duration,
+};
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+use wasm_bindgen::prelude::wasm_bindgen;
+
+pub(crate) const MAX_FUEL: u64 = 64_000_000;
+pub(crate) const MAX_WALL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReuseMode {
+    #[default]
+    Fresh,
+    /// One idle Store/Instance, restricted to the frozen exact caller identity.
+    QualifiedOneSlot,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureKind {
+    Identity,
+    Permission,
+    Input,
+    Budget,
+    Fuel,
+    Deadline,
+    Cancelled,
+    Trap,
+    Protocol,
+    Unavailable,
+}
+#[derive(Clone, Debug)]
+pub struct SyncError {
+    pub kind: FailureKind,
+    pub gas_used: u32,
+    pub gas_remaining: u32,
+    pub initialization_remaining: u64,
+    pub output_remaining_bytes: u32,
+    pub message: String,
+}
+impl fmt::Display for SyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.kind, self.message)
+    }
+}
+impl std::error::Error for SyncError {}
+pub(crate) fn error(kind: FailureKind, message: impl AsRef<str>) -> SyncError {
+    SyncError {
+        kind,
+        gas_used: 0,
+        gas_remaining: 0,
+        initialization_remaining: 0,
+        output_remaining_bytes: 0,
+        message: message.as_ref().chars().take(1024).collect(),
+    }
+}
+
+/// Data supplied by the application's current authority adapter, never by a guest.
+/// The binding includes package/original module/contract/entry/policy/derived bytes.
+/// These opaque owner/source bytes do not mint a Run, grant, ticket, or TypeSource.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallIdentity {
+    pub(crate) binding: String,
+    owner: [u8; 96],
+    source: [u8; 48],
+    grant_generation: u64,
+}
+impl CallIdentity {
+    pub fn new(
+        cert: &CertifiedSyncModule,
+        owner: [u8; 96],
+        source: [u8; 48],
+        grant_generation: u64,
+    ) -> Result<Self, SyncError> {
+        if grant_generation == 0 {
+            return Err(error(FailureKind::Identity, "zero grant generation"));
+        }
+        Ok(Self {
+            binding: cert.binding_digest().into(),
+            owner,
+            source,
+            grant_generation,
+        })
+    }
+    pub fn binding_digest(&self) -> &str {
+        &self.binding
+    }
+    pub fn owner(&self) -> &[u8; 96] {
+        &self.owner
+    }
+    pub fn source(&self) -> &[u8; 48] {
+        &self.source
+    }
+    pub fn grant_generation(&self) -> u64 {
+        self.grant_generation
+    }
+    /// Only immutable Run/Owner/Instance identity belongs in an idle pool key.
+    /// InvocationId and TaskId are deliberately absent from this retained value.
+    pub fn reuse_scope(&self) -> CallScope {
+        let mut owner = [0; 64];
+        owner.copy_from_slice(&self.owner[..64]);
+        CallScope {
+            binding: self.binding.clone(),
+            owner,
+            source: self.source,
+            grant_generation: self.grant_generation,
+        }
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallScope {
+    binding: String,
+    owner: [u8; 64],
+    source: [u8; 48],
+    grant_generation: u64,
+}
+impl CallScope {
+    pub fn accepts(&self, identity: &CallIdentity) -> bool {
+        self.binding == identity.binding
+            && self.owner == identity.owner[..64]
+            && self.source == identity.source
+            && self.grant_generation == identity.grant_generation
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthorizationStage {
+    BeforeExecution,
+    BeforeAcceptance,
+}
+/// Synchronous debits against the caller's existing VM/Run budget. A false return
+/// prevents guest work; the executor never constructs or resets the caller's meter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncCharge {
+    Initialize(u32),
+    Output(u32),
+    Execution(u32),
+}
+pub type ChargeHook = Arc<dyn Fn(SyncCharge) -> bool + Send + Sync>;
+/// Original admission is consumed once; queue wait cannot renew the call wall window.
+pub struct CallAdmission {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) at: Instant,
+    #[cfg(target_arch = "wasm32")]
+    at_ms: f64,
+}
+impl CallAdmission {
+    pub fn begin() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self { at: Instant::now() }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                at_ms: web_clock_ms(),
+            }
+        }
+    }
+    pub fn elapsed(&self) -> Duration {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.at.elapsed()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ms = web_clock_ms() - self.at_ms;
+            if ms.is_finite() && ms >= 0.0 {
+                Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX)
+            } else {
+                Duration::MAX
+            }
+        }
+    }
+}
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=performance,js_name=now)]
+    fn sync_performance_now() -> f64;
+}
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+pub(crate) fn web_clock_ms() -> f64 {
+    sync_performance_now()
+}
+#[cfg(all(target_arch = "wasm32", not(feature = "web-backend")))]
+pub(crate) fn web_clock_ms() -> f64 {
+    f64::NAN
+}
+#[derive(Clone, Default)]
+pub struct Cancellation {
+    state: Arc<AtomicU8>,
+    claimed: Arc<AtomicBool>,
+}
+impl Cancellation {
+    pub fn cancel(&self) {
+        let _ = self
+            .state
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.state.load(Ordering::Acquire) == 1
+    }
+    pub(crate) fn is_active(&self) -> bool {
+        self.state.load(Ordering::Acquire) == 0
+    }
+    pub(crate) fn accept(&self) -> bool {
+        self.state
+            .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+    /// Exactly one invocation may ever bind this token, including failed/unwound calls.
+    pub(crate) fn claim(&self) -> Option<CancellationClaim> {
+        self.claimed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| CancellationClaim(self.clone()))
+    }
+}
+pub(crate) struct CancellationClaim(Cancellation);
+impl Drop for CancellationClaim {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .state
+            .compare_exchange(0, 3, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CallBudget {
+    pub gas: u32,
+    pub engine_fuel: u64,
+    pub wall: Duration,
+}
+impl Default for CallBudget {
+    fn default() -> Self {
+        Self {
+            gas: 1000,
+            engine_fuel: 1_000_000,
+            wall: MAX_WALL,
+        }
+    }
+}
+/// Cumulative semantic work/output reservation. Creating a new frame never resets this ledger.
+/// Payload bytes describe numeric output only; they do not claim to bound Rust/engine heap or RSS.
+#[derive(Debug)]
+pub struct Ledger {
+    pub(crate) initialization_remaining: u64,
+    pub(crate) gas_remaining: u32,
+    pub(crate) output_remaining: u32,
+}
+impl Ledger {
+    pub fn new(initialization_units: u64, gas: u32, output_bytes: u32) -> Result<Self, SyncError> {
+        let max_initialization =
+            u64::from(MAX_INIT_UNITS) * u64::from(MAX_OUTPUT_BYTES / OUTPUT_BYTES);
+        if initialization_units > max_initialization
+            || gas > MAX_EXECUTION_UNITS
+            || output_bytes > MAX_OUTPUT_BYTES
+        {
+            return Err(error(FailureKind::Budget, "ledger exceeds policy"));
+        }
+        Ok(Self {
+            initialization_remaining: initialization_units,
+            gas_remaining: gas,
+            output_remaining: output_bytes,
+        })
+    }
+    pub fn initialization_remaining(&self) -> u64 {
+        self.initialization_remaining
+    }
+    pub fn gas_remaining(&self) -> u32 {
+        self.gas_remaining
+    }
+    pub fn output_remaining_bytes(&self) -> u32 {
+        self.output_remaining
+    }
+    pub(crate) fn annotate(&self, mut failure: SyncError, used: u32) -> SyncError {
+        failure.gas_used = used;
+        failure.gas_remaining = self.gas_remaining;
+        failure.initialization_remaining = self.initialization_remaining;
+        failure.output_remaining_bytes = self.output_remaining;
+        failure
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Statistics {
+    pub instances_created: u64,
+    pub instances_reused: u64,
+    pub instances_discarded: u64,
+    pub calls_completed: u64,
+    pub idle_instances: usize,
+}
+#[derive(Clone, Debug)]
+pub struct CallMetrics {
+    pub instance_id: u64,
+    pub reused: bool,
+    pub instantiate: Duration,
+    pub execution: Duration,
+    pub total: Duration,
+    pub initialization_units: u32,
+    pub initialization_remaining: u64,
+    pub gas_used: u32,
+    pub gas_remaining: u32,
+    pub output_remaining_bytes: u32,
+}
+/// A copied primitive result. The caller's original output credit guard survives with this object.
+pub struct SyncOutput {
+    pub(crate) value: f64,
+    pub metrics: CallMetrics,
+    pub(crate) _output_credit: Box<dyn Send>,
+}
+impl SyncOutput {
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+}
+impl fmt::Debug for SyncOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncOutput")
+            .field("value", &self.value)
+            .field("metrics", &self.metrics)
+            .finish_non_exhaustive()
+    }
+}

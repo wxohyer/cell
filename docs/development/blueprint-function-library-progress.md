@@ -1089,3 +1089,14 @@ Main三工具构建exit0。既有Native36calls/真实Chrome18rows与同包full-b
 本版没有Editor产品行为变化，双端GUI沿原C4实证；不把成本工具等同生产池或App收益。
 E2资格、D3/E3同步双端与后续D4/D5/E4尚未接入。范围与原件见
 [E1成本组件证据](../evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6E2 正式 Native 实例资格（Main 组件15通过）
+
+在 E1 正式提交 bbf37707 后仅接入 D2 证书消费、共有调用身份/预算与 Native 默认 Fresh、
+显式单槽复用。实际 Wasmtime sync_reuse 14 项、Engine feature 闭集1项均通过，共15/0/0；
+共享 wasm32 lib 检查 exit0，逐门 source/index 保持，首-vv出处为 Main09ff。
+
+本阶段只开放受限同步 Number 的 Native 后端资格；旧三 Task profile 不取得复用资格。
+没有 Editor 产品变更，双端 GUI 沿原 C3/C4 证据；没有新增 Web 执行或成本收益结论，
+D3/E3 双端同步与 D4/D5/E4 尚未接入。见[E2组件证据](../evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。

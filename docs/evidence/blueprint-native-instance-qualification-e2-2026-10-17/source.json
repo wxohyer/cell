@@ -1,0 +1,16 @@
+{
+  "Main_base": "bbf37707f47a3b29b3731fce5220b4c46187130d",
+  "tested_source": {
+    "blueprint_function_wasm/README.md": "0ba437acbb2a2ff3fa46760bdb5e37b30d426a4d7167cba00bca06850c1c8a47",
+    "blueprint_function_wasm/docs/instance-qualification-e2.md": "a06022eadfd198f8c22f2046b98ba15dbead6b28c2e3f7acc2e5c297dc1d10da",
+    "blueprint_function_wasm/src/lib.rs": "73a44a76172937b5e1ed6d627794f86f854322ef840141d33a32dbe36edd5e95",
+    "blueprint_function_wasm/src/sync_execution.rs": "03bdd3ca93b7f507f8028d95bb5c4c96b6812f88e9a6b71c375e0f1b5afdb591",
+    "blueprint_function_wasm/src/sync_reuse.rs": "e32ff266267cbade3cb2d8cc9bbb74cc70cbd1e387d65276183678f1159da1d3",
+    "blueprint_function_wasm/tests/sync_reuse.rs": "c93b965ae7a30de99ddd1d4e3a20d7524a1be81fb5c97be5e75e00be7d304794",
+    "Cargo.lock": "020d79880cc9644dccd737a3adee45ad1b9b953eb7919baa9ed1a6dff60e2a03",
+    "Cargo.toml": "f9b0f42ad7ec260229c5600f5d1ec907eb33301d4d4e9e2bc1c74d1ef6884d07",
+    "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+  },
+  "tested_production_and_manifest_unchanged": true,
+  "documentation_updated_after_tests": true
+}

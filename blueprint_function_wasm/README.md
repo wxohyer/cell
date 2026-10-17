@@ -56,6 +56,10 @@ M6E1 的独立成本 harness、真实观测口径与下一版资格库存见
 [实例成本基线与资格合同](docs/instance-baseline-e1.md)。本版只引入成本工具与受限资格清单，
 不开放生产实例池；真实组件运行记录保留其原发布/源码身份。
 
+M6E2 的正式无状态证书消费、默认 Fresh / 显式 Native 单槽复用及逐调用权威/预算合同见
+[实例资格与 Native 复用](docs/instance-qualification-e2.md)。本版仅增加 Native 后端资格，Main 实际 15 项与共享 wasm 静态检查通过；
+Web 同步执行器、作者与 App 选择仍由 D3/E3/E4 接续。
+
 ## 执行与所有权
 
 Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。

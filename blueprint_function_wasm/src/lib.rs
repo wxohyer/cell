@@ -12,6 +12,7 @@ pub mod pack;
 pub mod package;
 pub mod profile;
 pub mod section;
+pub mod sync_execution;
 pub mod sync_guest;
 pub mod sync_policy;
 
@@ -20,6 +21,10 @@ pub use section::{ModuleEntry, ModuleSection};
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 pub mod native;
+
+/// Opt-in, certificate-gated scalar instance reuse; defaults to fresh instances.
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+pub mod sync_reuse;
 
 #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
 pub mod web;

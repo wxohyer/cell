@@ -1,0 +1,66 @@
+{
+  "original": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/logs/native-app--actual-app-library_host_progress_tests.json",
+    "sha256": "f95bde0dc8ca6e2c2bc3531c3014a1d5a0a7d127c784d1c0cbde2e394fc124c1",
+    "bytes": 2674,
+    "role": "compact meta; full source maps retained externally"
+  },
+  "fields": {
+    "stage": "native-app",
+    "step": {
+      "name": "actual-app-library_host_progress_tests",
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "memory-first-authoring",
+        "--lib",
+        "ui::library_host_progress_tests",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "expected_passed": 2,
+      "expected_ignored": 0,
+      "env": {
+        "CELL_FUNCTION_HELPER_SHA256": "@signed-helper-sha256",
+        "CELL_HOST_TASK_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/fixtures/host-task.cellfn",
+        "CELL_PUBLIC_NUMBER_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/fixtures/public-number.cellfn",
+        "CELL_HOST_TASK_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativeHostProgressQA.cell",
+        "CELL_PUBLIC_NUMBER_HOST_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativePublicNumberQA.cell"
+      },
+      "stdout": null,
+      "outputs": [
+        "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativeHostProgressQA.cell"
+      ]
+    },
+    "source_head": "022ffc81e05b4d6e8338e6397e0a371de84c8647",
+    "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "started_utc": "2026-10-16T22:05:23.714445+00:00",
+    "passed": true,
+    "effective_env_overrides": {
+      "CELL_FUNCTION_HELPER_SHA256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e",
+      "CELL_HOST_TASK_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/fixtures/host-task.cellfn",
+      "CELL_PUBLIC_NUMBER_HOST_QA_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/fixtures/public-number.cellfn",
+      "CELL_HOST_TASK_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativeHostProgressQA.cell",
+      "CELL_PUBLIC_NUMBER_HOST_QA_EXPORT": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativePublicNumberQA.cell"
+    },
+    "exit": 0,
+    "log_sha256": "dcc83c69012c3a273de0ef2a188dc484bb123a086e1a0b5788c3902b1386a990",
+    "test_counts": {
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "outputs": {
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r04/run-r01/qa/NativeHostProgressQA.cell": null
+    },
+    "source_equal": true,
+    "elapsed_seconds": 46.041130249999696
+  }
+}

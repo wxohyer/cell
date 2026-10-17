@@ -301,3 +301,7 @@ Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收
 入口；metadata、严格 wire、实际 factory、raw record 和单次完成仍由 SDK 同一合同负责。
 能力只开放 `cell.host.progress`，旧三 profile 保持无 Host。完整 ABI、负向边界及平台门见
 [Host Task 合同](docs-host-task.md)。这份源码切片尚不等于 Native/Web/App 验收通过。
+
+M6C3c 的[公开 Number 外部 Task](docs-public-number-host-task.md)保留原公开接口上下文，
+新增单次 read Task 与外部 write Task 的专用 typed Host handshake。源码切片未代表平台或
+作品验收通过；目标、来源及 grant 仍由原 Runtime/组合根掌握。

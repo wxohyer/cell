@@ -1,3 +1,4 @@
+import {PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply} from "./number-task.js";
 // ABI host checks with controlled memory/function doubles. These do not replace
 // the same-byte Rust WASM execution cases in the actual browser probe page.
 import test from "node:test";
@@ -7,7 +8,7 @@ import vm from "node:vm";
 import {BUFFER_TASK_LIMITS} from "./runner.js";
 import {HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply} from "./host-task.js";
 
-const source = (await readFile(new URL("./worker.js", import.meta.url), "utf8")).replace(/^import .*\n/, "");
+const source = (await readFile(new URL("./worker.js", import.meta.url), "utf8")).replace(/^import .*\n/gm, "");
 const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
 const reply = new TextEncoder().encode('{"wire_version":1,"outputs":{}}');
 
@@ -40,7 +41,7 @@ async function run({ version = 1, allocation, invocation, grow = false, hostMemo
     get() { throw new RangeError("host memory projection failed"); },
   });
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply,
+  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply,
     WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory,
       RuntimeError: WebAssembly.RuntimeError, CompileError: WebAssembly.CompileError,
       Instance: class { constructor() { this.exports = exports; } },
@@ -132,7 +133,7 @@ test("real WebAssembly recursion exhaustion is a trap at the guest export bounda
     error => error instanceof RangeError || error instanceof WebAssembly.RuntimeError);
   const messages = [];
   const self = { postMessage: message => messages.push(message) };
-  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply, WebAssembly });
+  const realm = vm.createContext({ self, performance, ArrayBuffer, Uint8Array, DataView, RangeError, PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply, WebAssembly });
   vm.runInContext(source, realm, { filename: "worker.js" });
   await self.onmessage({ data: { id: 1, type: "invoke", module: recursive, entry_key: 0,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
@@ -152,7 +153,7 @@ async function runBuffer(body, input = new Uint8Array([1,2,3]), outputCapacity=B
   const memory = new WebAssembly.Memory({initial:1, maximum:512});
   const messages = [];
   const self = {postMessage: message => messages.push(message)};
-  const realm = vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
+  const realm = vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
     WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,
       RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,
       Instance:class {constructor(_module,imports) {this.exports={memory,cell_buffer_abi_version:()=>1,
@@ -258,7 +259,7 @@ async function hostWorker({badSequence=false,deny=false}={}){
    new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
   }};
  const self={postMessage:value=>messages.push(value)};
- const realm=vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
+ const realm=vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply, HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,
   WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
  vm.runInContext(source,realm,{filename:"worker.js"});
  await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:HOST_TASK_PROFILE,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});
@@ -275,3 +276,19 @@ test("cooperative Host Worker yields without blocking and resumes the same real 
 test("Host Worker rejects counter sequence and denial before another guest step",async()=>{
  for(const options of[{badSequence:true},{deny:true}]){const{messages,steps}=await hostWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(steps,1);assert.ok(messages.every(value=>value.type!=="result"));}
 });
+
+async function numberWorker({op=2,repeat=false,status=0}={}){
+ const memory=new WebAssembly.Memory({initial:1,maximum:512}),messages=[];let allocations=0,steps=0,observedStatus=null;
+ const exports={memory,cell_abi_version:()=>1,cell_alloc:()=>[128,512,768][allocations++],cell_host_step:(_entry,_input,_len,replyPtr,_replyLen,desc)=>{
+ steps++;const view=new DataView(memory.buffer);
+ if(steps===1||repeat){view.setUint32(1024,1,true);view.setUint32(1028,op,true);view.setFloat64(1032,op===2?0:0.75,true);view.setBigUint64(1040,0n,true);view.setUint32(desc,1024,true);view.setUint32(desc+4,24,true);return 2;}
+ observedStatus=view.getUint32(replyPtr+4,true);new Uint8Array(memory.buffer).set(reply,2048);view.setUint32(desc,2048,true);view.setUint32(desc+4,reply.byteLength,true);return 0;
+ }};
+ const self={postMessage:value=>messages.push(value)};
+ const realm=vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,RangeError,PUBLIC_NUMBER_TASK_PROFILE,numberRequest,validateNumberReply,HOST_TASK_PROFILE,HOST_TASK_LIMITS,progress,validateReply,WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,Instance:class{constructor(){this.exports=exports;}}}});
+ vm.runInContext(source,realm,{filename:"worker.js"});await self.onmessage({data:{type:"invoke",id:1,module,entry_key:0,profile:PUBLIC_NUMBER_TASK_PROFILE,number_op:2,request:new TextEncoder().encode('{}').buffer,host_context:new Uint8Array(32).fill(8).buffer}});await self.onmessage({data:{type:"go",id:1}});
+ if(messages.at(-1)?.type==="number_request"){const bytes=new Uint8Array(16),view=new DataView(bytes.buffer);view.setUint32(0,1,true);view.setUint32(4,status,true);view.setFloat64(8,status===0?42.25:0,true);await self.onmessage({data:{type:"host_reply",id:1,reply:bytes.buffer}});}
+ return{messages,steps,observedStatus};
+}
+test("Number Worker retains instance and passes typed failure to real SDK step before terminal",async()=>{for(const status of[0,1,2,3,4,5,6]){const{messages,steps,observedStatus}=await numberWorker({status});assert.deepEqual(messages.map(value=>value.type),["ready","started","number_request","result"]);assert.equal(steps,2);assert.equal(observedStatus,status);}});
+test("Number Worker rejects a second operation and an operation outside its frozen spec",async()=>{for(const options of[{op:3},{repeat:true}]){const{messages}=await numberWorker(options);assert.equal(messages.at(-1).type,"host_error");assert.equal(messages.filter(value=>value.type==="number_request").length,options.repeat?1:0);}});

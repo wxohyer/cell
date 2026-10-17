@@ -489,7 +489,10 @@ impl BlueprintDefinition {
                 if signature.kind != InterfaceKind::Property
                     || signature.outputs.len() != 1
                     || signature.outputs[0].data_type != PinType::Number
-                    || (spec.effect == CallableEffect::Write
+                    || (spec
+                        .capabilities
+                        .iter()
+                        .any(|cap| cap == "ui.public_property.write")
                         && (signature.inputs.len() != 1
                             || signature.inputs[0].data_type != PinType::Number))
                 {

@@ -1,0 +1,89 @@
+{
+  "scope": "original C3c frozen physical artifacts verified; source-equivalent inheritance, not new Main Native tests/binaries",
+  "source_normalization_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c3c-integration/Native-closure-equivalence.json",
+  "input_count": 2870,
+  "input_hash": "02f3b8ffbd13a4a734abb16def9d4a88b5bf0241f50091a5bef4dd4a9be2badd",
+  "original_test_scopes": "r04 original16, r06 Number2PASS within2/1, r07 queued1; Core11/Compiler14 original receipts retained; no same-source App19 fabricated",
+  "files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "bytes": 42802160,
+      "sha256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Info.plist",
+      "bytes": 1065,
+      "sha256": "31ba287d6ff0d8ea3c2ec0524d0554c1802a6612b42fc9665c3501b037286643"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+      "bytes": 343277760,
+      "sha256": "b69aa5f03351bce8179c8108db0b26307ea14e4a0ef9be520d3da33d3194c49f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/Cell.icns",
+      "bytes": 396169,
+      "sha256": "53d3958c460773c75e9f90367f5bb07e708bf90fad3eee84b303b2d58bc9d21a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-dev-build.json",
+      "bytes": 1044,
+      "sha256": "5194236f4e987b40edee459102fac01c279fe4eabfb8d15e21516b87ad2ca4c8"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Resources/cell-function-helper.json",
+      "bytes": 152,
+      "sha256": "0e9a027b80137276a0774c045b6f3949805b5b657b716bc79af1543cdb988c20"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/_CodeSignature/CodeResources",
+      "bytes": 3172,
+      "sha256": "21ee821f14a328f672475b9a27ea3a64652f034d4290b20c372362517576f014"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/bridge/Helpers/cell-function-runner",
+      "bytes": 42802160,
+      "sha256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+      "bytes": 14466144,
+      "sha256": "11502037f3da7c581a868eba909061952cd9458d8a21bb1d2ad9dd77c321f075"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/bridge/manifest.json",
+      "bytes": 930,
+      "sha256": "9943dae7bf1cdbaff849286c4dc506d78fe323db24d55fe3ccd4f598fe1540e3"
+    }
+  ],
+  "file_count": 10,
+  "bytes": 443750756,
+  "strict_signatures": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/native-app/Cell Editor.app/Contents/Helpers/cell-function-runner",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/bridge/Helpers/cell-function-runner",
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "helper_sha256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e",
+  "new_Native_App_compile_run": false
+}

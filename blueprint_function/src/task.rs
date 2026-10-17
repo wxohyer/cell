@@ -107,6 +107,14 @@ struct State {
     outbox: Vec<TaskObservation>,
     public_write: Option<PublicNumberWriteState>,
     public_write_issued: bool,
+    public_read: Option<PublicNumberReadState>,
+    public_read_issued: bool,
+}
+#[derive(Clone, Copy)]
+enum PublicNumberReadState {
+    Queued,
+    Dispatched,
+    Acknowledged(f64),
 }
 #[derive(Clone, Copy)]
 enum PublicNumberWriteState {
@@ -228,6 +236,13 @@ impl OwnedTaskContext {
     }
     /// Request one public Number write. The receiver and endpoint lease remain
     /// in Runtime; this task cannot complete before its typed acknowledgement.
+    pub fn public_number_read(self) -> BlueprintTask<f64> {
+        BlueprintTask {
+            context: self,
+            fold: Box::new(PublicNumberReadWork { value: None }),
+            progress: None,
+        }
+    }
     pub fn public_number_write(self, value: f64) -> BlueprintTask<()> {
         BlueprintTask {
             context: self,
@@ -343,6 +358,47 @@ impl Work<()> for PublicNumberWriteWork {
     }
     fn finish(&mut self) {}
 }
+struct PublicNumberReadWork {
+    value: Option<f64>,
+}
+impl Work<f64> for PublicNumberReadWork {
+    fn completed(&self) -> u64 {
+        u64::from(self.value.is_some())
+    }
+    fn total(&self) -> u64 {
+        1
+    }
+    fn step(&mut self, c: &OwnedTaskContext) -> NodeResult<()> {
+        c.check()?;
+        let mut s = c.0.borrow_mut();
+        if let Some(PublicNumberReadState::Acknowledged(value)) = s.public_read {
+            s.public_read = None;
+            self.value = Some(value);
+            return Ok(());
+        }
+        if s.public_read_issued || !s.declared.contains("ui.public_property.read") {
+            drop(s);
+            return c.fail(NodeError::invalid_contract(
+                "public read requires original once-only capability",
+            ));
+        }
+        if let Err(e) = s
+            .budget
+            .begin_host_call()
+            .and_then(|_| s.budget.add_bytes(8))
+        {
+            drop(s);
+            return c.fail(e);
+        }
+        s.public_read_issued = true;
+        s.public_read = Some(PublicNumberReadState::Queued);
+        Ok(())
+    }
+    fn finish(&mut self) -> f64 {
+        self.value
+            .expect("read finishes only after actual finite Number acknowledgement")
+    }
+}
 pub struct BlueprintTask<O: BlueprintOutputs> {
     context: OwnedTaskContext,
     fold: Box<dyn Work<O>>,
@@ -426,6 +482,9 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             if matches!(
                 c.0.borrow().public_write,
                 Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
+            ) || matches!(
+                c.0.borrow().public_read,
+                Some(PublicNumberReadState::Queued | PublicNumberReadState::Dispatched)
             ) {
                 return (work, None);
             }
@@ -507,6 +566,9 @@ impl NativeTask {
         if matches!(
             self.context.0.borrow().public_write,
             Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
+        ) || matches!(
+            self.context.0.borrow().public_read,
+            Some(PublicNumberReadState::Queued | PublicNumberReadState::Dispatched)
         ) {
             return NativeTaskPoll::Pending { work_units: 0 };
         }
@@ -527,7 +589,11 @@ impl NativeTask {
             .spec
             .as_ref()
             .is_some_and(|s| s.host_context == Some(HostContextSpec::UiPublicPropertyNumber))
-            && !self.context.0.borrow().public_write_issued
+            && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"] {
+                self.context.0.borrow().public_read_issued
+            } else {
+                self.context.0.borrow().public_write_issued
+            })
         {
             result = self.context.fail(NodeError::invalid_contract(
                 "public writer completed without issuing its actual request",
@@ -565,6 +631,67 @@ impl NativeTask {
             }
             _ => None,
         }
+    }
+    pub fn take_public_number_read_request(&mut self) -> bool {
+        if self.consumed || self.context.check().is_err() {
+            return false;
+        }
+        let mut s = self.context.0.borrow_mut();
+        if matches!(s.public_read, Some(PublicNumberReadState::Queued)) {
+            s.public_read = Some(PublicNumberReadState::Dispatched);
+            true
+        } else {
+            false
+        }
+    }
+    pub fn complete_public_number_read(&mut self, value: f64) -> NodeResult<()> {
+        self.context.check()?;
+        if self.consumed
+            || !value.is_finite()
+            || !matches!(
+                self.context.0.borrow().public_read,
+                Some(PublicNumberReadState::Dispatched)
+            )
+        {
+            return self.context.fail(NodeError::invalid_contract(
+                "public read acknowledgement absent, invalid, duplicate or late",
+            ));
+        }
+        self.context.0.borrow_mut().public_read =
+            Some(PublicNumberReadState::Acknowledged(if value == 0.0 {
+                0.0
+            } else {
+                value
+            }));
+        Ok(())
+    }
+    pub fn reject_public_number_read(
+        &mut self,
+        failure: PublicNumberWriteFailure,
+    ) -> NodeResult<()> {
+        self.context.check()?;
+        if self.consumed
+            || !matches!(
+                self.context.0.borrow().public_read,
+                Some(PublicNumberReadState::Dispatched)
+            )
+        {
+            return self.context.fail(NodeError::invalid_contract(
+                "public read rejection is absent, duplicate or late",
+            ));
+        }
+        let kind = match failure {
+            PublicNumberWriteFailure::PermissionDenied => NodeErrorKind::PermissionDenied,
+            PublicNumberWriteFailure::BudgetExceeded => NodeErrorKind::BudgetExceeded,
+            PublicNumberWriteFailure::Cancelled => NodeErrorKind::Cancelled,
+            PublicNumberWriteFailure::ContextUnavailable => NodeErrorKind::ContextUnavailable,
+            PublicNumberWriteFailure::InvalidInput => NodeErrorKind::InvalidInput,
+            PublicNumberWriteFailure::Protocol => NodeErrorKind::InvalidContract,
+        };
+        self.context.fail(NodeError::sdk(
+            kind,
+            "public read rejected by original parent endpoint",
+        ))
     }
     /// Accept exactly one typed acknowledgement for a dispatched candidate.
     pub fn complete_public_number_write(&mut self, result: NodeResult<()>) -> NodeResult<()> {
@@ -632,6 +759,19 @@ impl NativeTask {
 }
 pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
     if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+        if spec.effect == CallableEffect::Write
+            && spec.call_kind == CallableKind::Task
+            && spec.state_model == CallableStateModel::Invocation
+            && spec.query_epoch == QueryEpoch::None
+            && spec.inputs.is_empty()
+            && spec.outputs.len() == 1
+            && spec.outputs[0].value_type == ScalarType::Number
+            && spec.parameters.is_empty()
+            && spec.errors.is_empty()
+            && spec.capabilities == ["ui.public_property.read"]
+        {
+            return Ok(());
+        }
         crate::native::require_scalar_contract(spec)?;
         if spec.call_kind == CallableKind::Task
             && spec.effect == CallableEffect::Write
@@ -687,6 +827,8 @@ pub(crate) fn start(
         outbox: Vec::new(),
         public_write: None,
         public_write_issued: false,
+        public_read: None,
+        public_read_issued: false,
     })));
     context.check()?;
     let result = factory(&inputs, context.clone());
@@ -718,6 +860,8 @@ mod tests {
             outbox: Vec::new(),
             public_write: None,
             public_write_issued: false,
+            public_read: None,
+            public_read_issued: false,
         })))
     }
     #[test]

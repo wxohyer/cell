@@ -1,0 +1,31 @@
+{
+  "recorded_utc": "2026-10-17T03:01:08.652034+00:00",
+  "scope": "runtime environment event; cold browser Run not accepted",
+  "prior_observation": {
+    "reported_by": "Root actual browser operation and urllib probe",
+    "browser_error": "Failed to fetch dynamically imported module runner.js",
+    "http_probe": "Connection refused",
+    "screenshot": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/center-web-editor-r01/cold-server-disconnected.jpeg",
+      "sha256": "94e6376afe41554266ab59b7baff94d9b470640daf3393abedcefb5aa9c464a8"
+    }
+  },
+  "restart": {
+    "reported_by": "Root",
+    "script": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/serve-web-editor.py",
+    "port": 51064,
+    "exec_session": 87988
+  },
+  "after_restart_independent_http_check": {
+    "script": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/http-artifact-binding-r01/check.py",
+    "script_sha256": "a323cfced690d46c2d32e53cb446faa33b1c9a03e78253269ed3816933d4756c",
+    "receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/http-artifact-binding-after-restart-r01/receipt.json",
+    "receipt_sha256": "09484225a17bbb3210ae0ed71565e474c2b4538271753672a6c540fd5e9ae551",
+    "passed": true,
+    "matched_resources": 13,
+    "same_resources_and_shas_as_original_http_receipt": true
+  },
+  "causation": "unknown; no claim that turn interruption caused server termination",
+  "acceptance": "HTTP identity restored; failed cold-open Run remains unaccepted; browser runtime/cold-run must be independently rerun by Root",
+  "unchanged": "no Main/source, old receipt, browser/UI/Bridge, Cargo or cache operations"
+}

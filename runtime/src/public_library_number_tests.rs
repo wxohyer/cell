@@ -34,7 +34,19 @@ mod registered {
     fn read_number(context: &QueryContext<'_>) -> NodeResult<f64> {
         f64::from_value(&context.get_bound_value()?)
     }
-    blueprint_library! {id:"test.runtime_public_number",namespace:"d2186049-790b-4a12-88d2-475c432aa7b1",version:"1.0.0",functions:[read_number,write_number]}
+    #[blueprint_function(
+        id = "read_number_task",
+        version = "1.0.0",
+        impure,
+        call = "task",
+        host_context = "ui_public_property_number",
+        capabilities("ui.public_property.read"),
+        outputs(value(id = "value"))
+    )]
+    fn read_number_task(context: OwnedTaskContext) -> BlueprintTask<f64> {
+        context.public_number_read()
+    }
+    blueprint_library! {id:"test.runtime_public_number",namespace:"d2186049-790b-4a12-88d2-475c432aa7b1",version:"1.0.0",functions:[read_number,write_number,read_number_task]}
     pub(super) fn library() -> NativeLibrary {
         blueprint_library(
             "runtime-public-test-1",
@@ -148,7 +160,12 @@ impl HostDispatcher for Host {
                         inputs,
                         parameters: Default::default(),
                     },
-                    &BTreeSet::from(["ui.public_property.write".into()]),
+                    &binding
+                        .spec()
+                        .capabilities
+                        .iter()
+                        .cloned()
+                        .collect::<BTreeSet<_>>(),
                     Default::default(),
                     sdk::TaskCancellation::new(),
                 )
@@ -207,12 +224,21 @@ impl HostDispatcher for Host {
     }
 }
 fn fixture(write: bool) -> (Fixture, Host, EntryKey) {
+    fixture_mode(write, false)
+}
+fn fixture_mode(write: bool, read_task: bool) -> (Fixture, Host, EntryKey) {
     let host = Host::new();
     let entry = EntryKey::Task(SystemIdGenerator.generate());
-    let f = fixture_configured(true, |program, import, target, _| {
+    let f = fixture_configured(!read_task, |program, import, target, _| {
         let reference = host
             .library
-            .exact_ref(if write { "write_number" } else { "read_number" })
+            .exact_ref(if read_task {
+                "read_number_task"
+            } else if write {
+                "write_number"
+            } else {
+                "read_number"
+            })
             .unwrap();
         let call = Arc::new(
             CompiledLibraryCall::new_public_property(
@@ -234,7 +260,7 @@ fn fixture(write: bool) -> (Fixture, Host, EntryKey) {
         ));
         graph.add_node(Node::new(
             "call",
-            if write {
+            if write || read_task {
                 NodeKind::LibraryTask { call: call.clone() }
             } else {
                 NodeKind::LibraryFunction { call: call.clone() }
@@ -281,7 +307,14 @@ fn fixture(write: bool) -> (Fixture, Host, EntryKey) {
                     &result.to_string(),
                 )
                 .unwrap();
-            graph.connect_execution("begin", "then", "return").unwrap();
+            if read_task {
+                graph.connect_execution("begin", "then", "call").unwrap();
+                graph
+                    .connect_execution("call", "completed", "return")
+                    .unwrap();
+            } else {
+                graph.connect_execution("begin", "then", "return").unwrap();
+            }
         }
         let graph_id = SystemIdGenerator.generate();
         program.sources.nodes.insert(
@@ -598,4 +631,65 @@ fn queued_target_retirement_delivers_typed_failure_to_original_sdk_task() {
         .unwrap();
     f.run.tick(Duration::from_millis(1), &mut host).unwrap();
     assert!(f.run.public.library_number_tasks.is_empty());
+}
+
+#[test]
+fn true_read_task_uses_original_readonly_public_variable_once_and_requires_current_grant() {
+    for revoked in [false, true] {
+        let (mut f, mut host, entry) = fixture_mode(false, true);
+        f.run.start(f.caller, entry, Default::default()).unwrap();
+        f.run.tick(Duration::ZERO, &mut host).unwrap();
+        let ticket = host.ticket.unwrap();
+        let permit = f
+            .run
+            .prepare_library_public_number_task(ticket, &host)
+            .unwrap();
+        let task = host.task.as_mut().unwrap();
+        assert!(matches!(task.poll(1), sdk::NativeTaskPoll::Pending { .. }));
+        assert!(task.take_public_number_read_request());
+        assert!(!task.take_public_number_read_request());
+        host.deny = revoked;
+        if revoked {
+            assert_eq!(
+                f.run
+                    .read_library_public_number_task(&permit, &host)
+                    .unwrap_err()
+                    .kind,
+                LibraryCallErrorKind::Permission
+            );
+            assert_eq!(
+                f.run.variable(f.target, f.variable).unwrap(),
+                Value::Float(3.25)
+            );
+            continue;
+        }
+        let value = f
+            .run
+            .read_library_public_number_task(&permit, &host)
+            .unwrap();
+        assert_eq!(value, 3.25);
+        assert!(
+            f.run
+                .read_library_public_number_task(&permit, &host)
+                .is_err()
+        );
+        assert!(
+            f.run
+                .submit_library_public_number_write(&permit, 99.0, &host)
+                .is_err()
+        );
+        let task = host.task.as_mut().unwrap();
+        task.complete_public_number_read(value).unwrap();
+        let sdk::NativeTaskPoll::Ready {
+            result: Ok(output), ..
+        } = task.poll(1)
+        else {
+            panic!()
+        };
+        assert_eq!(output.values()["value"], sdk::ScalarValue::Number(3.25));
+        assert_eq!(
+            f.run.variable(f.target, f.variable).unwrap(),
+            Value::Float(3.25)
+        );
+    }
 }

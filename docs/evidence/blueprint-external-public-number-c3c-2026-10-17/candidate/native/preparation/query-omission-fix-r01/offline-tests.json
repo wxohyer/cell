@@ -1,0 +1,105 @@
+{
+  "execution": "offline AST-only selected pure functions; no driver import/Bridge/UI/Cargo",
+  "actual_positive": 1,
+  "producer_model_positive_not_actual_child": 1,
+  "negative_rejected": 15,
+  "results": [
+    {
+      "name": "saved_actual_root_query_exact_19203_byte_official_omission",
+      "accepted": true,
+      "proof": {
+        "attachment_projection": "official_16KiB_omission",
+        "attachment_bytes": 19203,
+        "definition": "bpdefinition:01a146cf-0e01-7eb3-a03a-9ef778a88794",
+        "slot": "bpslot:01a146cf-0e03-7d90-9d01-ff46fd42050f",
+        "scope": "complete untruncated query projection; aggregates may be officially omitted; frozen file hashes independently guarded"
+      }
+    },
+    {
+      "name": "null_without_marker",
+      "rejected": true,
+      "reason": "Null requires exact official oversized aggregate marker, never absent behavior"
+    },
+    {
+      "name": "wrong_omission_byte_count",
+      "rejected": true,
+      "reason": "Null requires exact official oversized aggregate marker, never absent behavior"
+    },
+    {
+      "name": "wrong_omission_field",
+      "rejected": true,
+      "reason": "Null requires exact official oversized aggregate marker, never absent behavior"
+    },
+    {
+      "name": "foreign_document",
+      "rejected": true,
+      "reason": "unexpected/missing behavior.attachment complete identity"
+    },
+    {
+      "name": "wrong_slot",
+      "rejected": true,
+      "reason": "actual slot/source identity differs"
+    },
+    {
+      "name": "wrong_definition",
+      "rejected": true,
+      "reason": "DefinitionId property differs"
+    },
+    {
+      "name": "wrong_graph",
+      "rejected": true,
+      "reason": "unexpected/missing blueprint.graph complete identity"
+    },
+    {
+      "name": "wrong_node",
+      "rejected": true,
+      "reason": "exact graph node missing"
+    },
+    {
+      "name": "changed_import_signature",
+      "rejected": true,
+      "reason": "actual complete import declaration differs"
+    },
+    {
+      "name": "remaining_cursor",
+      "rejected": true,
+      "reason": "complete exact UI query required"
+    },
+    {
+      "name": "duplicate_identity",
+      "rejected": true,
+      "reason": "duplicate projection identity"
+    },
+    {
+      "name": "codec_producer_model_child_small_complete_text_NOT_ACTUAL_QUERY",
+      "accepted": true,
+      "proof": {
+        "attachment_projection": "complete_text",
+        "attachment_bytes": 2149,
+        "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+        "slot": "bpslot:01a146cf-0bbc-7d12-9024-82b97d616377",
+        "scope": "complete untruncated query projection; aggregates may be officially omitted; frozen file hashes independently guarded"
+      }
+    },
+    {
+      "name": "small_attachment_null_is_not_no_behavior",
+      "rejected": true,
+      "reason": "expected exact Text projection"
+    },
+    {
+      "name": "small_some_attachment_slot_configuration_changed",
+      "rejected": true,
+      "reason": "complete attachment differs or unexpected omission"
+    },
+    {
+      "name": "wrong_public_interface_identity",
+      "rejected": true,
+      "reason": "unexpected/missing blueprint.interface complete identity"
+    },
+    {
+      "name": "wrong_public_port_declaration",
+      "rejected": true,
+      "reason": "exact interface/event port declaration differs"
+    }
+  ]
+}

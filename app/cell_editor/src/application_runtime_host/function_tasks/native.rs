@@ -91,7 +91,34 @@ impl Backend {
         let digest = module.digest().to_owned();
         let host_profile =
             module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
-        let task = if host_profile {
+        let number_profile =
+            module.section().profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE;
+        let task = if number_profile {
+            if !inputs.is_empty() {
+                return Err(failure(
+                    LibraryCallErrorKind::Protocol,
+                    "number_inputs",
+                    "public Number scalar Task cannot carry buffers",
+                ));
+            }
+            let mut token = [0; 32];
+            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            let context = cell_blueprint_function_wasm::controlled_host::Context::new(token)
+                .map_err(crate::builtin_function_libraries::sdk_error)?;
+            self.backend.submit_number(
+                launch.admission,
+                launch.nonce,
+                module,
+                entry,
+                launch.package,
+                launch.source,
+                request,
+                execution,
+                output,
+                context,
+            )
+        } else if host_profile {
             if !inputs.is_empty() {
                 return Err(failure(
                     LibraryCallErrorKind::Protocol,
@@ -399,6 +426,9 @@ fn map_error(error: ProcessError) -> LibraryCallError {
         return crate::builtin_function_libraries::sdk_error(node.clone());
     }
     let (kind, code) = match error.kind {
+        ErrorKind::Permission => (LibraryCallErrorKind::Permission, "host_permission"),
+        ErrorKind::Unavailable => (LibraryCallErrorKind::Unavailable, "host_unavailable"),
+        ErrorKind::InvalidInput => (LibraryCallErrorKind::Input, "host_input"),
         ErrorKind::Cancelled => (LibraryCallErrorKind::Cancelled, "cancelled"),
         ErrorKind::Timeout => (LibraryCallErrorKind::Timeout, "timeout"),
         ErrorKind::Trap | ErrorKind::Crash => (LibraryCallErrorKind::Trap, "process_failure"),
@@ -437,6 +467,38 @@ impl Task {
         self.0
             .task
             .reply_host(request.0, response)
+            .map_err(map_error)
+    }
+}
+
+pub(super) struct NumberRequest(cell_blueprint_function_wasm::controlled_number::Request);
+impl NumberRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::public_number_host::GuestNumberRequest, LibraryCallError>
+    {
+        self.0
+            .guest()
+            .map_err(crate::builtin_function_libraries::sdk_error)
+    }
+}
+impl Task {
+    pub(super) fn number_request(&mut self) -> Result<Option<NumberRequest>, LibraryCallError> {
+        Ok(self.0.task.try_number_request().map(NumberRequest))
+    }
+    pub(super) fn reply_number(
+        &mut self,
+        request: NumberRequest,
+        status: u32,
+        value: f64,
+    ) -> Result<(), LibraryCallError> {
+        let response = request
+            .0
+            .response(status, value)
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        self.0
+            .task
+            .reply_number(request.0, response)
             .map_err(map_error)
     }
 }

@@ -385,7 +385,10 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     let section = section
         .ok_or_else(|| ModuleError::new(ModuleErrorKind::Section, "callable section is absent"))?;
     let buffer = section.profile == BUFFER_PROFILE;
-    let host_task = section.profile == crate::section::HOST_TASK_PROFILE;
+    let host_task = matches!(
+        section.profile.as_str(),
+        crate::section::HOST_TASK_PROFILE | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+    );
     if buffer {
         if imports.len() != BUFFER_IMPORTS.len() {
             return Err(profile("buffer profile requires exactly eight imports"));

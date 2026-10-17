@@ -1,0 +1,310 @@
+{
+  "started_utc": "2026-10-17T02:55:39.845083+00:00",
+  "finished_utc": "2026-10-17T02:55:40.571933+00:00",
+  "scope": "actual loopback HTTP bytes match every frozen Web product resource; browser execution/UI acceptance not tested",
+  "base_url": "http://127.0.0.1:51064/",
+  "product": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1",
+  "inventory": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/products-v1/artifact-inventory.json",
+    "sha256": "16aff8fe8733f3e07b73cee34cf376c8c4ceca53d792d052b64b19e23ed9e1ec"
+  },
+  "script_sha256": "a323cfced690d46c2d32e53cb446faa33b1c9a03e78253269ed3816933d4756c",
+  "resources": [
+    {
+      "resource": "app-icons/apple-touch-icon.png",
+      "expected_sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "expected_size": 37195,
+      "frozen_local_sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "frozen_local_size": 37195,
+      "url": "http://127.0.0.1:51064/app-icons/apple-touch-icon.png",
+      "status": 200,
+      "http_sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "http_size": 37195,
+      "response_url": "http://127.0.0.1:51064/app-icons/apple-touch-icon.png",
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "37195",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.0079
+    },
+    {
+      "resource": "app-icons/favicon.png",
+      "expected_sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "expected_size": 1442,
+      "frozen_local_sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "frozen_local_size": 1442,
+      "url": "http://127.0.0.1:51064/app-icons/favicon.png",
+      "status": 200,
+      "http_sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "http_size": 1442,
+      "response_url": "http://127.0.0.1:51064/app-icons/favicon.png",
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "1442",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001633
+    },
+    {
+      "resource": "app-icons/favicon.svg",
+      "expected_sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "expected_size": 715,
+      "frozen_local_sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "frozen_local_size": 715,
+      "url": "http://127.0.0.1:51064/app-icons/favicon.svg",
+      "status": 200,
+      "http_sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "http_size": 715,
+      "response_url": "http://127.0.0.1:51064/app-icons/favicon.svg",
+      "headers": {
+        "Content-Type": "image/svg+xml",
+        "Content-Length": "715",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001415
+    },
+    {
+      "resource": "cell-function-wasm/host-task.js",
+      "expected_sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "expected_size": 1390,
+      "frozen_local_sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "frozen_local_size": 1390,
+      "url": "http://127.0.0.1:51064/cell-function-wasm/host-task.js",
+      "status": 200,
+      "http_sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "http_size": 1390,
+      "response_url": "http://127.0.0.1:51064/cell-function-wasm/host-task.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "1390",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.00177
+    },
+    {
+      "resource": "cell-function-wasm/number-task.js",
+      "expected_sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a",
+      "expected_size": 1333,
+      "frozen_local_sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a",
+      "frozen_local_size": 1333,
+      "url": "http://127.0.0.1:51064/cell-function-wasm/number-task.js",
+      "status": 200,
+      "http_sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a",
+      "http_size": 1333,
+      "response_url": "http://127.0.0.1:51064/cell-function-wasm/number-task.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "1333",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.002372
+    },
+    {
+      "resource": "cell-function-wasm/runner.js",
+      "expected_sha256": "eaf031865ae80423803795f0ffe5fc0f456d031ecc2a33197ba1742c8e516224",
+      "expected_size": 65173,
+      "frozen_local_sha256": "eaf031865ae80423803795f0ffe5fc0f456d031ecc2a33197ba1742c8e516224",
+      "frozen_local_size": 65173,
+      "url": "http://127.0.0.1:51064/cell-function-wasm/runner.js",
+      "status": 200,
+      "http_sha256": "eaf031865ae80423803795f0ffe5fc0f456d031ecc2a33197ba1742c8e516224",
+      "http_size": 65173,
+      "response_url": "http://127.0.0.1:51064/cell-function-wasm/runner.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "65173",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001279
+    },
+    {
+      "resource": "cell-function-wasm/worker.js",
+      "expected_sha256": "c432e0ce0d9b2904fde3b383aa617ef52f793df0918b67bb752abdd9ed51f95d",
+      "expected_size": 22587,
+      "frozen_local_sha256": "c432e0ce0d9b2904fde3b383aa617ef52f793df0918b67bb752abdd9ed51f95d",
+      "frozen_local_size": 22587,
+      "url": "http://127.0.0.1:51064/cell-function-wasm/worker.js",
+      "status": 200,
+      "http_sha256": "c432e0ce0d9b2904fde3b383aa617ef52f793df0918b67bb752abdd9ed51f95d",
+      "http_size": 22587,
+      "response_url": "http://127.0.0.1:51064/cell-function-wasm/worker.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "22587",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001821
+    },
+    {
+      "resource": "cell_editor-31cb8f5a54ce550b.js",
+      "expected_sha256": "04952dd6fb487ba124bb13e8b5d6363daa614772b99cdd7a39ccd88aed7de3f1",
+      "expected_size": 226773,
+      "frozen_local_sha256": "04952dd6fb487ba124bb13e8b5d6363daa614772b99cdd7a39ccd88aed7de3f1",
+      "frozen_local_size": 226773,
+      "url": "http://127.0.0.1:51064/cell_editor-31cb8f5a54ce550b.js",
+      "status": 200,
+      "http_sha256": "04952dd6fb487ba124bb13e8b5d6363daa614772b99cdd7a39ccd88aed7de3f1",
+      "http_size": 226773,
+      "response_url": "http://127.0.0.1:51064/cell_editor-31cb8f5a54ce550b.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "226773",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.00121
+    },
+    {
+      "resource": "cell_editor-31cb8f5a54ce550b_bg.wasm",
+      "expected_sha256": "d0a773b08f4066a9493643d01b139d0dbb6a9c9a18e13ba097bca7be82db1e4a",
+      "expected_size": 232196322,
+      "frozen_local_sha256": "d0a773b08f4066a9493643d01b139d0dbb6a9c9a18e13ba097bca7be82db1e4a",
+      "frozen_local_size": 232196322,
+      "url": "http://127.0.0.1:51064/cell_editor-31cb8f5a54ce550b_bg.wasm",
+      "status": 200,
+      "http_sha256": "d0a773b08f4066a9493643d01b139d0dbb6a9c9a18e13ba097bca7be82db1e4a",
+      "http_size": 232196322,
+      "response_url": "http://127.0.0.1:51064/cell_editor-31cb8f5a54ce550b_bg.wasm",
+      "headers": {
+        "Content-Type": "application/wasm",
+        "Content-Length": "232196322",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.186522
+    },
+    {
+      "resource": "index.html",
+      "expected_sha256": "db02586dbbb34c2d7622c5df6b3fded4435af4c446aacf2ccae350cfb49f882a",
+      "expected_size": 13010,
+      "frozen_local_sha256": "db02586dbbb34c2d7622c5df6b3fded4435af4c446aacf2ccae350cfb49f882a",
+      "frozen_local_size": 13010,
+      "url": "http://127.0.0.1:51064/index.html",
+      "status": 200,
+      "http_sha256": "db02586dbbb34c2d7622c5df6b3fded4435af4c446aacf2ccae350cfb49f882a",
+      "http_size": 13010,
+      "response_url": "http://127.0.0.1:51064/index.html",
+      "headers": {
+        "Content-Type": "text/html",
+        "Content-Length": "13010",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.002405
+    },
+    {
+      "resource": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "expected_sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "expected_size": 557,
+      "frozen_local_sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "frozen_local_size": 557,
+      "url": "http://127.0.0.1:51064/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "status": 200,
+      "http_sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "http_size": 557,
+      "response_url": "http://127.0.0.1:51064/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "557",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001041
+    },
+    {
+      "resource": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "expected_sha256": "f50c6fe46878dcb4fbf49a029723ac5a82cac65b03fe185b382ddeb76a124aa6",
+      "expected_size": 20457,
+      "frozen_local_sha256": "f50c6fe46878dcb4fbf49a029723ac5a82cac65b03fe185b382ddeb76a124aa6",
+      "frozen_local_size": 20457,
+      "url": "http://127.0.0.1:51064/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "status": 200,
+      "http_sha256": "f50c6fe46878dcb4fbf49a029723ac5a82cac65b03fe185b382ddeb76a124aa6",
+      "http_size": 20457,
+      "response_url": "http://127.0.0.1:51064/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "headers": {
+        "Content-Type": "text/javascript",
+        "Content-Length": "20457",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.001036
+    },
+    {
+      "resource": "web-splash-cosmic-ark-v7.png",
+      "expected_sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "expected_size": 2077087,
+      "frozen_local_sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "frozen_local_size": 2077087,
+      "url": "http://127.0.0.1:51064/web-splash-cosmic-ark-v7.png",
+      "status": 200,
+      "http_sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "http_size": 2077087,
+      "response_url": "http://127.0.0.1:51064/web-splash-cosmic-ark-v7.png",
+      "headers": {
+        "Content-Type": "image/png",
+        "Content-Length": "2077087",
+        "Content-Encoding": null,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp"
+      },
+      "passed": true,
+      "elapsed_seconds": 0.003564
+    }
+  ],
+  "root_document": {
+    "url": "http://127.0.0.1:51064/",
+    "status": 200,
+    "sha256": "db02586dbbb34c2d7622c5df6b3fded4435af4c446aacf2ccae350cfb49f882a",
+    "size": 13010,
+    "passed": true
+  },
+  "passed_count": 13,
+  "resource_count": 13,
+  "passed": true
+}

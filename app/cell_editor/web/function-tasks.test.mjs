@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {submitHostFunctionTask,takeFunctionHostRequest,replyFunctionHostRequest,setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
+  "\nreturn {submitPublicNumberFunctionTask,takeFunctionNumberRequest,replyFunctionNumberRequest,submitHostFunctionTask,takeFunctionHostRequest,replyFunctionHostRequest,setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -42,6 +42,7 @@ function harness() {
       return controlled(metrics.invocations, {digest:handle.digest, functionId}, signal);
     }
     invokeHost(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,hostContext},signal);}
+    invokePublicNumber(handle,functionId,request,{signal,hostContext}){return controlled(metrics.invocations,{digest:handle.digest,functionId,numberContext:hostContext},signal);}
     invokeTyped(handle,functionId,request,{signal}) {return controlled(metrics.invocations,{digest:handle.digest,functionId,typed:true},signal);}
     invokeBuffer(handle,functionId,request,inputs,{signal,outputCapacity}) {
       const copied=inputs.map(input=>({slot:input.slot,bytes:input.bytes.slice(0)}));
@@ -384,5 +385,19 @@ test("external Host progress waits for one exact ACK and cancellation seals the 
  await flush();h.bridge.cancelFunctionTask(task);await pending;assert.equal(denied,false);
  assert.equal(h.bridge.takeFunctionHostRequest(task),undefined);
  assert.throws(()=>h.bridge.replyFunctionHostRequest(task,2,true),/differs/);
+ h.bridge.closeFunctionTasks(h.host);
+});
+
+
+test("public Number typed ACK remains pending until original parent reply and late/cancel cannot resume",async()=>{
+ const h=harness(),token=new Uint8Array(32);token[0]=2;
+ const task=h.bridge.submitPublicNumberFunctionTask(h.host,new Uint8Array([1]),"digest","function",new Uint8Array([1]),token);
+ await h.load();await h.prepare();let resolved=null;
+ const pending=h.metrics.invocations[0].numberContext.onNumberRequest({seq:1,op:3,value:42.5}).then(reply=>{resolved=reply;});
+ await flush();assert.equal(resolved,null);
+ assert.deepEqual(JSON.parse(h.bridge.takeFunctionNumberRequest(task)),{seq:1,op:3,value:42.5});assert.equal(h.bridge.takeFunctionNumberRequest(task),undefined);
+ for(const[seq,status,value]of[[2,0,0],[1,7,0],[1,0,2],[1,1,2],[1,0,-0],[1,0,NaN]])assert.throws(()=>h.bridge.replyFunctionNumberRequest(task,seq,status,value),/differs/);
+ h.bridge.replyFunctionNumberRequest(task,1,1,0);await pending;assert.deepEqual(resolved,{status:1,value:0});assert.throws(()=>h.bridge.replyFunctionNumberRequest(task,1,0,0),/differs/);
+ const second=h.metrics.invocations[0].numberContext.onNumberRequest({seq:1,op:2,value:0});h.bridge.cancelFunctionTask(task);assert.deepEqual(await second,{status:3,value:0});assert.equal(h.bridge.takeFunctionNumberRequest(task),undefined);
  h.bridge.closeFunctionTasks(h.host);
 });

@@ -1409,3 +1409,116 @@ fn public_property_compiled_call_keeps_receiver_handle_outside_scalar_parameters
     assert_ne!(copied.definition.imports[0].id, import);
     assert_ne!(copied.definition.imports[0].binding, f.resource);
 }
+
+#[test]
+fn c3c_external_public_number_tasks_require_exact_profile_source_and_public_import() {
+    // These are declared compiler inputs. The real sealed package/Project/run is
+    // exercised by the opt-in App Number fixture, not manufactured by this unit.
+    for write in [false, true] {
+        let (mut f, public_import) = public_property_fixture(write);
+        let mut library = (*f.entry.library).clone();
+        let spec = &mut library.functions[0];
+        spec.effect = CallableEffect::Write;
+        spec.call_kind = CallableKind::Task;
+        spec.query_epoch = QueryEpoch::None;
+        let function = spec.id.clone();
+        f.entry.reference.identity.contract_digest =
+            cell_blueprint_function::contract_digest(&library, &function).unwrap();
+        f.entry.library = Arc::new(library);
+        f.entry.reference.implementation = ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "2".repeat(64)),
+            module_digest: format!("sha256:{}", "3".repeat(64)),
+            entry_key: 0,
+            abi_version: 1,
+            profile: PUBLIC_NUMBER_TASK_WASM_PROFILE.into(),
+        };
+        let source = LibraryPackageSource {
+            project: cell_id::SystemIdGenerator.next_raw(),
+            asset: cell_id::SystemIdGenerator.next_raw(),
+            revision: cell_id::SystemIdGenerator.next_raw(),
+        };
+        f.entry.package_source = Some(source);
+        let definition = &mut f.document.definition;
+        definition.library_imports.clear();
+        definition.graphs[0].data = Default::default();
+        let graph = definition.graphs[0].id;
+        f.node = create_call(definition, graph, f.entry.clone(), [40., 30.]).unwrap();
+        let NodeProperty::LibraryCall(property) = &mut definition.graphs[0].data.nodes[0].property
+        else {
+            panic!("formal library call required")
+        };
+        property.context_target = Some(LibraryContextTarget::PublicInterface {
+            import: public_import,
+        });
+        let before = f.document.clone();
+        let compiled = resolve_call(
+            &f.document.definition,
+            node(&f),
+            &[f.entry.clone()],
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(compiled.reference(), &f.entry.reference);
+        assert_eq!(compiled.package_source(), Some(source));
+        assert_eq!(compiled.public_context_import(), Some(public_import));
+        assert_eq!(compiled.context_target(), None);
+        assert_eq!(
+            compiled.input_types()["public_target"],
+            blueprint::ValueType::Handle
+        );
+        assert_eq!(f.document, before, "resolution never changes author state");
+
+        let mut other_source = f.entry.clone();
+        other_source.package_source.as_mut().unwrap().revision =
+            cell_id::SystemIdGenerator.next_raw();
+        assert!(
+            resolve_call(
+                &f.document.definition,
+                node(&f),
+                &[other_source],
+                &BTreeMap::new(),
+            )
+            .unwrap_err()
+            .contains("精确实现不可用"),
+            "a same-digest entry from another source cannot replace this package"
+        );
+        let mut missing_source = f.document.clone();
+        missing_source.definition.library_imports[0].package_source = None;
+        assert!(
+            resolve_call(
+                &missing_source.definition,
+                &missing_source.definition.graphs[0].data.nodes[0],
+                &[f.entry.clone()],
+                &BTreeMap::new(),
+            )
+            .is_err()
+        );
+        let mut wrong_context = f.document.clone();
+        let NodeProperty::LibraryCall(property) =
+            &mut wrong_context.definition.graphs[0].data.nodes[0].property
+        else {
+            unreachable!()
+        };
+        property.context_target = Some(LibraryContextTarget::Binding { binding: f.first });
+        assert!(
+            resolve_call(
+                &wrong_context.definition,
+                &wrong_context.definition.graphs[0].data.nodes[0],
+                &[f.entry.clone()],
+                &BTreeMap::new(),
+            )
+            .is_err(),
+            "an external Number Task cannot acquire bound-object context"
+        );
+        let mut wrong_profile = f.entry.clone();
+        let ImplementationRef::Wasm { profile, .. } = &mut wrong_profile.reference.implementation
+        else {
+            unreachable!()
+        };
+        *profile = SCALAR_WASM_PROFILE.into();
+        assert!(
+            wrong_profile.validate().is_err(),
+            "other profiles cannot borrow Number authority"
+        );
+    }
+}

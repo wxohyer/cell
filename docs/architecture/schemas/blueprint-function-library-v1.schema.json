@@ -731,6 +731,34 @@
                     ]
                   }
                 }
+              },
+              {
+                "properties": {
+                  "effect": {
+                    "const": "write"
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "inputs": {
+                    "maxItems": 0
+                  },
+                  "outputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.read"
+                    ]
+                  },
+                  "determinism": {
+                    "const": "unspecified"
+                  }
+                }
               }
             ]
           }

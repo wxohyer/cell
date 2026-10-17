@@ -1,0 +1,47 @@
+{
+  "mode": "only cfgtest terminal-wait corrected; no new full App3/19 passed claim",
+  "consumer_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r07/run-r01/source.json",
+  "producer_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/source.json",
+  "changed_files": [
+    "app/cell_editor/src/ui/library_external_number_tests.rs"
+  ],
+  "unchanged_other_files": 9046,
+  "production_unchanged": true,
+  "old_actual_positive_cases": {
+    "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/logs/native-app--actual-app-library_external_number_tests.json",
+    "meta_sha256": "964f9c2a0ffe9af3a3bd6fcde3e0c7d970a9e6a7953a7db0b8282564d1a9883c",
+    "group_exit": 101,
+    "group_counts": [
+      2,
+      1,
+      0
+    ],
+    "positive_cases": [
+      "export_saved_external_public_number_qa_project_from_formal_commands",
+      "external_public_number_real_app_targets_fifo_and_author_authority"
+    ],
+    "known_failed_case": "queued revoke caller FIFO retirement predicate; retested alone now"
+  },
+  "Core11_Compiler14": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/contracts.passed.json",
+    "sha256": "6b9b3da605b83c32cee9d4104e1fdab28e6f1b223c971dae13241e431df17314",
+    "unchanged_by_App_cfgtest": true
+  },
+  "helper_closure": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/helper-component-closure.json",
+    "sha256": "366d48a1e8537e14dd2539d49769a8b1a98905da23cc6c493718afc7fd9710ef",
+    "unchanged_by_App_cfgtest": true
+  },
+  "actual_helper_pin": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/Helpers/cell-function-runner",
+    "archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r03/run-r01/pinned-helper/cell-function-runner",
+    "sha256": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e",
+    "signed_on_macos": true,
+    "source_head": "022ffc81e05b4d6e8338e6397e0a371de84c8647",
+    "mode": "real dependency closure checked; reuse original signed helper without rebuild/resign",
+    "consumer_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/source.json",
+    "closure_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/fixed-path-dev-r06/run-r01/helper-component-closure.json"
+  },
+  "no_rebuild_or_resign": true,
+  "new_actual_required": "queued revoke1 only, original10s/1ms and all Permission/zero variables/author assertions"
+}

@@ -29,6 +29,7 @@ pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
 pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
 /// Maximum bytes in one runtime-only function buffer; no persistent scalar encoding.
 pub const MAX_FUNCTION_BYTES: u32 = 8 * 1024 * 1024;
+pub const PUBLIC_NUMBER_TASK_WASM_PROFILE: &str = "cell.host.public_number.task.v1";
 pub const HOST_TASK_WASM_PROFILE: &str = "cell.host.task.v1";
 pub const HOST_PROGRESS_CAPABILITY: &str = "cell.host.progress";
 pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";

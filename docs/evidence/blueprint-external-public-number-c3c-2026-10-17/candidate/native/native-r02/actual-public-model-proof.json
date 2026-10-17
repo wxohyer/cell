@@ -1,0 +1,302 @@
+{
+  "left_A": {
+    "owner": {
+      "generation": 1,
+      "owner": "bpowner:01a147cc-8f93-7c63-bd67-13496827db29",
+      "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+    },
+    "instance": {
+      "generation": 1,
+      "instance": "bpinstance:01a147cc-8f96-78b2-bc4c-a942f6dd4db2",
+      "owner": {
+        "generation": 1,
+        "owner": "bpowner:01a147cc-8f93-7c63-bd67-13496827db29",
+        "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+      }
+    },
+    "observation": {
+      "binding_owner": {
+        "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+        "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+        "slot": "bpslot:01a146cf-0bbc-7d12-9024-82b97d616377"
+      },
+      "definition_source": {
+        "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+        "resource": {
+          "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+          "kind": "ui",
+          "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+          "version": {
+            "document_revision": 4,
+            "fingerprint": [
+              153,
+              118,
+              217,
+              79,
+              237,
+              149,
+              75,
+              92,
+              18,
+              113,
+              125,
+              210,
+              225,
+              198,
+              12,
+              124,
+              198,
+              9,
+              67,
+              187,
+              135,
+              241,
+              65,
+              143,
+              28,
+              68,
+              164,
+              6,
+              165,
+              17,
+              30,
+              191
+            ],
+            "kind": "author",
+            "project_revision": 3
+          }
+        }
+      },
+      "endpoint_source": {
+        "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+        "kind": "ui",
+        "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+        "version": {
+          "document_revision": 4,
+          "fingerprint": [
+            153,
+            118,
+            217,
+            79,
+            237,
+            149,
+            75,
+            92,
+            18,
+            113,
+            125,
+            210,
+            225,
+            198,
+            12,
+            124,
+            198,
+            9,
+            67,
+            187,
+            135,
+            241,
+            65,
+            143,
+            28,
+            68,
+            164,
+            6,
+            165,
+            17,
+            30,
+            191
+          ],
+          "kind": "author",
+          "project_revision": 3
+        }
+      },
+      "property": {
+        "kind": "number",
+        "value": 42.5
+      },
+      "signature": {
+        "declaration_source": {
+          "asset": "01a146cf-0b29-7363-8e7b-6a6830854536",
+          "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+          "pinned_revision": null,
+          "project": "01a146cf-06bb-7f50-aaad-f4c92a17b56f"
+        },
+        "inputs": [
+          {
+            "data_type": "number",
+            "id": "bpport:01a146cf-0cb5-7e53-947d-c9294a10ddd1",
+            "name": "value"
+          }
+        ],
+        "kind": "property",
+        "outputs": [
+          {
+            "data_type": "number",
+            "id": "bpport:01a146cf-0cb5-7e53-947d-c93a50711fbc",
+            "name": "value"
+          }
+        ],
+        "qualified": {
+          "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+          "export": "bpexport:01a146cf-0cb5-7e53-947d-c9135034c357",
+          "owner_asset": "01a146cf-0b29-7363-8e7b-6a6830854536",
+          "project": "01a146cf-06bb-7f50-aaad-f4c92a17b56f"
+        }
+      }
+    },
+    "value": 42.5
+  },
+  "right_B": {
+    "owner": {
+      "generation": 1,
+      "owner": "bpowner:01a147cd-9a31-7ab1-95a5-6f4afc69fc10",
+      "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+    },
+    "instance": {
+      "generation": 1,
+      "instance": "bpinstance:01a147cd-9ae0-7593-b7f9-2281c6af421f",
+      "owner": {
+        "generation": 1,
+        "owner": "bpowner:01a147cd-9a31-7ab1-95a5-6f4afc69fc10",
+        "run": "bprun:01a147c8-9b38-7e83-832b-95d1722e19cc"
+      }
+    },
+    "observation": {
+      "binding_owner": {
+        "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+        "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+        "slot": "bpslot:01a146cf-0bbc-7d12-9024-82b97d616377"
+      },
+      "definition_source": {
+        "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+        "resource": {
+          "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+          "kind": "ui",
+          "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+          "version": {
+            "document_revision": 4,
+            "fingerprint": [
+              153,
+              118,
+              217,
+              79,
+              237,
+              149,
+              75,
+              92,
+              18,
+              113,
+              125,
+              210,
+              225,
+              198,
+              12,
+              124,
+              198,
+              9,
+              67,
+              187,
+              135,
+              241,
+              65,
+              143,
+              28,
+              68,
+              164,
+              6,
+              165,
+              17,
+              30,
+              191
+            ],
+            "kind": "author",
+            "project_revision": 3
+          }
+        }
+      },
+      "endpoint_source": {
+        "asset": "asset:01a146cf-0b29-7363-8e7b-6a6830854536",
+        "kind": "ui",
+        "project": "project:01a146cf-06bb-7f50-aaad-f4c92a17b56f",
+        "version": {
+          "document_revision": 4,
+          "fingerprint": [
+            153,
+            118,
+            217,
+            79,
+            237,
+            149,
+            75,
+            92,
+            18,
+            113,
+            125,
+            210,
+            225,
+            198,
+            12,
+            124,
+            198,
+            9,
+            67,
+            187,
+            135,
+            241,
+            65,
+            143,
+            28,
+            68,
+            164,
+            6,
+            165,
+            17,
+            30,
+            191
+          ],
+          "kind": "author",
+          "project_revision": 3
+        }
+      },
+      "property": {
+        "kind": "number",
+        "value": 0.0
+      },
+      "signature": {
+        "declaration_source": {
+          "asset": "01a146cf-0b29-7363-8e7b-6a6830854536",
+          "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+          "pinned_revision": null,
+          "project": "01a146cf-06bb-7f50-aaad-f4c92a17b56f"
+        },
+        "inputs": [
+          {
+            "data_type": "number",
+            "id": "bpport:01a146cf-0cb5-7e53-947d-c9294a10ddd1",
+            "name": "value"
+          }
+        ],
+        "kind": "property",
+        "outputs": [
+          {
+            "data_type": "number",
+            "id": "bpport:01a146cf-0cb5-7e53-947d-c93a50711fbc",
+            "name": "value"
+          }
+        ],
+        "qualified": {
+          "definition": "bpdefinition:01a146cf-0bba-7251-9c5b-c03f41feb5b8",
+          "export": "bpexport:01a146cf-0cb5-7e53-947d-c9135034c357",
+          "owner_asset": "01a146cf-0b29-7363-8e7b-6a6830854536",
+          "project": "01a146cf-06bb-7f50-aaad-f4c92a17b56f"
+        }
+      }
+    },
+    "value": 0.0
+  },
+  "machine_values": [
+    42.5,
+    0
+  ]
+}

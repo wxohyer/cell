@@ -1004,3 +1004,30 @@ HTTP12/12身份绑定，冷footer无更改。六原图路径含两组相同bytes
 不在此结论内；源码尚由Root最终review/commit。详见
 [本版精选证据](../evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
 C3c公开Number、C3d外部Animator、C4资源策略及D/E源码没有提前接入。
+
+
+## 2026-10-17 M6C3c 公开Number外部Task（Main变化门与r2实际窗口通过）
+
+在C3b正式提交2911e6e4之上按67路径接入C3c；9450冻结源c9f62de0…，不提前包含
+C3d外部Animator、C4资源策略或D/E。本轮实际Node80及原HostQA真实guest接新Rust
+validator+Main生产JS链2项通过，shared validator/bindgen和properMainr2Web构建exit0/
+source_equal；Node transport与正式Editor窗口门分开。原Hostfactory修补随C3b基线保持，
+旧候选Web结果不改挂带该修补的新Main产品。
+
+Native采用原组件严格继承：2870输入正规化hash02f3b8ff…，40本地包dev/build/模块正文/
+macro/manifest/lock/toolchain/cfg/helper边界不变，仅cfgtest声明排序和两份不编译文档单列。
+原r04 original16、r06 Number2PASS所在2/1组、r07 queued1、Core11/Compiler14各自原source/
+退出码保留，不制造Main App19或新App编译/运行。原Native/Bridge10文件及4strict签名复核、
+signed1bba实际SHA/部署/pin分列，不重签、不用fa5/88。
+
+原候选Native/Web首轮/冷开实证留原产品：Native机器公开模型A42.5/B0、Root同RunConsole，
+首轮22/cold18完整root/childQuery、各会话history/cursor/Stop/noopSave精确，33文件不变；
+旧Native未接受轮、两脚本守卫修正及Web断连coldnegative保留，不倒推生产根因。
+真正Mainr2当前51064实际首轮428dfdd79821/coldb48fe3a9d464各Console42.5/0、三个按钮，
+每Run唯一RootActivate，授权重置/重新确切grant及StopSave闭合。第三新Run32b2002d5567
+先GUI撤write再首次Activate，实际`cell.builtin.ui_public_property_revoked`拒绝，StopSavefooter无更改。
+负向只证首次写路径拒绝，不称guest执行/回滚/read撤权/中途race或Web机器模型；原App自动负向
+与旧candidate分源。当前本机本阶段必要变化门/产物/Native继承及properMainr2实际首轮冷开/
+该首次write拒绝证据已齐，待Rootreviewcommit；其它M6阶段、Linux/完整OS及未提供专项不关闭。
+完整门、闭包和原件见
+[本版证据](../evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。

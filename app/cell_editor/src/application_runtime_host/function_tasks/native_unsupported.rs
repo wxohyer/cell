@@ -110,3 +110,26 @@ impl Task {
         Err(unsupported())
     }
 }
+
+pub(super) struct NumberRequest;
+impl NumberRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::public_number_host::GuestNumberRequest, LibraryCallError>
+    {
+        Err(unsupported())
+    }
+}
+impl Task {
+    pub(super) fn number_request(&mut self) -> Result<Option<NumberRequest>, LibraryCallError> {
+        Ok(None)
+    }
+    pub(super) fn reply_number(
+        &mut self,
+        _: NumberRequest,
+        _: u32,
+        _: f64,
+    ) -> Result<(), LibraryCallError> {
+        Err(unsupported())
+    }
+}

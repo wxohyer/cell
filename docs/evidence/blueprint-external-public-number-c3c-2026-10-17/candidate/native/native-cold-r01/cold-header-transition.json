@@ -1,0 +1,34 @@
+{
+  "root": {
+    "before": {
+      "project_revision": 3,
+      "document_revision": 45,
+      "dirty": false,
+      "read_only": false,
+      "snapshot_revision": 45
+    },
+    "after": {
+      "project_revision": 3,
+      "document_revision": 45,
+      "dirty": false,
+      "read_only": false,
+      "snapshot_revision": 45
+    }
+  },
+  "child": {
+    "before": {
+      "project_revision": 3,
+      "document_revision": 4,
+      "dirty": false,
+      "read_only": false,
+      "snapshot_revision": 4
+    },
+    "after": {
+      "project_revision": 3,
+      "document_revision": 4,
+      "dirty": false,
+      "read_only": false,
+      "snapshot_revision": 4
+    }
+  }
+}

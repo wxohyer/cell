@@ -1,0 +1,74 @@
+{
+  "schema": "cell.m6.Main_C3c.Web_r2.product.v1",
+  "created_utc": "2026-10-17T03:48:05.721649+00:00",
+  "scope": "new actual Main C3c changed Web combination; Native strict source-equivalent inheritance retains original component identity, not new Native tests",
+  "workspace": "/Volumes/App/worktrees/09ff/Cell",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build",
+  "source_head": "2911e6e4ade1e3dd7872481bf4d4919134f9bc83",
+  "staged_paths": 67,
+  "source_files": 9450,
+  "source_sha256": "c9f62de060f56bedaff1d78fdb8daa7d04fc26f59721db1b13003042afd66c18",
+  "actual_tests": {
+    "Node": 80,
+    "real_Rust_original_HostQA_production_JS_chain": 2
+  },
+  "native_inherited_source_inputs": 2870,
+  "native_inherited_normalized_hash": "02f3b8ffbd13a4a734abb16def9d4a88b5bf0241f50091a5bef4dd4a9be2badd",
+  "Native_original_scopes": "r04 original16; r06 Number2PASS within2/1; r07 queued1; Core11/Compiler14; exact original scope retained, no same-source App19 fabricated",
+  "helper_pin": "1bba25a18a8f99323b75dd4259243b1ec4fefa31eda8a0aa41545ea3b63c413e",
+  "helper_physical_and_original_Native_product_verified": true,
+  "new_Native_App_compile_or_run": false,
+  "gates": {
+    "js80": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/js80.json",
+      "meta_sha256": "d3e732baae208bd74b1c91d3493759b182936056a1b3d5c4983e0be5d651ceb8",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/js80.log",
+      "raw_sha256": "287d15bfcac2512e2c7f5b328fbe948a5dc90241d14770b2912bff7576c9651a",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 0.5261572080053156
+    },
+    "shared-validator-vv": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/shared-validator-vv.json",
+      "meta_sha256": "595903a716cfaadd2c1fa2bb39c425de378235f0837c5974b905ef07d5c202e3",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/shared-validator-vv.log",
+      "raw_sha256": "06c7caf0204eb43697ff9dbf3c69281c0bee562e0fd0c4772dad008a70f1c76d",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 142.11228324999684
+    },
+    "shared-bindgen": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/shared-bindgen.json",
+      "meta_sha256": "6f11fd4ea1bffb0a4cadba5063e055295d2a94f233384b50c71d67c2e520638f",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/shared-bindgen.log",
+      "raw_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 1.8224404999928083
+    },
+    "actual-original-HostQA-chain2": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/actual-original-HostQA-chain2.json",
+      "meta_sha256": "3e4d0638b80a8071de3c2533afda6bcb6c04793beae073fdebc209de6f21a98e",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/actual-original-HostQA-chain2.log",
+      "raw_sha256": "ed9b9012ddb609e54ba66256f741c9f6bdb0376ad4d875c34d90caaf339fb945",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 4.533681375003653
+    },
+    "Main-C3c-Web-r2": {
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/Main-C3c-Web-r2.json",
+      "meta_sha256": "24cdfa99357a8ee96b078c46b6ae9e6b53514824c2ca4e3a2155515f7d1bc7a8",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/logs/Main-C3c-Web-r2.log",
+      "raw_sha256": "6ddb18edbe16daff7a74e8c5aa710dad8324954f7581d8f30c40b061f0c68208",
+      "exit": 0,
+      "source_equal": true,
+      "elapsed_seconds": 620.5922687499988
+    }
+  },
+  "product": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/main-r01/products-r2/web-dist",
+  "inventory_sha256": "5c406b144ea681cd2ef100fb9db977c0c70af320c8e66793deb9821f583dfab4",
+  "App_linked_Host_Number_methods_and_exports": true,
+  "future_Animator_asset_method_export_absent": true,
+  "C3d_C4_D_E": "absent per frozen phase guard",
+  "proper_Main_Web_GUI": "pending Root actual Number project import/open/grant/Run/revoke/save/cold; candidate UI remains original component evidence"
+}

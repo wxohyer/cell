@@ -170,3 +170,15 @@ Host，UI 公开 Number 与 Animator 业务仍属后续切片。本版实现和�
 wrapper再次核验确切profile、函数与32字节上下文；原序号、ACK、预算与截止不变。
 App桥与生产runner的组合回归位于
 `app/cell_editor/web/function-task-host-integration.test.mjs`，仍不代替本轮正式Web Editor验收。
+
+## 公开 UI Number 业务 Host Task
+
+显式 `cell.host.public_number.task.v1` 只允许一次 read 或 write 的 typed 请求/回执，复用原
+`cell_host_step`、唯一 Native Supervisor 与 Web Worker 让出恢复。父端绑定原公开属性端点并
+裁决当前 read/write 权限，guest 没有目标字段或 Runtime 地址；旧三 profile 与 C3b progress
+保持原合同。实现、真实 SDK/故障 guest 与中心待验收门见
+[公开 UI Number Host 平台](docs/public-number-host-task.md)，Animator 仍属后继 C3d。
+
+Main C3c按最终同版源码接入，保留Native有效生产闭包与原cfgtest正文身份；两个独立测试模块
+声明排序以机械正规化证明等价，不为此重复大App编译。旧C3cWeb缺少后补Host factory修补，
+本轮共享validator及正式Web r2必须新建并实际验收；候选首轮/冷开与旧红仍保持原来源。

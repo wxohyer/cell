@@ -9,6 +9,7 @@ mod error;
 pub mod guest;
 pub mod host_task;
 mod native;
+pub mod public_number_host;
 mod scalar;
 mod static_author;
 pub use static_author::StaticAuthorValue;

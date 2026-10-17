@@ -28,6 +28,24 @@ extern "C" {
     fn take_host_request(task: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch, js_name = replyFunctionHostRequest)]
     fn reply_host_request(task: &JsValue, seq: u32, accepted: bool) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch,js_name=submitPublicNumberFunctionTask)]
+    fn submit_number(
+        host: &JsValue,
+        bytes: &Uint8Array,
+        digest: &str,
+        function: &str,
+        request: &Uint8Array,
+        token: &Uint8Array,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=takeFunctionNumberRequest)]
+    fn take_number_request(task: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=replyFunctionNumberRequest)]
+    fn reply_number_request(
+        task: &JsValue,
+        seq: u32,
+        status: u32,
+        value: f64,
+    ) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = takeFunctionTask)]
     fn take(task: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = cancelFunctionTask)]
@@ -70,7 +88,21 @@ impl Backend {
     ) -> Result<Task, LibraryCallError> {
         let host_profile =
             module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
-        let task = if host_profile {
+        let number_profile =
+            module.section().profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE;
+        let task = if number_profile {
+            let mut token = [0; 32];
+            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            submit_number(
+                &self.host,
+                &Uint8Array::from(module.bytes().as_ref()),
+                module.digest(),
+                function,
+                &Uint8Array::from(request.as_slice()),
+                &Uint8Array::from(token.as_slice()),
+            )
+        } else if host_profile {
             let mut token = [0; 32];
             token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
             token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -227,6 +259,7 @@ impl ErrorReceipt {
             "trap" => LibraryCallErrorKind::Trap,
             "budget" | "queue_full" => LibraryCallErrorKind::Budget,
             "unavailable" => LibraryCallErrorKind::Unavailable,
+            "permission" => LibraryCallErrorKind::Permission,
             "input" => LibraryCallErrorKind::Input,
             _ => LibraryCallErrorKind::Protocol,
         };
@@ -244,7 +277,10 @@ impl Output {
         &self,
         binding: &CompiledLibraryCall,
     ) -> Result<OwnedOutputs, LibraryCallError> {
-        let decode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+        let decode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+        {
+            cell_blueprint_function::public_number_host::decode_response
+        } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
         {
             cell_blueprint_function::host_task::decode_response
         } else {
@@ -921,5 +957,63 @@ impl Task {
         accepted: bool,
     ) -> Result<(), LibraryCallError> {
         reply_host_request(&self.value, request.0.seq, accepted).map_err(js_error)
+    }
+}
+
+pub(super) struct NumberRequest(cell_blueprint_function::public_number_host::GuestNumberRequest);
+impl NumberRequest {
+    pub(super) fn guest(
+        &self,
+    ) -> Result<cell_blueprint_function::public_number_host::GuestNumberRequest, LibraryCallError>
+    {
+        Ok(self.0)
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NumberRequestReceipt {
+    seq: u32,
+    op: u32,
+    value: f64,
+}
+impl Task {
+    pub(super) fn number_request(&mut self) -> Result<Option<NumberRequest>, LibraryCallError> {
+        let value = take_number_request(&self.value).map_err(js_error)?;
+        if value.is_undefined() {
+            return Ok(None);
+        }
+        let text = value
+            .as_string()
+            .filter(|s| s.len() <= 128)
+            .ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "public_number",
+                    "invalid Number request receipt",
+                )
+            })?;
+        let dto: NumberRequestReceipt = serde_json::from_str(&text).map_err(|_| {
+            failure(
+                LibraryCallErrorKind::Protocol,
+                "public_number",
+                "Number request fields differ",
+            )
+        })?;
+        let request = cell_blueprint_function::public_number_host::GuestNumberRequest {
+            seq: dto.seq,
+            op: dto.op,
+            value: dto.value,
+        };
+        cell_blueprint_function::public_number_host::GuestNumberRequest::decode(&request.encode())
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        Ok(Some(NumberRequest(request)))
+    }
+    pub(super) fn reply_number(
+        &mut self,
+        request: NumberRequest,
+        status: u32,
+        value: f64,
+    ) -> Result<(), LibraryCallError> {
+        reply_number_request(&self.value, request.0.seq, status, value).map_err(js_error)
     }
 }

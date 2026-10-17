@@ -10,7 +10,8 @@ pub enum PublicNumberAccess {
     Write,
 }
 fn capability(binding: &CompiledLibraryCall) -> &'static str {
-    if binding.is_task() {
+    if binding.spec().capabilities == [crate::builtin_function_libraries::ui_public_property::WRITE]
+    {
         crate::builtin_function_libraries::ui_public_property::WRITE
     } else {
         crate::builtin_function_libraries::ui_public_property::READ
@@ -31,6 +32,24 @@ impl BoundScalarQuery for PublicNumberAdapter<'_, '_> {
     }
 }
 impl ApplicationRuntimeHost {
+    #[cfg(test)]
+    pub(crate) fn external_number_request_queued(&self) -> bool {
+        self.function_tasks.external_number_request_queued()
+    }
+    pub(super) fn authorize_external_public_number(
+        &self,
+        scope: &InvocationScope,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        cell_blueprint_function::public_number_host::task_spec(binding.spec())
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+        self.function_tasks.authorize(binding)?;
+        self.object_access.authorize(
+            BoundLibraryKind::UiPublicProperty,
+            scope.run,
+            capability(binding),
+        )
+    }
     #[cfg(test)]
     pub(crate) fn public_number_request_queued(&self) -> bool {
         self.function_tasks.public_number.request_queued()

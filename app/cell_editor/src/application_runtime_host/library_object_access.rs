@@ -97,11 +97,15 @@ impl BoundLibraryKind {
                 Some(Self::SceneAnimator)
             }
             Some(HostContextSpec::UiPublicPropertyNumber)
-                if crate::builtin_function_libraries::ui_public_property::authorize(
-                    &input.library_catalog,
-                    call,
-                )
-                .is_ok() =>
+                if (matches!(&call.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+                    && cell_blueprint_function::public_number_host::task_spec(call.spec())
+                        .is_ok()
+                    && input.function_libraries.resolve(call).is_ok())
+                    || crate::builtin_function_libraries::ui_public_property::authorize(
+                        &input.library_catalog,
+                        call,
+                    )
+                    .is_ok() =>
             {
                 Some(Self::UiPublicProperty)
             }

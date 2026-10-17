@@ -312,3 +312,11 @@ SharedArrayBuffer 或新增 COOP/COEP 前置。旧三 profile 保持原合同。
 完整 API、原截止/取消与真实 SDK browser probe 在
 [受控进度 Host Task](../docs/controlled-host-task.md)。`host-probe.html` 消费同字节真实
 SDK guest、直接 Rust oracle 和独立故障模块，Node doubles 不代替实际 Chrome 验收。
+
+## Public Number Host Task
+
+`invokePublicNumber` 显式处理 `cell.host.public_number.task.v1`，父
+`WebNumberSession` 冻结原 callable，只准一次 read/write 请求并等待原 App typed FIFO ACK，
+再恢复同一 Worker。新 `number-task.js` 随 `runner.js`/`worker.js` 发布；旧进度 Wire 不变。
+[完整合同与中心配方](../docs/public-number-host-task.md)区分真实 SDK 平台参考 Host 与正式
+Runtime endpoint/FIFO/授权验收，`number-probe.html` 不将前者冒称后者。

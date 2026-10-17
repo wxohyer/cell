@@ -925,3 +925,280 @@ fn library_projection_candidate_numeric_rounding_zero_and_i64_endpoints_are_chec
         assert_output_rejected(&f, &dto, &f.table, LibraryCallErrorKind::Output);
     }
 }
+
+struct PublicNumberTaskFixture {
+    library: LibrarySpec,
+    reference: ExactCallableRef,
+    digest: String,
+    import: blueprint_definition::ImportId,
+    package: LibraryPackageSource,
+}
+
+fn public_number_task_fixture(write: bool) -> PublicNumberTaskFixture {
+    let mut ids = SequenceIdGenerator::new(77_950_000);
+    let port = CallablePortSpec {
+        key: "value".into(),
+        name: "Value".into(),
+        value_type: ScalarType::Number,
+        default: None,
+        constraints: ScalarConstraints::None,
+    };
+    let library = LibrarySpec {
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "test.public_number".into(),
+        namespace: ids.next_raw(),
+        version: "1.0.0".into(),
+        name: "Public Number Task".into(),
+        description: String::new(),
+        types: vec![],
+        functions: vec![CallableSpec {
+            id: if write { "write_number" } else { "read_number" }.into(),
+            version: "1.0.0".into(),
+            name: "Number".into(),
+            category: "Test".into(),
+            description: String::new(),
+            effect: CallableEffect::Write,
+            call_kind: CallableKind::Task,
+            determinism: CallableDeterminism::Unspecified,
+            query_epoch: QueryEpoch::None,
+            state_model: CallableStateModel::Invocation,
+            host_context: Some(HostContextSpec::UiPublicPropertyNumber),
+            inputs: if write { vec![port.clone()] } else { vec![] },
+            parameters: vec![],
+            outputs: if write { vec![] } else { vec![port] },
+            capabilities: vec![
+                if write {
+                    "ui.public_property.write"
+                } else {
+                    "ui.public_property.read"
+                }
+                .into(),
+            ],
+            errors: vec![],
+        }],
+    };
+    let digest = format!("sha256:{}", "c".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: library.identity(),
+            function_id: library.functions[0].id.clone(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "e".repeat(64)),
+            module_digest: format!("sha256:{}", "f".repeat(64)),
+            abi_version: 1,
+            profile: PUBLIC_NUMBER_TASK_WASM_PROFILE.into(),
+            entry_key: 0,
+        },
+    };
+    PublicNumberTaskFixture {
+        library,
+        reference,
+        digest,
+        import: ids.generate(),
+        package: LibraryPackageSource {
+            project: ids.next_raw(),
+            asset: ids.next_raw(),
+            revision: ids.next_raw(),
+        },
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn library_projection_public_number_wasm_builder_preserves_context_and_exact_source() {
+    for write in [false, true] {
+        let f = public_number_task_fixture(write);
+        let call = CompiledLibraryCall::new_public_property(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default(),
+            f.import,
+        )
+        .unwrap();
+        assert!(call.is_task());
+        assert_eq!(call.public_context_import(), Some(f.import));
+        assert_eq!(call.context_target(), None);
+        assert_eq!(
+            call.package_source(),
+            None,
+            "source is attached after construction"
+        );
+        assert_eq!(
+            call.input_types().get("public_target"),
+            Some(&ValueType::Handle)
+        );
+        assert_eq!(call.inputs().len(), usize::from(write));
+        assert_eq!(call.outputs().len(), usize::from(!write));
+        let call = call
+            .with_error_mode(blueprint_definition::LibraryErrorMode::Propagate)
+            .unwrap()
+            .with_package_source(Some(f.package))
+            .unwrap();
+        assert_eq!(call.reference(), &f.reference);
+        assert_eq!(call.package_source(), Some(f.package));
+        let mut ids = SequenceIdGenerator::new(77_960_000);
+        for component in ["project", "asset", "revision"] {
+            let mut other = f.package;
+            match component {
+                "project" => other.project = ids.next_raw(),
+                "asset" => other.asset = ids.next_raw(),
+                _ => other.revision = ids.next_raw(),
+            }
+            let different = call.clone().with_package_source(Some(other)).unwrap();
+            assert_ne!(
+                different, call,
+                "{component} must remain part of frozen identity"
+            );
+        }
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn library_projection_public_number_wasm_rejects_missing_context_and_wrong_contract() {
+    let f = public_number_task_fixture(false);
+    assert!(
+        CompiledLibraryCall::new(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default()
+        )
+        .is_err()
+    );
+    let mut ids = SequenceIdGenerator::new(77_970_000);
+    assert!(
+        CompiledLibraryCall::new_bound(
+            f.reference.clone(),
+            &f.library,
+            &f.digest,
+            Default::default(),
+            ids.generate()
+        )
+        .is_err()
+    );
+    for profile in [
+        SCALAR_WASM_PROFILE,
+        TYPED_WASM_PROFILE,
+        BUFFER_WASM_PROFILE,
+        HOST_TASK_WASM_PROFILE,
+        "cell.host.unapproved.task.v1",
+    ] {
+        let mut reference = f.reference.clone();
+        let ImplementationRef::Wasm {
+            profile: actual, ..
+        } = &mut reference.implementation
+        else {
+            unreachable!()
+        };
+        *actual = profile.into();
+        assert!(
+            CompiledLibraryCall::new_public_property(
+                reference,
+                &f.library,
+                &f.digest,
+                Default::default(),
+                f.import
+            )
+            .is_err(),
+            "unapproved profile {profile}"
+        );
+    }
+    let mut reference = f.reference.clone();
+    let ImplementationRef::Wasm { abi_version, .. } = &mut reference.implementation else {
+        unreachable!()
+    };
+    *abi_version = 2;
+    assert!(
+        CompiledLibraryCall::new_public_property(
+            reference,
+            &f.library,
+            &f.digest,
+            Default::default(),
+            f.import
+        )
+        .is_err()
+    );
+    let mut library = f.library.clone();
+    library.functions[0]
+        .capabilities
+        .push("ui.public_property.write".into());
+    assert!(
+        CompiledLibraryCall::new_public_property(
+            f.reference,
+            &library,
+            &f.digest,
+            Default::default(),
+            f.import
+        )
+        .is_err()
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn library_projection_builtin_contexts_remain_supported_and_wasm_bound_objects_rejected() {
+    let f = public_number_task_fixture(false);
+    let mut library = f.library.clone();
+    library.functions[0].effect = CallableEffect::Query;
+    library.functions[0].call_kind = CallableKind::Function;
+    library.functions[0].query_epoch = QueryEpoch::HostEpoch;
+    let mut reference = f.reference.clone();
+    reference.implementation = ImplementationRef::Builtin {
+        implementation_release: "public-context-test-1".into(),
+        targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+    };
+    let public = CompiledLibraryCall::new_public_property(
+        reference.clone(),
+        &library,
+        &f.digest,
+        Default::default(),
+        f.import,
+    )
+    .unwrap();
+    assert_eq!(public.public_context_import(), Some(f.import));
+    assert!(public.clone().with_package_source(Some(f.package)).is_err());
+    let mut ids = SequenceIdGenerator::new(77_980_000);
+    for object_kind in [
+        HostContextObjectKind::UiWidget,
+        HostContextObjectKind::Animator,
+    ] {
+        library.functions[0].host_context = Some(HostContextSpec::BoundObject { object_kind });
+        let target = ids.generate();
+        let builtin = CompiledLibraryCall::new_bound(
+            reference.clone(),
+            &library,
+            &f.digest,
+            Default::default(),
+            target,
+        )
+        .unwrap();
+        assert_eq!(builtin.context_target(), Some(target));
+        assert_eq!(builtin.public_context_import(), None);
+        for profile in [SCALAR_WASM_PROFILE, PUBLIC_NUMBER_TASK_WASM_PROFILE] {
+            let mut external = f.reference.clone();
+            let ImplementationRef::Wasm {
+                profile: actual, ..
+            } = &mut external.implementation
+            else {
+                unreachable!()
+            };
+            *actual = profile.into();
+            assert!(
+                CompiledLibraryCall::new_bound(
+                    external,
+                    &library,
+                    &f.digest,
+                    Default::default(),
+                    target
+                )
+                .is_err()
+            );
+        }
+    }
+}

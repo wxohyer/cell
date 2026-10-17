@@ -86,6 +86,7 @@ pub(crate) struct LibraryArgs {
     pub buffer_profile: bool,
     pub typed_profile: bool,
     pub host_task_profile: bool,
+    pub public_number_profile: bool,
     pub types: Vec<Path>,
 }
 
@@ -814,6 +815,7 @@ impl Parse for LibraryArgs {
         let mut buffer_profile = false;
         let mut typed_profile = false;
         let mut host_task_profile = false;
+        let mut public_number_profile = false;
         let mut types = None;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
@@ -890,7 +892,12 @@ impl Parse for LibraryArgs {
                 "profile" => {
                     let profile: LitStr = input.parse()?;
                     host_task_profile = profile.value() == "cell.host.task.v1";
+                    public_number_profile = profile.value() == "cell.host.public_number.task.v1";
                     match profile.value().as_str() {
+                        "cell.host.public_number.task.v1" => {
+                            buffer_profile = false;
+                            typed_profile = false;
+                        }
                         "cell.host.task.v1" => {
                             buffer_profile = false;
                             typed_profile = false;
@@ -926,7 +933,7 @@ impl Parse for LibraryArgs {
                 input.parse::<Token![,]>()?;
             }
         }
-        if host_task_profile && !guest {
+        if (host_task_profile || public_number_profile) && !guest {
             return Err(syn::Error::new(
                 Span::call_site(),
                 "Host Task profile requires explicit guest:true",
@@ -956,6 +963,7 @@ impl Parse for LibraryArgs {
             buffer_profile,
             typed_profile,
             host_task_profile,
+            public_number_profile,
             types: types.unwrap_or_default(),
         })
     }

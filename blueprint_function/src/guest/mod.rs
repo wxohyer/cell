@@ -21,6 +21,9 @@ use crate::{
 
 pub use crate::host_task::{encode_host_task_raw_library, host_task_raw_record_len};
 
+pub use crate::public_number_host::{
+    encode_public_number_raw_library, public_number_raw_record_len,
+};
 pub const ABI_VERSION: u32 = 1;
 
 /// An executor-only table in the exact order of blueprint_library!'s explicit
@@ -31,6 +34,38 @@ pub struct GuestLibrary {
 }
 
 impl GuestLibrary {
+    pub fn new_public_number(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+    ) -> NodeResult<Self> {
+        if callables.is_empty() {
+            return Err(NodeError::invalid_contract(
+                "public Number guest requires exports",
+            ));
+        }
+        let library = NativeLibrary::new(
+            identity,
+            name,
+            description,
+            callables.clone(),
+            "guest-public-number".into(),
+            vec![LibraryTarget::Native, LibraryTarget::Web],
+        )?;
+        for c in &callables {
+            crate::public_number_host::task_spec(&c.spec)?;
+            if !matches!(c.invoker, NativeInvoker::TaskFactory(_)) {
+                return Err(NodeError::invalid_contract(
+                    "public Number guest requires real factory",
+                ));
+            }
+        }
+        Ok(Self {
+            spec: library.spec().clone(),
+            callables,
+        })
+    }
     pub fn new_host_task(
         identity: LibraryIdentity,
         name: String,

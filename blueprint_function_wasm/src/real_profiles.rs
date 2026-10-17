@@ -96,6 +96,40 @@ impl ProcessBackend {
         output_credit: Box<dyn Send>,
         context: crate::controlled_host::Context,
     ) -> Result<ProcessCall, ProcessError> {
+        if module.section().profile != crate::section::HOST_TASK_PROFILE {
+            return Err(protocol("progress Host Task profile required"));
+        }
+        self.submit_inner(
+            admission,
+            nonce,
+            module,
+            entry,
+            package_digest,
+            source,
+            request_wire,
+            BTreeMap::new(),
+            execution_credit,
+            output_credit,
+            Some(context),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_number(
+        &self,
+        admission: Admission,
+        nonce: [u8; 16],
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        package_digest: [u8; 32],
+        source: [u8; 48],
+        request_wire: Vec<u8>,
+        execution_credit: Box<dyn Send>,
+        output_credit: Box<dyn Send>,
+        context: crate::controlled_host::Context,
+    ) -> Result<ProcessCall, ProcessError> {
+        if module.section().profile != crate::section::PUBLIC_NUMBER_TASK_PROFILE {
+            return Err(protocol("public Number Task profile required"));
+        }
         self.submit_inner(
             admission,
             nonce,
@@ -125,12 +159,28 @@ impl ProcessBackend {
         output_credit: Box<dyn Send>,
         host: Option<crate::controlled_host::Context>,
     ) -> Result<ProcessCall, ProcessError> {
-        if (module.section().profile == crate::section::HOST_TASK_PROFILE) != host.is_some() {
+        if matches!(
+            module.section().profile.as_str(),
+            crate::section::HOST_TASK_PROFILE | crate::section::PUBLIC_NUMBER_TASK_PROFILE
+        ) != host.is_some()
+        {
             return Err(protocol("explicit Host profile/context mismatch"));
         }
         let callable = spec(&module, entry).map_err(|_| protocol("exact entry missing"))?;
         let (control, payloads, output_bytes, output_slots) =
             match module.section().profile.as_str() {
+                crate::section::PUBLIC_NUMBER_TASK_PROFILE => {
+                    if !inputs.is_empty() {
+                        return Err(protocol("public Number payload slots forbidden"));
+                    }
+                    cell_blueprint_function::public_number_host::decode_request(
+                        callable,
+                        &request_wire,
+                        Default::default(),
+                    )
+                    .map_err(|_| protocol("invalid public Number input Wire"))?;
+                    (request_wire, inputs, 0, 0)
+                }
                 crate::section::HOST_TASK_PROFILE => {
                     if !inputs.is_empty() {
                         return Err(protocol("Host Task payloads forbidden"));
@@ -214,7 +264,11 @@ impl ProcessBackend {
         )?
         .with_payload_slots(payloads, output_bytes, output_slots)?;
         if let Some(context) = host {
-            request = request.with_host(context)?;
+            request = if module.section().profile == crate::section::PUBLIC_NUMBER_TASK_PROFILE {
+                request.with_number_context(context)?
+            } else {
+                request.with_host(context)?
+            };
         }
         let task = self
             .supervisor
@@ -257,6 +311,17 @@ pub struct ProcessCall {
     task: ProcessTask,
 }
 impl ProcessCall {
+    pub fn try_number_request(&self) -> Option<crate::controlled_number::Request> {
+        self.task.try_number_request()
+    }
+    pub fn reply_number(
+        &self,
+        request: crate::controlled_number::Request,
+        response: crate::controlled_number::Response,
+    ) -> Result<(), ProcessError> {
+        self.task.reply_number(request, response)
+    }
+
     pub fn try_host_request(&self) -> Option<crate::controlled_host::Request> {
         self.task.try_host_request()
     }
@@ -288,6 +353,19 @@ impl ProcessCall {
                     spec(&self.module, self.entry).map_err(|_| protocol("exact entry missing"))?;
                 let status = transport.status();
                 let outcome = match self.module.section().profile.as_str() {
+                    crate::section::PUBLIC_NUMBER_TASK_PROFILE
+                        if transport.payloads().is_empty() =>
+                    {
+                        check(
+                            cell_blueprint_function::public_number_host::decode_response(
+                                callable,
+                                status,
+                                transport.control(),
+                                Default::default(),
+                            ),
+                            CheckedOutcome::Scalar,
+                        )?
+                    }
                     crate::section::HOST_TASK_PROFILE if transport.payloads().is_empty() => check(
                         cell_blueprint_function::host_task::decode_response(
                             callable,
@@ -470,6 +548,7 @@ fn run_child(
         p::Profile::Typed => crate::section::TYPED_PROFILE,
         p::Profile::Buffer => crate::section::BUFFER_PROFILE,
         p::Profile::HostTask => crate::section::HOST_TASK_PROFILE,
+        p::Profile::PublicNumberTask => crate::section::PUBLIC_NUMBER_TASK_PROFILE,
     };
     if module.section().profile != expected {
         return Err(native_protocol("module profile differs"));
@@ -479,7 +558,10 @@ fn run_child(
     if control.len() != job.control_bytes as usize {
         return Err(native_protocol("control length differs"));
     }
-    if job.profile == p::Profile::HostTask {
+    if matches!(
+        job.profile,
+        p::Profile::HostTask | p::Profile::PublicNumberTask
+    ) {
         let token = p::read_fixed::<{ crate::controlled_host::TOKEN_BYTES }>(
             &mut *input,
             p::Kind::HostContext,

@@ -608,3 +608,42 @@ test("Host Task rejects wrong context, duplicate request and missing reply withi
   const failure=await task;assert.equal(failure.kind,mode==="missing"?"timeout":"protocol");assert.equal(worker.terminated,true);assert.equal(executor.statistics.accepted,0);executor.close();
  }
 });
+
+class NumberValidator extends Validator{
+ descriptor_json(){return JSON.stringify({module_digest:this.digest,section:{profile:"cell.host.public_number.task.v1",library:{functions:[{id:"f",capabilities:["ui.public_property.read"]}]}}});}
+ validate_number_request(id,bytes){return this.validate_request(id,bytes);}
+ validate_number_response(id,status,bytes){assert.equal(WorkerMock.workers.at(-1).terminated,true);return this.validate_response(id,status,bytes);}
+ number_session(_id,token){return new NumberSessionMock(token,2);}
+}
+class NumberSessionMock{
+ constructor(token,op){this.token=new Uint8Array(token);this.op=op;this.seen=false;this.pending=null;this.freed=false;}
+ accept_request(bytes){assert.equal(this.freed,false);assert.equal(bytes.byteLength,56);assert.deepEqual(bytes.slice(0,32),this.token);assert.equal(this.seen,false);const view=new DataView(bytes.buffer,bytes.byteOffset+32,24),seq=view.getUint32(0,true),op=view.getUint32(4,true),value=view.getFloat64(8,true);assert.equal(seq,1);assert.equal(op,this.op);assert.equal(view.getBigUint64(16,true),0n);assert.ok(Number.isFinite(value)&&!Object.is(value,-0));assert.equal(value,0);this.seen=true;this.pending={seq,op,value};return JSON.stringify(this.pending);}
+ reply(status,value){assert.ok(this.pending);assert.ok(status>=0&&status<=6&&Number.isInteger(status));assert.ok(Number.isFinite(value)&&!Object.is(value,-0));if(status!==0)assert.equal(value,0);const bytes=new Uint8Array(16),view=new DataView(bytes.buffer);view.setUint32(0,1,true);view.setUint32(4,status,true);view.setFloat64(8,value,true);this.pending=null;return bytes;}
+ free(){assert.equal(this.freed,false);this.freed=true;}
+}
+function numberFixture(limits={}){WorkerMock.workers=[];WorkerMock.autoPrepare=true;globalThis.Worker=WorkerMock;return new WasmTaskExecutor({validator:{WebValidatedModule:NumberValidator},limits});}
+function numberBytes(op=2,value=0){const bytes=new Uint8Array(56);bytes.fill(8,0,32);const view=new DataView(bytes.buffer,32);view.setUint32(0,1,true);view.setUint32(4,op,true);view.setFloat64(8,value,true);return bytes.buffer;}
+test("public Number Host resumes one Worker with the real typed parent value",async()=>{
+ const executor=numberFixture(),handle=await executor.prepare(bytes,digest("a"));let calls=0;
+ const task=executor.invokePublicNumber(handle,"f",request,{hostContext:{token:new Uint8Array(32).fill(8),onNumberRequest:r=>{calls++;assert.deepEqual(r,{seq:1,op:2,value:0});return{status:0,value:42.25};}}});
+ const worker=invocations()[0];worker.start();worker.emit({type:"number_request",request:numberBytes()});await tick();assert.equal(new DataView(worker.message.reply).getFloat64(8,true),42.25);worker.result({wire_version:1,outputs:{value:{kind:"number",value:42.25}}});assert.equal((await task).wire.outputs.value.value,42.25);assert.equal(calls,1);executor.close();
+});
+test("typed Number parent refusal cannot be replaced by malicious guest success",async()=>{
+ for(const[status,kind]of[[1,"permission"],[2,"budget"],[3,"cancelled"],[4,"unavailable"],[5,"input"],[6,"protocol"]]){
+  const executor=numberFixture(),handle=await executor.prepare(bytes,digest("a"));
+  const task=executor.invokePublicNumber(handle,"f",request,{hostContext:{token:new Uint8Array(32).fill(8),onNumberRequest:()=>({status,value:0})}}).catch(error=>error);
+  const worker=invocations()[0];worker.start();worker.emit({type:"number_request",request:numberBytes()});await tick();assert.equal(new DataView(worker.message.reply).getUint32(4,true),status);worker.result();assert.equal((await task).kind,kind);assert.equal(worker.terminated,true);assert.equal(executor.statistics.accepted,0);executor.close();
+ }
+});
+test("Number wrong operation and repeated request never invoke parent twice",async()=>{
+ for(const mode of["wrong_op","repeat"]){const executor=numberFixture(),handle=await executor.prepare(bytes,digest("a"));let calls=0;
+ const task=executor.invokePublicNumber(handle,"f",request,{hostContext:{token:new Uint8Array(32).fill(8),onNumberRequest:()=>{calls++;return{status:0,value:0.5};}}}).catch(error=>error);
+ const worker=invocations()[0];worker.start();worker.emit({type:"number_request",request:numberBytes(mode==="wrong_op"?3:2,mode==="wrong_op"?0.75:0)});
+ if(mode==="repeat"){await tick();worker.emit({type:"number_request",request:numberBytes()});}
+ assert.equal((await task).kind,"protocol");assert.equal(calls,mode==="repeat"?1:0);executor.close();}
+});
+test("cancelled Number Task cannot resume with late target acknowledgement",async()=>{
+ const executor=numberFixture(),handle=await executor.prepare(bytes,digest("a")),controller=new AbortController();let complete;
+ const task=executor.invokePublicNumber(handle,"f",request,{signal:controller.signal,hostContext:{token:new Uint8Array(32).fill(8),onNumberRequest:()=>new Promise(resolve=>{complete=resolve;})}}).catch(error=>error);
+ const worker=invocations()[0];worker.start();worker.emit({type:"number_request",request:numberBytes()});await tick();controller.abort();complete({status:0,value:0.5});await tick();assert.equal((await task).kind,"cancelled");assert.equal(worker.terminated,true);assert.notEqual(worker.message.type,"host_reply");executor.close();
+});

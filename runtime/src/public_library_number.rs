@@ -172,8 +172,11 @@ impl RunSession {
         let lease = self
             .resolve_public_endpoint(scope.instance, import, target)
             .map_err(runtime_error)?;
-        self.public_ui_number_variable(&lease, true)
-            .map_err(runtime_error)?;
+        self.public_ui_number_variable(
+            &lease,
+            binding.spec().capabilities == ["ui.public_property.write"],
+        )
+        .map_err(runtime_error)?;
         let frozen = self
             .instance(scope.instance)
             .map_err(runtime_error)?
@@ -330,8 +333,11 @@ impl RunSession {
                 "public Number Task permit differs from original capture",
             ));
         }
-        self.public_ui_number_variable(&record.lease, true)
-            .map_err(runtime_error)?;
+        self.public_ui_number_variable(
+            &record.lease,
+            record.binding.spec().capabilities == ["ui.public_property.write"],
+        )
+        .map_err(runtime_error)?;
         if matches!(record.phase, NumberTaskPhase::Aborted) {
             return Err(protocol("public Number Task was aborted"));
         }
@@ -354,8 +360,11 @@ impl RunSession {
         if record.permit_issued {
             return Err(protocol("public Number Task permit was already issued"));
         }
-        self.public_ui_number_variable(&record.lease, true)
-            .map_err(runtime_error)?;
+        self.public_ui_number_variable(
+            &record.lease,
+            record.binding.spec().capabilities == ["ui.public_property.write"],
+        )
+        .map_err(runtime_error)?;
         host.authorize_library_call(&record.scope, &record.binding)?;
         let permit = LibraryPublicNumberTaskPermit {
             ticket,
@@ -382,6 +391,34 @@ impl RunSession {
         }
         self.validate_public_number_permit(permit, host).map(|_| ())
     }
+    /// Read the original public variable once after the real Task suspension.
+    /// The permit never exposes its target/lease to the child or App callbacks.
+    pub fn read_library_public_number_task(
+        &mut self,
+        permit: &LibraryPublicNumberTaskPermit,
+        host: &dyn HostDispatcher,
+    ) -> Result<f64, LibraryCallError> {
+        if self.state != RunState::Running {
+            return Err(protocol("only Running may read a public Number Task"));
+        }
+        let record = self.validate_public_number_permit(permit, host)?;
+        if record.binding.spec().capabilities != ["ui.public_property.read"]
+            || !matches!(record.phase, NumberTaskPhase::AwaitingRequest)
+        {
+            return Err(protocol(
+                "public Number read capability or once-only phase differs",
+            ));
+        }
+        let number = self
+            .public_ui_number(&record.lease)
+            .map_err(runtime_error)?;
+        self.public
+            .library_number_tasks
+            .get_mut(&permit.ticket)
+            .unwrap()
+            .phase = NumberTaskPhase::AckTaken { success: true };
+        Ok(number)
+    }
     /// A Number request can be submitted once. The actual receiver is captured by
     /// Runtime; the SDK and application cannot replace it with another handle.
     pub fn submit_library_public_number_write(
@@ -394,6 +431,11 @@ impl RunSession {
             return Err(protocol("only Running may submit a public Number request"));
         }
         let record = self.validate_public_number_permit(permit, host)?;
+        if record.binding.spec().capabilities != ["ui.public_property.write"] {
+            return Err(protocol(
+                "public Number Task did not declare write capability",
+            ));
+        }
         if !matches!(record.phase, NumberTaskPhase::AwaitingRequest) {
             return Err(protocol("public Number Task request was already submitted"));
         }

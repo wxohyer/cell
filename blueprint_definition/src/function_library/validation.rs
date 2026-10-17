@@ -300,12 +300,17 @@ impl CallableSpec {
                 && self.inputs.is_empty()
                 && self.outputs.len() == 1
                 && self.capabilities == ["ui.public_property.read"];
+            let read_task = self.effect == CallableEffect::Write
+                && self.call_kind == CallableKind::Task
+                && self.inputs.is_empty()
+                && self.outputs.len() == 1
+                && self.capabilities == ["ui.public_property.read"];
             let write = self.effect == CallableEffect::Write
                 && self.call_kind == CallableKind::Task
                 && self.inputs.len() == 1
                 && self.outputs.is_empty()
                 && self.capabilities == ["ui.public_property.write"];
-            if !(read || write)
+            if !(read || read_task || write)
                 || !self.parameters.is_empty()
                 || !self.errors.is_empty()
                 || self
@@ -758,6 +763,7 @@ impl ExactCallableRef {
                             | BUFFER_WASM_PROFILE
                             | TYPED_WASM_PROFILE
                             | HOST_TASK_WASM_PROFILE
+                            | PUBLIC_NUMBER_TASK_WASM_PROFILE
                     )
                 {
                     return Err(reject(
@@ -856,6 +862,35 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
             "named fields require a typed profile; scalar/buffer reject them",
         ));
     }
+    if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE {
+        let read = function.capabilities == ["ui.public_property.read"]
+            && function.inputs.is_empty()
+            && function.outputs.len() == 1;
+        let write = function.capabilities == ["ui.public_property.write"]
+            && function.inputs.len() == 1
+            && function.outputs.is_empty();
+        if !(read || write)
+            || function.call_kind != CallableKind::Task
+            || function.effect != CallableEffect::Write
+            || function.query_epoch != QueryEpoch::None
+            || function.state_model != CallableStateModel::Invocation
+            || function.host_context != Some(HostContextSpec::UiPublicPropertyNumber)
+            || !function.parameters.is_empty()
+            || !function.errors.is_empty()
+            || function
+                .inputs
+                .iter()
+                .chain(&function.outputs)
+                .any(|p| p.value_type != ScalarType::Number)
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidImplementation,
+                "implementation.profile",
+                "public Number guest requires exact once-only read or write Task",
+            ));
+        }
+        return Ok(());
+    }
     if profile == HOST_TASK_WASM_PROFILE {
         if function.call_kind != CallableKind::Task
             || function.effect != CallableEffect::Compute
@@ -883,7 +918,11 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
     }
     if !matches!(
         profile,
-        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE | HOST_TASK_WASM_PROFILE
+        SCALAR_WASM_PROFILE
+            | BUFFER_WASM_PROFILE
+            | TYPED_WASM_PROFILE
+            | HOST_TASK_WASM_PROFILE
+            | PUBLIC_NUMBER_TASK_WASM_PROFILE
     ) || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()

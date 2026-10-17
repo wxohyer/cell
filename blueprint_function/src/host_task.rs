@@ -122,15 +122,15 @@ pub fn decode_response(
     crate::wire::decode_response(&scalar_projection(s)?, status, b, l)
 }
 pub const fn host_task_raw_record_len(l: &StaticLibrary) -> usize {
-    crate::guest::raw::record::<0>(l, false, true).position
+    crate::guest::raw::record::<0>(l, false, true, false).position
 }
 pub const fn encode_host_task_raw_library<const N: usize>(l: &StaticLibrary) -> [u8; N] {
-    let w = crate::guest::raw::record::<N>(l, false, true);
+    let w = crate::guest::raw::record::<N>(l, false, true, false);
     assert!(w.position == N, "Host Task raw record size mismatch");
     w.bytes
 }
 pub fn decode_raw_library(b: &[u8]) -> NodeResult<GuestLibraryDescription> {
-    crate::guest::raw::decode_profile_host(b, false, true)
+    crate::guest::raw::decode_profile_host(b, false, true, false)
 }
 pub enum GuestStep {
     Yield(GuestRequest),

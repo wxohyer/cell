@@ -189,3 +189,8 @@ M6C3b 新增显式 `HOST_TASK_WASM_PROFILE` (`cell.host.task.v1`) 和
 `HOST_PROGRESS_CAPABILITY` (`cell.host.progress`)；复用原 ImplementationRef 与 CallableSpec，
 只允许无业务 Context 的 scalar Compute Task/Invocation/None epoch 和恰好这项 capability。
 旧三 profile 仍拒绝任何 Host capability；纯结构接纳不等于当前 Run 授权或平台实际执行。
+
+M6C3c `PUBLIC_NUMBER_TASK_WASM_PROFILE` 使用原公开Number上下文，单次read/write各一Task，
+分别恰有read或write能力。read Task保守标Write effect/None epoch，不进入同步Query缓存；
+公开Property是否要求setter按真实write capability判断，因此只读Property可接read Task。
+旧Function、Builtin和原三host-free profile不扩张权限。机器schema同步这项精确Task形状。

@@ -237,7 +237,12 @@ impl CompiledLibraryCall {
                 && matches!(spec.effect, CallableEffect::Query | CallableEffect::Write) => {}
             (Some(HostContextSpec::UiPublicPropertyNumber), None, Some(_))
                 if type_source.is_none()
-                    && matches!(reference.implementation, ImplementationRef::Builtin { .. }) => {}
+                    && (matches!(reference.implementation, ImplementationRef::Builtin { .. })
+                        || matches!(
+                            &reference.implementation,
+                            ImplementationRef::Wasm { profile, .. }
+                                if profile == PUBLIC_NUMBER_TASK_WASM_PROFILE
+                        )) => {}
             _ => {
                 return Err(bad(
                     "bound context requires one scalar Builtin Function target".into(),
@@ -680,7 +685,11 @@ impl CompiledLibraryCall {
         if signature.declaration.kind != blueprint_definition::InterfaceKind::Property
             || signature.outputs.len() != 1
             || signature.outputs[0].ty != ValueType::Float
-            || (self.is_write()
+            || (self
+                .spec
+                .capabilities
+                .iter()
+                .any(|cap| cap == "ui.public_property.write")
                 && (signature.inputs.len() != 1 || signature.inputs[0].ty != ValueType::Float))
         {
             return Err(

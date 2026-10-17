@@ -10,10 +10,12 @@ pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PR
 pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
 pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WASM_PROFILE;
 pub const HOST_TASK_PROFILE: &str = blueprint_definition::function_library::HOST_TASK_WASM_PROFILE;
+pub const PUBLIC_NUMBER_TASK_PROFILE: &str =
+    blueprint_definition::function_library::PUBLIC_NUMBER_TASK_WASM_PROFILE;
 pub fn supported_profile(profile: &str) -> bool {
     matches!(
         profile,
-        PROFILE | BUFFER_PROFILE | TYPED_PROFILE | HOST_TASK_PROFILE
+        PROFILE | BUFFER_PROFILE | TYPED_PROFILE | HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE
     )
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
@@ -137,9 +139,17 @@ impl ModuleSection {
                 .find(|function| function.id == entry.function_id)
                 .ok_or_else(|| invalid("entry names an absent function".into()))?;
             if function.call_kind != CallableKind::Task
-                || function.effect != CallableEffect::Compute
+                || function.effect
+                    != if self.profile == PUBLIC_NUMBER_TASK_PROFILE {
+                        CallableEffect::Write
+                    } else {
+                        CallableEffect::Compute
+                    }
                 || function.state_model != CallableStateModel::Invocation
-                || (self.profile != HOST_TASK_PROFILE && !function.capabilities.is_empty())
+                || (!matches!(
+                    self.profile.as_str(),
+                    HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE
+                ) && !function.capabilities.is_empty())
             {
                 return Err(invalid(
                     "guest profile requires host-free compute Tasks with invocation state".into(),

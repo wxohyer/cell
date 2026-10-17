@@ -1127,3 +1127,14 @@ history/cursor、Stop及空Save保持。真正Main r2已实际完成Web首轮与
 Stop/Save已做，冷开footer无更改。最新C4组合反馈与旧红仍单列，不扩写Web机器作者查询。协议见
 [外部进度接入](docs/external-host-progress.md)，本轮来源、实际门、历史红与产品边界见
 [本版证据](../../docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
+
+M6C3c 进一步将原公开Property Number接到独立外部Task profile，读取原公开变量、写入原
+目标FIFO并等待typed ACK，包执行和读/写grant分别核验。源码、实际门与QA导出见
+[公开Number外部Host](docs/external-public-number.md)。冻结候选Native/Web首轮和冷开已取得
+各自原源实证。本轮Main已完成Node80、原HostQA真实guest接新Rust validator/生产JS链2项，
+shared validator、bindgen及真正Web r2构建均通过。Native2870项完整输入经仅cfgtest模块
+声明顺序正规化等价，保留原组件结果和1bba产物身份，不制造Main新App19。
+真正Main r2现已实际完成首轮/冷开：同Run42.5/0与三按钮，每轮一次RootActivate；
+第三新Run先撤write再首次Activate，确切写路径被拒，StopSave无更改。该负向不宣称guest已执行、
+回滚/读取撤权/中途race或Web机器模型值。候选窗口和自动负向仍分源。见
+[本版证据](../../docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。

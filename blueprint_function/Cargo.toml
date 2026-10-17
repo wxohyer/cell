@@ -34,3 +34,15 @@ test = false
 name = "host_task_vectors"
 path = "examples/host_task_vectors.rs"
 required-features = ["macros"]
+
+[[example]]
+name = "public_number_guest"
+path = "examples/public_number_guest.rs"
+crate-type = ["cdylib"]
+required-features = ["macros"]
+test = false
+
+[[example]]
+name = "public_number_vectors"
+path = "examples/public_number_vectors.rs"
+required-features = ["macros"]

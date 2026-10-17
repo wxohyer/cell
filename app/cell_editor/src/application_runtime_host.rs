@@ -266,6 +266,7 @@ impl ApplicationRuntimeHost {
         self.drain_builtin_diagnostics(session)?;
         self.drain_public_number_tasks(session)?;
         self.drain_external_progress(session)?;
+        self.drain_external_number(session)?;
         self.function_tasks.drain(session)?;
         for (scope, call, failure) in self.function_tasks.take_progress_finished() {
             self.diagnostics.finish(scope, &call, failure);
@@ -774,7 +775,12 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 }
             }
             cell_blueprint_function::ImplementationRef::Wasm { .. } => {
-                self.function_tasks.authorize(binding)
+                self.function_tasks.authorize(binding)?;
+                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+                {
+                    self.authorize_external_public_number(scope, binding)?;
+                }
+                Ok(())
             }
         }
     }

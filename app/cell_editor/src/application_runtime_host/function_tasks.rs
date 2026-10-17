@@ -19,6 +19,7 @@ use native as platform;
 
 mod buffer;
 pub(super) mod builtin;
+mod external_number;
 mod host_progress;
 mod public_number;
 mod typed;
@@ -49,6 +50,7 @@ pub(super) fn supports_release_profile(
                     | BUFFER_PROFILE
                     | TYPED_PROFILE
                     | cell_blueprint_function::HOST_TASK_WASM_PROFILE
+                    | cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE
             )
         }
     }
@@ -68,6 +70,7 @@ struct Pending {
     typed: Option<typed::TypedPending>,
     completed: Option<Completion>,
     progress: Option<host_progress::ProgressPending>,
+    number: Option<external_number::NumberPending>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
 }
@@ -148,7 +151,10 @@ impl FunctionTaskHost {
             && state == RunState::Running
             && (self.builtin.len() > 0
                 || self.public_number.len() > 0
-                || self.pending.values().any(|p| p.progress.is_some()))
+                || self
+                    .pending
+                    .values()
+                    .any(|p| p.progress.is_some() || p.number.is_some()))
         {
             self.notify_progress();
         }
@@ -300,6 +306,7 @@ impl FunctionTaskHost {
                     )),
                     completed: None,
                     progress: None,
+                    number: None,
                     output: None,
                 },
             );
@@ -351,6 +358,7 @@ impl FunctionTaskHost {
                     }),
                     completed: None,
                     progress: None,
+                    number: None,
                     output: None,
                 },
             );
@@ -396,6 +404,8 @@ impl FunctionTaskHost {
                 buffer: None,
                 typed: None,
                 completed: None,
+                number: (profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+                    .then(external_number::NumberPending::default),
                 progress: (profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE)
                     .then(host_progress::ProgressPending::default),
                 output: None,
@@ -460,7 +470,12 @@ impl FunctionTaskHost {
             }
             if pending.completed.is_none() {
                 if let Some(output) = pending.task.as_mut().unwrap().poll() {
+                    let parent_failure = pending.number.as_ref().and_then(|n| n.failure.clone());
                     match output {
+                        Ok(output) if parent_failure.is_some() => {
+                            pending.completed = Some(Err(parent_failure.unwrap()));
+                            pending.output = Some(output);
+                        }
                         Ok(output) => {
                             pending.completed = Some(
                                 output
@@ -469,7 +484,9 @@ impl FunctionTaskHost {
                             );
                             pending.output = Some(output);
                         }
-                        Err(error) => pending.completed = Some(Err(error)),
+                        Err(error) => {
+                            pending.completed = Some(Err(parent_failure.unwrap_or(error)))
+                        }
                     }
                 } else {
                     continue;
@@ -647,7 +664,10 @@ fn request(
         })?;
         parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
-    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
+    {
+        cell_blueprint_function::public_number_host::encode_request
+    } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
     {
         cell_blueprint_function::host_task::encode_request
     } else {

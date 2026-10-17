@@ -177,3 +177,10 @@ M6C3b 的显式 `guest:true,profile:"cell.host.task.v1"` 要求所有导出为�
 `observations=true` TaskFactory，capability 恰为 `cell.host.progress`，生成独立 Host Task
 raw section 与 `cell_host_step`。进度仍来自 finite-fold 成功工作计数；原三种 guest profile
 继续拒绝 observation adapter。实现与待验收边界见 [SDK 合同](../blueprint_function/docs-host-task.md)。
+
+M6C3c `guest:true,profile:"cell.host.public_number.task.v1"` 仅导出原
+`host_context="ui_public_property_number"` owned Tasks；read和write分别恰一项能力。
+read Task沿 `impure,call="task"` 标记，真实 `ctx.public_number_read()` 挂起后等父typed
+Number；write沿原 `public_number_write` 等原FIFO ack。两者均生成实际TaskFactory而非
+普通Compute包装；新raw/ABI和旧profile保持分离，见
+[SDK合同](../blueprint_function/docs-public-number-host-task.md)。

@@ -25,6 +25,9 @@ The comparison includes full target/value/permission/error, focus and visual the
 actions and receipts invalidate the disposable cache. Pending receipts still run their
 existing reducer, while stable rejected candidates retain their text and diagnostics.
 Selection round trips restore the title control binding even when the final snapshot is equal.
+Sidebar rebinding compares the exact shared source before any mutable Scene lease.
+A repeated source keeps the widget-path index and idle tree clean; a real source change
+retains the existing replacement, stale-input retirement and search-focus handoff path.
 `inspector_schema` now projects basic widget, parent, multi-selection, parent Slot,
 Anchor preset and size-unit rows with stable keys and editor kinds. The fixed
 Inspector background remains a retained leaf to preserve the current Workbench

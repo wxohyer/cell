@@ -66,6 +66,17 @@ fn entry(task: bool, errors: bool) -> LibraryCatalogEntry {
         package_source: None,
     }
 }
+fn sync_entry() -> LibraryCatalogEntry {
+    let mut entry = entry(false, true);
+    entry.reference.implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "b".repeat(64)),
+        module_digest: format!("sha256:{}", "c".repeat(64)),
+        abi_version: 1,
+        profile: SYNC_NUMBER_ERRORS_WASM_PROFILE.into(),
+        entry_key: 0,
+    };
+    entry
+}
 fn request(
     asset: db::AssetId,
     bytes: &[u8],
@@ -112,6 +123,9 @@ fn print(doc: &BlueprintProgramDocument) -> &NodeData {
         .unwrap()
 }
 fn fresh(task: bool, errors: bool) -> (db::AssetId, Vec<u8>) {
+    fresh_entry(entry(task, errors))
+}
+fn fresh_entry(entry: LibraryCatalogEntry) -> (db::AssetId, Vec<u8>) {
     let asset = SequenceIdGenerator::new(601_000_000).generate();
     let a = BlueprintProjectAdapter::new();
     let bytes = a.create_document(asset).unwrap();
@@ -120,7 +134,7 @@ fn fresh(task: bool, errors: bool) -> (db::AssetId, Vec<u8>) {
         &bytes,
         0,
         BlueprintEditKind::CreateLibraryCall {
-            entry: entry(task, errors),
+            entry,
             position: math::Vec2::new(300., 40.),
         },
     );
@@ -549,7 +563,14 @@ mod actual_session {
     }
     impl Fixture {
         async fn new() -> Self {
-            let (asset, bytes) = fresh(true, true);
+            Self::new_with_sync(false).await
+        }
+        async fn new_with_sync(sync: bool) -> Self {
+            let (asset, bytes) = if sync {
+                fresh_entry(sync_entry())
+            } else {
+                fresh(true, true)
+            };
             let mut ids = SequenceIdGenerator::new(601_400_000);
             let project = ids.generate();
             let principal = PrincipalContext::new(ids.generate());
@@ -849,9 +870,74 @@ mod actual_session {
             }
         }
     }
+    pub(super) async fn sync_capture_save_cold_reopen() {
+        let mut f = Fixture::new_with_sync(true).await;
+        let initial = f.read().await;
+        let node = call(&decode_program(&initial.bytes).unwrap()).id;
+        f.edit(
+            BlueprintEditKind::SetLibraryErrorMode {
+                node,
+                mode: LibraryErrorMode::CaptureBusiness,
+            },
+            true,
+        )
+        .await;
+        let captured = f.read().await;
+        let save = f.project_request(ProjectCommand::SaveAll);
+        #[cfg(feature = "memory-first-authoring")]
+        {
+            let r = f
+                .session
+                .save_all_in_session(&save, f.session.edit_cursor())
+                .await;
+            assert_eq!(
+                r.command.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                r.command.diagnostics
+            );
+        }
+        #[cfg(not(feature = "memory-first-authoring"))]
+        {
+            let r = f.session.execute(&save).await;
+            assert_eq!(
+                r.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                r.diagnostics
+            );
+        }
+        let mut cold = Session::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(601_610_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        cold.register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        let bytes = cold
+            .read_domain_document(&f.principal, f.asset)
+            .await
+            .unwrap()
+            .bytes;
+        assert_eq!(bytes, captured.bytes);
+        assert_eq!(mode(&bytes), LibraryErrorMode::CaptureBusiness);
+        assert_eq!(
+            call(&decode_program(&bytes).unwrap()).pins,
+            call(&decode_program(&captured.bytes).unwrap()).pins
+        );
+    }
     pub(super) async fn continuous_capture_connect_disable_and_cold_reopen() {
+        continuous_mode_session(false).await;
+    }
+    pub(super) async fn sync_continuous_mode_session() {
+        continuous_mode_session(true).await;
+    }
+    async fn continuous_mode_session(sync: bool) {
         for output in ["failed", "code"] {
-            let mut f = Fixture::new().await;
+            let mut f = Fixture::new_with_sync(sync).await;
             let initial = f.read().await;
             let initial_node = call(&decode_program(&initial.bytes).unwrap()).clone();
             let history = f.session.history_state();
@@ -1006,4 +1092,137 @@ fn same_mode_command_has_no_author_or_history_change() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn same_mode_command_has_no_author_or_history_change() {
     actual_session::same_mode_has_no_author_or_history_change().await;
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn m6d_sync_capture_command_retains_pins_and_sparse_undo_redo_reopen() {
+    let (asset, bytes) = fresh_entry(sync_entry());
+    let adapter = BlueprintProjectAdapter::new();
+    let before = decode_program(&bytes).unwrap();
+    let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+    let request = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
+    let delta = state.prepare_action(asset, 2, &request).unwrap().unwrap();
+    assert_eq!(
+        state.encode(),
+        bytes,
+        "cancelled preparation changes no author state"
+    );
+    let captured = state.transition(&delta.delta, false).unwrap();
+    let encoded = captured.encode();
+    let next = decode_program(&encoded).unwrap();
+    same_original_pins(call(&before), call(&next));
+    assert_eq!(call(&next).pins.len(), call(&before).pins.len() + 6);
+    for key in ["exec", "then", "failed"] {
+        assert!(
+            call(&next)
+                .dynamic_pins
+                .iter()
+                .any(|pin| pin.id.as_ref() == key && pin.data_type == PinType::Flow)
+        );
+    }
+    assert_eq!(
+        captured.transition(&delta.delta, true).unwrap().encode(),
+        bytes
+    );
+    assert_eq!(
+        captured
+            .transition(&delta.delta, true)
+            .unwrap()
+            .transition(&delta.delta, false)
+            .unwrap()
+            .encode(),
+        encoded
+    );
+    let reopened = adapter
+        .open_working_state(asset, &encoded)
+        .unwrap()
+        .unwrap();
+    assert_eq!(reopened.encode(), encoded);
+    let same = mode_request(asset, &encoded, 3, LibraryErrorMode::CaptureBusiness);
+    let noop = reopened.prepare_action(asset, 3, &same).unwrap().unwrap();
+    assert!(reopened.is_noop_action(asset, 3, &same, &noop).unwrap());
+    let off = mode_request(asset, &encoded, 3, LibraryErrorMode::Propagate);
+    let plain = adapter.apply_action(asset, &encoded, 3, &off).unwrap();
+    assert_eq!(
+        call(&decode_program(&plain.bytes).unwrap()).pins,
+        call(&before).pins
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn m6d_sync_capture_disable_refuses_all_removed_flow_and_error_wires_atomically() {
+    for key in ["then", "failed", "code", "message", "field"] {
+        let (asset, bytes) = fresh_entry(sync_entry());
+        let adapter = BlueprintProjectAdapter::new();
+        let enable = mode_request(asset, &bytes, 2, LibraryErrorMode::CaptureBusiness);
+        let bytes = adapter
+            .apply_action(asset, &bytes, 2, &enable)
+            .unwrap()
+            .bytes;
+        let doc = decode_program(&bytes).unwrap();
+        let flow = matches!(key, "then" | "failed");
+        let output = if flow {
+            key.to_owned()
+        } else {
+            library_error_port_id(key).unwrap().to_string()
+        };
+        let connect = request(
+            asset,
+            &bytes,
+            3,
+            BlueprintEditKind::Connect {
+                from_node: call(&doc).id,
+                from_pin: pin(call(&doc), &output),
+                to_node: print(&doc).id,
+                to_pin: print_pin(print(&doc), flow),
+            },
+        );
+        let bytes = adapter
+            .apply_action(asset, &bytes, 3, &connect)
+            .unwrap()
+            .bytes;
+        let off = mode_request(asset, &bytes, 4, LibraryErrorMode::Propagate);
+        assert!(
+            adapter
+                .apply_action(asset, &bytes, 4, &off)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("NeedsRebind")
+        );
+        let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+        assert!(
+            state
+                .prepare_action(asset, 4, &off)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("NeedsRebind")
+        );
+        assert_eq!(state.encode(), bytes);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn m6d_sync_actual_project_command_undo_redo_and_cold_reopen() {
+    pollster::block_on(actual_session::sync_continuous_mode_session());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn m6d_sync_actual_project_command_undo_redo_and_cold_reopen() {
+    actual_session::sync_continuous_mode_session().await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn m6d_sync_captured_current_graph_survives_save_and_cold_project_open() {
+    pollster::block_on(actual_session::sync_capture_save_cold_reopen());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn m6d_sync_captured_current_graph_survives_save_and_cold_project_open() {
+    actual_session::sync_capture_save_cold_reopen().await;
 }

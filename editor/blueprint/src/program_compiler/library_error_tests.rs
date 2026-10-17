@@ -21,6 +21,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new(mode: LibraryErrorMode) -> Self {
+        Self::new_with_sync(mode, false)
+    }
+    fn sync_capture() -> Self {
+        Self::new_with_sync(LibraryErrorMode::CaptureBusiness, true)
+    }
+    fn new_with_sync(mode: LibraryErrorMode, sync: bool) -> Self {
         let mut ids = SequenceIdGenerator::new(96_200_000);
         let asset: db::AssetId = ids.generate();
         let project: db::ProjectId = ids.generate();
@@ -37,7 +43,14 @@ impl Fixture {
             "../../../../blueprint_definition/fixtures/function_library/scalar-library.json"
         ))
         .unwrap();
-        library.functions[0].call_kind = CallableKind::Task;
+        library.functions[0].call_kind = if sync {
+            CallableKind::Function
+        } else {
+            CallableKind::Task
+        };
+        if sync {
+            library.functions[0].inputs.truncate(1);
+        }
         library.functions[0].errors.push(CallableErrorSpec {
             code: "org.example.math.range".into(),
             name: "Range".into(),
@@ -51,15 +64,29 @@ impl Fixture {
                 contract_version: "1.0.0".into(),
                 contract_digest: format!("sha256:{}", "a".repeat(64)),
             },
-            implementation: ImplementationRef::Builtin {
-                implementation_release: "m6a-compiler-task".into(),
-                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            implementation: if sync {
+                ImplementationRef::Wasm {
+                    package_digest: format!("sha256:{}", "b".repeat(64)),
+                    module_digest: format!("sha256:{}", "c".repeat(64)),
+                    abi_version: 1,
+                    profile: SYNC_NUMBER_ERRORS_WASM_PROFILE.into(),
+                    entry_key: 0,
+                }
+            } else {
+                ImplementationRef::Builtin {
+                    implementation_release: "m6a-compiler-task".into(),
+                    targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+                }
             },
         };
         let catalog = crate::LibraryCatalogEntry {
             library: Arc::new(library),
             reference,
-            package_source: None,
+            package_source: sync.then(|| blueprint_definition::LibraryPackageSource {
+                project: project.into_raw(),
+                asset: ids.generate::<db::AssetId>().into_raw(),
+                revision: ids.generate::<db::AssetRevisionId>().into_raw(),
+            }),
         };
         let call = crate::function_library::create_call(
             &mut definition,
@@ -253,10 +280,16 @@ impl Fixture {
         node
     }
     fn compile(&self) -> Result<CompiledProgram, ProgramCompileError> {
+        self.compile_with_catalog(std::slice::from_ref(&self.catalog))
+    }
+    fn compile_with_catalog(
+        &self,
+        catalog: &[crate::LibraryCatalogEntry],
+    ) -> Result<CompiledProgram, ProgramCompileError> {
         compile_definition(CompileDefinitionInput {
             owner: self.owner,
             definition: &self.definition,
-            library_catalog: std::slice::from_ref(&self.catalog),
+            library_catalog: catalog,
             source: blueprint::DefinitionSourceKey {
                 definition: self.definition.id,
                 resource: blueprint::FrozenResourceRef {
@@ -584,4 +617,193 @@ fn c3_same_digest_external_tasks_compile_their_exact_package_source() {
         program.required_library_calls[1]
     );
     blueprint::PreparedProgram::prepare(Arc::new(program)).unwrap();
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn m6d_sync_capture_compile_preserves_function_abi_and_all_source_ports_after_reopen() {
+    let mut f = Fixture::sync_capture();
+    let success = f.sink(PinType::Number);
+    let failure = f.sink(PinType::String);
+    f.connect(f.call, "then", success, "exec");
+    f.connect(f.call, "failed", failure, "exec");
+    f.connect(f.call, &f.result_key(), success, "value");
+    f.connect(
+        f.call,
+        &library_error_port_id("code").unwrap().to_string(),
+        failure,
+        "value",
+    );
+    let program = f.compile().unwrap();
+    let node = &program.graphs[&f.graph].nodes[&runtime_id(f.call)];
+    let NodeKind::LibraryFunction { call } = &node.kind else {
+        panic!()
+    };
+    assert!(!call.is_task());
+    assert!(!call.is_write());
+    assert!(!node.kind.can_suspend());
+    assert_eq!(call.output_types().len(), 1);
+    assert_eq!(node.output_types.len(), 4);
+    for key in ["code", "message", "field"] {
+        let port = library_error_port_id(key).unwrap();
+        assert_eq!(
+            program.sources.pins[&(f.graph, runtime_id(f.call), port.to_string())].port,
+            Some(port)
+        );
+    }
+    let original = node.output_types.clone();
+    blueprint::PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let bytes = serde_json::to_vec(&f.definition).unwrap();
+    f.definition = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        f.compile().unwrap().graphs[&f.graph].nodes[&runtime_id(f.call)].output_types,
+        original
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn m6d_sync_success_on_failed_branch_and_error_on_then_branch_are_rejected() {
+    for success_on_failed in [false, true] {
+        let mut f = Fixture::sync_capture();
+        let sink = f.sink(if success_on_failed {
+            PinType::Number
+        } else {
+            PinType::String
+        });
+        f.connect(
+            f.call,
+            if success_on_failed { "failed" } else { "then" },
+            sink,
+            "exec",
+        );
+        let output = if success_on_failed {
+            f.result_key()
+        } else {
+            library_error_port_id("message").unwrap().to_string()
+        };
+        f.connect(f.call, &output, sink, "value");
+        f.assert_branch_rejected();
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn m6d_pure_function_rejects_explicit_sync_capture_flow() {
+    let mut f = Fixture::sync_capture();
+    let (export, output) = f.output_task();
+    let interface = f
+        .definition
+        .interfaces
+        .iter_mut()
+        .find(|entry| entry.id == export)
+        .unwrap();
+    interface.kind = InterfaceKind::Function;
+    interface.purity = FunctionPurity::Pure;
+    let entry = f
+        .definition
+        .graph(f.graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == NodeTemplate::BeginPlay)
+        .unwrap()
+        .id;
+    let node = f
+        .graph_mut()
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == entry)
+        .unwrap();
+    node.template = NodeTemplate::FunctionEntry;
+    node.property = NodeProperty::Export(Some(export));
+    f.graph_mut().connections.clear();
+    f.refresh(entry);
+    let returned = f.return_node(export);
+    f.connect(entry, "then", returned, "exec");
+    f.connect(f.call, &f.result_key(), returned, &output.to_string());
+    f.definition.validate(Default::default()).unwrap();
+    // Establish a valid Pure Function first. The only semantic difference in
+    // the rejected candidate is this existing call's explicit capture mode.
+    let call_id = f.call;
+    let NodeProperty::LibraryCall(call) = &mut f
+        .graph_mut()
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == call_id)
+        .unwrap()
+        .property
+    else {
+        unreachable!()
+    };
+    call.error_mode = LibraryErrorMode::Propagate;
+    f.refresh(f.call);
+    f.compile().unwrap();
+    let NodeProperty::LibraryCall(call) = &mut f
+        .graph_mut()
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == call_id)
+        .unwrap()
+        .property
+    else {
+        unreachable!()
+    };
+    call.error_mode = LibraryErrorMode::CaptureBusiness;
+    f.refresh(f.call);
+    f.definition.validate(Default::default()).unwrap();
+    let error = f.compile().unwrap_err();
+    assert!(
+        error.message.contains("pure function") && error.message.contains("capture"),
+        "{error}"
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn m6d_compiler_preserves_exact_asset_revision_for_identical_callable_contracts() {
+    let mut f = Fixture::sync_capture();
+    let original = f.catalog.clone();
+    let mut other = original.clone();
+    let source = other.package_source.as_mut().unwrap();
+    source.asset = f.ids.generate::<db::AssetId>().into_raw();
+    source.revision = f.ids.generate::<db::AssetRevisionId>().into_raw();
+    let second =
+        crate::function_library::create_call(&mut f.definition, f.graph, other.clone(), [500., 0.])
+            .unwrap();
+    // The wrong same-ref/spec source intentionally appears first in the catalog.
+    let program = f
+        .compile_with_catalog(&[other.clone(), original.clone()])
+        .unwrap();
+    let graph = &program.graphs[&f.graph];
+    let NodeKind::LibraryFunction { call: first } = &graph.nodes[&runtime_id(f.call)].kind else {
+        panic!()
+    };
+    let NodeKind::LibraryFunction { call: second } = &graph.nodes[&runtime_id(second)].kind else {
+        panic!()
+    };
+    assert_eq!(first.reference(), second.reference());
+    assert_eq!(first.spec(), second.spec());
+    assert_eq!(first.package_source(), original.package_source);
+    assert_eq!(second.package_source(), other.package_source);
+    // Remove the independently selected error mode before testing only provenance.
+    assert_ne!(
+        (*first.as_ref())
+            .clone()
+            .with_error_mode(LibraryErrorMode::Propagate)
+            .unwrap(),
+        *second.as_ref()
+    );
+    assert!(
+        program
+            .required_library_calls
+            .iter()
+            .any(|call| call.package_source() == original.package_source)
+    );
+    assert!(
+        program
+            .required_library_calls
+            .iter()
+            .any(|call| call.package_source() == other.package_source)
+    );
 }

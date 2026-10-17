@@ -292,7 +292,7 @@ pub(crate) async fn prepare_functions_with_sync(
             )) {
                 continue;
             }
-            if matches!(&entry.reference.implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::definition::SYNC_NUMBER_WASM_PROFILE)
+            if matches!(&entry.reference.implementation,ImplementationRef::Wasm{profile,..} if cell_blueprint_function_wasm::section::is_sync_number_profile(profile))
             {
                 if !modules.contains_key(module_digest) {
                     let verified = package

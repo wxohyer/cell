@@ -1,0 +1,109 @@
+{
+  "status": "necessary-Web-actual-complete-with-explicit-cold-soft-deadline-limit",
+  "product_delivery": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-web-core-timeout-diagnostic-r10/delivery.json",
+  "loaded_module": "cell_editor-9cae7ae8b2d4f23f_bg.wasm",
+  "project": "project:01a14752-c817-7d53-8664-3bf9ea7b22de",
+  "qa": "original formally imported Capture37; same origin DB project; no private state access",
+  "origin": "http://127.0.0.1:18210/",
+  "tab": "1849945200",
+  "package_digest": "sha256:1451bd58a11e8a951f6058ac46bc8a0a5ddd151b52fd0ffdeec726943813cf26",
+  "fixed_diagnostic": [
+    {
+      "run": "22c1d5f03b09",
+      "input": -3,
+      "result": "system Deadline expired business signal",
+      "timing_us": {
+        "stage": "business_return",
+        "wall": 1935,
+        "admission_elapsed": 3880,
+        "sdk_pre_instance": 110,
+        "instance": 95,
+        "guest": 3325
+      }
+    },
+    {
+      "run": "26bb678b14cd",
+      "input": -3,
+      "result": "org.cell.qa.sync_number.negative"
+    },
+    {
+      "run": "905820f80047",
+      "input": -3,
+      "result": "org.cell.qa.sync_number.negative"
+    }
+  ],
+  "positive_runs": [
+    {
+      "run": "d3d102e98dff",
+      "input": 3,
+      "visible_console": "7"
+    },
+    {
+      "run": "9e19e2f6a1fc",
+      "input": 4,
+      "visible_console": "9"
+    }
+  ],
+  "connected_propagate": {
+    "confirmed_once": true,
+    "result": "InvalidRequest NeedsRebind disconnect failed/error connections",
+    "cancel_and_reselect": "Capture remains; 4nodes5wires/input4"
+  },
+  "save_cold": {
+    "restored_input": -3,
+    "manual_save": true,
+    "cold_reload_normal_open_exact_regrant": true,
+    "visible_author_unchanged": true,
+    "code_display": "43d97e3c",
+    "first": {
+      "run": "26e3313a0081",
+      "result": "system Deadline expired business signal",
+      "timing_us": {
+        "stage": "business_return",
+        "wall": 1985,
+        "admission_elapsed": 2725,
+        "sdk_pre_instance": 20,
+        "instance": 1755,
+        "guest": 920
+      }
+    },
+    "only_authorized_independent_control": {
+      "run": "63f8714db1fa",
+      "result": "org.cell.qa.sync_number.negative"
+    }
+  },
+  "revoke": {
+    "exact_package": true,
+    "next_preparation": "denied; requires approval; no guest result"
+  },
+  "final_visible_author": {
+    "input": -3,
+    "mode": "capture_business",
+    "enabled": true,
+    "nodes": 4,
+    "wires": 5
+  },
+  "all_created_runs_normal_stop": true,
+  "full_Web_author_query": false,
+  "known_input_note": "restore -3 typing first produced invalid unconfirmed minus-only Draft; complete paste -3 then Return confirmed once, session edits3; saved/cold value verified -3",
+  "limits": [
+    "Cold first 2ms soft deadline refusals remain and are preserved, not unconditional cold availability.",
+    "Warm BusinessCODE is not relabeled cold success.",
+    "Visible author/source evidence does not claim full Web history/cursor Query.",
+    "Native r06 receipt is independent exact product scope."
+  ],
+  "files_sha256": {
+    "input3-output7.png": "68c110a50815592c0339901a365a29d2e10e6cbb7d0c555f0f83295c45d5ba67",
+    "before-cold-raw.txt": "cebd85a5a8e5d2c95c46fe7d84fcf0aea1ad8c49e0241db83a7c1470e8c52855",
+    "input4-output9.png": "3825a27aebf1c087843721ee9d90e784a2388a859f442517bd1c67a4af8319d8",
+    "final-author-negative.png": "eac82a05e20513ddce3c8f0bae4094f94b0cf9c7a748b8a8eda8878f0385d848",
+    "final-cold-revoke-raw.txt": "2047276600972501c8eb2bf93afaf7a9713d341f1c1ca87f86d65af24a72822d",
+    "cold-control-raw.txt": "653128f0104121694f878112bcc8dc38b9d9f4418e079f06ef45dd9df8fb3683",
+    "connected-propagate-rejected.png": "a40f41bc33f532b26d35f1e71217782bd0d99297b8d7d87c068c961cccfe0df7",
+    "cold1-system-timeout.png": "5392d9be40fb11ff482ec09fe6a20aa16ed37c898d89025b52a00f7e30799996",
+    "cold-control.png": "e6c275348989947062d67d137362cf62ec46193fba15d6f9f0a7efa701c84c54",
+    "cold-raw.txt": "503c50a10d4917252e373090c5089b49ebf448347bfc64b47bf6924ee77fe67c",
+    "revoke-denied.png": "9f69b6894d1ad06a9ed5c7f491a6b4baccccc682744b604cb4efe7df40af8581",
+    "three-samples-raw.txt": "fb30621aeabb9299b778990eedc84ce1f92efcf19d9b0f34dcd3c4611e80862c"
+  }
+}

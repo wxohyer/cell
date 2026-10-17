@@ -250,7 +250,11 @@ impl CompiledProgram {
                 .ok_or("function graph missing")?;
             if *purity == FunctionPurity::Pure {
                 for node in graph.nodes.values() {
-                    if node.kind.has_external_effect() || node.kind.can_suspend() {
+                    if node.kind.has_external_effect()
+                        || node.kind.can_suspend()
+                        || matches!(&node.kind, crate::NodeKind::LibraryFunction { call }
+                            if call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                    {
                         return Err(format!(
                             "pure function contains an external effect or suspension: {}",
                             node.id
@@ -1498,7 +1502,9 @@ fn validate_library_error_graph<'a>(
             }
         }
         for (call_index, node) in nodes.iter().enumerate().filter(|(_, node)| capture(node)) {
-            let crate::NodeKind::LibraryTask { call } = &node.kind else {
+            let (crate::NodeKind::LibraryTask { call } | crate::NodeKind::LibraryFunction { call }) =
+                &node.kind
+            else {
                 unreachable!()
             };
             let success = call.output_types();
@@ -1577,7 +1583,8 @@ fn validate_library_error_graph<'a>(
                     for &(pin, next) in &flow[i] {
                         let next_state = if i == call_index {
                             match pin {
-                                "completed" => 2,
+                                "completed" if call.is_task() => 2,
+                                "then" if !call.is_task() => 2,
                                 "failed" => 4,
                                 _ => return Err("capture has a foreign branch".into()),
                             }

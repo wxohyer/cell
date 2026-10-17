@@ -383,6 +383,21 @@ impl LibraryImport {
     }
 }
 
+/// Whether this exact implementation supports the author-selected failure branch.
+/// Synchronous Functions require the explicit indexed-error WASM profile; ordinary
+/// Native Functions and the original zero-import Number profile remain data calls.
+pub fn library_call_can_capture_business_errors(
+    spec: &CallableSpec,
+    reference: &ExactCallableRef,
+) -> bool {
+    spec.effect == CallableEffect::Compute
+        && !spec.errors.is_empty()
+        && (spec.call_kind == CallableKind::Task
+            || (spec.call_kind == CallableKind::Function
+                && matches!(&reference.implementation, ImplementationRef::Wasm { profile, .. }
+                    if profile == SYNC_NUMBER_ERRORS_WASM_PROFILE)))
+}
+
 impl LibraryCallProperty {
     pub fn is_unselected(&self) -> bool {
         self.import.is_none()
@@ -415,14 +430,16 @@ impl LibraryCallProperty {
         }
         Ok(())
     }
-    pub(crate) fn validate_error_mode(&self, spec: &CallableSpec) -> Result<(), DefinitionError> {
+    pub(crate) fn validate_error_mode(
+        &self,
+        spec: &CallableSpec,
+        reference: &ExactCallableRef,
+    ) -> Result<(), DefinitionError> {
         if self.error_mode == LibraryErrorMode::CaptureBusiness
-            && (spec.effect != CallableEffect::Compute
-                || spec.call_kind != CallableKind::Task
-                || spec.errors.is_empty())
+            && !library_call_can_capture_business_errors(spec, reference)
         {
             return Err(invalid(
-                "business error capture requires a compute Task with declared errors",
+                "business error capture requires a declared-error compute Task or explicit sync Number errors Function",
             ));
         }
         Ok(())
@@ -699,8 +716,8 @@ impl BlueprintDefinition {
             if property.is_unselected() {
                 continue;
             }
-            let (import, spec, _) = self.library_callable(property)?;
-            property.validate_error_mode(spec)?;
+            let (import, spec, reference) = self.library_callable(property)?;
+            property.validate_error_mode(spec, reference)?;
             self.validate_library_context_target(property)?;
             for (port, value) in &property.input_overrides {
                 let field = spec

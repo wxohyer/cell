@@ -1,6 +1,8 @@
 [build]
 dist = "dist"
 locked = true
+# Development defaults here; index.html selects release for --release/env release.
+cargo_profile = "web-dev"
 
 [watch]
 # Shared crates own shaders and the Web host. Watching only this application

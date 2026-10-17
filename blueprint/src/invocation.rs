@@ -1638,6 +1638,8 @@ impl ProgramInvocation {
         if pure_context
             && (node.kind.has_external_effect()
                 || node.kind.can_suspend()
+                || matches!(&node.kind, NodeKind::LibraryFunction { call }
+                    if call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
                 || matches!(
                     node.kind,
                     NodeKind::CallFunction {
@@ -2044,6 +2046,10 @@ impl ProgramInvocation {
                     self.capture_debug_wait(host, &call)?;
                     return Ok(());
                 }
+                let diagnostic_credit = binding.sync_error_capture_bytes();
+                if diagnostic_credit != 0 {
+                    self.capture_budget_result(binding, self.budget.retain(diagnostic_credit))?;
+                }
                 let outputs = if binding.is_sync_number_wasm() {
                     let input = match args.values().next() {
                         Some(Value::Float(input)) if args.len() == 1 => *input,
@@ -2071,10 +2077,35 @@ impl ProgramInvocation {
                         .sync_tick_remaining
                         .saturating_sub(meter.slice_steps_used());
                     let result = match result {
-                        Ok(value) => meter.complete().map(|_| value),
+                        Ok(value) => {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                meter.complete().map(|_| value)
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                meter.complete_after_sdk("ok").map(|_| value)
+                            }
+                        }
                         Err(error) => {
+                            // A typed business signal cannot conceal an earlier
+                            // meter failure or omit actual guest accounting.
+                            let result = if error.kind == crate::LibraryCallErrorKind::Business {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    meter.complete().and_then(|_| Err(error))
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    meter
+                                        .complete_after_sdk("declared_business")
+                                        .and_then(|_| Err(error))
+                                }
+                            } else {
+                                Err(meter.failure().unwrap_or(error))
+                            };
                             meter.close();
-                            Err(error)
+                            result
                         }
                     };
                     result.and_then(|value| {
@@ -2104,33 +2135,95 @@ impl ProgramInvocation {
                         }
                         None => host.library_function(&self.scope, &call, binding, args),
                     }
-                }
-                .map_err(|e| self.record_library_error(binding, e))?;
-                let outputs = binding
-                    .validate_outputs_in(&self.program.types, outputs, self.limits.value_bytes)
-                    .map_err(|e| self.record_library_error(binding, e))?;
-                for value in outputs.values() {
-                    // Synchronous library output delivery mirrors task resume.
-                    self.budget.process_value(value)?;
-                    self.budget
-                        .retain(value_bytes(value).saturating_add(node.id.len()))
-                        .map_err(|m| {
-                            self.record_library_error(
+                };
+                match outputs {
+                    Ok(outputs) => {
+                        let outputs = binding
+                            .validate_outputs_in(
+                                &self.program.types,
+                                outputs,
+                                self.limits.value_bytes,
+                            )
+                            .map_err(|e| self.record_library_error(binding, e))?;
+                        for value in outputs.values() {
+                            self.budget.process_value(value)?;
+                            self.budget
+                                .retain(value_bytes(value).saturating_add(node.id.len()))
+                                .map_err(|m| {
+                                    self.record_library_error(
+                                        binding,
+                                        crate::LibraryCallError::new(
+                                            crate::LibraryCallErrorKind::Budget,
+                                            "cell.library.output_budget",
+                                            m,
+                                        ),
+                                    )
+                                })?;
+                        }
+                        values = outputs
+                            .into_iter()
+                            .map(|(id, v)| (id.to_string(), v))
+                            .collect();
+                    }
+                    Err(error) => {
+                        // Sync errors have their own frozen-catalogue credit,
+                        // prepaid before Host/guest entry, never the scalar 8B.
+                        if diagnostic_credit == 0 {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        let error = error.attributed(binding, self.last_source.clone());
+                        // Profile validation applies to ordinary propagation too.
+                        // Attribution/system failures keep their original priority.
+                        if error.kind != crate::LibraryCallErrorKind::Business {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        if error.field.is_some()
+                            || !binding.spec().errors.iter().any(|declared| {
+                                declared.code == error.code && declared.description == error.message
+                            })
+                        {
+                            return Err(self.record_library_error(
                                 binding,
                                 crate::LibraryCallError::new(
-                                    crate::LibraryCallErrorKind::Budget,
-                                    "cell.library.output_budget",
-                                    m,
+                                    crate::LibraryCallErrorKind::Protocol,
+                                    "cell.library.sync_error_catalog",
+                                    "synchronous business error differs from the frozen catalogue",
                                 ),
+                            ));
+                        }
+                        if binding.error_mode()
+                            != blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        {
+                            return Err(self.record_library_error(binding, error));
+                        }
+                        if error.code.len() > self.limits.value_bytes
+                            || error.message.len() > self.limits.value_bytes
+                        {
+                            return self.capture_budget_result(
+                                binding,
+                                Err("captured business error exceeds single-value budget".into()),
+                            );
+                        }
+                        values = [
+                            ("code", error.code),
+                            ("message", error.message),
+                            ("field", String::new()),
+                        ]
+                        .into_iter()
+                        .map(|(key, text)| {
+                            (
+                                blueprint_definition::library_error_port_id(key)
+                                    .expect("reserved error key")
+                                    .to_string(),
+                                Value::Str(text),
                             )
-                        })?;
+                        })
+                        .collect();
+                        next = "failed";
+                    }
                 }
                 output_precharged = true;
                 changed = binding.is_write();
-                values = outputs
-                    .into_iter()
-                    .map(|(id, v)| (id.to_string(), v))
-                    .collect();
             }
             NodeKind::HostQuery {
                 operation, outputs, ..

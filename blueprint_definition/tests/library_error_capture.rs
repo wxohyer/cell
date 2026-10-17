@@ -382,3 +382,142 @@ fn maximum_capture_signature_allows_only_four_extra_pins_and_keeps_total_budget(
         .push(NamespacedIdGenerator::new(*too_many.id.as_raw()).derive("extra"));
     assert!(too_many.validate().is_err());
 }
+
+fn sync_errors_fixture() -> BlueprintDefinition {
+    let mut def = fixture();
+    let import = &mut def.library_imports[0];
+    import.library.functions[0].call_kind = CallableKind::Function;
+    import.library.functions[0].inputs.truncate(1);
+    import.callables[0].implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "b".repeat(64)),
+        module_digest: format!("sha256:{}", "c".repeat(64)),
+        abi_version: 1,
+        profile: SYNC_NUMBER_ERRORS_WASM_PROFILE.into(),
+        entry_key: 0,
+    };
+    refresh(&mut def);
+    def
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn explicit_sync_error_function_capture_preserves_data_identity_and_roundtrips() {
+    let mut def = sync_errors_fixture();
+    def.validate(Default::default()).unwrap();
+    let old = def.graphs[0].data.nodes[0].clone();
+    assert!(
+        old.dynamic_pins
+            .iter()
+            .all(|pin| pin.data_type == PinType::Number)
+    );
+    call_mut(&mut def).error_mode = LibraryErrorMode::CaptureBusiness;
+    refresh(&mut def);
+    def.validate(Default::default()).unwrap();
+    let node = &def.graphs[0].data.nodes[0];
+    let flows: Vec<_> = node
+        .dynamic_pins
+        .iter()
+        .filter(|pin| pin.data_type == PinType::Flow)
+        .map(|pin| pin.id.as_ref())
+        .collect();
+    assert_eq!(flows, ["exec", "then", "failed"]);
+    for (pin, id) in old.dynamic_pins.iter().zip(&old.pins) {
+        let offset = node
+            .dynamic_pins
+            .iter()
+            .position(|candidate| candidate.id == pin.id)
+            .unwrap();
+        assert_eq!(&node.dynamic_pins[offset], pin);
+        assert_eq!(&node.pins[offset], id);
+    }
+    for key in ["code", "message", "field"] {
+        let id = library_error_port_id(key).unwrap();
+        assert!(
+            node.dynamic_pins
+                .iter()
+                .any(|pin| pin.port == Some(id) && pin.data_type == PinType::String)
+        );
+    }
+    assert_eq!(
+        node_semantics(&def, node).unwrap(),
+        NodeSemantics {
+            has_external_effect: false,
+            may_suspend: false
+        }
+    );
+    let reopened: BlueprintDefinition =
+        serde_json::from_slice(&serde_json::to_vec(&def).unwrap()).unwrap();
+    reopened.validate(Default::default()).unwrap();
+    assert_eq!(def, reopened);
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn sync_error_profile_does_not_widen_old_profile_or_native_function_capture() {
+    let mut def = sync_errors_fixture();
+    let import = &def.library_imports[0];
+    let spec = &import.library.functions[0];
+    assert!(library_call_can_capture_business_errors(
+        spec,
+        &import.callables[0]
+    ));
+    assert!(
+        validate_wasm_callable_in_library(&import.library, spec, SYNC_NUMBER_ERRORS_WASM_PROFILE)
+            .is_ok()
+    );
+    assert!(
+        validate_wasm_callable_in_library(&import.library, spec, SYNC_NUMBER_WASM_PROFILE).is_err()
+    );
+    for profile in [SCALAR_WASM_PROFILE, BUFFER_WASM_PROFILE, TYPED_WASM_PROFILE] {
+        assert!(validate_wasm_callable_in_library(&import.library, spec, profile).is_err());
+    }
+    def.library_imports[0].library.functions[0].errors.clear();
+    let import = &def.library_imports[0];
+    assert!(!library_call_can_capture_business_errors(
+        &import.library.functions[0],
+        &import.callables[0]
+    ));
+    assert!(
+        validate_wasm_callable_in_library(
+            &import.library,
+            &import.library.functions[0],
+            SYNC_NUMBER_ERRORS_WASM_PROFILE
+        )
+        .is_err()
+    );
+    assert!(
+        validate_wasm_callable_in_library(
+            &import.library,
+            &import.library.functions[0],
+            SYNC_NUMBER_WASM_PROFILE
+        )
+        .is_ok()
+    );
+    let def = fixture();
+    let mut spec = def.library_imports[0].library.functions[0].clone();
+    spec.call_kind = CallableKind::Function;
+    assert!(!library_call_can_capture_business_errors(
+        &spec,
+        &def.library_imports[0].callables[0]
+    ));
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn sync_error_diagnostic_is_bounded_by_complete_utf8_bytes_without_truncation() {
+    let mut def = sync_errors_fixture();
+    let code_bytes = def.library_imports[0].library.functions[0].errors[0]
+        .code
+        .len();
+    let available = 4096 - code_bytes;
+    let description = "é".repeat(available / 2) + &"x".repeat(available % 2);
+    assert_eq!(code_bytes + description.len(), 4096);
+    def.library_imports[0].library.functions[0].errors[0].description = description;
+    def.validate(Default::default()).unwrap();
+    def.library_imports[0].library.functions[0].errors[0]
+        .description
+        .push('x');
+    assert!(def.validate(Default::default()).is_err());
+    def.library_imports[0].library.functions[0].errors[0].description = "é".repeat(2049);
+    assert!(def.validate(Default::default()).is_err());
+}

@@ -125,6 +125,55 @@ pub fn binding_digest(value: &Value) -> String {
     format!("sha256:{:x}", hash.finalize())
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PolicyMode {
+    Number,
+    Business,
+}
+impl PolicyMode {
+    fn original_imports(self) -> u32 {
+        u32::from(self == Self::Business)
+    }
+    fn derived_imports(self) -> u32 {
+        1 + self.original_imports()
+    }
+    fn from_profile(profile: &str) -> Self {
+        if profile == crate::section::SYNC_NUMBER_ERRORS_PROFILE {
+            Self::Business
+        } else {
+            Self::Number
+        }
+    }
+}
+fn policy_for(mode: PolicyMode) -> Value {
+    let mut value = policy();
+    if mode == PolicyMode::Business {
+        value
+            .as_object_mut()
+            .expect("fixed policy object")
+            .remove("derived_import");
+        value["id"] = json!("cell.sync-number-errors.closed.v1");
+        value["transform"] = json!("charge-prefix-business.v1");
+        value["original_sections"] = json!([
+            "type",
+            "import_business_fail_only",
+            "function",
+            "export_run_only",
+            "code"
+        ]);
+        value["original_imports"] = json!(1);
+        value["original_import"] = json!("cell_sync_business.fail:(i32)->()");
+        value["derived_imports"] = json!([
+            "cell_sync.charge:()->()",
+            "cell_sync_business.fail:(i32)->()"
+        ]);
+        value["business_index"] = json!("error-code-ascii-sorted-zero-based");
+        value["business_message"] = json!("frozen-declaration-description");
+        value["business_field"] = Value::Null;
+        value["business_instance"] = json!("discard");
+    }
+    value
+}
 #[derive(Clone)]
 struct Signature {
     params: Vec<ValType>,
@@ -141,6 +190,8 @@ struct Image {
     bodies: Vec<Body>,
     run: u32,
     local_count: u32,
+    business_import_type: Option<u32>,
+    imports: u32,
 }
 fn scalar_type(ty: ValType) -> Result<wasm_encoder::ValType> {
     match ty {
@@ -250,7 +301,7 @@ fn read_function_types(
     }
     Ok(types)
 }
-fn parse_source(bytes: &[u8]) -> Result<Image> {
+fn parse_source(bytes: &[u8], mode: PolicyMode) -> Result<Image> {
     if bytes.len() > MAX_SOURCE_BYTES {
         return Err(reject("original module byte budget"));
     }
@@ -260,6 +311,8 @@ fn parse_source(bytes: &[u8]) -> Result<Image> {
         bodies: vec![],
         run: 0,
         local_count: 0,
+        business_import_type: None,
+        imports: 0,
     };
     let mut export_seen = false;
     let mut operator_count = 0;
@@ -290,6 +343,35 @@ fn parse_source(bytes: &[u8]) -> Result<Image> {
                         params: ty.params().to_vec(),
                         results: ty.results().to_vec(),
                     });
+                }
+            }
+            Payload::ImportSection(reader) => {
+                if mode != PolicyMode::Business
+                    || reader.count() != 1
+                    || image.business_import_type.is_some()
+                {
+                    return Err(reject(
+                        "original imports are closed to the exact business signal profile",
+                    ));
+                }
+                for import in reader.into_imports() {
+                    let import = import?;
+                    let wasmparser::TypeRef::Func(index) = import.ty else {
+                        return Err(reject("business signal must be a function"));
+                    };
+                    let signature = image
+                        .types
+                        .get(index as usize)
+                        .ok_or_else(|| reject("business signal type index"))?;
+                    if import.module != "cell_sync_business"
+                        || import.name != "fail"
+                        || signature.params != [ValType::I32]
+                        || !signature.results.is_empty()
+                    {
+                        return Err(reject("business signal import/signature differs"));
+                    }
+                    image.business_import_type = Some(index);
+                    image.imports = 1;
                 }
             }
             Payload::FunctionSection(reader) => {
@@ -382,7 +464,11 @@ fn parse_source(bytes: &[u8]) -> Result<Image> {
             }
         }
     }
-    if !export_seen || image.functions.is_empty() || image.functions.len() != image.bodies.len() {
+    if image.imports != mode.original_imports()
+        || !export_seen
+        || image.functions.is_empty()
+        || image.functions.len() != image.bodies.len()
+    {
         return Err(reject("function/export inventory differs"));
     }
     for ty in &image.functions {
@@ -392,7 +478,12 @@ fn parse_source(bytes: &[u8]) -> Result<Image> {
     }
     let sig = image
         .functions
-        .get(image.run as usize)
+        .get(
+            image
+                .run
+                .checked_sub(image.imports)
+                .ok_or_else(|| reject("run cannot export business signal"))? as usize,
+        )
         .and_then(|ty| image.types.get(*ty as usize))
         .ok_or_else(|| reject("run index"))?;
     if sig.params != [ValType::F64] || sig.results != [ValType::F64] {
@@ -408,10 +499,14 @@ fn parse_source(bytes: &[u8]) -> Result<Image> {
         }
         colors[at] = 1;
         for target in &image.bodies[at].calls {
-            if *target as usize >= image.bodies.len() {
+            if *target < image.imports {
+                continue;
+            }
+            let target = (*target - image.imports) as usize;
+            if target >= image.bodies.len() {
                 return Err(reject("foreign call index"));
             }
-            visit(*target as usize, image, colors)?;
+            visit(target, image, colors)?;
         }
         colors[at] = 2;
         Ok(())
@@ -454,6 +549,12 @@ fn validate_core_and_stack(bytes: &[u8]) -> Result<()> {
 /// Every guest instruction is preceded by the unique charge call; a label can only
 /// enter structured boundaries, so no backward branch can bypass its own charge.
 pub fn audit_instrumentation(bytes: &[u8]) -> Result<()> {
+    audit_for(bytes, PolicyMode::Number)
+}
+pub fn audit_business_instrumentation(bytes: &[u8]) -> Result<()> {
+    audit_for(bytes, PolicyMode::Business)
+}
+fn audit_for(bytes: &[u8], mode: PolicyMode) -> Result<()> {
     if bytes.len() > MAX_DERIVED_BYTES {
         return Err(reject("derived module byte budget"));
     }
@@ -500,16 +601,33 @@ pub fn audit_instrumentation(bytes: &[u8]) -> Result<()> {
                 }
             }
             Payload::ImportSection(reader) => {
-                if reader.count() != 1 {
-                    return Err(reject("charge import inventory"));
+                if reader.count() != mode.derived_imports() || imports != 0 {
+                    return Err(reject("derived import inventory"));
                 }
-                for import in reader.into_imports() {
+                for (ordinal, import) in reader.into_imports().enumerate() {
                     let import = import?;
-                    if import.module != "cell_sync"
-                        || import.name != "charge"
-                        || import.ty != wasmparser::TypeRef::Func(0)
-                    {
-                        return Err(reject("foreign derived import"));
+                    if ordinal == 0 {
+                        if import.module != "cell_sync"
+                            || import.name != "charge"
+                            || import.ty != wasmparser::TypeRef::Func(0)
+                        {
+                            return Err(reject("foreign charge import"));
+                        }
+                    } else {
+                        let wasmparser::TypeRef::Func(index) = import.ty else {
+                            return Err(reject("foreign business import kind"));
+                        };
+                        let signature = types
+                            .get(index as usize)
+                            .ok_or_else(|| reject("derived business type"))?;
+                        if mode != PolicyMode::Business
+                            || import.module != "cell_sync_business"
+                            || import.name != "fail"
+                            || signature.params != [ValType::I32]
+                            || !signature.results.is_empty()
+                        {
+                            return Err(reject("foreign business derived import"));
+                        }
                     }
                     imports += 1;
                 }
@@ -530,7 +648,7 @@ pub fn audit_instrumentation(bytes: &[u8]) -> Result<()> {
                     let export = export?;
                     if export.name != "run"
                         || export.kind != ExternalKind::Func
-                        || export.index == 0
+                        || export.index < mode.derived_imports()
                     {
                         return Err(reject("derived export"));
                     }
@@ -601,20 +719,20 @@ pub fn audit_instrumentation(bytes: &[u8]) -> Result<()> {
             _ => return Err(reject("foreign derived section")),
         }
     }
-    if imports != 1 || bodies == 0 {
+    if imports != mode.derived_imports() || bodies == 0 {
         return Err(reject("missing derived inventory"));
     }
     if functions.len() != bodies {
         return Err(reject("derived body inventory differs"));
     }
     let sig = run
-        .and_then(|index| functions.get(index.checked_sub(1)? as usize))
+        .and_then(|index| functions.get(index.checked_sub(mode.derived_imports())? as usize))
         .and_then(|index| types.get(*index as usize))
         .ok_or_else(|| reject("derived run type"))?;
     if sig.params != [ValType::F64] || sig.results != [ValType::F64] {
         return Err(reject("derived run signature"));
     }
-    fn visit(at: usize, calls: &[Vec<u32>], colors: &mut [u8]) -> Result<()> {
+    fn visit(at: usize, calls: &[Vec<u32>], colors: &mut [u8], imports: u32) -> Result<()> {
         if colors[at] == 1 {
             return Err(reject("derived recursive graph"));
         }
@@ -623,20 +741,23 @@ pub fn audit_instrumentation(bytes: &[u8]) -> Result<()> {
         }
         colors[at] = 1;
         for target in &calls[at] {
+            if *target < imports {
+                continue;
+            }
             let target = target
-                .checked_sub(1)
+                .checked_sub(imports)
                 .ok_or_else(|| reject("foreign derived call"))? as usize;
             if target >= calls.len() {
                 return Err(reject("derived call index"));
             }
-            visit(target, calls, colors)?;
+            visit(target, calls, colors, imports)?;
         }
         colors[at] = 2;
         Ok(())
     }
     let mut colors = vec![0; bodies];
     for at in 0..bodies {
-        visit(at, &calls, &mut colors)?;
+        visit(at, &calls, &mut colors, mode.derived_imports())?;
     }
     validate_core_and_stack(bytes)
 }
@@ -672,6 +793,7 @@ fn prepare_code(
     expected_original: &str,
     source_package: &str,
     budget: SyncBudget,
+    mode: PolicyMode,
 ) -> Result<CertifiedCode> {
     budget.check()?;
     if !is_digest(expected_original)
@@ -680,7 +802,7 @@ fn prepare_code(
     {
         return Err(reject("original identity differs"));
     }
-    let image = parse_source(original)?;
+    let image = parse_source(original, mode)?;
     let mut types = TypeSection::new();
     types.ty().function([], []);
     for ty in &image.types {
@@ -695,6 +817,13 @@ fn prepare_code(
     }
     let mut imports = ImportSection::new();
     imports.import("cell_sync", "charge", wasm_encoder::EntityType::Function(0));
+    if let Some(index) = image.business_import_type {
+        imports.import(
+            "cell_sync_business",
+            "fail",
+            wasm_encoder::EntityType::Function(index + 1),
+        );
+    }
     let mut functions = FunctionSection::new();
     for ty in &image.functions {
         functions.function(ty + 1);
@@ -729,7 +858,7 @@ fn prepare_code(
         .section(&exports)
         .section(&code);
     let bytes = module.finish();
-    audit_instrumentation(&bytes)?;
+    audit_for(&bytes, mode)?;
     let initialization_units = u32::try_from(original.len() + bytes.len())
         .map_err(|_| reject("init byte charge overflow"))?
         + image.local_count
@@ -739,7 +868,7 @@ fn prepare_code(
         return Err(reject("initialization budget"));
     }
     let binding = json!({"original_package_sha256":source_package,"original_module_sha256":expected_original,
-        "derived_module_sha256":digest(&bytes),"policy":policy(),"budget":budget,"initialization_units":initialization_units});
+        "derived_module_sha256":digest(&bytes),"policy":policy_for(mode),"budget":budget,"initialization_units":initialization_units});
     Ok(CertifiedCode {
         binding_sha256: binding_digest(&binding),
         binding,
@@ -757,7 +886,13 @@ fn restore_code(
     expected_binding: &str,
 ) -> Result<CertifiedCode> {
     // Re-transform from the original, rather than trusting a supplied rewritten body.
-    let prepared = prepare_code(original, &digest(original), source_package, budget)?;
+    let prepared = prepare_code(
+        original,
+        &digest(original),
+        source_package,
+        budget,
+        PolicyMode::Number,
+    )?;
     if prepared.bytes != derived || prepared.binding_sha256 != expected_binding {
         return Err(reject("derived transformation/binding differs"));
     }
@@ -774,6 +909,7 @@ pub struct CertifiedSyncModule {
     contract_digest: String,
     binding_digest: String,
     section: crate::section::ModuleSection,
+    business_errors: Vec<cell_blueprint_function::CallableErrorSpec>,
 }
 impl CertifiedSyncModule {
     pub fn validate(
@@ -789,7 +925,7 @@ impl CertifiedSyncModule {
             .next()
             .ok_or_else(|| module_error("sync function is absent from package"))?;
         if matching.next().is_some()
-            || module.section().profile != crate::section::SYNC_NUMBER_PROFILE
+            || !crate::section::is_sync_number_profile(&module.section().profile)
         {
             return Err(module_error(
                 "sync entry has ambiguous membership or a different profile",
@@ -797,13 +933,16 @@ impl CertifiedSyncModule {
         }
         let entry = module.entry(function_id).expect("verified membership");
         let (raw, section) = strip_metadata(module.bytes())?;
-        let code = prepare_sealed_code(&raw, module.bytes().len(), package.digest(), budget)?;
+        let mode = PolicyMode::from_profile(&section.profile);
+        let code = prepare_sealed_code(&raw, module.bytes().len(), package.digest(), budget, mode)?;
+        let mut business_errors = section.library.functions[0].errors.clone();
+        business_errors.sort_by(|left, right| left.code.cmp(&right.code));
         let binding = json!({"original_package_sha256":package.digest(),
             "original_module_sha256":module.digest(),"entry":entry,
             "module_path": package.modules().iter().find(|(_, m)| std::ptr::eq(*m,module)).map(|(path,_)|path),
-            "contract_sha256":entry.contract_digest,"policy":policy(),"budget":budget,
+            "contract_sha256":entry.contract_digest,"policy":policy_for(mode),"budget":budget,
             "initialization_units":code.initialization_units(),"code_binding":code.binding(),
-            "profile":crate::section::SYNC_NUMBER_PROFILE});
+            "profile":section.profile,"error_catalog":business_errors});
         Ok(Self {
             original: module.bytes().clone(),
             package_digest: package.digest().into(),
@@ -811,6 +950,7 @@ impl CertifiedSyncModule {
             binding_digest: binding_digest(&binding),
             section,
             code,
+            business_errors,
         })
     }
     pub fn original_bytes(&self) -> &[u8] {
@@ -833,6 +973,12 @@ impl CertifiedSyncModule {
     }
     pub fn initialization_units(&self) -> u32 {
         self.code.initialization_units()
+    }
+    pub fn supports_business_errors(&self) -> bool {
+        self.section.profile == crate::section::SYNC_NUMBER_ERRORS_PROFILE
+    }
+    pub fn business_errors(&self) -> &[cell_blueprint_function::CallableErrorSpec] {
+        &self.business_errors
     }
     pub fn section(&self) -> &crate::section::ModuleSection {
         &self.section
@@ -860,7 +1006,7 @@ fn strip_metadata(
                 ));
             }
             let metadata = crate::section::ModuleSection::decode(custom.data())?;
-            if metadata.profile != crate::section::SYNC_NUMBER_PROFILE
+            if !crate::section::is_sync_number_profile(&metadata.profile)
                 || metadata.entries.len() != 1
                 || metadata.entries[0].entry_key != 0
             {
@@ -894,7 +1040,13 @@ pub(crate) fn validate_profile(
     bytes: &[u8],
 ) -> std::result::Result<crate::section::ModuleSection, crate::ModuleError> {
     let (raw, section) = strip_metadata(bytes)?;
-    prepare_sealed_code(&raw, bytes.len(), &digest(bytes), SyncBudget::default())?;
+    prepare_sealed_code(
+        &raw,
+        bytes.len(),
+        &digest(bytes),
+        SyncBudget::default(),
+        PolicyMode::from_profile(&section.profile),
+    )?;
     Ok(section)
 }
 
@@ -903,8 +1055,9 @@ fn prepare_sealed_code(
     original_len: usize,
     package: &str,
     budget: SyncBudget,
+    mode: PolicyMode,
 ) -> std::result::Result<CertifiedCode, crate::ModuleError> {
-    let mut code = prepare_code(raw, &digest(raw), package, budget).map_err(module_error)?;
+    let mut code = prepare_code(raw, &digest(raw), package, budget, mode).map_err(module_error)?;
     let metadata = original_len
         .checked_sub(raw.len())
         .ok_or_else(|| module_error("original metadata length"))?;

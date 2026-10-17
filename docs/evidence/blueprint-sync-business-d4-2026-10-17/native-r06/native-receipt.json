@@ -1,0 +1,69 @@
+{
+  "phase": "D4",
+  "platform": "Native opt3-prelink r06",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-native-prelink-opt3-r06/handoff.json",
+  "binding": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/d4-r6-binding.json",
+  "runs": [
+    {
+      "input": -3,
+      "output": "org.cell.qa.sync_number.negative",
+      "run": "255fd8b2c0e0"
+    },
+    {
+      "input": 3,
+      "output": 7,
+      "run": "da7ef556dab"
+    },
+    {
+      "input": 4,
+      "output": 9,
+      "run": "57caf714dd80"
+    },
+    {
+      "input": -3,
+      "output": "org.cell.qa.sync_number.negative",
+      "run": "b780b9d38473",
+      "cold": true
+    }
+  ],
+  "each_first_run_succeeded": true,
+  "normal_first_quit_exit": 0,
+  "first_instance": "37824038-0a3a-419a-b704-109ead4d66c4",
+  "cold_instance": "17ae0991-b8a9-4892-a7df-85e190a17843",
+  "distinct_instance": true,
+  "author_scope": {
+    "initial_run_and_cancel_noop_fullbaseline_verify": true,
+    "each_real_input_confirmation_exactly_one_history_transaction": true,
+    "same_input_and_mode_noops": true,
+    "connected_propagate_domain_rejected": true,
+    "restored_negative_via_one_formalCommand_then_manualSave": true,
+    "restored_saved_checkpoint": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d4-r6-native-first/saved-negative-checkpoint.json",
+    "cold_run_completeauthor_history_cursor_baseline_verify": true,
+    "edited_runs": "values/body queried before next prepare; next confirmation asserted one transaction against known history; no independent full-author paired runtime checkpoint claimed"
+  },
+  "journals": {
+    "d4-r6-native-first": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d4-r6-native-first/journal.json",
+      "sha256": "750b6e049e7930ed238264ea8520cb4548e3915571ea869d3708c1a8cfd440e0"
+    },
+    "d4-r6-native-cold": {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d4-r6-native-cold/journal.json",
+      "sha256": "034e9b5627c9bcece4fd9524dee4e11ed8bee5f6e935a13aec5a0fef73d0aa56"
+    }
+  },
+  "screenshots": {
+    "input3-output7.png": "c3893ca81feea6188095d0d2761fc0d8ea34da97a4eee2c41a2d78b6937a3eef",
+    "input4-output9.png": "7492706fb8d9aacd59723881d38b4e2015333740aa655dda62846c0c0f1aa400",
+    "cold-negative-code.png": "53decbf937d0c79ceeac34aba5a4cda288826170332db7b51aee31b96aa6ba0f",
+    "negative-code.png": "9354f93dc4ef3d4307c434743418a73866f99748ca1207dc36e673038010e84c"
+  },
+  "old_reds_retained": [
+    "r3Native two Deadline",
+    "r4Web two Deadline"
+  ],
+  "not_claimed": [
+    "Web D4 accepted",
+    "old product results relabeled",
+    "GUI full author matrix rerun beyond needed inherited scope"
+  ]
+}

@@ -1133,3 +1133,19 @@ D3r3产品身份。E3r3两次quiet实际Deadline拒绝已保留原始收据，�
 loaded a2349f44d66ca9f2模块与新产品/HTTP14匹配，Native沿D3r3原产品身份。Web未提供完整
 authorQuery/history/cursor，不声称任意机器2ms必成功，也不宣称App复用收益。见
 [E3本版证据](../evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6D4 同步声明错误与显式捕获（必要功能验收闭合）
+
+在E3正式522efcc6后接独立errors profile、冻结错误索引、显式Capture同步分支与原成功数据支配。
+普通Propagate纯数据、首技术失败、完整source/grant/原预算保持，Business必退池，不含D5/E4。
+Native r06首CODE/7/9及新进程冷CODE；Web r10三固定样本全保，3→7/4→9、连接Propagate拒绝、
+恢复-3Save/冷开source/精确regrant与撤权拒绝已实际闭合。**Web冷首和保存冷开首Run均有软2ms系统Timeout，
+后继有限独立Run CODE不改称冷首成功，无零超时/无条件冷可用保证；系统Timeout不可捕获为Business。**
+Web无full作者Query/history/cursor；Native edited_runs也不扩成完整paired checkpoint或矩阵重跑。
+
+原组件54、r5pre2/business5、opt3 exportpass/旧leasefail及修后exact1、r09独立2+5与r10独立3+1
+保留原来源。Native预链接仍每call新Store/Instance；正式web-dev整体2+SDK/blueprint3保开发安全检查，
+无权威Host imports最多1份一次性移取，GuestInstance/收费/原2ms仍invoke；不是预热或新复用模式。
+旧Native/Web红、Audio INFO、QA37来源和ignored打包guard限制见
+[D4最终精选证据](../evidence/blueprint-sync-business-d4-2026-10-17/README.md)。未重新测成本、不称根治超时。

@@ -28,6 +28,7 @@ pub enum ReuseMode {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FailureKind {
+    Business,
     Identity,
     Permission,
     Input,
@@ -42,6 +43,9 @@ pub enum FailureKind {
 #[derive(Clone, Debug)]
 pub struct SyncError {
     pub kind: FailureKind,
+    /// Valid only for a verified typed signal in the independent errors profile.
+    /// The original frozen catalog, not guest strings, owns its code/description.
+    pub business_index: Option<u32>,
     pub gas_used: u32,
     pub gas_remaining: u32,
     pub initialization_remaining: u64,
@@ -57,12 +61,21 @@ impl std::error::Error for SyncError {}
 pub(crate) fn error(kind: FailureKind, message: impl AsRef<str>) -> SyncError {
     SyncError {
         kind,
+        business_index: None,
         gas_used: 0,
         gas_remaining: 0,
         initialization_remaining: 0,
         output_remaining_bytes: 0,
         message: message.as_ref().chars().take(1024).collect(),
     }
+}
+pub(crate) fn business_error(index: u32) -> SyncError {
+    let mut failure = error(
+        FailureKind::Business,
+        "declared synchronous business signal",
+    );
+    failure.business_index = Some(index);
+    failure
 }
 
 /// Data supplied by the application's current authority adapter, never by a guest.

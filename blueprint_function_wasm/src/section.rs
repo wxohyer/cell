@@ -16,6 +16,11 @@ pub const ANIMATOR_TASK_PROFILE: &str =
     blueprint_definition::function_library::ANIMATOR_TASK_WASM_PROFILE;
 pub const SYNC_NUMBER_PROFILE: &str =
     blueprint_definition::function_library::SYNC_NUMBER_WASM_PROFILE;
+pub const SYNC_NUMBER_ERRORS_PROFILE: &str =
+    blueprint_definition::function_library::SYNC_NUMBER_ERRORS_WASM_PROFILE;
+pub fn is_sync_number_profile(profile: &str) -> bool {
+    matches!(profile, SYNC_NUMBER_PROFILE | SYNC_NUMBER_ERRORS_PROFILE)
+}
 pub fn supported_profile(profile: &str) -> bool {
     matches!(
         profile,
@@ -26,6 +31,7 @@ pub fn supported_profile(profile: &str) -> bool {
             | PUBLIC_NUMBER_TASK_PROFILE
             | ANIMATOR_TASK_PROFILE
             | SYNC_NUMBER_PROFILE
+            | SYNC_NUMBER_ERRORS_PROFILE
     )
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
@@ -148,7 +154,7 @@ impl ModuleSection {
                 .iter()
                 .find(|function| function.id == entry.function_id)
                 .ok_or_else(|| invalid("entry names an absent function".into()))?;
-            if self.profile != SYNC_NUMBER_PROFILE
+            if !is_sync_number_profile(&self.profile)
                 && (function.call_kind != CallableKind::Task
                     || function.effect
                         != if matches!(

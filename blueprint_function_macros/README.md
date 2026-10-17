@@ -192,3 +192,8 @@ M6C3d 显式 `guest:true,profile:"cell.host.animator.task.v1"` 只接受原
 `blueprint_sync_number!(|value| value*2.0+1.0)` 单独编译受限 Number 表达式 IR，拒绝任意调用、
 状态、await 和转换；实际 WASM 生成、正式包验证及预算入口见
 [同步 Number Function](../blueprint_function_wasm/docs/sync-number-function-d2.md)。源码未验收。
+
+`blueprint_sync_number_try!(|value| value*2.0+1.0, reject_negative="org.cell.qa.negative")`
+复用同一闭集表达式规则，只接受精确的 reject_negative 字符串字面量选项；声明码仍须
+在生成/执行时用真实 LibrarySpec 验证。宏不接纳错误文本或 field。
+详见[同步 Number 声明错误](../blueprint_function_wasm/docs/sync-number-errors-d4.md)，待中心验证。

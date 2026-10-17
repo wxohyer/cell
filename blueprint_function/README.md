@@ -315,3 +315,11 @@ Runtime/SceneHost掌握，SDK不制造对象权限。源码不代表实际双端
 提供闭集表达式 IR。WASM 领域 `sync_guest::generate` 生成独立 `cell.sync-number.v1` 的真实
 Number→Number Function；它不是任意 Rust 转译器或原 Task profile 的隐式升级。精确合同、
 预算、原包证书和本版未验收范围见[同步合同](../blueprint_function_wasm/docs/sync-number-function-d2.md)。
+
+## D4 同步 Number 声明错误
+
+`blueprint_sync_number_try!(|value| value*2.0+1.0, reject_negative="org.cell.qa.negative")`
+生成私有验证的 `sync_number_errors::SyncNumberFallibleProgram`。索引和原生 oracle 必须
+消费实际 LibrarySpec/function_id；错误 code ASCII 排序零基，消息取该目录 description，
+field=None。原 sync_number 源码及旧 profile 保持原规则；本切片尚未由中心运行验收，
+完整 API、真实 WASM 与验证入口见[错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。

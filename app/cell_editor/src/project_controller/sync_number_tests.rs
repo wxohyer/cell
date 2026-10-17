@@ -38,7 +38,7 @@ fn archive() -> Vec<u8> {
     .unwrap();
     cell_blueprint_function_wasm::package::write_zip(&package).unwrap()
 }
-fn pin(
+pub(super) fn pin(
     controller: &ProjectController,
     node: NodeId,
     key: &str,
@@ -60,6 +60,16 @@ fn build() -> (
     AssetId,
     blueprint_editor::LibraryCatalogEntry,
 ) {
+    build_from_archive(archive())
+}
+pub(super) fn build_from_archive(
+    archive: Vec<u8>,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    blueprint_editor::LibraryCatalogEntry,
+) {
     let (temp, mut controller, asset) = fixture();
     let project = controller.current_project_id().unwrap();
     let (_, revision, _) = controller.application_run_source().unwrap();
@@ -69,7 +79,7 @@ fn build() -> (
             destination: ProjectEntryRef::Project { id: project },
             revision,
             name: "SyncNumber.cellfn".into(),
-            bytes: archive(),
+            bytes: archive,
         },
     );
     assert!(result.error_code.is_none(), "{result:?}");
@@ -198,7 +208,7 @@ fn build() -> (
     settle(&mut controller);
     (temp, controller, asset, entry)
 }
-fn prepared(
+pub(super) fn prepared(
     controller: &ProjectController,
     asset: AssetId,
     approved: bool,
@@ -239,7 +249,7 @@ fn prepared(
     prepared.sync_functions = Arc::new(sync);
     Ok(Arc::new(prepared))
 }
-fn execute(input: Arc<crate::run_compile::PreparedRunInput>) -> Vec<String> {
+pub(super) fn execute(input: Arc<crate::run_compile::PreparedRunInput>) -> Vec<String> {
     let ui = crate::runtime_ui_host::RuntimeUiHost::new(
         input.clone(),
         eui::WidgetFactoryRegistry::default(),

@@ -90,8 +90,9 @@ impl ValidatedModule {
             for payload in Parser::new(0).parse_all(&bytes) {
                 if let Payload::CustomSection(custom) = payload? {
                     if custom.name() == SECTION_NAME {
-                        sync_profile = ModuleSection::decode(custom.data())?.profile
-                            == crate::section::SYNC_NUMBER_PROFILE;
+                        sync_profile = crate::section::is_sync_number_profile(
+                            &ModuleSection::decode(custom.data())?.profile,
+                        );
                     }
                 }
             }

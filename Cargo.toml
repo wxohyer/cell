@@ -189,6 +189,20 @@ inherits = "release"
 debug = 2
 strip = "none"
 
+# Web development optimizes the editor while retaining development safety checks.
+# Native dev package settings and the original call budgets remain unchanged.
+[profile.web-dev]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.web-dev.package.cell_blueprint_function_wasm]
+opt-level = 3
+
+[profile.web-dev.package.blueprint]
+opt-level = 3
+
 # Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
 [profile.dev.package.gaussian_splatting]
 opt-level = 3
@@ -219,6 +233,11 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+# Keep Native synchronous execution host setup responsive in development builds.
+# The original 2ms invocation budget remains unchanged.
+[profile.dev.package.wasmtime]
 opt-level = 3
 
 # Same locked wgpu version, with a formal WebGPU async compute-pipeline constructor.

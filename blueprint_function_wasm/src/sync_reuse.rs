@@ -1,15 +1,17 @@
 //! One-slot Native reuse for the formal stateless numeric ABI. No legacy ABI reset.
 //! Static qualification and metering have one authority: `sync_policy`.
 pub use crate::sync_execution::*;
-use crate::sync_execution::{MAX_FUEL, MAX_WALL, error};
+use crate::sync_execution::{MAX_FUEL, MAX_WALL, business_error, error};
 use crate::sync_policy::{CertifiedSyncModule, MAX_EXECUTION_UNITS, OUTPUT_BYTES};
 use cell_blueprint_function::{ScalarConstraints, ScalarType, ScalarValue};
 use std::{
+    fmt,
     sync::Arc,
     time::{Duration, Instant},
 };
 use wasmtime::{
-    Caller, Engine, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    Caller, Engine, Instance, InstancePre, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
+    TypedFunc,
 };
 
 struct Frame {
@@ -19,7 +21,16 @@ struct Frame {
     cancel: Cancellation,
     meter: ChargeHook,
     failure: Option<FailureKind>,
+    business_index: Option<u32>,
 }
+#[derive(Debug)]
+struct BusinessTrap(u32);
+impl fmt::Display for BusinessTrap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("private declared-business signal")
+    }
+}
+impl std::error::Error for BusinessTrap {}
 impl Frame {
     fn gate(&self) -> Result<(), FailureKind> {
         if self.cancel.is_cancelled() {
@@ -50,6 +61,24 @@ impl Frame {
         }
         Ok(())
     }
+    fn signal(&mut self, index: i32, catalog_count: u32) -> Result<(), wasmtime::Error> {
+        let fatal = self.failure.or_else(|| self.gate().err());
+        if let Some(kind) = fatal {
+            self.failure = Some(kind);
+            return Err(wasmtime::format_err!("fatal invocation gate"));
+        }
+        if self.used == 0
+            || index < 0
+            || index as u32 >= catalog_count
+            || self.business_index.is_some()
+        {
+            self.failure = Some(FailureKind::Protocol);
+            return Err(wasmtime::format_err!("invalid declared-business signal"));
+        }
+        let index = index as u32;
+        self.business_index = Some(index);
+        Err(wasmtime::Error::new(BusinessTrap(index)))
+    }
 }
 struct State {
     frame: Option<Frame>,
@@ -78,12 +107,13 @@ fn engine_config() -> wasmtime::Config {
 /// Compiled immutable code prepared before a Run. Holds no owner or invocation authority.
 pub struct PreparedSyncCode {
     engine: Engine,
-    module: Module,
+    instance_pre: InstancePre<State>,
     binding: String,
     certificate_gas: u32,
     initialization_units: u32,
     input_constraints: ScalarConstraints,
     output_constraints: ScalarConstraints,
+    business_catalog_count: Option<u32>,
 }
 impl PreparedSyncCode {
     /// Compilation is preparation work; an external supervisor must bound it.
@@ -101,14 +131,57 @@ impl PreparedSyncCode {
             .iter()
             .find(|f| f.id == entry.function_id)
             .ok_or_else(|| error(FailureKind::Protocol, "certified callable absent"))?;
+        let business_catalog_count = if cert.supports_business_errors() {
+            let count = u32::try_from(cert.business_errors().len())
+                .map_err(|_| error(FailureKind::Protocol, "error catalog count"))?;
+            if count == 0 {
+                return Err(error(FailureKind::Protocol, "empty business catalog"));
+            }
+            Some(count)
+        } else {
+            None
+        };
+        let mut linker = Linker::new(&engine);
+        linker
+            .func_wrap("cell_sync", "charge", |mut caller: Caller<'_, State>| {
+                caller
+                    .data_mut()
+                    .frame
+                    .as_mut()
+                    .ok_or_else(|| wasmtime::format_err!("no active invocation"))?
+                    .charge()
+            })
+            .map_err(|e| error(FailureKind::Unavailable, e.to_string()))?;
+        if let Some(count) = business_catalog_count {
+            linker
+                .func_wrap(
+                    "cell_sync_business",
+                    "fail",
+                    move |mut caller: Caller<'_, State>, index: i32| {
+                        caller
+                            .data_mut()
+                            .frame
+                            .as_mut()
+                            .ok_or_else(|| wasmtime::format_err!("no active business frame"))?
+                            .signal(index, count)
+                    },
+                )
+                .map_err(|e| error(FailureKind::Unavailable, e.to_string()))?;
+        }
+        // Resolve and type-check only store-independent host functions during preparation.
+        // InstancePre creates no Store or guest instance and executes no guest code.
+        let instance_pre = linker
+            .instantiate_pre(&module)
+            .map_err(|e| error(FailureKind::Protocol, e.to_string()))?;
         Ok(Self {
             engine,
-            module,
+            instance_pre,
             binding: cert.binding_digest().into(),
             certificate_gas: cert.budget().execution_units,
             initialization_units: cert.initialization_units(),
             input_constraints: spec.inputs[0].constraints.clone(),
             output_constraints: spec.outputs[0].constraints.clone(),
+            business_catalog_count,
         })
     }
     pub fn binding_digest(&self) -> &str {
@@ -182,21 +255,12 @@ impl NativeSyncRuntime {
             },
         );
         store.limiter(|state| &mut state.limits);
-        let mut linker = Linker::new(&self.prepared.engine);
-        linker
-            .func_wrap("cell_sync", "charge", |mut caller: Caller<'_, State>| {
-                caller
-                    .data_mut()
-                    .frame
-                    .as_mut()
-                    .ok_or_else(|| wasmtime::format_err!("no active invocation"))?
-                    .charge()
-            })
-            .map_err(|e| error(FailureKind::Unavailable, e.to_string()))?;
         // Qualification rejects start, memory/table/global and every hidden state section.
         // No guest export executes while there is no active frame.
-        let instance = linker
-            .instantiate(&mut store, &self.prepared.module)
+        let instance = self
+            .prepared
+            .instance_pre
+            .instantiate(&mut store)
             .map_err(|e| error(FailureKind::Protocol, e.to_string()))?;
         let run = instance
             .get_typed_func::<f64, f64>(&mut store, "run")
@@ -350,6 +414,7 @@ impl NativeSyncRuntime {
             cancel,
             meter,
             failure: None,
+            business_index: None,
         };
         if let Err(kind) = frame.gate() {
             return Err(ledger.annotate(error(kind, "invocation expired during instance setup"), 0));
@@ -372,7 +437,7 @@ impl NativeSyncRuntime {
         ledger.gas_remaining += limit - frame.used;
         let terminal = match result {
             Ok(value) => {
-                if frame.used == 0 || frame.failure.is_some() {
+                if frame.used == 0 || frame.failure.is_some() || frame.business_index.is_some() {
                     Err(error(
                         FailureKind::Protocol,
                         "successful export omitted or suppressed instruction accounting",
@@ -401,17 +466,52 @@ impl NativeSyncRuntime {
                 }
             }
             Err(engine_error) => {
-                let kind = frame.failure.unwrap_or_else(|| {
-                    if matches!(
-                        engine_error.downcast_ref::<wasmtime::Trap>(),
-                        Some(wasmtime::Trap::OutOfFuel)
-                    ) {
-                        FailureKind::Fuel
+                if let Some(kind) = frame.failure {
+                    Err(error(kind, engine_error.to_string()))
+                } else if let Some(index) = frame.business_index {
+                    if engine_error
+                        .downcast_ref::<BusinessTrap>()
+                        .map(|signal| signal.0)
+                        != Some(index)
+                        || !self
+                            .prepared
+                            .business_catalog_count
+                            .is_some_and(|count| index < count)
+                    {
+                        Err(error(
+                            FailureKind::Protocol,
+                            "business signal and typed trap differ",
+                        ))
+                    } else if let Err(kind) = frame.gate() {
+                        Err(error(kind, "expired business signal"))
+                    } else if authorize(identity, AuthorizationStage::BeforeAcceptance).is_err() {
+                        Err(error(
+                            FailureKind::Permission,
+                            "business authorization denied",
+                        ))
+                    } else if let Err(kind) = frame.gate() {
+                        Err(error(kind, "expired during business acceptance"))
+                    } else if !frame.cancel.accept() {
+                        Err(error(
+                            FailureKind::Cancelled,
+                            "cancel won business acceptance race",
+                        ))
                     } else {
-                        FailureKind::Trap
+                        Err(business_error(index))
                     }
-                });
-                Err(error(kind, engine_error.to_string()))
+                } else {
+                    let kind = {
+                        if matches!(
+                            engine_error.downcast_ref::<wasmtime::Trap>(),
+                            Some(wasmtime::Trap::OutOfFuel)
+                        ) {
+                            FailureKind::Fuel
+                        } else {
+                            FailureKind::Trap
+                        }
+                    };
+                    Err(error(kind, engine_error.to_string()))
+                }
             }
         };
         // All call-specific data and execution credit retire before the Slot can become idle.

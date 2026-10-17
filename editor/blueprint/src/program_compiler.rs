@@ -1537,6 +1537,16 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
             if export.purity == FunctionPurity::Pure {
+                if matches!(&node.property, NodeProperty::LibraryCall(call)
+                    if call.error_mode == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                {
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: "pure function cannot contain explicit business capture flow"
+                            .into(),
+                    });
+                }
                 let child = match &node.property {
                     NodeProperty::Export(Some(id))
                         if node.template == NodeTemplate::CallFunction =>

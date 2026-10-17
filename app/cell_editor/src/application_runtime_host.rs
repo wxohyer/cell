@@ -38,7 +38,7 @@ pub(crate) fn supports_function_release_profile(
     target: cell_blueprint_function::LibraryTarget,
     profile: &str,
 ) -> bool {
-    profile == cell_blueprint_function_wasm::section::SYNC_NUMBER_PROFILE
+    cell_blueprint_function_wasm::section::is_sync_number_profile(profile)
         || function_tasks::supports_release_profile(target, profile)
 }
 use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};

@@ -221,3 +221,13 @@ Main C3d已最小接入，保留最新Host wrapper和早期所有修补；Native
 ## Native helper可信启动资源策略
 
 M6C4仅在专用runner的Job前安装CORE/CPU/FD及macOS非root NPROC策略，设置/回读失败exit71；保留原更严格继承、wall/fuel与reap。原signed88来源/实际组件及两轮Native证据按scope继承，父GUI RLIMIT、failure71及完整沙箱未验证。Wasm目标不编入这三Native路径，继续继承C3d产品，不重复Trunk。源码合同与限制见[资源策略](docs/native-process-resource-policy.md)，[精选证据](../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)保留原source/产品身份。
+
+M6D4 新增独立声明错误profile与冻结索引内部终止；Native/Web共享静态政策及首系统失败优先，
+Business必退池，保留E3r4保守调用窗口。见[声明错误合同](docs/sync-number-errors-d4.md)与
+[双端后端](docs/sync-business-backends-d4.md)。新clock BusinessChrome5已实5/0；Native r5仅将store-independent Linker/InstancePre前移准备期，
+仍每call真实新Store/Instance。sharedPre2/business5已绿，opt3对照export通过但旧lease失败；
+测试close/drain/Weak0修正后原exact1通过，原红保留。Native r06首CODE/7/9及新进程冷CODE已实际闭合，Web r10必要实际已完成，冷首系统Timeout限制与有限控制均保留。
+
+D4 Web r09准备对象只储备最多一份无Frame/Owner/Run的Host imports，一次性移取；
+真正GuestInstance/收费/2ms仍在invoke，Fresh不变。新bindings2和独立Business5已实际2/0、5/0，
+正式产品与r10必要GUI已完成，冷首软2ms限制见本阶段证据。

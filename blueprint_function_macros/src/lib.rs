@@ -7,6 +7,7 @@ mod data;
 mod expand;
 mod signature;
 mod sync_number;
+mod sync_number_errors;
 mod typed_expand;
 #[proc_macro_derive(BlueprintData, attributes(blueprint))]
 pub fn blueprint_data(input: TokenStream) -> TokenStream {
@@ -45,6 +46,15 @@ mod tests;
 pub fn blueprint_sync_number(input: TokenStream) -> TokenStream {
     syn::parse::<syn::ExprClosure>(input)
         .and_then(sync_number::expand)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Compile a closed Number expression with a declared negative-input business failure.
+#[proc_macro]
+pub fn blueprint_sync_number_try(input: TokenStream) -> TokenStream {
+    syn::parse::<sync_number_errors::Arguments>(input)
+        .and_then(sync_number_errors::expand)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

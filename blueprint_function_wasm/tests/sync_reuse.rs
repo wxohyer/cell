@@ -898,3 +898,130 @@ fn cancellation_inside_output_admission_never_constructs_or_enters_a_guest() {
         "prepaid work/output is not refunded"
     );
 }
+
+#[test]
+fn shared_prelinked_code_keeps_fresh_instances_and_scopes_independent() {
+    let cert = certificate(Program::Identity);
+    let prepared = Arc::new(PreparedSyncCode::compile(&cert).unwrap());
+    let first = identity(&cert);
+    let second = CallIdentity::new(&cert, [9; 96], [8; 48], 2).unwrap();
+    let mut a = NativeSyncRuntime::from_prepared(prepared.clone(), first.clone(), ReuseMode::Fresh)
+        .unwrap();
+    let mut b =
+        NativeSyncRuntime::from_prepared(prepared, second.clone(), ReuseMode::Fresh).unwrap();
+    assert_eq!(a.statistics().instances_created, 0);
+    assert_eq!(b.statistics().instances_created, 0);
+    let mut a_ledger = ledger(&cert);
+    let mut b_ledger = ledger(&cert);
+    let a_first = invoke(&mut a, &first, 3.0, &mut a_ledger).unwrap();
+    let b_first = invoke(&mut b, &second, 7.0, &mut b_ledger).unwrap();
+    let a_second = invoke(&mut a, &first, 4.0, &mut a_ledger).unwrap();
+    let b_second = invoke(&mut b, &second, 8.0, &mut b_ledger).unwrap();
+    assert_eq!([a_first.value(), a_second.value()], [3.0, 4.0]);
+    assert_eq!([b_first.value(), b_second.value()], [7.0, 8.0]);
+    assert_ne!(a_first.metrics.instance_id, a_second.metrics.instance_id);
+    assert_ne!(b_first.metrics.instance_id, b_second.metrics.instance_id);
+    for result in [&a_first, &a_second, &b_first, &b_second] {
+        assert!(!result.metrics.reused);
+    }
+    assert_eq!(
+        invoke(&mut a, &second, 5.0, &mut a_ledger)
+            .unwrap_err()
+            .kind,
+        FailureKind::Identity
+    );
+    assert_eq!(
+        invoke(&mut b, &first, 9.0, &mut b_ledger).unwrap_err().kind,
+        FailureKind::Identity
+    );
+    for runtime in [&a, &b] {
+        assert_eq!(runtime.statistics().instances_created, 2);
+        assert_eq!(runtime.statistics().instances_discarded, 2);
+        assert_eq!(runtime.statistics().idle_instances, 0);
+    }
+}
+
+#[test]
+fn shared_prelinked_callbacks_use_only_the_current_store_meter_frame() {
+    let cert = certificate(Program::Identity);
+    let prepared = Arc::new(PreparedSyncCode::compile(&cert).unwrap());
+    let first = identity(&cert);
+    let second = CallIdentity::new(&cert, [9; 96], [8; 48], 2).unwrap();
+    let mut a = NativeSyncRuntime::from_prepared(prepared.clone(), first.clone(), ReuseMode::Fresh)
+        .unwrap();
+    let mut b =
+        NativeSyncRuntime::from_prepared(prepared, second.clone(), ReuseMode::Fresh).unwrap();
+    let rejected_charges = Arc::new(AtomicUsize::new(0));
+    let released_meter = Arc::new(AtomicUsize::new(0));
+    let rejected = rejected_charges.clone();
+    let marker = Credit(released_meter.clone());
+    let mut a_ledger = ledger(&cert);
+    let denied = a
+        .invoke(
+            CallAdmission::begin(),
+            &first,
+            3.0,
+            CallBudget::default(),
+            &mut a_ledger,
+            Cancellation::default(),
+            Arc::new(move |charge| {
+                let _ = &marker;
+                if matches!(charge, SyncCharge::Execution(_)) {
+                    rejected.fetch_add(1, Ordering::AcqRel);
+                    false
+                } else {
+                    true
+                }
+            }),
+            |_, _| Ok(()),
+            Box::new(()),
+            Box::new(()),
+        )
+        .unwrap_err();
+    assert_eq!(denied.kind, FailureKind::Budget);
+    assert_eq!(rejected_charges.load(Ordering::Acquire), 1);
+    assert_eq!(
+        released_meter.load(Ordering::Acquire),
+        1,
+        "prepared imports must not retain the failed invocation's meter"
+    );
+    let accepted_charges = Arc::new(AtomicUsize::new(0));
+    let accepted = accepted_charges.clone();
+    let mut b_ledger = ledger(&cert);
+    let result = b
+        .invoke(
+            CallAdmission::begin(),
+            &second,
+            7.0,
+            CallBudget::default(),
+            &mut b_ledger,
+            Cancellation::default(),
+            Arc::new(move |charge| {
+                if let SyncCharge::Execution(n) = charge {
+                    accepted.fetch_add(n as usize, Ordering::AcqRel);
+                }
+                true
+            }),
+            |_, _| Ok(()),
+            Box::new(()),
+            Box::new(()),
+        )
+        .unwrap();
+    assert_eq!(result.value(), 7.0);
+    assert_eq!(
+        accepted_charges.load(Ordering::Acquire),
+        result.metrics.gas_used as usize
+    );
+    assert!(result.metrics.gas_used > 0);
+    let recovered = invoke(&mut a, &first, 4.0, &mut a_ledger).unwrap();
+    assert_eq!(recovered.value(), 4.0);
+    assert_eq!(
+        rejected_charges.load(Ordering::Acquire),
+        1,
+        "neither another scope nor a later call may invoke the old meter"
+    );
+    assert_eq!(a.statistics().instances_created, 2);
+    assert_eq!(b.statistics().instances_created, 1);
+    assert_eq!(a.statistics().idle_instances, 0);
+    assert_eq!(b.statistics().idle_instances, 0);
+}

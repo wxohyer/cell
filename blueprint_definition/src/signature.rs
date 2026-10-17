@@ -200,10 +200,11 @@ pub fn node_signature(
             if property.is_unselected() {
                 return Ok(Vec::new());
             }
-            let (import, spec, _) = definition.library_callable(property)?;
-            property.validate_error_mode(spec)?;
+            let (import, spec, reference) = definition.library_callable(property)?;
+            property.validate_error_mode(spec, reference)?;
             let has_flow = spec.effect == function_library::CallableEffect::Write
-                || spec.call_kind == function_library::CallableKind::Task;
+                || spec.call_kind == function_library::CallableKind::Task
+                || property.error_mode == LibraryErrorMode::CaptureBusiness;
             if has_flow {
                 result.push(exec());
             }

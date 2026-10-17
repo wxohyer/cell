@@ -442,3 +442,18 @@ Core保留原有wasm测试fixture.list的dead_code warning。Runtime的13个新�
 VM 只接收真实 Owner/Instance，抽出 receiver 后才验证业务元组，并分别调用
 `Host::library_public_function` / `begin_library_public_task`。默认实现拒绝授权。
 Runtime 继续拥有完整来源、lease、Ready UI、原目标 FIFO 与 typed 回执校验；Core 不读 Widget。
+
+## 同步 Function 的显式业务错误分支
+
+`cell.sync-number-errors.v1` 复用原 `LibrarySyncMeter` 与同步 Number Host 入口。
+默认 `propagate` 保留纯数据求值和缓存；只有显式 `CaptureBusiness` 模式增加执行输入、
+`then` / `failed` 分支及宿主稳定错误端口，属于内部控制流，不属于外部写入或等待。
+Core 在调用 Host 前按冻结错误目录预收有界诊断复制信用，与 Number 成功值的 8 字节信用分开。
+返回错误先核验完整声明 code/field，只有冻结 code/description、无 field 的 Business 可进入失败分支；
+未知错误和技术故障继续终止当前调用。同步 Business 也必须完成真实计费，已记录的首个技术错误优先。
+
+每次执行流重新到达调用节点时退休前次成功与错误结果；同次尝试只发布一组对应分支的数据。
+共享编译/准备校验追踪最近一次调用的 `then` 与 `failed` 支配关系，不能从失败路径读取旧成功值。
+Pure Function 图拒绝显式捕获控制流；普通同步 Function 仍可按数据需求求值。
+具体 profile、静态包与 App 运行门由
+[函数库契约](../docs/architecture/blueprint-function-library-contract-v1.md)及对应阶段证据管理。

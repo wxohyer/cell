@@ -39,6 +39,8 @@ pub const BUFFER_WASM_PROFILE: &str = "cell.buffer.v1";
 pub const TYPED_WASM_PROFILE: &str = "cell.typed.v1";
 /// Explicit direct Number Function ABI; no memory, Host, or retained guest state.
 pub const SYNC_NUMBER_WASM_PROFILE: &str = "cell.sync-number.v1";
+/// Direct Number Function with an indexed, declared business-failure channel.
+pub const SYNC_NUMBER_ERRORS_WASM_PROFILE: &str = "cell.sync-number-errors.v1";
 
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]

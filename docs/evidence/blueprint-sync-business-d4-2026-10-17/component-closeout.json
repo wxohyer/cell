@@ -1,0 +1,259 @@
+{
+  "utc": "2026-10-17T05:15:47.115942+00:00",
+  "scope": "external D4 component preparation/actual feedback, not Main phase acceptance or product UI",
+  "source_workspace": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "external_development_checkpoint": "c813bfbd024496b43b5df200b48dfc54339957be",
+  "git_metadata_outside_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/source-git",
+  "D5_E4_absent": true,
+  "native_actual_passed": 54,
+  "native_actual_failed": 0,
+  "native_actual_ignored": 0,
+  "accepted_gates": [
+    {
+      "label": "d4-sdk-errors",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-sdk-errors.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-sdk-errors.log",
+      "meta_sha256": "142ea163480c21f0ad40443540316f7a643d7c9666a6f2197ea12c7734453255",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          6,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-definition",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-definition.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-definition.log",
+      "meta_sha256": "0c55d660c4178bfc476e2baf88cc64aaf199c6329b1833ff2066531736260e6d",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          12,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-errors-macro",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-errors-macro.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-errors-macro.log",
+      "meta_sha256": "b6ddc4995e5d37d73f3b0ee0504bdc85f22dd233a301fb5a6e9ca5e91e24c7a7",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-core",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-core.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-core.log",
+      "meta_sha256": "823f57902d8ef2ca3d9bc833be3f192bce8999a6be05a5b7f1b8912a23c53f52",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          9,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-compiler",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-compiler.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-compiler.log",
+      "meta_sha256": "035c1f135816e4edd618a75bace7501aafc149ec07fbdc3dad7801643c74b7c6",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          4,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-command",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-command.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-command.log",
+      "meta_sha256": "7a1368e8b74b48157e5cb5a7db03c366d7c6f32a77468e0508c8460f5c557ffc",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          4,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-native-business",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-native-business.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-native-business.log",
+      "meta_sha256": "adc6ec3525dd2acf073c3893e7d23fa17df0a650ee07314e4390d32b79a47d31",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          5,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-browser-business5-build",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-browser-business5-build.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-browser-business5-build.log",
+      "meta_sha256": "d52cceae9763fd2f80038cba8f1f9c726fa4286e128bdc5fbd2af1867f01fc73",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-policy-three-targets",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-policy-three-targets.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-policy-three-targets.log",
+      "meta_sha256": "159b389c0f6cb42871a42327a3db504bc1097717e365264072044a5ee97c0bc6",
+      "source_manifest_sha256": "ecd1fb995bc3c6097d2c26ea2dbf7d9c0d6b3273f1a3b2f3bc46f1bba449e5e7",
+      "counts": [
+        [
+          4,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0
+        ],
+        [
+          4,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-plain-macro",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-plain-macro.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-plain-macro.log",
+      "meta_sha256": "5e0d0d4e412dd75f6f521fdb2b0517122239d412da833ab93ca7939b63e44554",
+      "source_manifest_sha256": "ecd1fb995bc3c6097d2c26ea2dbf7d9c0d6b3273f1a3b2f3bc46f1bba449e5e7",
+      "counts": [
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "official-eui-environment",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/official-eui-environment.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/official-eui-environment.log",
+      "meta_sha256": "cfd14f149f2a6ecb49aaf6771d0a0c6e3daab7351b567e7f6eab392fa4ad3eb8",
+      "source_manifest_sha256": "ecd1fb995bc3c6097d2c26ea2dbf7d9c0d6b3273f1a3b2f3bc46f1bba449e5e7",
+      "counts": [],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    },
+    {
+      "label": "d4-inspector",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-inspector.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/d4-inspector.log",
+      "meta_sha256": "2aac833f5be2d868194d280223afa9750ce38a4806a4d7f25cf47352d1e70d0d",
+      "source_manifest_sha256": "ecd1fb995bc3c6097d2c26ea2dbf7d9c0d6b3273f1a3b2f3bc46f1bba449e5e7",
+      "counts": [
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": true
+    }
+  ],
+  "preserved_unaccepted_recipe": [
+    {
+      "label": "d4-guest-policy",
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-guest-policy.json",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/d4-guest-policy.log",
+      "meta_sha256": "20c6f3a288e40d38080986ecac7c42ea702f4a3e696fe29fa948173666862eac",
+      "source_manifest_sha256": "b720f8bc8aebeae7420f5186c05032d2e0f23dcf011fb94295bd1fe1c807cc68",
+      "counts": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "exit": 0,
+      "source_equal": true,
+      "accepted": false
+    }
+  ],
+  "unaccepted_recipe_reason": "command argument insertion mistake selected zero tests; not an accepted test and not a production failure. Exact original three-target recipe rerun in r02 passed 4+3+4.",
+  "source_scope_split": {
+    "r01": "SDK6 Definition12 errorsMacro1 Core9 Compiler4 Command4 NativeBusiness5 =41; ChromeBusiness5 frozen from same r01 source",
+    "r02": "only approved D3 Palette3path fixture/dev-edge addendum; policy11 plainMacro1 Inspector1 =13; official EUI environment passed679LFS",
+    "delta_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/component-source-delta-proof.json",
+    "no_relabel_of_r01_receipts_to_r02": true
+  },
+  "D4_actual_browser": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r01/browser/actual-browser-receipt.json",
+  "early_E3_independent_actual": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e3-early-component-r01/actual-early-e3-closeout.json",
+  "early_E3_pair_scope": "early E3 policy source before D4; Native12rows + Chrome5; original comparator pass; 3 negative controls exit1. Debug concurrent elapsed metrics are not release performance benefit.",
+  "cost_reports": "original19ae finalD4 release report keeps original identity; not overwritten/relabelled",
+  "official_environment": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/official-eui-environment.json",
+  "phase_source_guard": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d4-component-actual-r02/final-D4-phase-source-guard.json",
+  "not_run": [
+    "App2/product Native/Web author UI",
+    "D5/E4",
+    "release performance recosting",
+    "Main source/commit"
+  ],
+  "ownership": "No remaining Cargo/servers/source edits. build-main and external Cell released to Root; App-owned BASE/build and de-products-fixed source never touched."
+}

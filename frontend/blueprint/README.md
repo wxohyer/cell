@@ -413,3 +413,8 @@ Adapter 已核验的 `LibraryBindingContext.public_ui_imports`，携带原 Defin
 标签为“公开 Number 属性”，未配置与清空仍使用 Null；只读属性不出现在写 Task 选项中。
 接收者保持画布保留 Handle pin 的实际数据连线，Inspector 不读 Widget 当前值或制造运行实例。
 选择沿原 opaque key、revision lease 与正式 Command 队列；同选不写，取消不产生作者历史。
+
+LibraryCall 的业务错误 Inspector 选择器沿同一 `SetLibraryErrorMode` 作者意图支持
+已声明错误的 Compute Task 和精确 `cell.sync-number-errors.v1` Function。
+选择只修改本地 Draft，取消产生零命令；确认提交一次原 Project Command，待原回执推进投影。
+同步捕获新增的执行分支和错误口来自 Definition 签名，不由前端创建端口或修改作品正文。

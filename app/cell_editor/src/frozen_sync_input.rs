@@ -43,7 +43,7 @@ impl PreparedSyncLibraries {
         use sha2::{Digest, Sha256};
         let module_digest = format!("sha256:{:x}", Sha256::digest(certificate.original_bytes()));
         if !matches!(&entry.reference.implementation,cell_blueprint_function::ImplementationRef::Wasm{package_digest,module_digest:actual,entry_key:0,abi_version:1,profile}
-            if package_digest==certificate.original_package_digest()&&actual==&module_digest&&profile==cell_blueprint_function_wasm::section::SYNC_NUMBER_PROFILE)
+            if package_digest==certificate.original_package_digest()&&actual==&module_digest&&cell_blueprint_function_wasm::section::is_sync_number_profile(profile))
         {
             return Err("同步函数冻结实现与原包完整身份不同".into());
         }

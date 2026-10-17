@@ -677,7 +677,8 @@ impl NodeKind {
 
     pub fn has_execution_input(&self) -> bool {
         if let Self::LibraryFunction { call } = self {
-            return call.is_write();
+            return call.is_write()
+                || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness;
         }
         if matches!(self, Self::LibraryTask { .. }) {
             return true;
@@ -709,7 +710,13 @@ impl NodeKind {
 
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
-            Self::LibraryFunction { call } => call.is_write() && pin == "then",
+            Self::LibraryFunction { call } => {
+                (call.is_write()
+                    || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness)
+                    && pin == "then"
+                    || call.error_mode() == blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        && pin == "failed"
+            }
             Self::LibraryTask { call } => {
                 pin == "completed"
                     || pin == "failed"

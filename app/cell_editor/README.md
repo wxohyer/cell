@@ -781,6 +781,18 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
+Trunk 的 Web 开发默认使用继承 `dev` 的独立 `web-dev` profile，整体 `opt-level=2`，
+`cell_blueprint_function_wasm` 与 `blueprint` 两包显式设为 3，保留 debug assertions
+和 overflow checks，并继承既有 dev 包级配置。Native `dev` 配置不变，原调用预算与
+Fresh 默认也不变。显式开发构建可用
+`trunk build --locked --offline --cargo-profile web-dev`。Rust 入口的
+`data-cargo-profile-release="release"` 在 release 模式中覆盖开发默认值，因此
+`trunk build --release` 与 `TRUNK_BUILD_RELEASE=true trunk build` 均继续使用 release；
+显式发布配方也可写为 `trunk build --release --cargo-profile release --locked`。
+Trunk 的 release 专用 HTML 属性优先于配置和 CLI 的 profile 字段；release 模式按此入口
+固定选择 release。自定义 profile 使用独立的 Web 产物目录，首次构建需准备依赖缓存，
+后续版本沿该目录增量构建。
+
 默认 feature `memory-first-authoring` 为生产 GUI 与无窗口 Command 共同启用真实
 Blueprint/UI/Scene、Material、RenderRecipe 与 HDR 导入的内存接受、统一历史、独立保存发布与恢复。
 `memory-authoring-test` 是现有集成调用方和 cfg 的兼容别名，不是运行时测试开关。
@@ -1160,3 +1172,7 @@ Inspector、Undo/Redo、保存和本次执行授权。r3受影响17项及Native/
 撤权流程已完成；同advance首次真实工作才开始2ms、不续期，空队列不计时、8192不变。
 实际仍有一次saved0截止拒绝，唯一新Run输出1不抹掉原红，也不保证每次Run及时成功。
 来源与限制见[本阶段证据](../../docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
+
+M6D4 新增独立 `cell.sync-number-errors.v1` 与显式同步错误捕获；普通传播仍为纯数据，
+只有用户选择 Capture Business 才出现同步成功/失败流。trap/预算/权限/取消不可捕获，
+规则与本阶段验收状态见[同步业务错误](docs/sync-number-business-errors.md)。

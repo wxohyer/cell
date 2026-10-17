@@ -1,0 +1,28 @@
+[
+  {
+    "name": "docs",
+    "argv": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit": 0,
+    "log_sha256": "dd4c6a614e93d1bea0dd4b3e2a43578df304aee7b135a87a359514159b9a772a"
+  },
+  {
+    "name": "diff",
+    "argv": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit": 0,
+    "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "new-text-whitespace",
+    "command": "git diff --no-index --check -- /dev/null <each new UTF-8 file>",
+    "files": 38,
+    "exit": 0,
+    "failures": []
+  }
+]

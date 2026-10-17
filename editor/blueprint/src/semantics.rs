@@ -1354,7 +1354,7 @@ fn library_error_mode_action() -> SemanticActionDescriptor {
         true,
         vec![mode],
     );
-    result.description = Some("Only a compute Task with declared business errors can capture them. ABI/source/budget/cancellation failures still propagate. Existing Pin identities are retained; disconnect failed/error output wires before disabling capture.".into());
+    result.description = Some("A declared-error compute Task or exact sync Number error Function can capture business errors. ABI/source/budget/cancellation failures still propagate. Existing Pin identities are retained; disconnect all added flow/error output wires before disabling capture.".into());
     result
 }
 

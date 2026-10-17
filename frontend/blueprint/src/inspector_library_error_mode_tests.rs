@@ -22,6 +22,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(kind: CallableKind, declares_error: bool) -> Self {
+        Self::new_with_sync(kind, declares_error, false)
+    }
+    fn sync() -> Self {
+        Self::new_with_sync(CallableKind::Function, true, true)
+    }
+    fn new_with_sync(kind: CallableKind, declares_error: bool, sync: bool) -> Self {
         let (views, ui, rows, _, _, context) = fixture_for(NodeTemplate::Boolean);
         let GraphTarget::Definition { definition, graph } = context.graph;
         let mut definition = BlueprintDefinition::new(definition);
@@ -31,7 +37,7 @@ impl Fixture {
             locals: vec![],
             data: GraphData::default(),
         });
-        let library = Arc::new(LibrarySpec {
+        let mut library = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: 1,
             id: "test.inspector-errors".into(),
@@ -73,7 +79,18 @@ impl Fixture {
                     vec![]
                 },
             }],
-        });
+        };
+        if sync {
+            library.functions[0].inputs = vec![CallablePortSpec {
+                key: "input".into(),
+                name: "输入".into(),
+                value_type: ScalarType::Number,
+                default: Some(blueprint_editor::AuthorValue::Number(1.0)),
+                constraints: ScalarConstraints::None,
+            }];
+            library.functions[0].outputs[0].value_type = ScalarType::Number;
+        }
+        let library = Arc::new(library);
         let reference = ExactCallableRef {
             identity: CallableIdentity {
                 library: library.identity(),
@@ -81,9 +98,19 @@ impl Fixture {
                 contract_version: "1.0.0".into(),
                 contract_digest: format!("sha256:{}", "a".repeat(64)),
             },
-            implementation: ImplementationRef::Builtin {
-                implementation_release: "test-v1".into(),
-                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            implementation: if sync {
+                ImplementationRef::Wasm {
+                    package_digest: format!("sha256:{}", "b".repeat(64)),
+                    module_digest: format!("sha256:{}", "c".repeat(64)),
+                    abi_version: 1,
+                    profile: SYNC_NUMBER_ERRORS_WASM_PROFILE.into(),
+                    entry_key: 0,
+                }
+            } else {
+                ImplementationRef::Builtin {
+                    implementation_release: "test-v1".into(),
+                    targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+                }
             },
         };
         let node = blueprint_editor::function_library::create_call(
@@ -709,5 +736,66 @@ fn bounded_semantics_guard_obeys_the_callers_node_budget() {
     assert!(
         f.rows
             .semantics_target_blocked_by_draft(f.ui.runtime().scene(), None, limits)
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m6d_sync_inspector_mode_draft_cancel_is_zero_and_confirm_is_one_original_intent() {
+    let mut f = Fixture::sync();
+    let before = f.definition.clone();
+    f.choose("capture_business");
+    assert!(f.rows.error_mode_draft.is_some());
+    assert!(f.views.take_edit_actions().is_empty());
+    assert_eq!(f.definition, before);
+    f.activate("blueprint-error-mode-cancel");
+    assert!(f.rows.error_mode_draft.is_none());
+    assert!(f.views.take_edit_actions().is_empty());
+    assert_eq!(f.definition, before);
+    f.choose("capture_business");
+    f.activate("blueprint-error-mode-confirm");
+    let actions = f.views.take_edit_actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].context, f.context);
+    assert_eq!(
+        actions[0].kind,
+        BlueprintEditKind::SetLibraryErrorMode {
+            node: f.node,
+            mode: LibraryErrorMode::CaptureBusiness,
+        }
+    );
+    assert_eq!(f.definition, before);
+    f.activate("blueprint-error-mode-confirm");
+    assert!(f.views.take_edit_actions().is_empty());
+    f.views.move_submission_result(&actions[0], true);
+    let graph = f.graph();
+    blueprint_editor::function_library::set_error_mode(
+        &mut f.definition,
+        graph,
+        f.node,
+        LibraryErrorMode::CaptureBusiness,
+    )
+    .unwrap();
+    f.context.document_revision += 1;
+    f.refresh(false, false);
+    assert!(f.rows.error_mode_draft.is_none());
+    assert!(f.views.take_edit_actions().is_empty());
+    let node = f
+        .definition
+        .graph(graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.id == f.node)
+        .unwrap();
+    assert!(
+        node.dynamic_pins
+            .iter()
+            .any(|pin| pin.id.as_ref() == "then")
+    );
+    assert!(
+        node.dynamic_pins
+            .iter()
+            .any(|pin| pin.id.as_ref() == "failed")
     );
 }

@@ -481,14 +481,14 @@ impl CompiledLibraryCall {
     /// Capture is a checked calling mode, not part of the external success ABI.
     pub fn with_error_mode(mut self, mode: LibraryErrorMode) -> Result<Self, LibraryCallError> {
         if mode == LibraryErrorMode::CaptureBusiness {
-            if self.spec.effect != CallableEffect::Compute
-                || !self.is_task()
-                || self.spec.errors.is_empty()
-            {
+            if !blueprint_definition::library_call_can_capture_business_errors(
+                &self.spec,
+                &self.reference,
+            ) {
                 return Err(LibraryCallError::new(
                     LibraryCallErrorKind::Protocol,
                     "cell.library.error_mode",
-                    "business capture requires a compute Task with declared errors",
+                    "business capture requires a declared-error compute Task or sync Number error Function",
                 ));
             }
             for key in ["code", "message", "field"] {
@@ -530,6 +530,26 @@ impl CompiledLibraryCall {
                 )
             })
             .collect()
+    }
+    /// Prepaid before entering a synchronous guest, independently of the scalar
+    /// success credit. The frozen catalogue bounds lookup/normalization copies,
+    /// attribution and the three branch values (including frame aliases).
+    pub(crate) fn sync_error_capture_bytes(&self) -> usize {
+        if !matches!(&self.reference.implementation,
+            ImplementationRef::Wasm { profile, .. } if profile == SYNC_NUMBER_ERRORS_WASM_PROFILE)
+        {
+            return 0;
+        }
+        let text = self
+            .spec
+            .errors
+            .iter()
+            .map(|error| error.code.len().saturating_add(error.description.len()))
+            .max()
+            .unwrap_or(0);
+        self.error_attribution_bytes()
+            .saturating_add(text.saturating_mul(8))
+            .saturating_add(8192)
     }
     pub(crate) fn error_attribution_bytes(&self) -> usize {
         let id = &self.reference.identity;
@@ -578,7 +598,7 @@ impl CompiledLibraryCall {
         self.spec.effect == CallableEffect::Write
     }
     pub fn is_sync_number_wasm(&self) -> bool {
-        matches!(&self.reference.implementation,ImplementationRef::Wasm {profile,..} if profile==SYNC_NUMBER_WASM_PROFILE)
+        matches!(&self.reference.implementation,ImplementationRef::Wasm {profile,..} if profile == SYNC_NUMBER_WASM_PROFILE || profile == SYNC_NUMBER_ERRORS_WASM_PROFILE)
     }
     pub fn is_task(&self) -> bool {
         self.spec.call_kind == CallableKind::Task

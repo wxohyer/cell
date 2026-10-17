@@ -895,7 +895,7 @@ fn library_fields(
         reference.identity.contract_digest
     );
     let mut rows = Vec::with_capacity(spec.inputs.len() + spec.parameters.len());
-    if crate::library_error_authoring::capture_business_eligible(spec) {
+    if crate::library_error_authoring::capture_business_eligible(spec, reference) {
         rows.push(FieldSpec {
             field: Field::LibraryErrorMode,
             key: Field::LibraryErrorMode.key(),
@@ -1472,8 +1472,8 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
             }
         }
         Field::LibraryErrorMode => {
-            if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| {
-                crate::library_error_authoring::capture_business_eligible(spec)
+            if library_context(node, ctx).is_ok_and(|(_, _, spec, reference)| {
+                crate::library_error_authoring::capture_business_eligible(spec, reference)
             }) {
                 result.extend([
                     ReferenceChoice {

@@ -171,7 +171,51 @@ impl SyncNumberHost {
             )
             .map_err(|e| {
                 if let Some(original) = original_meter.failure() {
+                    #[cfg(target_arch = "wasm32")]
+                    if original.kind == LibraryCallErrorKind::Timeout {
+                        let detail = format!(
+                            "sdk_kind:{:?},sdk_message:{},execution:{},slice:{}",
+                            e.kind,
+                            e.message.chars().take(1536).collect::<String>(),
+                            original_meter.execution_units_used(),
+                            original_meter.slice_steps_used()
+                        );
+                        return original_meter
+                            .append_timeout_diagnostic(&detail)
+                            .unwrap_or(original);
+                    }
                     return original;
+                }
+                if e.kind == FailureKind::Business {
+                    if !implementation.certificate.supports_business_errors() {
+                        return failure(
+                            LibraryCallErrorKind::Protocol,
+                            "Business signal returned for the no-error sync profile",
+                        );
+                    }
+                    let Some(index) = e.business_index else {
+                        return failure(
+                            LibraryCallErrorKind::Protocol,
+                            "Business signal omitted its frozen error index",
+                        );
+                    };
+                    let Some(error) = implementation
+                        .certificate
+                        .business_errors()
+                        .get(index as usize)
+                    else {
+                        return failure(
+                            LibraryCallErrorKind::Protocol,
+                            "Business signal index is outside the frozen declaration",
+                        );
+                    };
+                    // Original VM precharges the frozen diagnostic copy before this Host call.
+                    // No guest string, field or partial success value crosses this boundary.
+                    return LibraryCallError::new(
+                        LibraryCallErrorKind::Business,
+                        &error.code,
+                        &error.description,
+                    );
                 }
                 let kind = match e.kind {
                     FailureKind::Permission => LibraryCallErrorKind::Permission,

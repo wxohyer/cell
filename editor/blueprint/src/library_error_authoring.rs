@@ -25,11 +25,11 @@ pub fn parse_error_mode(value: &SemanticValue) -> Result<LibraryErrorMode, Proje
         )),
     }
 }
-pub fn capture_business_eligible(spec: &function_library_contract::CallableSpec) -> bool {
-    use function_library_contract::{CallableEffect, CallableKind};
-    spec.effect == CallableEffect::Compute
-        && spec.call_kind == CallableKind::Task
-        && !spec.errors.is_empty()
+pub fn capture_business_eligible(
+    spec: &function_library_contract::CallableSpec,
+    reference: &function_library_contract::ExactCallableRef,
+) -> bool {
+    blueprint_definition::library_call_can_capture_business_errors(spec, reference)
 }
 pub fn error_mode_eligible(definition: &BlueprintDefinition, node: &NodeData) -> bool {
     if node.template != NodeTemplate::LibraryCall {
@@ -40,7 +40,7 @@ pub fn error_mode_eligible(definition: &BlueprintDefinition, node: &NodeData) ->
     };
     definition
         .library_callable(call)
-        .is_ok_and(|(_, spec, _)| capture_business_eligible(spec))
+        .is_ok_and(|(_, spec, reference)| capture_business_eligible(spec, reference))
 }
 
 pub(crate) fn validate_mode_target(
@@ -50,7 +50,7 @@ pub(crate) fn validate_mode_target(
 ) -> Result<Vec<PinDefinition>, ProjectCommandError> {
     if !error_mode_eligible(definition, current) {
         return Err(invalid(
-            "business error mode requires a compute Task with declared business errors",
+            "business error mode requires a declared-error compute Task or sync Number error Function",
         ));
     }
     definition

@@ -7,6 +7,8 @@ use blueprint_definition::function_library::*;
 
 #[path = "invocation_library_capture_tests.rs"]
 mod capture_tests;
+#[path = "invocation_library_sync_capture_tests.rs"]
+mod sync_capture_tests;
 
 fn binding(effect: CallableEffect, kind: CallableKind) -> Arc<CompiledLibraryCall> {
     binding_with_input_key(effect, kind, "input")
@@ -106,6 +108,8 @@ struct LibraryHost {
     cancelled: usize,
     public_calls: usize,
     sync_unmetered: bool,
+    sync_error: Option<LibraryCallError>,
+    sync_mask_meter_failure: bool,
 }
 impl Host for LibraryHost {
     fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
@@ -171,6 +175,12 @@ impl Host for LibraryHost {
             for _ in 0..6 {
                 meter.charge(1)?;
             }
+        }
+        if self.sync_mask_meter_failure {
+            let _ = meter.charge(2);
+        }
+        if let Some(error) = &self.sync_error {
+            return Err(error.clone());
         }
         Ok(input * 2.0 + 1.0)
     }

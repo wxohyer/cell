@@ -265,3 +265,7 @@ UI／Scene embedded working state 在动作与 delta 回放时都检查 immutabl
 同选零差异、Undo/Redo、新 working state 编解码重开、缺失可信元数据、只读拒写与未配置编译拒绝。
 该代码切片的 Cargo、实际 ProjectSession 端到端与 Native/Web 验收由中心集成统一执行；
 源码回归稿不代表实际应用验收通过。
+
+M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普通Propagate保持纯数据；
+稳定角色Pin、分支支配、成功数据退休、带线切换拒绝和原Project Command共用原作者边界。
+正式说明见[同步业务错误](../../app/cell_editor/docs/sync-number-business-errors.md)，本阶段必要实际已完成，Web冷首软截止与作者核对范围见本版记录。

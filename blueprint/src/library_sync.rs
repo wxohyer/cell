@@ -7,6 +7,19 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 use web_time::Instant;
+// Native expands to the original gate; Web labels only its first failure.
+macro_rules! sync_gate {
+    ($meter:expr, $stage:expr) => {{
+        #[cfg(target_arch = "wasm32")]
+        {
+            $meter.check_gate_phase($stage)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            $meter.check_gate()
+        }
+    }};
+}
 #[derive(Clone, Debug)]
 pub struct LibrarySyncMeter {
     budget: RunBudget,
@@ -59,11 +72,12 @@ impl LibrarySyncMeter {
                 "synchronous deadline already bound",
             ));
         }
-        self.check_gate()
+        sync_gate!(self, "restrict")
     }
     pub fn failure(&self) -> Option<LibraryCallError> {
         self.failure.lock().expect("private meter mutex").clone()
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn check_gate(&self) -> Result<(), LibraryCallError> {
         if let Some(error) = self.failure() {
             return Err(error);
@@ -88,8 +102,62 @@ impl LibrarySyncMeter {
         }
         Ok(())
     }
+    #[cfg(target_arch = "wasm32")]
+    pub fn check_gate(&self) -> Result<(), LibraryCallError> {
+        self.check_gate_phase("check")
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn check_gate_phase(&self, stage: &'static str) -> Result<(), LibraryCallError> {
+        if let Some(error) = self.failure() {
+            return Err(error);
+        }
+        if self.budget.is_cancelled() {
+            return Err(self.reject(
+                LibraryCallErrorKind::Cancelled,
+                "cell.library.sync_cancelled",
+                "original VM execution cancelled",
+            ));
+        }
+        if let Some(deadline) = self.deadline.get() {
+            let now = Instant::now(); // Reuse the original gate sample, never resample for diagnostics.
+            if now >= *deadline {
+                let mut failure = self.failure.lock().expect("private meter mutex");
+                return Err(failure.get_or_insert_with(|| LibraryCallError::new(
+                    LibraryCallErrorKind::Timeout, "cell.library.sync_timeout",
+                    format!("original application advance deadline expired; core_gate={{stage:{stage},overdue_us:{},state:{},execution:{},slice:{}}}",
+                        now.saturating_duration_since(*deadline).as_micros(),
+                        self.state.load(Ordering::SeqCst), self.execution_units_used(), self.slice_steps_used())
+                )).clone());
+            }
+        }
+        Ok(())
+    }
+    /// Failure-only Web diagnostics decorate the same first Timeout record.
+    /// They never replace its kind, code, provenance or first-error priority.
+    #[cfg(target_arch = "wasm32")]
+    pub fn append_timeout_diagnostic(&self, detail: &str) -> Option<LibraryCallError> {
+        let mut failure = self.failure.lock().expect("private meter mutex");
+        let error = failure.as_mut()?;
+        if error.kind == LibraryCallErrorKind::Timeout
+            && !error.message.contains("; web_sync_diagnostic={")
+        {
+            // Keep the total UTF-8 byte length bounded, including closing syntax.
+            const PREFIX: &str = "; web_sync_diagnostic={";
+            let room = 4096usize.saturating_sub(error.message.len() + PREFIX.len() + 1);
+            if room > 0 {
+                error.message.push_str(PREFIX);
+                let mut end = detail.len().min(room);
+                while !detail.is_char_boundary(end) {
+                    end -= 1;
+                }
+                error.message.push_str(&detail[..end]);
+                error.message.push('}');
+            }
+        }
+        Some(error.clone())
+    }
     fn step(&self) -> Result<(), LibraryCallError> {
-        self.check_gate()?;
+        sync_gate!(self, "step.1")?;
         self.slice_used
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(1).filter(|used| *used <= self.slice_limit)
@@ -108,10 +176,10 @@ impl LibrarySyncMeter {
                 "original cumulative VM instruction budget exhausted",
             )
         })?;
-        self.check_gate()
+        sync_gate!(self, "step.2")
     }
     pub fn initialize(&self, units: u32) -> Result<(), LibraryCallError> {
-        self.check_gate()?;
+        sync_gate!(self, "initialize.1")?;
         if units == 0
             || units > 500_000
             || self
@@ -135,12 +203,12 @@ impl LibrarySyncMeter {
                     "original cumulative VM initialization inventory exhausted",
                 )
             })?;
-        self.check_gate()?;
+        sync_gate!(self, "initialize.2")?;
         self.state.store(2, Ordering::SeqCst);
         Ok(())
     }
     pub fn reserve_output(&self, bytes: u32) -> Result<(), LibraryCallError> {
-        self.check_gate()?;
+        sync_gate!(self, "reserve_output.1")?;
         if bytes != 8
             || self
                 .state
@@ -162,12 +230,12 @@ impl LibrarySyncMeter {
                 "original VM scalar output credit exhausted",
             )
         })?;
-        self.check_gate()?;
+        sync_gate!(self, "reserve_output.2")?;
         self.state.store(4, Ordering::SeqCst);
         Ok(())
     }
     pub fn charge(&self, units: u32) -> Result<(), LibraryCallError> {
-        self.check_gate()?;
+        sync_gate!(self, "charge.1")?;
         if units != 1 || self.state.load(Ordering::SeqCst) != 4 {
             return Err(self.reject(
                 LibraryCallErrorKind::Protocol,
@@ -187,7 +255,7 @@ impl LibrarySyncMeter {
                     "single-call instruction budget exhausted",
                 )
             })?;
-        self.check_gate()
+        sync_gate!(self, "charge.2")
     }
     pub fn remaining_steps(&self) -> usize {
         self.budget.remaining_steps()
@@ -200,7 +268,7 @@ impl LibrarySyncMeter {
     }
     pub(crate) fn complete(&self) -> Result<(), LibraryCallError> {
         let state = self.state.swap(5, Ordering::SeqCst);
-        self.check_gate()?;
+        sync_gate!(self, "complete.1")?;
         if state != 4 || self.used.load(Ordering::SeqCst) == 0 {
             return Err(self.reject(
                 LibraryCallErrorKind::Protocol,
@@ -209,6 +277,20 @@ impl LibrarySyncMeter {
             ));
         }
         Ok(())
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn complete_after_sdk(
+        &self,
+        returned: &'static str,
+    ) -> Result<(), LibraryCallError> {
+        self.complete().map_err(|error| {
+            if error.kind == LibraryCallErrorKind::Timeout {
+                self.append_timeout_diagnostic(&format!("sdk_return:{returned}"))
+                    .unwrap_or(error)
+            } else {
+                error
+            }
+        })
     }
     pub(crate) fn close(&self) {
         self.state.store(5, Ordering::SeqCst);
@@ -300,5 +382,69 @@ mod tests {
             meter.complete().unwrap_err().kind,
             LibraryCallErrorKind::Timeout
         );
+    }
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn web_timeout_diagnostic_is_bounded_once_and_survives_original_failure_reselection() {
+        let meter = LibrarySyncMeter::new(RunBudget::default()).unwrap();
+        meter.restrict_deadline(Instant::now()).unwrap_err();
+        meter.failure.lock().unwrap().as_mut().unwrap().field = Some("preserved".into());
+        let original = meter.failure().unwrap();
+        let decorated = meter.append_timeout_diagnostic(&"中".repeat(5000)).unwrap();
+        assert!(decorated.message.len() <= 4096);
+        assert_eq!(decorated.kind, original.kind);
+        assert_eq!(decorated.code, original.code);
+        assert_eq!(decorated.field, original.field);
+        assert_eq!(decorated.reference, original.reference);
+        assert_eq!(decorated.source, original.source);
+        assert!(decorated.message.contains("core_gate={stage:restrict,"));
+        assert_eq!(
+            decorated.message.matches("; web_sync_diagnostic={").count(),
+            1
+        );
+        assert_eq!(
+            meter.append_timeout_diagnostic("must_not_replace"),
+            Some(decorated.clone())
+        );
+        let propagated = meter.clone().failure().unwrap_or(original);
+        assert_eq!(propagated, decorated);
+        assert_eq!(meter.complete_after_sdk("ok").unwrap_err(), decorated);
+    }
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn web_timeout_diagnostic_never_overwrites_first_cancelled() {
+        let budget = RunBudget::default();
+        let meter = LibrarySyncMeter::new(budget.clone()).unwrap();
+        budget.cancel();
+        let first = meter.initialize(1).unwrap_err();
+        assert_eq!(first.kind, LibraryCallErrorKind::Cancelled);
+        assert_eq!(
+            meter.append_timeout_diagnostic("sdk_kind:Budget"),
+            Some(first.clone())
+        );
+        assert_eq!(meter.restrict_deadline(Instant::now()).unwrap_err(), first);
+        assert_eq!(
+            meter.complete_after_sdk("declared_business").unwrap_err(),
+            first
+        );
+        assert_eq!(meter.failure(), Some(first));
+    }
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn web_timeout_diagnostic_identifies_completion_after_each_sdk_return_class() {
+        for returned in ["ok", "declared_business"] {
+            let meter = LibrarySyncMeter::new(RunBudget::default()).unwrap();
+            meter.initialize(100).unwrap();
+            meter.reserve_output(8).unwrap();
+            meter.charge(1).unwrap();
+            // Install an already-expired boundary directly; no sleep or duration threshold.
+            meter.deadline.set(Instant::now()).unwrap();
+            let error = meter.complete_after_sdk(returned).unwrap_err();
+            assert_eq!(error.kind, LibraryCallErrorKind::Timeout);
+            assert_eq!(error.code, "cell.library.sync_timeout");
+            assert!(error.message.contains("core_gate={stage:complete.1,"));
+            assert!(error.message.contains(&format!("sdk_return:{returned}")));
+            assert_eq!(meter.failure(), Some(error));
+        }
     }
 }

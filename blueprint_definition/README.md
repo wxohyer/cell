@@ -199,3 +199,13 @@ M6C3d `ANIMATOR_TASK_WASM_PROFILE` 为原BoundObject Animator增加精确单次r
 Number Task形状（保守Write/None epoch，恰animator.get_phase或animator.seek，无params/
 errors）。UiWidget Task仍拒绝；旧同步Function和host-free profile不放宽。机器schema
 同步精确形状，Scene/Prefab及来源权限由Runtime持有。
+
+## D4 同步 Function 声明错误
+
+独立 `cell.sync-number-errors.v1` 在原 Number Function 约束上要求非空 errors，旧同步
+profile 仍拒绝 errors。`library_call_can_capture_business_errors(spec, reference)` 依据真实
+精确实现识别新 profile；显式 CaptureBusiness 才增加 exec/then/failed 与原稳定错误 PortId。
+普通调用维持纯数据 Function，不增加等待。当前 CallableErrorSpec 没有 required_field，
+错误 field 统一 None；每项 code+description 总计最多4096 UTF-8字节，超限明确拒绝。
+完整约束与待中心运行的门见
+[同步 Number 错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。

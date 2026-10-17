@@ -54,6 +54,10 @@ impl Default for ImageControllerState {
 }
 
 impl ImageControllerState {
+    pub(super) fn qualified_scope(&self) -> Option<ImageScope> {
+        self.scope.filter(|_| self.scope_error.is_none())
+    }
+
     pub(super) fn set_host_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
     }
@@ -509,13 +513,16 @@ impl ProjectController {
     }
 
     pub(super) fn poll_images(&mut self) -> Option<ProjectControllerOutcome> {
+        let previous_revision = self.document_revision;
         if let Some(event) = self.images.tasks.poll() {
             let pending = self.images.pending.clone();
             if self.images.read.finish() {
                 self.images.pending = None;
                 self.images.retry_pending = true;
                 self.refresh_image_cache();
-                return Some(outcome("已丢弃取消的图片读取回执"));
+                return Some(
+                    self.image_progress_outcome("已丢弃取消的图片读取回执", previous_revision),
+                );
             }
             match event {
                 Ok(event) => {
@@ -563,7 +570,7 @@ impl ProjectController {
             }
             self.images.pending = None;
             self.refresh_image_cache();
-            return Some(outcome("图片预览状态已更新"));
+            return Some(self.image_progress_outcome("图片预览状态已更新", previous_revision));
         }
         if self.images.retry_pending
             && !self.images.tasks.is_pending()
@@ -573,6 +580,17 @@ impl ProjectController {
             self.refresh_image_cache();
         }
         None
+    }
+
+    fn image_progress_outcome(
+        &self,
+        status: &str,
+        previous_revision: Option<ProjectRevision>,
+    ) -> ProjectControllerOutcome {
+        let mut progress = preview_pixels_outcome(status, PreviewPixelsChange::Images);
+        // Revalidation can discover a real external Catalog/PR change.
+        progress.model_changed = previous_revision != self.document_revision;
+        progress
     }
 
     fn refresh_image_metadata_after_read(&mut self) {

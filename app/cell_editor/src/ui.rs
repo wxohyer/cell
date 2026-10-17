@@ -1006,6 +1006,27 @@ impl CellEditor {
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
         self.consume_blueprint_member_outcome(&outcome);
+        if let Some(pixels) = outcome.preview_pixels
+            && !outcome.scene_residency_only
+            && !outcome.scene_import_completed
+            && !outcome.model_changed
+            && !outcome.finish_rename
+            && !outcome.project_list_changed
+            && !outcome.restore_browser_state
+            && outcome.error_code.is_none()
+            && !outcome.discard_submitted_edit
+            && outcome.blueprint_submission.is_none()
+        {
+            // Read/GPU qualification has already completed in the one controller.
+            // Publish only its actual pixel consumers; no author/Inspector refresh.
+            if pixels == crate::project_controller::PreviewPixelsChange::Images {
+                self.editor_documents
+                    .sync_image_previews(&mut self.declarative, &self.project_controller);
+            }
+            self.sync_project_browser_thumbnails();
+            self.set_status_left(outcome.status);
+            return;
+        }
         if outcome.scene_residency_only
             && outcome.error_code.is_none()
             && !outcome.discard_submitted_edit

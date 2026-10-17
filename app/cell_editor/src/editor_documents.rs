@@ -1044,6 +1044,16 @@ impl EditorDocuments {
             .invalidate_changed_views(ui.runtime_mut().scene_mut());
         true
     }
+    /// A pixel read completion cannot reinstall author canvases or tool panels.
+    pub fn sync_image_previews(&mut self, ui: &mut DeclarativeUi, controller: &ProjectController) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Asset(view) = document.as_mut()
+            {
+                view.sync(ui, controller, record.asset);
+            }
+        }
+    }
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Ui(document) => Some(document.views.clone()),

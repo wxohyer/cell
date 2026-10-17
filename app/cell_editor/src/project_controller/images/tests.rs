@@ -603,7 +603,23 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     // Release even when an assertion fails, so the worker never hangs the test suite.
     gate.release.store(true, Ordering::Release);
     assert_eq!(changed.unwrap().status, ProjectCommandStatus::Applied);
-    wait_image(&mut controller, asset);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut model_change_reported = false;
+    while controller.image_preview(asset).is_none() {
+        if let Some(outcome) = controller.poll_async() {
+            model_change_reported |= outcome.preview_pixels == Some(PreviewPixelsChange::Images)
+                && outcome.model_changed;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "revalidated image must become available"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        model_change_reported,
+        "actual external PR refresh must take the full Host model/author projection path"
+    );
     assert!(controller.image_authority_for_test().0 > before);
     assert_eq!(
         controller

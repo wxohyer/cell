@@ -1,0 +1,102 @@
+{
+  "task": "真实像素读取取消排空的最窄 Layout 回归和修复",
+  "written_utc": "2026-10-17T03:50:37.443473+00:00",
+  "baseline_head": "fd1b5ba62846b5bd7deed454ac9d8026d2121111",
+  "source_frozen": true,
+  "sha256": {
+    "app/cell_editor/src/project_controller.rs": "750cad4ed291bd69c79fdc96b8f2cd6a6cc33699f4209b77bd2ee64f038ed8d2",
+    "app/cell_editor/src/project_controller/read_tasks.rs": "fe6e7a5056224fa3fe0eb09b7f7275ba769eb4bd64a4632d25884b524f1e8edc",
+    "app/cell_editor/src/project_controller/images.rs": "326291fe09a2b3c3f3bb865e01a661268d97015870f77d8e12779f7a3f7ecc9d",
+    "app/cell_editor/src/project_controller/asset_thumbnails.rs": "459bbb4024d7f17f770e2f8a00d4c017078735e9a7bd4084c10a109d052f826d",
+    "app/cell_editor/src/ui/cold_preview_completion_tests.rs": "6dd076c7bbe59aa3d1b4a6c0adc68be9f9b9ecf76f5b216e366a1b274878f45d"
+  },
+  "confirmed_before": {
+    "command": "TMPDIR=/Volumes/App/codex/cell-ui-full-audit-2026-10-17/tmp cargo test --locked -p cell_editor --lib cancelled_actual_ -- --nocapture",
+    "log": "cancelled-read-before-deterministic-tests.log",
+    "result": "2 failed: Image及Thumbnail真实TaskHost worker入队后、poll消费前取消；generic preview_pixels=None，各自apply后下一update 1 Layout",
+    "real_receipt_boundary": "仅cfg(test)设置lane现有completion waker，真实worker完成通知后cancel现有token；不模拟、重派或伪造回执"
+  },
+  "production_change": [
+    {
+      "source": "app/cell_editor/src/project_controller/read_tasks.rs:73,267",
+      "behavior": "schedule_read_priority保留原取消/消费机制，额外携带纯Images/Thumbnails取消排空分类；Images覆盖两个像素消费者；任意其它lane参与或仍在flight时保留full"
+    },
+    {
+      "source": "app/cell_editor/src/project_controller.rs:4653,4766",
+      "behavior": "本轮保存并比较现有Session Arc、binding/project/revision、model generation/state和两类Copy scope；全都未变才携带pixel hint。没有新增metadata/Explorer查询，没有clone全量model/state"
+    },
+    {
+      "source": "app/cell_editor/src/project_controller/images.rs:57",
+      "behavior": "只读Copy qualified_scope getter，scope_error存在时不返回资格"
+    },
+    {
+      "source": "app/cell_editor/src/project_controller/asset_thumbnails.rs:65",
+      "behavior": "只读Copy qualified_scope getter"
+    }
+  ],
+  "final_validation": {
+    "command": "TMPDIR=/Volumes/App/codex/cell-ui-full-audit-2026-10-17/tmp cargo test --locked -p cell_editor --lib cold_preview_completion_tests -- --nocapture --test-threads=1",
+    "log": "cancelled-read-final-six-tests.log",
+    "result": "6 passed; 0 failed",
+    "compile_seconds": 48.08,
+    "test_seconds": 22.46,
+    "cases": [
+      "真实Image取消排空 Some(Images), 下一update 0 Layout",
+      "真实Thumbnail取消排空 Some(Thumbnails), 下一update 0 Layout",
+      "真实外部CreateFolder Applied后，Image retry实际更新scope PR而document_revision不变，preview_pixels=None保持full；观测1 Layout",
+      "真实冷Image完成在实际Button Inspector下0 Layout",
+      "真实冷Thumbnail完成在实际Button Inspector下0 Layout",
+      "真实Browser viewport持有PNG兴趣；focused Draft经过4个Host帧仍保留焦点/候选，doc和image scope revision不变；最终新像素进入Browser且作者snapshot不变"
+    ],
+    "other_same_production_source_tests": [
+      {
+        "log": "cancelled-read-image-source-tests.log",
+        "filter": "project_controller::images::tests",
+        "passed": 16
+      },
+      {
+        "log": "cancelled-read-thumbnail-source-tests.log",
+        "filter": "project_controller::asset_thumbnails::tests",
+        "passed": 16
+      },
+      {
+        "log": "cancelled-read-classification-tests.log",
+        "filter": "cancelled_read_classification",
+        "passed": 1
+      }
+    ],
+    "format": "rustfmt --edition 2024 --config skip_children=true --check over five touched files passed; git diff --check passed",
+    "environment": "check_environment.py確認rustc/cargo 1.99.0、LFS均实体化；Cargo --locked；缓存沿既有target软链位于/Volumes/App/codex",
+    "warning": "macOS debug linker __eh_frame section too large warning；测试退出0"
+  },
+  "preserved_intermediate_evidence": [
+    {
+      "log": "cancelled-read-before-tests.log",
+      "result": "首次Thumbnail before 1 Layout；Image因consume race等待generic超时，不作为Image before结论"
+    },
+    {
+      "log": "cancelled-read-after-tests.log",
+      "result": "4 pass,2 fail；pure取消均0 Layout；external fixture未发布作者修改导致正式CreateFolder Conflict；Draft最终像素断言失败"
+    },
+    {
+      "log": "cancelled-read-external-serial-before-fixture.log",
+      "result": "同一binary串行external仍Conflict，确认需遵守已发布Session命令前提"
+    },
+    {
+      "log": "cancelled-read-draft-serial-before-fixture.log",
+      "result": "同一binary串行Draft通过；不足以证明并发是首次失败原因"
+    },
+    {
+      "log": "cancelled-read-after-real-browser-serial-tests.log",
+      "result": "中间fixture 6/6通过，非最终源码；日志保留"
+    }
+  ],
+  "fixture_corrections": "没有删像素/焦点/Draft断言。PNG与原Thumbnail夹具均显式save+drain建立已发布稳定来源；真实展开Project工具、navigate PNG所在根目录、Scene布局并确认viewport可见；由生产refresh_visible_images登记兴趣；Draft4帧后再核对实际可见性和源revision稳定。首次Draft失败的确切来源变化未被旧日志记录，未声称已归因为并发或publication。",
+  "limits": [
+    "未操作GUI、未提交，最终Release/Native复验由Root负责",
+    "独立真实取消回归确认full-outcome机制产生一次Layout；原03:11:15/03:23:59 Native单帧没有outcome/owner追踪，不能仅凭本回归宣称逐帧来源已经证实",
+    "本次不修改读取授权、精确版本、权限或迟到回执校验，不发布取消任务的新像素",
+    "对本轮尚未被任何既有poll观察的外部变化保持原行为，没有为取消另加全量查询",
+    "Host现有timings与process_frame后最终mesh混排，atlas_upload_bytes合并glyph/image；先前观测限制仍适用"
+  ]
+}

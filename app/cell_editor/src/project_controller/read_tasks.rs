@@ -69,7 +69,92 @@ pub(super) enum ReadLane {
     Image,
     Thumbnail,
 }
+
+pub(super) struct CancelledReadDrain {
+    pub drained: bool,
+    pub pixels: Option<super::PreviewPixelsChange>,
+}
+
+impl CancelledReadDrain {
+    fn from_lanes(other: bool, images: bool, thumbnails: bool) -> Self {
+        Self {
+            drained: other || images || thumbnails,
+            pixels: if other {
+                None
+            } else if images {
+                Some(super::PreviewPixelsChange::Images)
+            } else if thumbnails {
+                Some(super::PreviewPixelsChange::Thumbnails)
+            } else {
+                None
+            },
+        }
+    }
+}
 impl super::ProjectController {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn advance_external_catalog_for_pixel_read_for_test(&self) {
+        let session = self.session.as_ref().unwrap();
+        let result = pollster::block_on(session.execute_command(
+            cell_project::ProjectCommand::CreateFolder {
+                parent: cell_project::ProjectEntryRef::Project {
+                    id: self.current_project_id().unwrap(),
+                },
+                name: "External actor during cancelled read".into(),
+            },
+            "external catalog actor".into(),
+        ))
+        .unwrap();
+        assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn image_read_revisions_for_test(
+        &self,
+    ) -> (
+        Option<cell_project::ProjectRevision>,
+        Option<cell_project::ProjectRevision>,
+    ) {
+        (
+            self.document_revision,
+            self.images.qualified_scope().map(|scope| scope.revision),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_actual_pixel_read_for_test(
+        &self,
+        thumbnail: bool,
+    ) -> std::sync::mpsc::Receiver<()> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let wake = std::sync::Arc::new(move || {
+            let _ = sender.send(());
+        });
+        if thumbnail {
+            self.asset_thumbnails.set_host_waker(wake);
+        } else {
+            self.images.set_host_waker(wake);
+        }
+        receiver
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_actual_pixel_read_for_test(&self, thumbnail: bool) {
+        if thumbnail {
+            assert!(
+                self.asset_thumbnails.read_in_flight(),
+                "actual thumbnail read must be dispatched before cancellation"
+            );
+            self.asset_thumbnails.cancel_read();
+        } else {
+            assert!(
+                self.images.read_in_flight(),
+                "actual image read must be dispatched before cancellation"
+            );
+            self.images.cancel_read();
+        }
+    }
+
     pub(super) fn author_read_requested(&self) -> bool {
         self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
@@ -179,7 +264,7 @@ impl super::ProjectController {
         others && !own && priority
     }
     /// Pure cancellation/drain. Never query metadata, start another task, or touch root writes.
-    pub(super) fn schedule_read_priority(&mut self) -> bool {
+    pub(super) fn schedule_read_priority(&mut self) -> CancelledReadDrain {
         if self.has_pending_operation()
             || self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
@@ -213,6 +298,13 @@ impl super::ProjectController {
         } else if self.images.is_pending() {
             self.asset_thumbnails.cancel_read();
         }
+        // A mixed read batch keeps the full projection even when a slower
+        // non-pixel cancellation has not reached its receipt yet.
+        let mixed = self.model_previews.read_in_flight()
+            || self.recipe_previews.read_in_flight()
+            || self.author_material_previews.read_in_flight()
+            || self.material_previews.read_in_flight()
+            || self.material_draft_previews.read_in_flight();
         let a = self.model_previews.drain_cancelled_read();
         let b = self.material_previews.drain_cancelled_read();
         let c = self.images.drain_cancelled_read();
@@ -220,13 +312,37 @@ impl super::ProjectController {
         let e = self.recipe_previews.drain_cancelled_read();
         let f = self.author_material_previews.drain_cancelled_read();
         let g = self.material_draft_previews.drain_cancelled_read();
-        a || b || c || d || e || f || g
+        let mut drain = CancelledReadDrain::from_lanes(a || b || e || f || g, c, d);
+        if mixed {
+            drain.pixels = None;
+        }
+        drain
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_read_classification_keeps_mixed_lanes_full_and_images_cover_both_pixel_consumers()
+    {
+        use super::super::PreviewPixelsChange::{Images, Thumbnails};
+        for (other, images, thumbnails, expected) in [
+            (false, false, false, None),
+            (false, true, false, Some(Images)),
+            (false, false, true, Some(Thumbnails)),
+            (false, true, true, Some(Images)),
+            (true, false, false, None),
+            (true, true, false, None),
+            (true, false, true, None),
+            (true, true, true, None),
+        ] {
+            let drain = CancelledReadDrain::from_lanes(other, images, thumbnails);
+            assert_eq!(drain.drained, other || images || thumbnails);
+            assert_eq!(drain.pixels, expected);
+        }
+    }
+
     #[test]
     fn cancelled_read_keeps_control_until_receipt_and_next_read_gets_a_fresh_token() {
         let mut read = ReadTaskControl::default();

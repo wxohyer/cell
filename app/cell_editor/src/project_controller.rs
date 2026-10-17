@@ -300,11 +300,19 @@ impl CommandCompletionEffects {
     }
 }
 
+/// Disposable pixel/read progress; it carries no author or Catalog change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewPixelsChange {
+    Images,
+    Thumbnails,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
     pub status: String,
     /// Resource-only progress does not invalidate the editor input or toolbar.
     pub scene_residency_only: bool,
+    pub preview_pixels: Option<PreviewPixelsChange>,
     /// The asynchronous 3D import reached a terminal ProjectSession result.
     pub scene_import_completed: bool,
     pub model_changed: bool,
@@ -4640,6 +4648,15 @@ impl ProjectController {
             ));
         }
         self.resource_cache.wake_cancelled_waiters();
+        // Cancellation only retires disposable work. Keep its already qualified
+        // source evidence without querying or copying the Explorer projection.
+        let drained_source = self.session.clone();
+        let drained_binding = self.session_binding_generation;
+        let drained_project = self.current_project_id();
+        let drained_revision = self.document_revision;
+        let drained_model = (self.model.generation, self.model.state);
+        let drained_images = self.images.qualified_scope();
+        let drained_thumbnails = self.asset_thumbnails.qualified_scope();
         let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
         #[cfg(feature = "memory-authoring-test")]
@@ -4745,9 +4762,22 @@ impl ProjectController {
         if trace_outcome.is_some() {
             return trace_outcome;
         }
-        self.browser_state_warnings
-            .pop_front()
-            .or_else(|| cancelled_reads_drained.then(|| outcome("取消的后台读取已退出")))
+        self.browser_state_warnings.pop_front().or_else(|| {
+            cancelled_reads_drained.drained.then(|| {
+                let mut result = outcome("取消的后台读取已退出");
+                if drained_source.as_ref().is_some_and(|source| {
+                    self.application_source_is_current(source, drained_binding)
+                }) && drained_project == self.current_project_id()
+                    && drained_revision == self.document_revision
+                    && drained_model == (self.model.generation, self.model.state)
+                    && drained_images == self.images.qualified_scope()
+                    && drained_thumbnails == self.asset_thumbnails.qualified_scope()
+                {
+                    result.preview_pixels = cancelled_reads_drained.pixels;
+                }
+                result
+            })
+        })
     }
 
     fn collect_browser_state_completions(&mut self) {
@@ -4988,6 +5018,17 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
+    }
+}
+
+fn preview_pixels_outcome(
+    status: impl Into<String>,
+    pixels: PreviewPixelsChange,
+) -> ProjectControllerOutcome {
+    ProjectControllerOutcome {
+        status: status.into(),
+        preview_pixels: Some(pixels),
+        ..Default::default()
     }
 }
 

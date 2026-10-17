@@ -77,9 +77,7 @@
       "status": "3 passed, 0 failed: settled PNG and actual model-thumbnail read completion Layout=0; focused unconfirmed UI draft, focus owner and author authority preserved."
     }
   },
-  "remaining": [
-    "Root final Release Native acceptance"
-  ],
+  "remaining": [],
   "limitations": [
     "No Native GUI or Git commit by this subagent",
     "Pixel type is an internal presentation hint after existing authorization, never a source/permission token",
@@ -99,5 +97,7 @@
     "app/cell_editor/src/project_controller/images/tests.rs": "811c40c4786d61a59110342df5f98a52f8349d13f0bd709cd992b1eb52e544b2"
   },
   "transient_test_environment": "One direct test invocation exited 137 while concurrent Cargo jobs could replace the debug executable; no test assertion output. Retried complete thumbnail suite from an immutable SHA-matched executable copy and all 16 passed. Cause not proven.",
-  "source_snapshot_scope": "Whole working tree includes the separately staged material source change; source hashes are not a claim that each standalone phase commit contains all these parallel changes."
+  "source_snapshot_scope": "Whole working tree includes the separately staged material source change; source hashes are not a claim that each standalone phase commit contains all these parallel changes.",
+  "root_final_native_evidence": "cold-preview-native-acceptance.json",
+  "root_resolution": "Remaining Native gate completed by Root on e712078e05 integration; original subagent test evidence and measurement limitations retained."
 }

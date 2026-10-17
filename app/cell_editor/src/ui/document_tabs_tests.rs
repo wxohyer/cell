@@ -2180,3 +2180,6 @@ fn browser_scroll_interest_does_not_rebind_inspector_or_render_the_frame_twice()
 
 #[path = "browser_scroll_input_tests.rs"]
 mod browser_scroll_input_tests;
+
+#[path = "cold_preview_completion_tests.rs"]
+mod cold_preview_completion_tests;

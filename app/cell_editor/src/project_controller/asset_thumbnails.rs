@@ -62,6 +62,10 @@ impl Default for AssetThumbnailState {
 }
 
 impl AssetThumbnailState {
+    pub(super) fn qualified_scope(&self) -> Option<ThumbnailScope> {
+        self.coordinator.scope()
+    }
+
     pub(super) fn set_host_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
     }
@@ -744,6 +748,7 @@ impl ProjectController {
     }
 
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
+        let previous_revision = self.document_revision;
         if let Some(receipt) = self.asset_thumbnails.cache_writes.poll() {
             match receipt {
                 Ok(event) => {
@@ -785,10 +790,15 @@ impl ProjectController {
         let event = self.asset_thumbnails.tasks.poll()?;
         let pending = self.asset_thumbnails.coordinator.jobs_mut().finish_read();
         if self.asset_thumbnails.read.finish() {
-            return Some(outcome("已丢弃取消的缩略图读取回执"));
+            return Some(
+                self.thumbnail_progress_outcome("已丢弃取消的缩略图读取回执", previous_revision),
+            );
         }
         if !self.refresh_asset_thumbnail_read_context() {
-            return Some(outcome("缩略图读取回执等待重新授权，稍后重试"));
+            return Some(self.thumbnail_progress_outcome(
+                "缩略图读取回执等待重新授权，稍后重试",
+                previous_revision,
+            ));
         }
         match event {
             Ok(event)
@@ -848,7 +858,19 @@ impl ProjectController {
                 }
             }
         }
-        Some(outcome("资源缩略图状态已更新"))
+        Some(self.thumbnail_progress_outcome("资源缩略图状态已更新", previous_revision))
+    }
+
+    fn thumbnail_progress_outcome(
+        &self,
+        status: &str,
+        previous_revision: Option<ProjectRevision>,
+    ) -> ProjectControllerOutcome {
+        let mut progress = preview_pixels_outcome(status, PreviewPixelsChange::Thumbnails);
+        // A completion can discover an external PR and refresh the Catalog.
+        // That is a real model change, not disposable pixel-only progress.
+        progress.model_changed = previous_revision != self.document_revision;
+        progress
     }
 
     fn refresh_asset_thumbnail_read_context(&mut self) -> bool {
@@ -1283,6 +1305,96 @@ mod tests {
         assert!(current.coordinator.failure(key.asset).is_none());
         assert_eq!(current.coordinator.retry_count(key.asset), 0);
         assert_eq!(current.next_candidate().unwrap().0, key);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumbnail_completion_that_discovers_external_revision_keeps_full_model_projection() {
+        let (_dir, mut controller) = controller_fixture("ThumbnailExternalRevision");
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "External.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.needs_background_poll() || controller.has_pending_publication() {
+            controller.poll_async_without_publication();
+            assert!(Instant::now() < deadline, "published setup must drain");
+            std::thread::yield_now();
+        }
+        let asset = controller.material_preview_models()[0].0;
+        controller.set_visible_asset_thumbnails(&[asset]);
+        assert!(controller.request_idle_asset_thumbnail());
+        // Retain the real read receipt, allowing another actor to change the
+        // catalog before its normal UI-thread delivery/qualification.
+        let receipt = loop {
+            if let Some(result) = controller.asset_thumbnails.tasks.poll() {
+                break result.unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "actual thumbnail read must finish"
+            );
+            std::thread::yield_now();
+        };
+        let session = controller.session.as_ref().unwrap().clone();
+        let project = session.manifest().project_id;
+        let previous = controller.document_revision;
+        let result = pollster::block_on(session.execute_command(
+            cell_project::ProjectCommand::CreateFolder {
+                parent: cell_project::ProjectEntryRef::Project { id: project },
+                name: "External folder".into(),
+            },
+            "external catalog actor".into(),
+        ))
+        .unwrap();
+        assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+        assert_eq!(
+            controller.document_revision, previous,
+            "this controller has not consumed the external actor's result"
+        );
+        assert!(matches!(
+            controller
+                .asset_thumbnails
+                .tasks
+                .dispatch(move || async move { receipt }),
+            Ok(cell_project::task_host::ProjectTaskDispatch::Pending)
+        ));
+        let outcome = loop {
+            if let Some(outcome) = controller.poll_asset_thumbnails() {
+                break outcome;
+            }
+            assert!(Instant::now() < deadline, "delayed receipt must arrive");
+            std::thread::yield_now();
+        };
+        assert_ne!(controller.document_revision, previous);
+        assert!(
+            outcome.model_changed,
+            "actual Catalog refresh must bypass the pure-pixel Host path"
+        );
+        assert_eq!(
+            outcome.preview_pixels,
+            Some(PreviewPixelsChange::Thumbnails)
+        );
+        assert!(
+            controller
+                .asset_thumbnails
+                .coordinator
+                .jobs()
+                .ready()
+                .is_none(),
+            "old-revision source cannot reach the GPU"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

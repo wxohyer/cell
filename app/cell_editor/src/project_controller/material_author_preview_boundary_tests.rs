@@ -16,6 +16,14 @@ struct AuthorityPort {
     core: Mutex<Core>,
     principal: PrincipalContext,
     manifest: db::ProjectManifest,
+    busy_author: std::sync::atomic::AtomicBool,
+    author_reads: std::sync::atomic::AtomicUsize,
+    cursor_visible: std::sync::atomic::AtomicBool,
+    busy_identity: std::sync::atomic::AtomicBool,
+    busy_authorization: std::sync::atomic::AtomicBool,
+    explorer_queries: std::sync::atomic::AtomicUsize,
+    cursor_queries: std::sync::atomic::AtomicUsize,
+    busy_cursor_query: std::sync::atomic::AtomicUsize,
 }
 impl AuthorityPort {
     fn core(&self) -> Result<MutexGuard<'_, Core>, ProjectSessionPortError> {
@@ -69,6 +77,7 @@ impl ProjectSessionQueryPort for AuthorityPort {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.explorer_queries.fetch_add(1, Ordering::SeqCst);
         let core = self.core()?;
         Ok(project_explorer_snapshot_from_resource_state(
             &self.manifest,
@@ -89,8 +98,30 @@ impl ProjectSessionQueryPort for AuthorityPort {
         assets: &[AssetId],
         revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
+        if self.busy_identity.load(Ordering::SeqCst)
+            || self.busy_authorization.load(Ordering::SeqCst)
+        {
+            return Err(fail(ProjectSessionErrorCode::Busy, "authority query busy"));
+        }
         self.core()?
             .authorize_asset_views(&self.principal, project, assets, revision)
+    }
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        let query = self.cursor_queries.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.busy_cursor_query.load(Ordering::SeqCst) == query {
+            return Err(fail(
+                ProjectSessionErrorCode::Busy,
+                "closing cursor query busy",
+            ));
+        }
+        if self.busy_identity.load(Ordering::SeqCst) {
+            return Err(fail(ProjectSessionErrorCode::Busy, "cursor query busy"));
+        }
+        if self.cursor_visible.load(Ordering::SeqCst) {
+            Ok(Some(self.core()?.edit_cursor()))
+        } else {
+            Ok(None)
+        }
     }
     fn read_author_document(
         &self,
@@ -98,6 +129,14 @@ impl ProjectSessionQueryPort for AuthorityPort {
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
         Box::pin(async move {
+            self.author_reads.fetch_add(1, Ordering::SeqCst);
+            if self.busy_author.load(Ordering::SeqCst) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read author document",
+                    "another operation owns the resource session",
+                ));
+            }
             pollster::block_on(self.core()?.read_author_document(
                 &self.principal,
                 &request,
@@ -310,6 +349,14 @@ fn actual_authority_fixture(
         core: Mutex::new(core),
         principal,
         manifest,
+        busy_author: Default::default(),
+        author_reads: Default::default(),
+        cursor_visible: Default::default(),
+        busy_identity: Default::default(),
+        busy_authorization: Default::default(),
+        explorer_queries: Default::default(),
+        cursor_queries: Default::default(),
+        busy_cursor_query: Default::default(),
     });
     let mut controller = ProjectController::new();
     controller.session = Some(port.clone());
@@ -450,4 +497,431 @@ fn denial_before_material_read_key_surfaces_error_and_stops_preview_polling() {
     assert!(controller.author_material_preview_input(material).is_none());
     assert!(!controller.author_material_previews.is_pending());
     assert!(!controller.material_author_read_requested());
+}
+
+fn parameters_waiting_on_busy_full_read_with_cursor(
+    name: &str,
+    expose_cursor: bool,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    Arc<AuthorityPort>,
+    AssetId,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let (dir, mut controller, port, material, _) = actual_authority_fixture(name);
+    port.cursor_visible.store(expose_cursor, Ordering::SeqCst);
+    let started = Instant::now();
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = wakes.clone();
+    let gated = port.clone();
+    controller
+        .author_material_previews
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            // The first sealed Anchor is complete before the following full read
+            // is admitted. Only immutable author reads become Busy; Core still owns
+            // and verifies every permission, revision, byte and history operation.
+            if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                gated.busy_author.store(true, Ordering::SeqCst);
+            }
+        })));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        controller.request_material_author(Some(material));
+        controller.request_author_material_preview(material);
+        if expose_cursor {
+            if let Some(Ok(ProjectTaskEvent::MaterialAuthorRead { key, result })) =
+                controller.tasks.poll()
+            {
+                controller.finish_material_author_read(key, result);
+            }
+            controller.poll_author_material_preview();
+        } else {
+            controller.poll_async();
+        }
+        if controller
+            .material_parameters_preview_input(material)
+            .is_some()
+            && controller.author_material_previews.read_in_flight()
+        {
+            break;
+        }
+        assert!(
+            controller.author_material_preview_error(material).is_none(),
+            "{:?}",
+            controller.author_material_preview_error(material)
+        );
+        assert!(
+            Instant::now() < deadline,
+            "root-only source did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    eprintln!("{name}: sealed parameters ready in {:?}", started.elapsed());
+    (dir, controller, port, material, wakes)
+}
+
+fn parameters_waiting_on_busy_full_read(
+    name: &str,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    Arc<AuthorityPort>,
+    AssetId,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    parameters_waiting_on_busy_full_read_with_cursor(name, false)
+}
+
+// A worker can briefly hold the real Core query lock while entering its read.
+// Display permission must withhold on that Busy, then recover without a new
+// request or foreground task poll. Do not turn that required boundary into a
+// racy immediate second getter unwrap in the fixture consumer.
+fn wait_parameter_permission(
+    controller: &ProjectController,
+    material: AssetId,
+) -> Arc<MaterialPreviewInput> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(input) = controller.material_parameters_preview_input(material) {
+            return input;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fresh root authority did not recover"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn authorized_parameters_show_while_full_read_is_busy_and_waker_upgrades_without_foreground_polling()
+ {
+    let (_dir, mut controller, port, material, wakes) =
+        parameters_waiting_on_busy_full_read("MaterialParameterFirst");
+    let base = wait_parameter_permission(&controller, material);
+    let MaterialPreviewSource::AuthorParameters(anchor) = &base.source else {
+        panic!("must remain explicit root-only Author")
+    };
+    assert_eq!(anchor.key().asset, material);
+    assert_eq!(anchor.key().project_revision, port.revision());
+    assert!(controller.author_material_preview_input(material).is_none());
+    assert!(
+        !controller.needs_background_poll(),
+        "read/backoff completion has an existing Host waker"
+    );
+    let reads = port.author_reads.load(Ordering::SeqCst);
+    let notifications = wakes.load(Ordering::SeqCst);
+    let waiting = Instant::now();
+    std::thread::sleep(Duration::from_millis(180));
+    let allowed = 2 + waiting.elapsed().as_millis() as usize / 16;
+    eprintln!(
+        "Busy author reads during {:?}: {} (minimum-backoff bound {allowed})",
+        waiting.elapsed(),
+        port.author_reads.load(Ordering::SeqCst) - reads
+    );
+    assert!(
+        port.author_reads.load(Ordering::SeqCst) <= reads + allowed,
+        "Busy waiting must respect the shared minimum backoff instead of spinning"
+    );
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        notifications,
+        "Busy must not wake paint frames"
+    );
+    assert!(Arc::ptr_eq(
+        &base,
+        &wait_parameter_permission(&controller, material)
+    ));
+    assert!(controller.author_material_preview_error(material).is_none());
+    let history = port.history_state().unwrap();
+    let released = Instant::now();
+    port.busy_author.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let full = loop {
+        controller.poll_author_material_preview();
+        if let Some(input) = controller.author_material_preview_input(material) {
+            break input;
+        }
+        assert!(
+            controller.author_material_preview_error(material).is_none(),
+            "{:?}",
+            controller.author_material_preview_error(material)
+        );
+        assert!(
+            Instant::now() < deadline,
+            "Busy release did not automatically recover"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    eprintln!(
+        "material busy release -> complete Author: {:?}",
+        released.elapsed()
+    );
+    assert!(matches!(full.source, MaterialPreviewSource::Author(_)));
+    assert!(wakes.load(Ordering::SeqCst) > notifications);
+    assert_eq!(port.history_state().unwrap(), history);
+    assert!(!controller.needs_background_poll());
+}
+
+#[test]
+fn busy_parameter_source_retires_on_actual_policy_change_and_cold_leave() {
+    let (_dir, mut controller, port, material, _) =
+        parameters_waiting_on_busy_full_read("MaterialBusyRetire");
+    let old = wait_parameter_permission(&controller, material);
+    port.deny_view(material);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "old root proof cannot authorize a real policy change"
+    );
+    assert!(controller.author_material_preview_input(material).is_none());
+    controller.active_document = None;
+    controller.clear_material_preview();
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    port.busy_author.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while controller.author_material_previews.read_in_flight() {
+        controller.poll_author_material_preview();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    assert!(controller.author_material_previews.parameters.is_none());
+    assert!(controller.author_material_previews.input.is_none());
+    assert!(
+        matches!(old.source, MaterialPreviewSource::AuthorParameters(_)),
+        "retained DTO stays immutable but is no display permission"
+    );
+}
+
+#[test]
+fn parameters_retire_on_real_author_cursor_change_without_published_revision_change() {
+    let (_dir, mut controller, port, material, _) =
+        parameters_waiting_on_busy_full_read_with_cursor("MaterialBusyCursor", true);
+    let old = wait_parameter_permission(&controller, material);
+    let published = port.revision();
+    let cursor = port.author_cursor().unwrap().unwrap();
+    let model = port
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|entry| entry.kind == AssetKind::Model)
+        .unwrap()
+        .id;
+    {
+        let mut core = port.core.lock().unwrap();
+        let author = pollster::block_on(core.read_author_document(
+            &port.principal,
+            &ProjectAuthorDocumentRequest {
+                project: port.manifest.project_id,
+                asset: model,
+                expected_project_revision: published,
+                max_bytes: 8 * 1024 * 1024,
+            },
+            &OperationContext::default(),
+        ))
+        .unwrap();
+        let request = ProjectSessionEditRequest {
+            expected: cursor,
+            command: ProjectCommandRequest {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                expected_revision: published,
+                principal: port.principal.clone(),
+                label: "cursor retirement".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::ApplySemanticAction {
+                    asset: model,
+                    request: SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: SemanticRef::document_path(
+                            "cell.resource3d".parse().unwrap(),
+                            model.into_raw(),
+                            SemanticPath::new("model").unwrap(),
+                        ),
+                        operation: "test.model_name_set".parse().unwrap(),
+                        arguments: Default::default(),
+                        expected_revision: Some(author.document.revision),
+                        dry_run: false,
+                    },
+                },
+            },
+        };
+        let plan = pollster::block_on(core.prepare_session_edit(&request)).unwrap();
+        let applied = pollster::block_on(core.apply_prepared_session_edit(plan));
+        assert_eq!(applied.status, ProjectSessionEditStatus::AcceptedInSession);
+    }
+    assert_eq!(port.revision(), published);
+    assert_ne!(port.author_cursor().unwrap(), Some(cursor));
+    port.busy_identity.store(true, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "Busy cursor query must not revive the previous sealed cursor"
+    );
+    port.busy_identity.store(false, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    assert!(controller.author_material_preview_input(material).is_none());
+    assert!(matches!(
+        old.source,
+        MaterialPreviewSource::AuthorParameters(_)
+    ));
+    let cancelled = Instant::now();
+    controller.active_document = None;
+    controller.clear_material_preview();
+    port.busy_author.store(false, Ordering::SeqCst);
+    while controller.author_material_previews.read_in_flight() {
+        controller.poll_author_material_preview();
+        assert!(cancelled.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!(
+        "cursor-retired read cancellation/drain: {:?}",
+        cancelled.elapsed()
+    );
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    assert!(controller.author_material_preview_input(material).is_none());
+}
+
+#[test]
+fn cold_return_after_cancelled_full_read_creates_a_fresh_root_owner() {
+    let (_dir, mut controller, port, material, _) =
+        parameters_waiting_on_busy_full_read("MaterialBusyColdReturn");
+    let old = wait_parameter_permission(&controller, material);
+    controller.active_document = None;
+    controller.clear_material_preview();
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    controller.active_document = Some((material, EditorKind::Material));
+    port.busy_author.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let next = loop {
+        controller.request_material_author(Some(material));
+        controller.request_author_material_preview(material);
+        controller.poll_async();
+        if let Some(next) = controller.material_parameters_preview_input(material) {
+            break next;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cold return did not recover after cancellation"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        !Arc::ptr_eq(&old, &next),
+        "cancelled old owner cannot resurrect on same-asset return"
+    );
+    assert!(matches!(
+        next.source,
+        MaterialPreviewSource::AuthorParameters(_)
+    ));
+    controller.active_document = None;
+    controller.clear_material_preview();
+}
+
+#[test]
+fn busy_fresh_authority_query_never_reuses_an_old_parameter_permission() {
+    let (_dir, mut controller, port, material, _) =
+        parameters_waiting_on_busy_full_read("MaterialBusyFreshAuthority");
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_some()
+    );
+    let queries = port.explorer_queries.load(Ordering::SeqCst);
+    for _ in 0..8 {
+        let _ = wait_parameter_permission(&controller, material);
+    }
+    assert_eq!(
+        port.explorer_queries.load(Ordering::SeqCst),
+        queries,
+        "warm qualification must not rebuild the Explorer catalog"
+    );
+    let cursor_queries = port.cursor_queries.load(Ordering::SeqCst);
+    port.busy_cursor_query
+        .store(cursor_queries + 2, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "the cursor must close successfully after strict authorization"
+    );
+    port.busy_cursor_query.store(0, Ordering::SeqCst);
+    port.busy_authorization.store(true, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "a successful first cursor cannot bypass a Busy permission check"
+    );
+    port.busy_authorization.store(false, Ordering::SeqCst);
+    port.busy_identity.store(true, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "a running full read is no permission witness for an unrelated Busy query"
+    );
+    port.deny_view(material);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    port.busy_identity.store(false, Ordering::SeqCst);
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none(),
+        "fresh authority must reject the changed published revision/policy"
+    );
+    controller.active_document = None;
+    controller.clear_material_preview();
+    port.busy_author.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn terminal_complete_source_error_is_not_disguised_as_parameters_loading() {
+    let (_dir, mut controller, port, material, _) =
+        parameters_waiting_on_busy_full_read("MaterialParametersTerminalError");
+    controller.author_material_previews.error = Some("unsupported complete Model source".into());
+    assert!(
+        controller
+            .material_parameters_preview_input(material)
+            .is_none()
+    );
+    assert!(
+        controller
+            .author_material_preview_error(material)
+            .unwrap()
+            .contains("unsupported")
+    );
+    controller.active_document = None;
+    controller.clear_material_preview();
+    port.busy_author.store(false, Ordering::SeqCst);
 }

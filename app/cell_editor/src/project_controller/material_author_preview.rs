@@ -1,5 +1,6 @@
-//! Full confirmed-author Material inputs on the existing Session/cache/read gate.
-//! Only frozen_resource_input constructs the sealed source. No saved-as-author fallback.
+//! Two-stage confirmed-author Material inputs on the existing Session/cache/read gate.
+//! A sealed Anchor can display base parameters before the complete frozen closure.
+//! Neither source borrows Saved authority; every display qualification checks live rights.
 use super::read_tasks::{ReadLane, ReadTaskControl};
 use super::*;
 use crate::frozen_resource_input::{MaterialReadLimits, freeze_author_material};
@@ -60,6 +61,7 @@ struct Reply {
     session: ProjectSessionHandle,
     cache: Arc<editor_resources::resource_cache::ResourceCache>,
     result: Result<Arc<MaterialPreviewInput>, ProjectSessionPortError>,
+    parameters: bool,
 }
 pub(super) struct MaterialAuthorPreviewState {
     tasks: ProjectTaskHost<Reply>,
@@ -68,6 +70,7 @@ pub(super) struct MaterialAuthorPreviewState {
     wanted: Option<AssetId>,
     key: Option<Intent>,
     input: Option<Arc<MaterialPreviewInput>>,
+    parameters: Option<Arc<MaterialPreviewInput>>,
     error: Option<String>,
     retries: u8,
     authorized_assets: Arc<[AssetId]>,
@@ -82,6 +85,7 @@ impl Default for MaterialAuthorPreviewState {
             wanted: None,
             key: None,
             input: None,
+            parameters: None,
             error: None,
             retries: 0,
             authorized_assets: Arc::from([]),
@@ -105,6 +109,11 @@ impl MaterialAuthorPreviewState {
     pub(super) fn worker_pending(&self) -> bool {
         self.tasks.is_pending()
     }
+    // The existing completion waker wakes the Host when a read (including its
+    // cancellable Busy backoff) finishes. A running worker needs no UI polling.
+    pub(super) fn needs_background_poll(&self) -> bool {
+        !self.tasks.is_pending() && self.is_pending()
+    }
     pub(super) fn is_pending(&self) -> bool {
         self.read_in_flight()
             || self.awaiting_validation
@@ -123,6 +132,7 @@ impl MaterialAuthorPreviewState {
         self.wanted = None;
         self.key = None;
         self.input = None;
+        self.parameters = None;
         self.error = None;
         self.retries = 0;
         self.awaiting_validation = false;
@@ -144,18 +154,22 @@ impl ProjectController {
         let author = self
             .cached_material_author(asset)
             .ok_or_else(|| fail(ProjectSessionErrorCode::Busy, "完整材质作者基线尚未就绪"))?;
-        let live = session.current_explorer_snapshot()?;
         let cursor = session.author_cursor()?;
-        if live.project_id != author.project
-            || live.generation != author.project_revision.value()
-            || self.active_document() != Some((asset, EditorKind::Material))
-        {
+        if self.active_document() != Some((asset, EditorKind::Material)) {
             return Err(fail(
                 ProjectSessionErrorCode::RevisionConflict,
                 "材质作者视图/PR已改变",
             ));
         }
+        // This strict authority query validates project, full PR and permission
+        // without constructing a blocking, whole-catalog Explorer projection.
         session.authorize_asset_views(author.project, &[asset], author.project_revision)?;
+        if session.author_cursor()? != cursor {
+            return Err(fail(
+                ProjectSessionErrorCode::RevisionConflict,
+                "材质授权期间作者cursor改变",
+            ));
+        }
         let (model, selection_generation) = self
             .material_previews
             .author_selection(asset)
@@ -192,6 +206,67 @@ impl ProjectController {
         self.author_material_previews.wanted = Some(asset);
         self.refresh_author_material_preview();
         self.start_author_material_preview()
+    }
+    /// A separate, explicitly root-only source. It is never offered to the
+    /// complete Draft/Inspector qualification path.
+    pub fn material_parameters_preview_input(
+        &self,
+        asset: AssetId,
+    ) -> Option<Arc<MaterialPreviewInput>> {
+        let state = &self.author_material_previews;
+        let key = state.key.as_ref()?;
+        let input = state.parameters.as_ref()?;
+        if state.wanted != Some(asset)
+            || state.error.is_some()
+            || self.has_pending_operation()
+            || !self.cached_author_material_intent_matches(key)
+        {
+            return None;
+        }
+        let MaterialPreviewSource::AuthorParameters(anchor) = &input.source else {
+            return None;
+        };
+        let root = anchor.key();
+        if root.project != key.project
+            || root.asset != asset
+            || root.project_revision != key.revision
+            || root.author_cursor != key.cursor
+            || root.author_revision != key.author_revision
+            || root.saved_revision != key.saved
+            || root.dirty != key.dirty
+        {
+            return None;
+        }
+        match self.author_material_preview_intent(asset) {
+            Ok(current) if &current == key => Some(input.clone()),
+            _ => None,
+        }
+    }
+    fn cached_author_material_intent_matches(&self, key: &Intent) -> bool {
+        self.active_document() == Some((key.asset, EditorKind::Material))
+            && self
+                .cached_material_author(key.asset)
+                .is_some_and(|author| {
+                    key.project == author.project
+                        && key.revision == author.project_revision
+                        && key.author_revision == author.document.revision
+                        && key.saved == author.saved_revision
+                        && key.dirty == author.document.dirty
+                        && key
+                            .body
+                            .upgrade()
+                            .is_some_and(|body| body.ptr_eq(&author.document.bytes))
+                        && key.session_generation == self.session_binding_generation
+                        && self
+                            .session
+                            .as_ref()
+                            .is_some_and(|session| key.session.ptr_eq(&weak_session(session)))
+                        && (key.model, key.selection_generation)
+                            == self
+                                .material_previews
+                                .author_selection(key.asset)
+                                .unwrap_or((None, 0))
+                })
     }
     pub fn author_material_preview_input(
         &self,
@@ -295,6 +370,7 @@ impl ProjectController {
             Err(e) => {
                 self.author_material_previews.awaiting_validation = false;
                 self.author_material_previews.input = None;
+                self.author_material_previews.parameters = None;
                 self.author_material_previews.error = Some(e.to_string());
             }
         }
@@ -322,6 +398,7 @@ impl ProjectController {
         if let Some(error) = self.material_author_read_error(asset).map(str::to_owned) {
             self.author_material_previews.read.cancel();
             self.author_material_previews.input = None;
+            self.author_material_previews.parameters = None;
             self.author_material_previews.awaiting_validation = false;
             self.author_material_previews.error = Some(error);
             return;
@@ -333,10 +410,10 @@ impl ProjectController {
             return;
         }
         if self.author_material_previews.read_in_flight() {
-            // Our worker owns the Session resource gate. Even short synchronous
-            // authority queries here can make its strict asynchronous reads fail
-            // Busy. Only retire changed cached identities during this interval;
-            // fresh cursor/permission checks run after the receipt is consumed.
+            // A worker may occupy the Session resource gate. Avoid scheduler
+            // queries competing with its strict asynchronous reads: this only
+            // retains cached data, never display permission. The parameter
+            // getter still requires fresh cursor/permission proof on every use.
             let same =
                 self.author_material_previews
                     .key
@@ -366,6 +443,7 @@ impl ProjectController {
             if !same {
                 self.author_material_previews.read.cancel();
                 self.author_material_previews.input = None;
+                self.author_material_previews.parameters = None;
                 self.author_material_previews.awaiting_validation = false;
             }
             return;
@@ -375,6 +453,7 @@ impl ProjectController {
                 if self.author_material_previews.key.as_ref() != Some(&key) {
                     self.author_material_previews.read.cancel();
                     self.author_material_previews.input = None;
+                    self.author_material_previews.parameters = None;
                     self.author_material_previews.awaiting_validation = false;
                     self.author_material_previews.error = None;
                     self.author_material_previews.key = Some(key);
@@ -385,6 +464,7 @@ impl ProjectController {
             Err(error) => {
                 self.author_material_previews.read.cancel();
                 self.author_material_previews.input = None;
+                self.author_material_previews.parameters = None;
                 self.author_material_previews.awaiting_validation = false;
                 self.author_material_previews.key = None;
                 self.author_material_previews.error = Some(error.to_string());
@@ -416,17 +496,25 @@ impl ProjectController {
             .read
             .begin(cell_storage::OperationPriority::Normal);
         self.author_material_previews.pending = Some(key.clone());
+        let parameters = self.author_material_previews.parameters.is_none();
         match self
             .author_material_previews
             .tasks
             .dispatch(move || async move {
-                let result =
-                    load_author_material_preview(&session, &key, &context, cache.clone()).await;
+                let result = load_author_material_preview_recovering(
+                    &session,
+                    &key,
+                    &context,
+                    cache.clone(),
+                    parameters,
+                )
+                .await;
                 Reply {
                     key,
                     session,
                     cache,
                     result,
+                    parameters,
                 }
             }) {
             Ok(ProjectTaskDispatch::Pending) => true,
@@ -463,6 +551,14 @@ impl ProjectController {
                 return Some(outcome("已消费退休材质完整作者回执"));
             }
             match reply.result {
+                Ok(input) if reply.parameters => {
+                    if !matches!(input.source, MaterialPreviewSource::AuthorParameters(_)) {
+                        self.author_material_previews.error =
+                            Some("基础作者读取回执来源不匹配".into());
+                    } else {
+                        self.author_material_previews.parameters = Some(input);
+                    }
+                }
                 Ok(input) => {
                     self.author_material_previews.authorized_assets = match &input.source {
                         MaterialPreviewSource::Author(source) => source
@@ -485,7 +581,9 @@ impl ProjectController {
                             .into_iter()
                             .collect::<Vec<_>>()
                             .into(),
-                        MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => {
+                        MaterialPreviewSource::Saved(_)
+                        | MaterialPreviewSource::AuthorParameters(_)
+                        | MaterialPreviewSource::Draft { .. } => {
                             self.author_material_previews.error =
                                 Some("完整作者读取回执不能安装其它预览来源".into());
                             return Some(outcome("材质作者来源类型已拒绝"));
@@ -496,13 +594,24 @@ impl ProjectController {
                     self.retry_author_material_install();
                 }
                 Err(e) if e.code() == ProjectSessionErrorCode::Cancelled => {}
-                Err(e)
-                    if e.code() == ProjectSessionErrorCode::Busy
-                        && self.author_material_previews.retries < 32 =>
-                {
-                    self.author_material_previews.retries += 1;
+                Err(e) if e.code() == ProjectSessionErrorCode::Busy => {
+                    // A typed transient never becomes a terminal display error.
+                    // Normal workers absorb it with cancellable timed backoff.
+                    self.author_material_previews.retries =
+                        self.author_material_previews.retries.saturating_add(1);
                 }
-                Err(e) => self.author_material_previews.error = Some(e.to_string()),
+                Err(e) => {
+                    if matches!(
+                        e.code(),
+                        ProjectSessionErrorCode::PermissionDenied
+                            | ProjectSessionErrorCode::RevisionConflict
+                            | ProjectSessionErrorCode::InvalidTarget
+                            | ProjectSessionErrorCode::NotFound
+                    ) {
+                        self.author_material_previews.parameters = None;
+                    }
+                    self.author_material_previews.error = Some(e.to_string());
+                }
             }
             self.start_author_material_preview();
             return Some(outcome("材质完整作者来源已更新"));
@@ -517,6 +626,68 @@ impl ProjectController {
         self.retry_author_material_install();
         self.start_author_material_preview();
         None
+    }
+}
+async fn load_author_material_preview_recovering(
+    session: &ProjectSessionHandle,
+    key: &Intent,
+    context: &OperationContext,
+    cache: Arc<editor_resources::resource_cache::ResourceCache>,
+    parameters: bool,
+) -> Result<Arc<MaterialPreviewInput>, ProjectSessionPortError> {
+    loop {
+        // Retry actual immutable reads through the shared native/Web timer.
+        // No synthetic Busy is used merely to sleep. The helper checks cancel
+        // between attempts and caps each sleep at 128 ms; exhaustion starts a
+        // new bounded round instead of permanently poisoning this view.
+        let result = cell_project::retry_immutable_session_read(
+            context,
+            "read Material preview source",
+            || load_author_material_stage(session, key, context, cache.clone(), parameters),
+        )
+        .await;
+        match result {
+            Err(error) if error.code() == ProjectSessionErrorCode::Busy => {}
+            result => return result,
+        }
+    }
+}
+async fn load_author_material_stage(
+    session: &ProjectSessionHandle,
+    key: &Intent,
+    context: &OperationContext,
+    cache: Arc<editor_resources::resource_cache::ResourceCache>,
+    parameters: bool,
+) -> Result<Arc<MaterialPreviewInput>, ProjectSessionPortError> {
+    super::read_tasks::checkpoint(context)?;
+    if parameters {
+        let body = key.body.upgrade().ok_or_else(|| {
+            fail(
+                ProjectSessionErrorCode::RevisionConflict,
+                "作者正文owner已退休",
+            )
+        })?;
+        let root = scene_editor::AuthorMaterialRootKey {
+            project: key.project,
+            project_revision: key.revision,
+            author_cursor: key.cursor,
+            asset: key.asset,
+            author_revision: key.author_revision,
+            saved_revision: key.saved,
+            dirty: key.dirty,
+            author_fingerprint: db::BlobId::for_bytes(&body),
+        };
+        drop(body);
+        scene_editor::AuthorMaterialAnchor::load(session.as_ref(), root, context.clone())
+            .await
+            .map(|anchor| {
+                Arc::new(MaterialPreviewInput {
+                    source: MaterialPreviewSource::AuthorParameters(anchor),
+                    model: None,
+                })
+            })
+    } else {
+        load_author_material_preview(session, key, context, cache.clone()).await
     }
 }
 async fn load_author_material_preview(

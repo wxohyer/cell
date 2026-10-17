@@ -2,6 +2,78 @@ use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn author_parameters_status_is_eligible_during_texture_wait_and_retires_without_saved_fallback() {
+    let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let anchor = proof.anchor();
+    let before = anchor.material().as_ref().clone();
+    let mut ui = DeclarativeUi::new_with_theme(
+        "<VBox/>",
+        "",
+        &eui::WidgetFactoryRegistry::new(),
+        Default::default(),
+        eui::Theme::default(),
+        eui::FontAtlas::default(),
+    )
+    .unwrap();
+    let (_, mut document) = MaterialDocument::new();
+    document.target_asset = Some(anchor.key().asset);
+    document.data = Some(Arc::new(MaterialPreviewData {
+        material: saved,
+        model: None,
+    }));
+    document.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::AuthorParameters(anchor.clone()),
+            model: None,
+        }),
+    );
+    document.set_material_overlay(lease, Ok(None));
+    document.set_author_feedback(Some("完整纹理读取暂忙，等待任务唤醒".into()));
+    let status = document.preview_source_status();
+    assert!(status.eligible);
+    assert_eq!(status.kind, MaterialPreviewSourceKind::AuthorParameters);
+    assert_eq!(
+        status.version.unwrap().author_revision,
+        anchor.key().author_revision
+    );
+    document.refresh_source_message(&mut ui);
+    assert!(document.message.contains("作者基础参数 · 贴图准备中"));
+    assert!(document.message.contains("仅显示基础 PBR 参数"));
+    assert!(!document.message.contains("保存版本"));
+    document.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::Author(proof.clone()),
+            model: None,
+        }),
+    );
+    assert_eq!(
+        document.preview_source_status().kind,
+        MaterialPreviewSourceKind::Author
+    );
+    assert!(document.preview_source_status().eligible);
+    document.set_material_overlay(
+        MaterialPreviewLease {
+            view_generation: lease.view_generation + 1,
+            ..lease
+        },
+        Ok(None),
+    );
+    assert!(!document.preview_source_status().eligible);
+    document.set_material_source(lease, Err("author root permission retired".into()));
+    document.set_material_overlay(lease, Ok(None));
+    assert!(!document.preview_source_status().eligible);
+    assert!(matches!(document.effective_input(), Err(_)));
+    assert!(
+        document.data.is_some(),
+        "a saved cache cannot become fallback authority"
+    );
+    assert_eq!(anchor.material().as_ref(), &before);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 #[ignore = "requires isolated actual Metal execution"]
 fn gpu_resource_completion_refreshes_document_status_without_input_and_then_idles() {
     let context = pollster::block_on(async {
@@ -55,7 +127,7 @@ fn gpu_resource_completion_refreshes_document_status_without_input_and_then_idle
     document.set_material_source(
         lease,
         Ok(MaterialPreviewInput {
-            source: MaterialPreviewSource::Author(proof),
+            source: MaterialPreviewSource::Author(proof.clone()),
             model: None,
         }),
     );
@@ -104,6 +176,45 @@ fn gpu_resource_completion_refreshes_document_status_without_input_and_then_idle
         );
         Ok(true)
     });
+    let parameters_input = MaterialPreviewInput {
+        source: MaterialPreviewSource::AuthorParameters(proof.anchor()),
+        model: None,
+    };
+    for lease_retirement in [true, false] {
+        document.active = true;
+        document.set_material_source(lease, Ok(parameters_input.clone()));
+        document.set_material_overlay(lease, Ok(None));
+        crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+            document.encode(&ui, frame);
+            assert!(
+                document.render_error.is_none(),
+                "{:?}",
+                document.render_error
+            );
+            Ok(!document.preview.resources_pending()
+                && frame.images.get(document.image()).is_some())
+        });
+        document.active = false;
+        if lease_retirement {
+            document.set_material_overlay(
+                MaterialPreviewLease {
+                    view_generation: lease.view_generation + 1,
+                    ..lease
+                },
+                Ok(None),
+            );
+        } else {
+            document.set_material_source(lease, Err("author root permission retired".into()));
+        }
+        crate::preview_resource_frame::settle(&context, renderer.external_images_mut(), |frame| {
+            document.encode(&ui, frame);
+            assert!(
+                frame.images.get(document.image()).is_none(),
+                "retirement clears pixels even when the document is hidden"
+            );
+            Ok(true)
+        });
+    }
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 

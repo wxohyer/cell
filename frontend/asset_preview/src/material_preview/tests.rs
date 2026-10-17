@@ -2,6 +2,159 @@ use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn author_parameters_render_true_base_without_a_complete_owner_or_texture_access() {
+    let (_, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let anchor = proof.anchor();
+    let before = anchor.material().as_ref().clone();
+    let reference = before.textures[0].texture;
+    let version = proof.resolve_texture(reference).unwrap();
+    let block = proof.resources().textures[&version].blocks[0].clone();
+    let complete_owner = Arc::downgrade(&proof);
+    drop(proof);
+    assert!(complete_owner.upgrade().is_none());
+
+    let source = MaterialPreviewSource::AuthorParameters(anchor.clone());
+    source.validate().unwrap();
+    assert!(source.snapshot_resources().is_none());
+    assert_eq!(source.project(), anchor.key().project);
+    assert_eq!(source.project_revision(), anchor.key().project_revision);
+    assert_eq!(source.material_asset(), anchor.key().asset);
+    let mut cache = StudioCache::default();
+    let first = cache
+        .prepare_source(&source, None, PreviewShape::Sphere, true, None, Some(lease))
+        .unwrap();
+    assert_eq!(
+        first.display_material.model.base_parameters(),
+        before.model.base_parameters()
+    );
+    assert_eq!(first.display_material.alpha, before.alpha);
+    assert_eq!(first.display_material.double_sided, before.double_sided);
+    assert!(first.display_material.textures.is_empty());
+    assert!(first.resolve(&reference).is_none());
+    assert!(first.texture(version).is_none());
+    assert!(first.decoded_mips(version).is_none());
+    assert!(first.block(&block).is_none());
+    assert!(!first.geometry.projection.draws.is_empty());
+    let geometry = first.geometry.clone();
+    let version = first.display_version;
+    let unchanged = cache
+        .prepare_source(&source, None, PreviewShape::Sphere, true, None, Some(lease))
+        .unwrap();
+    assert!(Arc::ptr_eq(&geometry, &unchanged.geometry));
+    assert_eq!(unchanged.display_version, version);
+    assert_eq!(cache.builds, 1);
+    assert_eq!(
+        anchor.material().as_ref(),
+        &before,
+        "author bindings and metadata stay intact"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn author_parameters_promotes_to_complete_textures_with_shared_metadata_and_geometry() {
+    let (_, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let anchor = proof.anchor();
+    assert!(Arc::ptr_eq(anchor.material(), proof.material()));
+    let before = proof.material().as_ref().clone();
+    let reference = before.textures[0].texture;
+    let texture = proof.resolve_texture(reference).unwrap();
+    let parameters = MaterialPreviewSource::AuthorParameters(anchor);
+    let complete = MaterialPreviewSource::Author(proof.clone());
+    let mut cache = StudioCache::default();
+    let first = cache
+        .prepare_source(
+            &parameters,
+            None,
+            PreviewShape::Sphere,
+            true,
+            None,
+            Some(lease),
+        )
+        .unwrap();
+    let base_version = first.display_version;
+    let geometry = first.geometry.clone();
+    assert!(first.display_material.textures.is_empty());
+    let promoted = cache
+        .prepare_source(
+            &complete,
+            None,
+            PreviewShape::Sphere,
+            true,
+            None,
+            Some(lease),
+        )
+        .unwrap();
+    assert_eq!(promoted.display_material, &before);
+    assert_eq!(promoted.resolve(&reference), Some(texture));
+    assert!(promoted.decoded_mips(texture).is_some());
+    assert_ne!(promoted.display_version, base_version);
+    assert!(Arc::ptr_eq(&geometry, &promoted.geometry));
+    let returned = cache
+        .prepare_source(
+            &parameters,
+            None,
+            PreviewShape::Sphere,
+            true,
+            None,
+            Some(lease),
+        )
+        .unwrap();
+    assert!(returned.display_material.textures.is_empty());
+    assert!(returned.resolve(&reference).is_none());
+    assert!(Arc::ptr_eq(&geometry, &returned.geometry));
+    let qualification =
+        crate::material_overlay::QualifiedMaterialAuthor::from_author_snapshot(&proof, lease)
+            .unwrap();
+    let candidate = crate::material_overlay::author_tests::candidate(&proof);
+    let overlay = qualification
+        .overlay_author(&candidate, proof.key())
+        .unwrap();
+    assert!(
+        cache
+            .prepare_source(
+                &parameters,
+                None,
+                PreviewShape::Sphere,
+                true,
+                Some(&overlay),
+                Some(lease)
+            )
+            .is_err(),
+        "a complete overlay cannot borrow the parameter-only source"
+    );
+    assert_eq!(cache.builds, 1);
+    assert_eq!(proof.material().as_ref(), &before);
+}
+
+#[test]
+fn author_parameter_display_is_explicit_about_base_only_and_rejects_gpu_overflow() {
+    let data = material();
+    let mut author = data.materials[&data.root].as_ref().clone();
+    let MaterialModel::Pbr { extensions, .. } = &mut author.model else {
+        unreachable!()
+    };
+    extensions.ior = 1.7;
+    let before = author.clone();
+    let display = author_parameter_display(&author).unwrap();
+    assert_eq!(
+        display.model.base_parameters(),
+        author.model.base_parameters()
+    );
+    let MaterialModel::Pbr { extensions, .. } = display.model else {
+        unreachable!()
+    };
+    assert_eq!(extensions, PbrExtensions::NEUTRAL);
+    assert_eq!(author, before);
+    let MaterialModel::Pbr { emissive, .. } = &mut author.model else {
+        unreachable!()
+    };
+    emissive[0] = f64::MAX;
+    assert!(author_parameter_display(&author).is_err());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn author_studio_uses_complete_texture_closure_and_scalar_cancel_reuses_geometry_and_mips() {
     use crate::material_overlay::{MaterialPreviewSourceKind, QualifiedMaterialAuthor};
     let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);

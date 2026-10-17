@@ -20,6 +20,7 @@ pub struct MaterialPreviewLease {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialPreviewSourceKind {
     Saved,
+    AuthorParameters,
     Author,
     Draft,
     Submitted,
@@ -385,7 +386,7 @@ fn validate_texture_resources(
     }
     Ok(())
 }
-fn validate_parameters(model: &PbrBaseParameters) -> Result<(), String> {
+pub(crate) fn validate_parameters(model: &PbrBaseParameters) -> Result<(), String> {
     let PbrBaseParameters {
         base_color,
         metallic,

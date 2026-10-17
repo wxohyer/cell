@@ -1532,14 +1532,30 @@ fn viewport_paint_preserves_focused_draft_across_scroll_and_popup_overlay() {
             "paint policy cannot trigger layout"
         );
         if !enabled {
-            assert!(
-                visible.mesh.glyphs.len() * 5 < frame.mesh.glyphs.len(),
-                "offscreen text must skip shaping/mesh work"
+            // Renderer also rejects fully clipped primitives/glyphs. Disabling
+            // the container shortcut must preserve the visible result rather
+            // than deliberately restore a large offscreen output as a baseline.
+            // VBox's row-render visit budget is covered by its instrumented
+            // viewport tests; this integration test protects form semantics.
+            assert_eq!(visible.mesh.glyphs.len(), frame.mesh.glyphs.len());
+            for (culled, full) in visible.mesh.glyphs.iter().zip(&frame.mesh.glyphs) {
+                assert_eq!(
+                    (
+                        culled.min,
+                        culled.max,
+                        culled.color,
+                        culled.clip_min,
+                        culled.clip_max
+                    ),
+                    (full.min, full.max, full.color, full.clip_min, full.clip_max),
+                    "container culling preserves every visible glyph and its clip"
+                );
+            }
+            assert_eq!(
+                visible.mesh.vertices, frame.mesh.vertices,
+                "container culling preserves visible field geometry"
             );
-            assert!(
-                visible.mesh.indices.len() * 5 < frame.mesh.indices.len(),
-                "offscreen field shapes must skip mesh work"
-            );
+            assert_eq!(visible.mesh.indices, frame.mesh.indices);
         }
     }
     let scroll = scroll_id(f.ui.runtime().scene().root()).unwrap();

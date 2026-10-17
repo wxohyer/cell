@@ -142,8 +142,19 @@ Drafts; stale actions cannot edit the replacement resource. A late Applied recei
 by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
 in Workbench theme updates.
 
-`material_data::MaterialPreviewSource` distinguishes Saved, sealed Author and sealed Draft
-origins. `MaterialPreviewInput` combines an origin with a same-ProjectRevision Model.
+`material_data::MaterialPreviewSource` distinguishes Saved, sealed AuthorParameters roots,
+complete sealed Author and sealed Draft origins. `MaterialPreviewInput` combines an origin
+with a same-ProjectRevision Model. `AuthorParameters` holds the real `AuthorMaterialAnchor`
+and shows its strictly GPU-representable basic PBR parameters while complete textures are
+being prepared. Its separate render-only slot preserves actual Alpha and double-sided values,
+uses neutral advanced groups and has no project texture access. The original author metadata
+and bindings stay intact; no partial snapshot is labelled FULL or Saved. The status explicitly
+says “作者基础参数 · 贴图准备中”. A later complete Author source restores all original bindings
+even when the root metadata Arc is shared, while retaining the studio geometry.
+The Host owns root authorization, exact key/current lease checks, task retry/wake and retirement;
+it supplies the matching `Ok(None)` overlay until a complete candidate is qualified. Reuse one
+current Anchor Arc rather than deriving a new owner on every frame. Busy waits do not grant
+fresh root permission or an automatic Saved fallback.
 The existing Saved DTO remains supported. `QualifiedMaterialAuthor::from_author_snapshot` consumes
 already parsed, bounded Author metadata, complete source key, whole proof owner and Host lease;
 its Saved constructor retains the narrower same-binding checks. Author Alpha, double-sided and
@@ -154,12 +165,14 @@ The complete Draft pipeline uses `QualifiedMaterialDraft` and its own verified d
 the scalar overlay does not qualify new bindings. Non-representable GPU f32 values remain explicit errors
 while author f64 values stay intact.
 
-`MaterialDocument::set_material_source` selects Saved/Author/Draft/Unavailable explicitly; an error
+`MaterialDocument::set_material_source` selects Saved/AuthorParameters/Author/Draft/Unavailable explicitly; an error
 clears output eligibility and never falls back to Saved. `MaterialPreview::encode_source` checks
 the whole source owner and live lease, even without a scalar overlay. Existing Saved encode
 is retained for current callers. A real factory-backed 192-square Metal regression verifies
 changed Author texture pixels, Draft/Cancel recovery and owner/lease retirement; it does not
 prove App GUI routing or isolated alpha/back-face visual behavior.
+Unavailable source/lease images are unregistered at the next document encode even while hidden;
+the Host must keep retired documents in that cleanup pass or explicitly retire their image IDs.
 
 `MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
 Unavailable choice. `preview_source_status` reports source eligibility separately from actual

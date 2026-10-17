@@ -1,0 +1,98 @@
+{
+  "verified_utc": "2026-10-17T03:32:27.508110+00:00",
+  "engine_sha256": "273c29799e3af234b3266862945719d9f2eb69029582f414783bb43507570cb1",
+  "acceptance": "passed for material stage",
+  "first_capture": {
+    "click_start": "2026-10-17T03:24:30.986Z",
+    "first_capture_utc": "2026-10-17T03:24:32.916Z",
+    "action_to_capture_ms": 1931,
+    "observed": "Actual M01_Cast_Aluminium sphere and three textures visible on first captured frame; upper bound includes CUA double-click/capture overhead, not measured pixel onset"
+  },
+  "cases": [
+    "GUI double-click M01 first sphere",
+    "GUI Housing basic parameters then full four-texture Author without Retry",
+    "nine consecutive resource Pick actions, final M06 full texture source",
+    "Housing.001 loading text resolves to actual four-texture Author; initial broad error regex was loading only",
+    "deep properties scroll, scrollbar drag, Select popup open/Escape",
+    "GUI tab close then formal view activate and actual sphere reopen"
+  ],
+  "authority": {
+    "project_revision": 7,
+    "document_revision": 0,
+    "dirty": false
+  },
+  "segments": {
+    "resume-material-properties-wheel": {
+      "duration_seconds": 1.057,
+      "frames": 20,
+      "changed": 15,
+      "logged_layout_passes": 0,
+      "changed_ui_p50_ms": 1.263,
+      "changed_ui_max_ms": 2.844,
+      "present_lines": 20,
+      "upload_lines": 20,
+      "occluded_true_events": 0
+    },
+    "resume-material-properties-thumb": {
+      "duration_seconds": 0.802,
+      "frames": 3,
+      "changed": 3,
+      "logged_layout_passes": 0,
+      "changed_ui_p50_ms": 4.342,
+      "changed_ui_max_ms": 6.437,
+      "present_lines": 3,
+      "upload_lines": 3,
+      "occluded_true_events": 0
+    },
+    "resume-material-idle": {
+      "duration_seconds": 91.259,
+      "frames": 0,
+      "changed": 0,
+      "logged_layout_passes": 0,
+      "changed_ui_p50_ms": null,
+      "changed_ui_max_ms": null,
+      "present_lines": 0,
+      "upload_lines": 0,
+      "occluded_true_events": 0
+    },
+    "resume-material-stable-idle": {
+      "duration_seconds": 75.18,
+      "frames": 0,
+      "changed": 0,
+      "logged_layout_passes": 0,
+      "changed_ui_p50_ms": null,
+      "changed_ui_max_ms": null,
+      "present_lines": 0,
+      "upload_lines": 0,
+      "occluded_true_events": 0
+    },
+    "resume-material-rapid-select": {
+      "duration_seconds": 13.098,
+      "frames": 435,
+      "changed": 105,
+      "logged_layout_passes": 78,
+      "changed_ui_p50_ms": 2.28,
+      "changed_ui_max_ms": 30.628,
+      "present_lines": 396,
+      "upload_lines": 435,
+      "occluded_true_events": 2
+    },
+    "resume-material-close-reopen": {
+      "duration_seconds": 13.482,
+      "frames": 136,
+      "changed": 23,
+      "logged_layout_passes": 18,
+      "changed_ui_p50_ms": 2.332,
+      "changed_ui_max_ms": 35.063,
+      "present_lines": 131,
+      "upload_lines": 136,
+      "occluded_true_events": 0
+    }
+  },
+  "limits": [
+    "First capture is an upper bound including CUA action/capture overhead; not a first-pixel timestamp",
+    "CPU ui_ms includes update/process; logged Layout is initial update timing, not GPU duration",
+    "Document switching legitimately changes layout; do not merge with scroll samples",
+    "Project Browser one-layout drag investigation remains independent"
+  ]
+}

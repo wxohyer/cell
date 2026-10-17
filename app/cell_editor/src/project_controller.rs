@@ -1004,7 +1004,7 @@ impl ProjectController {
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
-            || self.author_material_previews.is_pending()
+            || self.author_material_previews.needs_background_poll()
             || self.material_draft_previews.is_pending()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()

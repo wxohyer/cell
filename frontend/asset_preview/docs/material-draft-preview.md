@@ -5,6 +5,16 @@
 原 Saved DTO 和 Author proof 路径仍保留；只读 facade 使用 project、project_revision、material_asset、
 baseline_metadata、snapshot_resources。只有 Saved/Author 的 snapshot_resources 返回 Some。
 
+`AuthorParameters(Arc<AuthorMaterialAnchor>)` 是完整闭包等待期间的独立作者根显示来源，
+不是 Draft 或 Saved。它不提供资源 Snapshot、纹理 resolve、mips 或项目数据块；Studio 从
+真实根的基础 PBR 参数构造私有 display slot，保留 Alpha／double-sided，使用中性扩展。
+原 Author metadata 和所有纹理绑定均保持不变，状态明确为“作者基础参数 · 贴图准备中”。
+完整 Author 到达后，来源切换重建完整材质 slot，但复用同一球体几何；不能因为 metadata Arc
+相同就漏装纹理。完整 scalar／definition overlay 不能借该根显示来源冒充闭包资格。
+Host 在安装根显示前验证真实 Anchor、当前根 key 和 view lease，Busy 通过任务唤醒或有界
+退避恢复，不持续请求前台空帧。权限、根或 lease 退休仍使来源不可用并撤掉旧像素，不能回落
+到 Saved。隐藏文档的不可用图片也在 encode 清理阶段注销，Host 需继续执行该清理阶段。
+
 ## 候选与资格
 
 `MaterialDefinitionInspector::definition_preview_candidate` 返回有界 owned typed DTO：完整 definition、

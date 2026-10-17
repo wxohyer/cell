@@ -41,6 +41,10 @@ fn gpu_author_closure_texture_draft_cancel_and_invalid_owner_lease_clear_image()
         source: MaterialPreviewSource::Author(proof.clone()),
         model: None,
     };
+    let parameters_input = MaterialPreviewInput {
+        source: MaterialPreviewSource::AuthorParameters(proof.anchor()),
+        model: None,
+    };
     let qualification = QualifiedMaterialAuthor::from_author_snapshot(&proof, lease).unwrap();
     let author = crate::material_overlay::author_tests::candidate(&proof);
     let accepted = qualification.overlay_author(&author, proof.key()).unwrap();
@@ -145,6 +149,21 @@ fn gpu_author_closure_texture_draft_cancel_and_invalid_owner_lease_clear_image()
     };
     let (_, saved_pixels) = render(&mut preview, images, &saved_input);
     let geometry = preview.studio.geometry.as_ref().unwrap().clone();
+    preview.set_material_overlay(lease, None).unwrap();
+    let (_, parameters_pixels) = render(&mut preview, images, &parameters_input);
+    assert!(Arc::ptr_eq(
+        &geometry,
+        preview.studio.geometry.as_ref().unwrap()
+    ));
+    assert!(
+        preview
+            .studio
+            .material_slot
+            .as_ref()
+            .unwrap()
+            .textures
+            .is_empty()
+    );
     preview
         .set_material_overlay(lease, Some(accepted.clone()))
         .unwrap();
@@ -162,6 +181,14 @@ fn gpu_author_closure_texture_draft_cancel_and_invalid_owner_lease_clear_image()
             .count()
     };
     let texture_changes = changed(&saved_pixels, &author_pixels);
+    assert!(
+        changed(&parameters_pixels, &author_pixels) > 500,
+        "completion replaces the actual parameter-only sphere pixels with author textures"
+    );
+    assert_eq!(
+        preview.studio.material_slot.as_ref().unwrap().textures,
+        proof.material().textures
+    );
     assert!(
         texture_changes > 500,
         "new author texture must change actual pixels: {texture_changes}"
@@ -244,6 +271,7 @@ fn gpu_author_closure_texture_draft_cancel_and_invalid_owner_lease_clear_image()
     std::fs::create_dir_all(&output).unwrap();
     for (name, pixels) in [
         ("saved", saved_pixels),
+        ("author-parameters", parameters_pixels),
         ("author-texture", author_pixels),
         ("scalar-draft", draft_pixels),
         ("cancel-author", cancel_pixels),

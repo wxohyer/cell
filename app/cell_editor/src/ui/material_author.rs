@@ -97,7 +97,9 @@ impl CellEditor {
             frame.base.writable &= self.inspector_owner == InspectorOwner::Editor;
             frame.source = source.as_ref().and_then(|input| match &input.source {
                 MaterialPreviewSource::Author(proof) => Some(proof),
-                MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => None,
+                MaterialPreviewSource::Saved(_)
+                | MaterialPreviewSource::AuthorParameters(_)
+                | MaterialPreviewSource::Draft { .. } => None,
             });
         }
         if asset.is_none()

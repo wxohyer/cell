@@ -526,6 +526,13 @@ GPU 等待不触发持续重绘，CPU 读取回执和空闲候选仍正常调度
 通用图片的 straight RGBA8、GPU 容量、复用与失败合同见
 [RGBA 图片预览与缩略图](../../render/docs/raster-images.md)。
 
+材质来源读取先封闭真实作者根 `AuthorMaterialAnchor`，以显式 `AuthorParameters` 来源显示
+该材质的基础 PBR 球；完整授权纹理闭包晚到后替换，不阻塞首个基础画面，也不把基础来源用于
+完整 Inspector／Draft 资格。每次显示资格经窄授权检查完整 project／PR、权限与前后闭合的
+作者 cursor，不重建整个 Explorer；资格查询 Busy 时暂不显示旧像素。完整读取 Busy 采用
+可取消的 16–128ms 退避和任务完成唤醒，不因重试次数变为永久错误，不持续请求前台空帧。
+非 Busy 失败保留明确诊断；来源、权限、作者身份或 View lease 退休仍清掉旧像素。
+
 双击材质球缩略图打开[材质预览器](../../docs/development/material-previewer.md)。预览页使用
 固定双灯、实际地面与材质自身贴图，支持旋转、缩放、适应、曝光和地面开关；可直接调用
 已有导入模型入口，再从列表选择自定义模型。预览配置不写作品或历史，只读项目同样可浏览。

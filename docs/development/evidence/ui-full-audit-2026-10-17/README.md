@@ -249,3 +249,22 @@ mesh上传字节均0。此为库正式Renderer路径的运行验收；整合Cell
 [材质17/186项及Metal2项](material-busy-result.json)、
 [材质资格独立复核](material-busy-independent-review.json)。
 基础来源的12.7–16.1ms、Busy解除后129.7ms是受控Core fixture时间，不是Native首像素。
+
+## 材质阶段：置前后的实际验收通过
+
+用户确认置前后，273c29799e新引擎实际双击M01材质已显示球体；
+Housing先显示明确标注的真实作者基础参数球，随后自动升级为4贴图完整作者来源，未按Retry。
+连续9次资源Pick、Housing.001回访、深层纹理Select打开/Escape均正常；
+Housing.001短暂“正在读取”不是Busy错误，随后实际截图及AX均为4贴图作者材质。
+GUI关闭该页签、正式view激活重开后仍正确显示。
+
+完整属性滚轮20帧、变化15帧，记录Layout=0，变化帧UI中位数1.263ms/最大2.844ms；
+属性滚动条拖动3帧，Layout=0，中位数4.342ms/最大6.437ms。
+91.259秒及75.180秒两段稳定空闲均0更新、0上传、0present。
+作品查询P7/D0、dirty=false。
+[实际交互、原始片段和边界](material-native-acceptance.json)。
+首次截图在双击开始约1.931秒时已显示材质；此数含工具双击/截图开销，
+不作为像素真正出现时刻。独立Core资格计时及Metal像素回读继续与Native截图区分。
+
+材质生产补修作为独立阶段提交，Project Browser拖动的一次Layout继续独立核查，
+本段不据此宣称整个UI走查已全部结束。

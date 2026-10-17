@@ -148,9 +148,33 @@ impl CellEditor {
             .request_author_material_preview(asset);
         let candidate = self.material_inspector.preview_candidate();
         let input = self.project_controller.author_material_preview_input(asset);
+        if input.is_none()
+            && let Some(parameters) = self
+                .project_controller
+                .material_parameters_preview_input(asset)
+        {
+            self.material_overlay.qualified = None;
+            self.editor_documents.set_material_source(
+                &mut self.declarative,
+                asset,
+                lease,
+                Ok((*parameters).clone()),
+            );
+            // A previous full-source Busy error must not cover an authorized
+            // same-lease root-only image. This is not a Saved fallback.
+            self.editor_documents.set_material_overlay(
+                &mut self.declarative,
+                asset,
+                lease,
+                Ok(None),
+            );
+            return;
+        }
         let current_key = input.as_ref().and_then(|input| match &input.source {
             MaterialPreviewSource::Author(proof) => Some(proof.key()),
-            MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => None,
+            MaterialPreviewSource::Saved(_)
+            | MaterialPreviewSource::AuthorParameters(_)
+            | MaterialPreviewSource::Draft { .. } => None,
         });
         let frozen = candidate.as_ref().map(|candidate| {
             self.material_overlay.candidate_source_key(
@@ -205,7 +229,9 @@ impl CellEditor {
                 MaterialPreviewSource::Author(proof) => {
                     QualifiedMaterialAuthor::from_author_snapshot(proof, lease)
                 }
-                MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => {
+                MaterialPreviewSource::Saved(_)
+                | MaterialPreviewSource::AuthorParameters(_)
+                | MaterialPreviewSource::Draft { .. } => {
                     Err("旧作者标量入口不能借用其它来源".into())
                 }
             };

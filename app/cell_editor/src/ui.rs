@@ -775,6 +775,30 @@ impl CellEditor {
             .unwrap_or(false)
     }
 
+    fn set_status_left(&mut self, text: String) {
+        let changed = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |w| {
+                w.as_any()
+                    .downcast_ref::<Workbench>()
+                    .is_some_and(|workbench| workbench.chrome().status_left != text)
+            })
+            .unwrap_or(false);
+        if changed {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.ids.workbench, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<Workbench>()
+                        .unwrap()
+                        .set_status_left(text);
+                });
+        }
+    }
+
     fn reset_global_activity(&mut self) -> bool {
         let key = Self::hierarchy_key(
             self.structure_editor
@@ -988,9 +1012,7 @@ impl CellEditor {
         {
             self.editor_documents
                 .sync_scene_residency(&self.project_controller);
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left = outcome.status;
-            });
+            self.set_status_left(outcome.status);
             return;
         }
         #[cfg(target_arch = "wasm32")]
@@ -1079,9 +1101,7 @@ impl CellEditor {
                 });
             }
         }
-        self.with_workbench_mut(|workbench| {
-            workbench.chrome_mut().status_left = outcome.status;
-        });
+        self.set_status_left(outcome.status);
         let active_status = self.project_controller.active_editor_status();
         self.declarative
             .view_model_mut()
@@ -3785,8 +3805,7 @@ impl EuiApplication for CellEditor {
                 .project_controller
                 .accept_asset_thumbnail_result(result)
         {
-            self.refresh_scene_ui();
-            self.declarative.apply_bindings();
+            self.sync_project_browser_thumbnails();
         }
         if self.thumbnail_activity.allows_background_work()
             && !self.project_controller.has_pending_operation()

@@ -2177,3 +2177,6 @@ fn browser_scroll_interest_does_not_rebind_inspector_or_render_the_frame_twice()
         authority
     );
 }
+
+#[path = "browser_scroll_input_tests.rs"]
+mod browser_scroll_input_tests;

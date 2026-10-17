@@ -343,3 +343,108 @@ fn icon_collection_excludes_offscreen_tiles_and_keeps_partial_edges() {
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fixed_viewport_paint_work_is_independent_of_directory_size() {
+    let mut measurements = Vec::new();
+    // Keep raster identities and the first 100 labels identical across directory sizes.
+    let pixels: Vec<Arc<[u8]>> = (0..100)
+        .map(|index| vec![index, 43, 157, 255].into())
+        .collect();
+    let viewport = Rect::from_min_max(Vec2::new(37., 91.), Vec2::new(877., 491.));
+    for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
+        let mut font = eui::FontAtlas::default();
+        let browser = browser(100, mode);
+        let template = browser.asset_view().items[0].clone();
+        let mut expected_counts = None;
+        for count in [100, 1_000, 10_000] {
+            // Model construction, sorting, thumbnail installation, and layout are deliberately
+            // outside the timer: this regression measures the actual bounded paint path.
+            let mut view = ProjectAssetView::new(browser.style);
+            view.set_mode(mode);
+            view.set_items(
+                (0..count)
+                    .map(|index| {
+                        let mut item = template.clone();
+                        item.key = format!("asset-{index:04}");
+                        item.label = format!("{} asset label", item.key);
+                        item
+                    })
+                    .collect(),
+            );
+            for index in 0..count {
+                view.set_thumbnail(
+                    format!("asset-{index:04}"),
+                    ProjectAssetThumbnail {
+                        pixels: pixels[index % pixels.len()].clone(),
+                        width: 1,
+                        height: 1,
+                    },
+                );
+            }
+            let size = view.measure(LayoutConstraints::loose(Vec2::new(
+                viewport.width(),
+                f32::INFINITY,
+            )));
+            view.layout(viewport.min, size);
+            let paint = |font: &mut eui::FontAtlas| {
+                let mut renderer = Renderer::new(font, None);
+                renderer.push_clip(viewport);
+                view.render(&mut renderer);
+                renderer.into_mesh()
+            };
+            // Exclude first-use glyph/font initialization and text cache population.
+            for _ in 0..3 {
+                std::hint::black_box(paint(&mut font));
+            }
+            let misses_before = font.text_layout_cache_stats().1;
+            let mut elapsed_us = Vec::new();
+            let mut counts = (0, 0, 0, 0);
+            for _ in 0..16 {
+                let started = std::time::Instant::now();
+                let mesh = paint(&mut font);
+                elapsed_us.push(started.elapsed().as_secs_f64() * 1_000_000.);
+                counts = (
+                    mesh.glyphs.len(),
+                    rendered_rasters(&mesh).len(),
+                    mesh.vertices.len(),
+                    mesh.indices.len(),
+                );
+                assert!(counts.0 > 0 && counts.1 > 0, "both names and images paint");
+                match expected_counts {
+                    Some(expected) => assert_eq!(
+                        counts, expected,
+                        "{mode:?}: screen-external entries must not grow glyph/raster/geometry output"
+                    ),
+                    None => expected_counts = Some(counts),
+                }
+                std::hint::black_box(mesh);
+            }
+            assert_eq!(
+                font.text_layout_cache_stats().1,
+                misses_before,
+                "warm paints must not discover extra screen-external labels"
+            );
+            elapsed_us.sort_by(f64::total_cmp);
+            measurements.push(serde_json::json!({
+                "mode": format!("{mode:?}"), "entries": count,
+                "glyphs": counts.0, "rasters": counts.1,
+                "vertices": counts.2, "indices": counts.3,
+                "render_into_mesh_us": { "samples": elapsed_us.len(),
+                    "p50": elapsed_us[elapsed_us.len()/2], "p95": elapsed_us[15],
+                    "min": elapsed_us[0] },
+            }));
+        }
+    }
+    let report = serde_json::json!({
+        "scope": "warm ProjectAssetView::render + Renderer::into_mesh; CPU only; debug test profile; excludes model/catalog setup, layout, first font initialization, Native/AX, and GPU upload",
+        "viewport": { "width": viewport.width(), "height": viewport.height() },
+        "measurements": measurements,
+    });
+    let json = serde_json::to_string_pretty(&report).unwrap();
+    println!("project_browser_fixed_viewport_paint={json}");
+    if let Some(path) = std::env::var_os("CELL_PROJECT_BROWSER_PAINT_PROBE_OUTPUT") {
+        std::fs::write(path, json).expect("write optional paint probe evidence");
+    }
+}

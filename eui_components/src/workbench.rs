@@ -879,6 +879,18 @@ impl Workbench {
         &self.chrome
     }
 
+    /// Status text occupies a fixed footer slot; changing it only repaints.
+    pub fn set_status_left(&mut self, text: impl Into<String>) -> bool {
+        let text = text.into();
+        if self.chrome.status_left == text {
+            return false;
+        }
+        self.chrome.status_left = text;
+        self.sync_status_bar_presentation();
+        self.dirty = true;
+        true
+    }
+
     pub fn chrome_mut(&mut self) -> &mut WorkbenchChrome {
         self.dirty = true;
         self.layout_dirty = true;

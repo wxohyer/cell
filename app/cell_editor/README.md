@@ -716,6 +716,8 @@ Browser 滚动只更新有界的可见资源兴趣，不重新投影 Inspector�
 只有像素 Arc／尺寸／保留集合真实变化才触发 Browser Paint。持续滚动期间延后磁盘缩略图
 探测和生成，停止交互后恢复；已有内存像素即时复用。组件绘制只处理严格可见区域，
 额外一行兴趣仅供预取。
+Scene/Prefab 与 UI 的 Layout/Logic 组合层只汇总活动子树的失效，隐藏逻辑层保留身份和未绘制
+更新，重新显示时再绘制；后台状态文字和 GPU 缩略图回执不会因此请求整窗布局。
 
 `ProjectBrowser` 组件已有多 source、Library/Package origin 和只读 capabilities 模型；当前
 `cell_editor` 仍只提供项目 source。未来 Library / Package 后端会把只读 source 挂载到同一个

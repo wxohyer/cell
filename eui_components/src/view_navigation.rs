@@ -163,6 +163,7 @@ pub struct ViewNavigation {
     hover: Option<usize>,
     palette: eui::ThemePalette,
     dirty: bool,
+    layout_dirty: bool,
 }
 impl ViewNavigation {
     pub fn new(model: ViewNavigationModel) -> Self {
@@ -180,6 +181,7 @@ impl ViewNavigation {
             hover: None,
             palette: eui::Theme::default().palette,
             dirty: true,
+            layout_dirty: true,
         };
         this.set_model(model);
         this.style_buttons();
@@ -283,7 +285,12 @@ impl ViewNavigation {
                 .filter(|hover| *hover == index)
                 .map(|_| axis.axis.hover_label())
                 .unwrap_or_else(|| axis.axis.default_label());
-            axis.button.set_label(label);
+            if axis.button.label() != label {
+                axis.button.set_label(label);
+                // Endpoint slots stay 20x20. Recenter the changed label locally,
+                // without asking ancestors to lay out the entire workbench.
+                axis.arrange_in_slot(axis.bounds());
+            }
             axis.button.set_hovered(hover == Some(index));
         }
     }
@@ -340,6 +347,7 @@ impl Widget for ViewNavigation {
             rect.min + Vec2::new(82., 103.),
         ));
         self.dirty = true;
+        self.layout_dirty = false;
     }
     fn hit_test_behavior(&self) -> HitTestBehavior {
         HitTestBehavior::SelfAndChildren
@@ -410,6 +418,7 @@ impl Widget for ViewNavigation {
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.palette = theme.palette;
         self.style_buttons();
+        self.arrange_in_slot(self.bounds);
         self.dirty = true;
     }
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
@@ -447,8 +456,18 @@ impl Widget for ViewNavigation {
     fn is_dirty(&self) -> bool {
         self.dirty || self.axes.iter().any(Widget::is_dirty) || self.projection.is_dirty()
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.layout_dirty {
+            eui::WidgetInvalidation::Layout
+        } else if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         for b in &mut self.axes {
             b.mark_clean();
         }
@@ -493,6 +512,126 @@ mod tests {
             })
             .unwrap()
     }
+    #[test]
+    fn hover_click_and_camera_model_changes_only_paint_fixed_slots() {
+        let nav = ViewNavigation::new(ViewNavigationModel::default());
+        let id = nav.id();
+        let x = nav.axis_button_id(NavigationAxis::PositiveX);
+        let z = nav.axis_button_id(NavigationAxis::PositiveZ);
+        let projection = nav.projection_button_id();
+        let mut scene = UiScene::new(nav);
+        assert_eq!(
+            scene.update(SIZE, UiInput::default()).timings.layout_passes,
+            1
+        );
+        let x_before = scene.with_widget(x, Widget::bounds).unwrap();
+        let z_before = scene.with_widget(z, Widget::bounds).unwrap();
+        assert_eq!((x_before.min + x_before.max) * 0.5, Vec2::new(81., 42.));
+
+        // The negative endpoint changes from an empty label to "-X". The label
+        // needs local text recentering, while its allocated endpoint slot is fixed.
+        for input in [
+            pointer(Vec2::new(23., 42.), false, false),
+            pointer(Vec2::new(23., 42.), true, false),
+            pointer(Vec2::new(23., 42.), false, true),
+        ] {
+            let frame = scene.update(SIZE, input);
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(
+                frame.mesh_changed,
+                "hover/press/release must produce fresh paint"
+            );
+            if !frame.actions.is_empty() {
+                assert!(
+                    decode(&scene, id, &frame.actions)
+                        .iter()
+                        .all(|action| *action
+                            == ViewNavigationAction::SelectAxis(NavigationAxis::NegativeX))
+                );
+            }
+        }
+        assert_eq!(scene.with_widget(x, Widget::bounds), Some(x_before));
+        assert_eq!(scene.with_widget(z, Widget::bounds), Some(z_before));
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                let nav = widget.as_any().downcast_ref::<ViewNavigation>().unwrap();
+                nav.axes[1].button.label().to_owned()
+            }),
+            Some("-X".into())
+        );
+        // Animation frames must also retain Paint classification after the input ends.
+        for _ in 0..12 {
+            let frame = scene.update(
+                SIZE,
+                UiInput {
+                    delta_seconds: 0.05,
+                    ..pointer(Vec2::new(23., 42.), false, false)
+                },
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ViewNavigation>()
+                .unwrap()
+                .set_model(ViewNavigationModel {
+                    right: [0., 0., -1.],
+                    up: [0., 1., 0.],
+                    back: [1., 0., 0.],
+                    orthographic: true,
+                    selected: Some(NavigationAxis::PositiveZ),
+                });
+        });
+        let model_frame = scene.update(SIZE, UiInput::default());
+        assert_eq!(model_frame.timings.layout_passes, 0);
+        assert!(model_frame.mesh_changed);
+        let z_rotated = scene.with_widget(z, Widget::bounds).unwrap();
+        assert_eq!((z_rotated.min + z_rotated.max) * 0.5, Vec2::new(23., 42.));
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ViewNavigation>()
+                    .unwrap()
+                    .projection
+                    .label()
+                    .to_owned()
+            }),
+            Some("正交".into())
+        );
+        // Hit testing follows the newly projected endpoint without a root layout.
+        scene.update(SIZE, pointer(Vec2::new(23., 42.), true, false));
+        let activated = scene.update(SIZE, pointer(Vec2::new(23., 42.), false, true));
+        assert_eq!(activated.timings.layout_passes, 0);
+        assert_eq!(
+            decode(&scene, id, &activated.actions),
+            [ViewNavigationAction::SelectAxis(NavigationAxis::PositiveZ)]
+        );
+        let projection_bounds = scene.with_widget(projection, Widget::bounds).unwrap();
+        let projection_point = (projection_bounds.min + projection_bounds.max) * 0.5;
+        scene.update(SIZE, pointer(projection_point, true, false));
+        let activated = scene.update(SIZE, pointer(projection_point, false, true));
+        assert_eq!(activated.timings.layout_passes, 0);
+        assert_eq!(
+            decode(&scene, id, &activated.actions),
+            [ViewNavigationAction::ToggleProjection]
+        );
+
+        // External slot changes still traverse the ordinary layout path, with stable IDs.
+        let resized = Vec2::new(152., 132.);
+        let frame = scene.update(resized, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 1);
+        let z_resized = scene.with_widget(z, Widget::bounds).unwrap();
+        assert_eq!((z_resized.min + z_resized.max) * 0.5, Vec2::new(47., 42.));
+        assert_eq!(
+            scene.with_widget(id, Widget::bounds).unwrap().size(),
+            resized
+        );
+        assert!(scene.with_widget(projection, Widget::bounds).is_some());
+    }
+
     #[test]
     fn default_front_endpoint_wins_overlap_and_all_axes_accept_keyboard() {
         let nav = ViewNavigation::new(ViewNavigationModel::default());

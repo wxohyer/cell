@@ -184,3 +184,22 @@ UI frontend167通过/1忽略、Host7通过、Editor+Showcase wasm检查通过。
 Select旧测试错误假定屏外60字符仍全生成glyph，已调整为检验可见字形与独立箭头；
 完整文本和语义值仍保留。真实Native已检查UI层级、属性、资源列表显示和滚动；
 前述冷缩略图重复Layout仍单独处理，不能由本阶段推导整轮验收完成。
+
+## 活动表面、状态栏与缩略图 GPU 回执
+
+原待实机补修现按独立阶段交付：UI/Scene Layout与Logic表面只汇总活动子树失效，
+隐藏子树保留更新债，切换时取消旧捕获/焦点；固定footer同文字不失效、变化只Paint，
+导航轴hover在固定位置局部居中；GPU缩略图结果只同步Browser兴趣与像素。
+
+真实Native已检查Scene/Layout/Logic切换、UI/Layout/Logic恢复、
+函数/变量Draft隐藏恢复与取消、页签关闭重开，以及Browser图块/列表滚轮和拖动条。
+较早包的Scene滚轮12帧/6变化帧Layout=0，变化帧UI中位数3.7725ms；
+列表12帧/6变化帧Layout=0，中位数1.350ms。
+Scene空闲19.646秒、调试暂停空闲21.569秒均0帧/0上传/0present。
+这些历史采样来自d8faa5e6引擎，最新组件库补修包的独立热滚动结果见前述阶段，
+不能混作同一二进制的严格前后实验。
+
+最终相关Host7项、components315项及共享wasm检查通过；
+保留表面回归覆盖隐藏债/捕获焦点、titlebar Draft取消与已派发写入保留，
+真实Input Collector回归检查UI/Scene各6滚轮帧0Layout且作品权威不变。
+冷图片/磁盘缩略图完成触发的另一路全局刷新仍在修正，材质Busy仍待独立验收。

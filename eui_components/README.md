@@ -185,6 +185,9 @@ side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选
 所有 Activity、Side Bar 和 Editor View 拖拽预览统一进入 EUI `DragPreview` 全局层，位于
 splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目标区域继续计算落点。
 
+Workbench 固定状态栏的 `set_status_left` 更新只 Paint，同文字不失效；
+ViewNavigation 的固定轴端点 hover 标签局部重新居中，不要求整个工作区重新布局。
+
 `ProjectBrowser` 的 Source Tree 和 Asset View 共用一份纯展示状态。两列同时显示时，Tree 只渲染
 source root 与文件夹，Asset View 只渲染 CurrentLocation 的直接子项；隐藏 Tree 后由面包屑和
 Asset View 导航，隐藏 Asset View 后 Tree 可以退化为包含资源叶子的一列模式。Tiles/List 共用

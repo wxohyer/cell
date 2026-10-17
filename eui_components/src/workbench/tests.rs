@@ -3230,3 +3230,43 @@ fn exclusive_auxiliary_respects_side_and_panel_placement_without_using_maximized
         }
     }
 }
+
+#[test]
+fn status_text_updates_only_paint_and_same_text_reuses_the_mesh() {
+    let workbench = workbench();
+    let id = workbench.id();
+    let mut scene = UiScene::new(workbench);
+    let size = Vec2::new(1200., 800.);
+    let initial = scene.update(size, UiInput::default());
+    for text in [
+        "Preview ready",
+        "A substantially longer background resource status",
+    ] {
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Workbench>()
+                    .unwrap()
+                    .set_status_left(text)
+            );
+        });
+        let changed = scene.update(size, UiInput::default());
+        assert_eq!(changed.timings.layout_passes, 0);
+        assert!(!changed.timings.base_mesh_reused);
+        assert!(changed.mesh.glyphs.len() > initial.mesh.glyphs.len());
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            assert!(
+                !widget
+                    .as_any_mut()
+                    .downcast_mut::<Workbench>()
+                    .unwrap()
+                    .set_status_left(text)
+            );
+        });
+        let repeated = scene.update(size, UiInput::default());
+        assert_eq!(repeated.timings.layout_passes, 0);
+        assert!(repeated.timings.base_mesh_reused);
+        assert_eq!(changed.mesh.glyphs, repeated.mesh.glyphs);
+    }
+}

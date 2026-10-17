@@ -149,3 +149,21 @@ Editor 二进制 SHA-256 与正式 Release 逐字节一致，外层深度严格�
 原待验收补修的独立只读复核未发现阻塞代码缺陷，见 [复核记录](pending-native-review.json)。
 这些源码继续保持未提交，直到真实 Native 交互验收完成。
 当前等待的是 macOS 磁盘访问授权，锁屏阻塞已解除；不把预验收启动和源码复核当成交互通过。
+
+## 继续实机走查：组件库残留布局债
+
+磁盘访问已获用户授权，独立 Native QA 已正常运行。较早段落中的锁屏/授权等待是历史状态。
+后续实机发现 UI 设计页的组件库没有完整消费实际 paint 的清理，滚动 Project Browser 时
+残留的 card/search/collapse 脏状态被放大成全局 Layout。修正按实际 render 消费清理，
+未绘制的隐藏子树保留债；固定几何的视觉变化为 Paint，过滤和尺寸变化仍为 Layout。
+
+独立 Release 包中的热滚动复测：真实 UI Button 选中、组件库和属性同时显示，
+53资源导入目录 List，6次滚轮输入产生12帧、6变化帧，Layout=0，
+变化帧 UI 中位数2.8475ms、最大16.586ms。旧包同组合为7变化帧、7次Layout、
+变化帧中位数10.314ms；历史与当前样本不是严格成对顺序实验，不能据此保证恒定帧率。
+[独立包与版本范围](palette-native-provenance.json)、[当前冷/热帧数据](palette-native-frame-summary.json)。
+前端完整167通过、1既有忽略；Host真实UI/Scene输入、隐藏表面、titlebar取消等7通过。
+
+首次资源加载另有10个无输入 Layout，所有滚轮输入帧本身 Layout=0；
+这是缩略图完成触发的另一条刷新链，仍在修正。材质连续切换还发现持久Busy错误，
+也在独立修复。因此本阶段只交付组件库残留债修正，整轮Native验收尚未结束。

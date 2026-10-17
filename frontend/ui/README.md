@@ -56,6 +56,11 @@ preview; dropping the document releases it even if sidebar handles remain.
 returns a typed reorder/reparent request for the Host's one Project Command.
 `hierarchy::roots` projects the author widget graph into stable keyed TreeNodes
 with the current component icons and ordered children.
+The retained component library acknowledges only controls/cards rendered in the current
+paint. Cleanup through an inactive sidebar cannot discard unpainted geometry or theme
+debt; an intervening layout, filter rebuild or input retires an old snapshot's paint
+acknowledgement. Shared author epochs change card appearance/input leases without
+requesting layout. Filter results and real width changes still measure their new rows.
 The live Workbench hierarchy and component-library mount points are declared in
 [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml) and
 [`ui/palette.eui.xml`](ui/palette.eui.xml) and contributed by this frontend's

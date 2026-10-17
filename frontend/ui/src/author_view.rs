@@ -2757,6 +2757,9 @@ impl Widget for AuthorView {
     fn mark_clean(&mut self) {
         self.local_dirty = false;
         self.painted_epoch = self.state.borrow().epoch;
+        if let Some(palette) = &mut self.palette_controls {
+            palette.mark_clean();
+        }
     }
     fn needs_frame(&self) -> bool {
         let s = self.state.borrow();

@@ -1076,3 +1076,16 @@ Main 实际 SDK4、IEEE1、宏1、certificate4、原meter5、VM直接同步求�
 不将共享wasm检查记成Chrome运行，也不把既有C3/C4 GUI改称新D2运行。同步作者与双端
 实际运行由D3/E3接续；E1/E2及D4/D5/E4尚未提前接入。原证据与范围见
 [D2精选组件记录](../evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6E1 成本工具与实例资格库存（Main接入）
+
+在D2正式提交057acbdc后仅加入原成本工具/三profile独立oracle与Web测量页，
+Main三工具构建exit0。既有Native36calls/真实Chrome18rows与同包full-byte核对
+保留原19ae release组件身份，不改挂Main或重测成本。四个最窄负向已实际闭合，
+同源码原工具的oracle/module/package错误拒绝与真实1s监督超时/directchild wait
+有原始记录，不声称新Main二进制或完整孙进程回收。
+
+本版没有Editor产品行为变化，双端GUI沿原C4实证；不把成本工具等同生产池或App收益。
+E2资格、D3/E3同步双端与后续D4/D5/E4尚未接入。范围与原件见
+[E1成本组件证据](../evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。

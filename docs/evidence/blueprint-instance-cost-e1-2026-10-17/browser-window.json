@@ -1,0 +1,95 @@
+{
+  "compiled_source": "19ae7d27",
+  "accepted_E1_windows": {
+    "e1-scalar": {
+      "monitor": "quiet-build-monitor-r02.jsonl",
+      "window_lower_UTC": "2026-10-17T04:00:20+00:00",
+      "window_upper_UTC": "2026-10-17T04:00:25.658718+00:00",
+      "polls_including_brackets": 22,
+      "first_bracketing_poll": "2026-10-17T04:00:19.769164+00:00",
+      "last_bracketing_poll": "2026-10-17T04:00:25.917316+00:00",
+      "active_build_observations": [],
+      "no_build_observed_in_bracketed_polls": true,
+      "max_poll_gap_seconds": 0.338397,
+      "continuous_no_build_proof": false,
+      "limitation": "sampled ps observation; gaps between polls can contain unobserved short activity, no hard isolation/real-time proof",
+      "lower_bound_evidence": "original Python HTTP navigation log, second-resolution floor in hostAsia/Shanghai(+08), before original page execution",
+      "upper_bound_evidence": "birth timestamp of Root saved actual visible raw report; execution/report read completed before save"
+    },
+    "e1-typed": {
+      "monitor": "quiet-build-monitor-r02.jsonl",
+      "window_lower_UTC": "2026-10-17T04:00:31+00:00",
+      "window_upper_UTC": "2026-10-17T04:00:37.179448+00:00",
+      "polls_including_brackets": 23,
+      "first_bracketing_poll": "2026-10-17T04:00:30.837897+00:00",
+      "last_bracketing_poll": "2026-10-17T04:00:37.194678+00:00",
+      "active_build_observations": [],
+      "no_build_observed_in_bracketed_polls": true,
+      "max_poll_gap_seconds": 0.297249,
+      "continuous_no_build_proof": false,
+      "limitation": "sampled ps observation; gaps between polls can contain unobserved short activity, no hard isolation/real-time proof",
+      "lower_bound_evidence": "original Python HTTP navigation log, second-resolution floor in hostAsia/Shanghai(+08), before original page execution",
+      "upper_bound_evidence": "birth timestamp of Root saved actual visible raw report; execution/report read completed before save"
+    },
+    "e1-buffer-r02": {
+      "monitor": "quiet-build-monitor-r03.jsonl",
+      "window_lower_UTC": "2026-10-17T04:03:00.429000+00:00",
+      "window_upper_UTC": "2026-10-17T04:03:10.260000+00:00",
+      "polls_including_brackets": 34,
+      "first_bracketing_poll": "2026-10-17T04:03:00.180175+00:00",
+      "last_bracketing_poll": "2026-10-17T04:03:10.365435+00:00",
+      "active_build_observations": [],
+      "no_build_observed_in_bracketed_polls": true,
+      "max_poll_gap_seconds": 0.488934,
+      "continuous_no_build_proof": false,
+      "limitation": "sampled ps observation; gaps between polls can contain unobserved short activity, no hard isolation/real-time proof",
+      "window_evidence": "Root actual page create/report-read UTC bounds from original e1-buffer-r02-window.json",
+      "accepted_raw": "e1-buffer-raw-r02.json"
+    }
+  },
+  "old_buffer_excluded": {
+    "monitor": "quiet-build-monitor-r02.jsonl",
+    "window_lower_UTC": "2026-10-17T04:00:42+00:00",
+    "window_upper_UTC": "2026-10-17T04:00:49.262031+00:00",
+    "polls_including_brackets": 27,
+    "first_bracketing_poll": "2026-10-17T04:00:41.862592+00:00",
+    "last_bracketing_poll": "2026-10-17T04:00:49.413268+00:00",
+    "active_build_observations": [
+      {
+        "utc": "2026-10-17T04:00:45.933958+00:00",
+        "monotonic_ns": 92604487575541,
+        "active_builds": [
+          {
+            "pid": 15033,
+            "stat": "R",
+            "cpu_percent": 1.2,
+            "comm": "/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/cargo"
+          }
+        ]
+      }
+    ],
+    "no_build_observed_in_bracketed_polls": false,
+    "max_poll_gap_seconds": 0.321351,
+    "continuous_no_build_proof": false,
+    "limitation": "sampled ps observation; gaps between polls can contain unobserved short activity, no hard isolation/real-time proof",
+    "accepted_for_cost": false,
+    "raw_retained": "e1-buffer-raw.json",
+    "reason": "coarse pagewindow contains Cargo; actual overlap with173ms timedrows is unknown, new boundedr02 used instead"
+  },
+  "whole_r02_had_Cargo": [
+    {
+      "utc": "2026-10-17T04:00:45.933958+00:00",
+      "monotonic_ns": 92604487575541,
+      "active_builds": [
+        {
+          "pid": 15033,
+          "stat": "R",
+          "cpu_percent": 1.2,
+          "comm": "/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/cargo"
+        }
+      ]
+    }
+  ],
+  "sampling_not_continuous_isolation": true,
+  "no_E3_claim": true
+}

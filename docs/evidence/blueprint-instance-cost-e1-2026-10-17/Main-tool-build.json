@@ -1,0 +1,44 @@
+{
+  "Main_base": "057acbdc",
+  "phase": "E1 only",
+  "argv": [
+    "cargo",
+    "build",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_blueprint_function_wasm",
+    "--features",
+    "native-process-profiles",
+    "--example",
+    "native_instance_baseline",
+    "--example",
+    "instance_baseline_fixtures",
+    "--bin",
+    "cell-function-runner"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "env": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_NET_OFFLINE": "true",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Main-D2-gates/tmp"
+  },
+  "exit": 0,
+  "elapsed_seconds": 10.922870791997411,
+  "source_equal": true,
+  "source_hashes": {
+    "blueprint_function_wasm/Cargo.toml": "c9429dd9806f6c000d8f842242e3b6d278a63071cdd3f41445f6fd79d7ecfcff",
+    "blueprint_function_wasm/README.md": "692ce1841d4d78b7fd54bb16f5003cced9460a73c6660308c3db55f96cf11afb",
+    "blueprint_function_wasm/docs/instance-baseline-e1.md": "ecfa12d3189101424f78dcb0624a13786b7d56e76b65cf3e1191a5defd6342e5",
+    "blueprint_function_wasm/examples/instance_baseline_fixtures.rs": "59a685d66557bec9e20d646bff85ccdd6eb871a60faa43722503cf1af4fcbc6d",
+    "blueprint_function_wasm/examples/native_instance_baseline.rs": "d7be0a7572a58e8ce2b043142c962344abd756252e5668085c466114a82ed60d",
+    "blueprint_function_wasm/examples/run_instance_baseline.py": "c2d029345b9a7a717afb9bf1b61368de1f551f4f0d30b895ebea25222ed5b526",
+    "blueprint_function_wasm/web/README.md": "fe2af17d6439a65321974cc700fb065545d41a69353203256abfa4af9dbeaad2",
+    "blueprint_function_wasm/web/instance-baseline.html": "41ae880a62789ea23c3751da1930a3eb054cb15d0451589ce6471fa95520a95a",
+    "blueprint_function_wasm/web/instance-baseline.js": "7fb1407d82ff4250f8627a1cbc19baf699cd0e238fcd5faa60415ccc33729f73"
+  },
+  "log_sha256": "1e996e760404b8225a4816f337a61f7aa9687f8d80c08a9b226bb67f3b6e6962",
+  "cost_samples_reexecuted": false
+}

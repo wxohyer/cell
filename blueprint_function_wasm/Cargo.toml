@@ -55,6 +55,10 @@ required-features = ["native-backend"]
 name = "native_buffer_vector_probe"
 required-features = ["native-backend"]
 
+[[example]]
+name = "native_instance_baseline"
+required-features = ["native-process-profiles"]
+
 [[bin]]
 name = "cell-function-fault-peer"
 path = "src/bin/cell-function-fault-peer.rs"

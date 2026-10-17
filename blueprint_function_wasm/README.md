@@ -52,6 +52,10 @@ profile 层重验。`process-fault-peer` 提供独立故障驱动；正式 B2c �
 OS sandbox。协议、截止、复制预算、回收限制与中心命令见
 [Native 进程监督 C1](docs/native-process-c1.md)。
 
+M6E1 的独立成本 harness、真实观测口径与下一版资格库存见
+[实例成本基线与资格合同](docs/instance-baseline-e1.md)。本版只引入成本工具与受限资格清单，
+不开放生产实例池；真实组件运行记录保留其原发布/源码身份。
+
 ## 执行与所有权
 
 Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。

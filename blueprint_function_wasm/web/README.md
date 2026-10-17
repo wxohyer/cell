@@ -1,5 +1,10 @@
 # WASM Web task host
 
+M6E1 adds the standalone `instance-baseline.html?plan=fixtures/scalar/plan.json` harness.
+It observes this unchanged executor's fresh Workers, checks exact raw oracle bytes and preserves
+real timing limits. It does not enable a pool. Candidate status, staging and Native cross-check
+requirements are documented in [the E1 baseline contract](../docs/instance-baseline-e1.md).
+
 `runner.js` exports `WasmTaskExecutor`; `worker.js` is its trusted, same-origin worker script.
 Neither module depends on the editor, ProjectSession or Blueprint Widgets. The composition root owns
 one executor per project/owner scope and closes it when that scope ends. Task/Run suspension must not

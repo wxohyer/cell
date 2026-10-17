@@ -1,0 +1,158 @@
+{
+  "task": "只读定位 Native UI List 首次拖动后单帧延迟 Layout",
+  "baseline": {
+    "cwd": "/Volumes/App/worktrees/1a7f/Cell",
+    "branch": "codex/project-browser-immediate-delete",
+    "head": "7519b0bacef049b7bdf7ce1b87f9bf6c6fb1226a",
+    "working_tree": "有既存未提交材质与 typed pixel 改动；未修改生产文件",
+    "constraints": [
+      "未跑 Cargo",
+      "未操作 GUI",
+      "未提交"
+    ]
+  },
+  "conclusion": {
+    "confirmed_defect": false,
+    "attribution": "现有聚合帧日志不能确定 Layout owner；不得归因 Escape、Titlebar、字体或冷像素",
+    "confidence": "已核对源码失效边界；具体触发者未观察"
+  },
+  "observed": {
+    "log": "complete-ui-list-thumb-frames.log",
+    "line": 30,
+    "timestamp": "2026-10-17T03:11:15Z",
+    "input_events": 0,
+    "layout_passes": 1,
+    "ui_ms": 19.35,
+    "layout_ms": 5.064,
+    "previous_line": 24,
+    "previous_input_events": 3,
+    "glyphs": [
+      1119,
+      1118
+    ],
+    "vertices": [
+      1893,
+      1969
+    ],
+    "next_atlas_upload_bytes": 524288,
+    "later_frame_line": 36,
+    "later_layout_passes": 0,
+    "root_additional_evidence": "Root 报告 complete-ui-cancel-only-frames.log 中 Escape 后仅一个更新帧、0 Layout；此处未另做 GUI 采样"
+  },
+  "measurement_boundaries": [
+    {
+      "source": "eui_winit/src/lib.rs:2402,2427,2435",
+      "fact": "ui_timings 在 app.process_frame 前从 UiFrame 保存；同条日志 vertices/glyphs 来自 process_frame 后 FrameOutput。timings 与最终 mesh 可能属于两次不同阶段。",
+      "implication": "glyph 少1和vertices多76不能直接指认该次 Layout owner；process_frame 可另调用 render 而未合并到 ui_timings。"
+    },
+    {
+      "source": "render/src/ui/mesh_renderer.rs:1118,1232",
+      "fact": "atlas_upload_bytes 同时累加 R8 glyph atlas 与 RGBA image atlas dirty-region 上传。",
+      "implication": "524288 字节不证明字体来源变化，也不能排除图片/图标 atlas。"
+    },
+    {
+      "source": "eui/src/widgets/scene.rs:773,1431,1490",
+      "fact": "layout_passes 为初始树/size失效、逐输入后布局以及 advance_frame 后布局的和。",
+      "implication": "input_events=0 仍可能是此前留下的 Layout 失效或 update_frame 请求；日志未记录 owner 和来源分支。"
+    },
+    {
+      "source": "eui/src/widgets/scene/composition.rs:216,318",
+      "fact": "render 可独立布局；资源 texture version 变化的 refresh_resource_dirtiness 只置 scene dirty，不直接置 Layout。",
+      "implication": "atlas 变更本身没有在此处必然触发 Layout 的路径。"
+    }
+  ],
+  "reviewed_paths": [
+    {
+      "name": "Escape Inspector local cancel",
+      "sources": [
+        "app/cell_editor/src/ui.rs:4002",
+        "frontend/ui/src/inspector_rows.rs:900,912,962,985",
+        "eui/src/widgets/text_input.rs:153,161,1318"
+      ],
+      "facts": "Cancel 清 presentation、恢复当前字段、retire edit、request_focus canvas；TextInput set_text_silent/retire_edit_session 只置 dirty，不置 layout_dirty。finish_cancelled_blurs 仅清集合。",
+      "status": "未发现专用延迟 Layout 定时器或确定缺陷；不能因此排除其它 full refresh 改变展示值"
+    },
+    {
+      "name": "Inspector exact-presentation gate",
+      "sources": [
+        "frontend/ui/src/inspector_rows.rs:86,206,222,751",
+        "app/cell_editor/src/ui.rs:1718,4700"
+      ],
+      "facts": "完整 snapshot/focus/project revision/theme 相同且无 pending/color/cancelled-blur时只读复用；Cancel 清 presentation、焦点变化可使下一次真实 sync 走 reducer。固定相同 Label/set_text 值不置Layout。",
+      "status": "真实 target/value/error/geometry变化仍可合法改行或尺寸；日志未含这些字段，未定位触发者"
+    },
+    {
+      "name": "Titlebar gate and mutation",
+      "sources": [
+        "app/cell_editor/src/ui/titlebar.rs:11,621",
+        "app/cell_editor/src/titlebar_toolbar.rs:161,316,320,504",
+        "eui/src/widgets/button.rs:123,186,602"
+      ],
+      "facts": "同owner/model在可变Scene访问前presents复用。enabled变化本身Button只Paint；同label无Layout，几何style相同无Layout。Toolbar分组或preferred_size变化才自置Layout，owner替换新控件会布局。",
+      "status": "测试按钮disabled→enabled不能单独证明Layout。模型owner/status空非空/actions label/group变化才需进一步核对。未发现Escape专属延迟gate"
+    },
+    {
+      "name": "Images / Thumbnails typed completions",
+      "sources": [
+        "app/cell_editor/src/ui.rs:1007,1551,1582",
+        "app/cell_editor/src/project_controller/images.rs:511,581",
+        "app/cell_editor/src/project_controller/asset_thumbnails.rs:746,860",
+        "eui_components/src/project_browser/asset_view.rs:148"
+      ],
+      "facts": "本轮两类生产poll完成都构造typed pixel outcome；真正PR变化置model_changed走full。pixel-only只同步Browser/image/status，thumbnail setter只Paint。interest仅调度。",
+      "status": "未发现这两类普通成功/失败完成遗漏typed；不能把外部PR发现应有的full降级成pixel-only"
+    },
+    {
+      "name": "Other/generic outcomes still full",
+      "sources": [
+        "app/cell_editor/src/project_controller.rs:4587,4730,4758",
+        "app/cell_editor/src/project_controller/read_tasks.rs:182",
+        "app/cell_editor/src/ui.rs:1120,1133,4730"
+      ],
+      "facts": "model/recipe/material等预览仍有自己的结果；recent项目、browser-state warning、cancelled_reads_drained generic状态可走full sync。取消后台read drain合并多个lane，最终返回无typed类别的“取消的后台读取已退出”。full会sync structure/Inspector/commands/scene。",
+      "status": "存在候选路径，不等于实际发生，更不等于必然Layout；须有该帧outcome及真实展示diff证据才可归因"
+    },
+    {
+      "name": "Other Layout request sources",
+      "sources": [
+        "eui/src/widgets/collapse.rs:588,802",
+        "eui_components/src/project_browser/mod.rs:613",
+        "frontend/ui/src/author_view.rs:2764,2785"
+      ],
+      "facts": "Collapse运动可在0输入的update_frame请求Layout；Browser未完成rename随滚动可Layout，普通无rename缩略图Paint；UI Design作者canvas update_frame默认无Layout。",
+      "status": "只作为最窄排查列表，当前记录没有证明Collapse/rename活跃"
+    }
+  ],
+  "narrow_reproduction": [
+    {
+      "step": 1,
+      "action": "保持当前UI Design和真实Button选择，Browser停同一位置；单独新建文本Draft并Escape，然后不滚动采样至settle。",
+      "observe": "逐帧Layout及AX字段恢复，保持authorSnapshot相同；Root已报告一次Cancel-only0Layout，继续使用该证据。"
+    },
+    {
+      "step": 2,
+      "action": "完全settle后同一Browser位置、同一上下两个端点重复两次相同滚动条拖动；记录每次按下前和释放后的帧，保留不输入等待段。",
+      "observe": "若只有第一次0输入Layout则缩小为首次可见资源/atlas/迟到状态；若warm也稳定复现则优先纯视图或持久失效源。不能只按带输入帧统计。"
+    },
+    {
+      "step": 3,
+      "action": "分别在无Draft与已经Cancel的settle状态重复相同warm拖动。",
+      "observe": "不更改面板、窗口尺寸、List/Tile模式或实际滚动端点，避免可见行内容差异成为混杂。"
+    },
+    {
+      "step": 4,
+      "action": "若确有重复异常，下一版在单独诊断build加入owner级invalidation快照和outcome分类，先保留当前生产冻结。",
+      "observe": "同时标记 app.update 前/后、process_frame 前/后；Layout记录 size_changed/initial_tree/transaction/post_interaction，WidgetId+类型；outcome标类别/flags；atlas分glyph/image字节。只记录展示元数据，不记录密码或作者正文。"
+    }
+  ],
+  "not_verified": [
+    "未运行Cargo/GUI/额外性能测试",
+    "未证明该03:11:15帧出现任何具体outcome或owner变动",
+    "未对其它任务wasm-bindgen负载作本任务归因",
+    "没有为孤立42.509ms峰声称安静机器结果"
+  ],
+  "memory_use": {
+    "source": "MEMORY.md:85-94",
+    "purpose": "仅用于区分历史visible-region验收与本轮实际帧证据；当前源码已另核对"
+  }
+}

@@ -223,3 +223,29 @@ graphics完整68通过，EUI完整650通过/1既有忽略；实际Apple M4/Metal
 mesh上传字节均0。此为库正式Renderer路径的运行验收；整合Cell新包仍正在构建，
 不将它等同全部面板实际交互通过。
 [详细审计与内存权衡](clip-followup-audit.md)、[计数、门禁与原始日志哈希](clip-followup-report.json)。
+
+## 最新整合包与尚未结束的 Native 验收
+
+原构建被源边界补修及随后会话中断停止，未把中断包计为通过。
+最终整合 Release 重建7分17秒完成，深度严格签名通过；
+[最新包来源](complete-native-provenance.json)记录实际273c29799e引擎，
+包含尚未提交的冷像素分流和材质Busy补修。生产冻结后只改了cfg(test)回归文件，
+没有再改生产代码；实际运行的包不是早先e02或d8引擎。
+
+[当前分层门禁与未通过项](native-partial-status.json)：
+新包UI Design+真实Button属性+组件库+53资源List冷滚动123帧，记录的update Layout=0；
+热滚动12帧Layout=0，但保留42.509ms峰值，期间另一个本机任务wasm-bindgen约94% CPU，
+不能把此时延作为安静机器的严格对比，也不能擅自归因该峰值。
+中文粘贴Draft经滚动保留，Escape恢复“按钮”；前后作品查询快照逐字段完全相同，P7/D1、dirty=false。
+紧接的拖动段83帧含1个未定位Layout，尚未完成完全稳定状态下的重复拖动，
+[只读边界复核](native-layout-review.json)未确认生产缺陷，也未把该样本删掉。
+
+窗口随后多次Occluded，电脑控制工具返回noWindowsAvailable；
+已请求用户把Cell UI Audit Final置前，不绕过系统锁屏或修改安全设置。
+因此新包的材质首图、连续切换、属性和稳定滚动、空闲刷新最终验收仍未完成，
+本轮不能宣称全部交互已通过，也未提前提交剩余两项生产补修。
+
+已完成的独立证据：[冷像素完整同输入回归](cold-preview-projection-evidence.json)、
+[材质17/186项及Metal2项](material-busy-result.json)、
+[材质资格独立复核](material-busy-independent-review.json)。
+基础来源的12.7–16.1ms、Busy解除后129.7ms是受控Core fixture时间，不是Native首像素。

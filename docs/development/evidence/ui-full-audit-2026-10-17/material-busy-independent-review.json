@@ -1,0 +1,213 @@
+{
+  "kind": "independent_read_only_review",
+  "baseline": "current working tree; production still freezing",
+  "files": [
+    {
+      "path": "app/cell_editor/src/project_controller/material_author_preview.rs",
+      "sha256": "6621e99fd18109629628b0b7d28e6b8360977c4297d1b755e93d5f2727e5ea44",
+      "bytes": 35130
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/material_author_preview_boundary_tests.rs",
+      "sha256": "5d319478da439c3b9500d40a67cdce00448fd05c76796c409d8c5e9b96e223a3",
+      "bytes": 34468
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/read_tasks.rs",
+      "sha256": "206899fab435b8144212034f853785106ccbf2ecac4a9274246c153ee01e6100",
+      "bytes": 14039
+    },
+    {
+      "path": "app/cell_editor/src/project_controller.rs",
+      "sha256": "32f15b31717129d3bc9ed79bac1e91ce125fb3348f60abfeb8e05e5a9f8a06dc",
+      "bytes": 214183
+    },
+    {
+      "path": "app/cell_editor/src/ui/material_overlay.rs",
+      "sha256": "5ee55b04901d14c5c231db9fa520b17c9ed0bcd55c96eefbd0e4dcca08f2e701",
+      "bytes": 10219
+    },
+    {
+      "path": "app/cell_editor/src/ui/material_author.rs",
+      "sha256": "d2905f08c30e03ecc57b670eaf7940ff7d2837bfca96dcc6c0726ad8dfcd3b25",
+      "bytes": 7118
+    },
+    {
+      "path": "frontend/asset_preview/src/material_data.rs",
+      "sha256": "7dfc8cb20bc70a54cebee69655fba3cf405c4874654ce934ede56f8ec65d502e",
+      "bytes": 7567
+    },
+    {
+      "path": "frontend/asset_preview/src/material_preview.rs",
+      "sha256": "e69c212df4c0eea5383e776870a8ac6b3608372803d5e8cec2a686102b4580f6",
+      "bytes": 36048
+    },
+    {
+      "path": "frontend/asset_preview/src/material_document.rs",
+      "sha256": "eb53fb94c6af230bb01d18d1e68b3f68e1761c6f8d6bf981161ab8681d18f30e",
+      "bytes": 28744
+    },
+    {
+      "path": "editor/scene/src/author_material_anchor.rs",
+      "sha256": "0da0966c9460ad75fa6ce0350f6799a92ebd0f66af6adbc4e30fc598bd59e437",
+      "bytes": 6221
+    },
+    {
+      "path": "project/src/read_retry.rs",
+      "sha256": "7bca0b275d898591f9fbcae23939fef45666f7267b1d3830ca379fa23f77f6c2",
+      "bytes": 4766
+    },
+    {
+      "path": "project/src/open.rs",
+      "sha256": "9b55050db00e2eef8dbc865584aea05b6eb6476c12ffa22bc5486486aed1382f",
+      "bytes": 87607
+    },
+    {
+      "path": "project/src/asset_query.rs",
+      "sha256": "2c2223c5bc34be939fdf4d567636a9660a79f09323ded9c949b64438b4e103ed",
+      "bytes": 22096
+    },
+    {
+      "path": "project/src/session_port.rs",
+      "sha256": "fe2b0353c65885befee9b04aeec190deb26a806a4eb620add18847721eb51a79",
+      "bytes": 37213
+    },
+    {
+      "path": "project/src/web_session.rs",
+      "sha256": "c4e838de35f356c78d3217ab44e495877191f1ce27a8edc96c05c1a506ba3a95",
+      "bytes": 84542
+    }
+  ],
+  "scope": "root-only AuthorParameters -> full Author; current proof/permission Busy; cancellation and worker backoff; frontend stage qualification",
+  "blocking_findings": [],
+  "checked_no_additional_blocker": [
+    "AuthorParameters uses sealed AuthorMaterialAnchor; root loader checks metadata/fingerprint/authority twice and complete strict root key",
+    "frontend root-only source has no snapshot resources or texture view, strips render-only extension groups and texture bindings; not accepted as full Author or Draft qualification",
+    "full source installation retains closure authorization, exact source/session/cache owners, immutable author body pointer/fingerprint, model choice and generation",
+    "completion waker persists across both worker stages; normal read and actual Busy backoff do not request foreground poll while task pending",
+    "Busy round loops through shared cancellable immutable-read retry: 16/32/64/128 ms sleeps, max 128 ms between cancellation checks; only Busy retries, no write application",
+    "cancel/change source retires parameter/full holders, cancels immutable worker and drains retained reply/read slot; stale result checks remain"
+  ],
+  "unverified": [
+    "No Cargo or Native/GPU/UI run performed by reviewer",
+    "Adversarial Busy during synchronous identity/permission query not run by reviewer",
+    "Reviewer has not measured root-only first-render latency or Busy idle-frame counts; material agent/Root own runtime evidence",
+    "Files may change after recorded SHA; any repair requires delta re-review"
+  ],
+  "review_history": [
+    {
+      "files": [
+        {
+          "path": "app/cell_editor/src/project_controller/material_author_preview.rs",
+          "sha256": "619e79968672a796badd4557f7a6e3d81f220fa29e4ce3e839e21f9829a4ab54",
+          "bytes": 35229
+        },
+        {
+          "path": "app/cell_editor/src/project_controller/material_author_preview_boundary_tests.rs",
+          "sha256": "ea9f0dd4adbb3d32e92b05ae7ce4b3d9eabe9331b138395bb4e969fbd9a5c33e",
+          "bytes": 29092
+        },
+        {
+          "path": "app/cell_editor/src/project_controller/read_tasks.rs",
+          "sha256": "206899fab435b8144212034f853785106ccbf2ecac4a9274246c153ee01e6100",
+          "bytes": 14039
+        },
+        {
+          "path": "app/cell_editor/src/project_controller.rs",
+          "sha256": "32f15b31717129d3bc9ed79bac1e91ce125fb3348f60abfeb8e05e5a9f8a06dc",
+          "bytes": 214183
+        },
+        {
+          "path": "app/cell_editor/src/ui/material_overlay.rs",
+          "sha256": "5ee55b04901d14c5c231db9fa520b17c9ed0bcd55c96eefbd0e4dcca08f2e701",
+          "bytes": 10219
+        },
+        {
+          "path": "app/cell_editor/src/ui/material_author.rs",
+          "sha256": "d2905f08c30e03ecc57b670eaf7940ff7d2837bfca96dcc6c0726ad8dfcd3b25",
+          "bytes": 7118
+        },
+        {
+          "path": "frontend/asset_preview/src/material_data.rs",
+          "sha256": "7dfc8cb20bc70a54cebee69655fba3cf405c4874654ce934ede56f8ec65d502e",
+          "bytes": 7567
+        },
+        {
+          "path": "frontend/asset_preview/src/material_preview.rs",
+          "sha256": "e69c212df4c0eea5383e776870a8ac6b3608372803d5e8cec2a686102b4580f6",
+          "bytes": 36048
+        },
+        {
+          "path": "frontend/asset_preview/src/material_document.rs",
+          "sha256": "eb53fb94c6af230bb01d18d1e68b3f68e1761c6f8d6bf981161ab8681d18f30e",
+          "bytes": 28744
+        },
+        {
+          "path": "editor/scene/src/author_material_anchor.rs",
+          "sha256": "0da0966c9460ad75fa6ce0350f6799a92ebd0f66af6adbc4e30fc598bd59e437",
+          "bytes": 6221
+        },
+        {
+          "path": "project/src/read_retry.rs",
+          "sha256": "7bca0b275d898591f9fbcae23939fef45666f7267b1d3830ca379fa23f77f6c2",
+          "bytes": 4766
+        }
+      ],
+      "blocking_findings": [
+        {
+          "id": "busy-getter-cannot-prove-own-gate",
+          "priority": "high",
+          "path": "app/cell_editor/src/project_controller/material_author_preview.rs",
+          "line": 238,
+          "finding": "material_parameters_preview_input returns previous root Anchor on any author_material_preview_intent Busy while read_in_flight. A running/backing-off worker does not establish ownership of whichever metadata/cursor/permission gate returned Busy; unchanged cached bytes/session/selection cannot replace a fresh cursor and root-view authorization check.",
+          "scenario": "complete root Anchor, keep full worker pending/backing off, revoke root permission or change author cursor externally, force an earlier authority query to return Busy; getter takes Busy fallback instead of withholding prior Anchor.",
+          "coverage_gap": "current tests busy_author only affect immutable author document reads; current Explorer/cursor/authorization remain available, so policy and cursor negative tests do not exercise this fallback.",
+          "notified": [
+            "/root",
+            "/root/review_material_preview"
+          ]
+        }
+      ],
+      "note": "initial read before accepted narrow repair"
+    }
+  ],
+  "resolved_findings": [
+    {
+      "id": "busy-getter-cannot-prove-own-gate",
+      "status": "resolved_in_source",
+      "repair": "no Busy fallback; only fresh intent equality returns an Anchor; cached source can remain stored while not eligible"
+    },
+    {
+      "id": "terminal-full-read-error-hidden-by-parameters",
+      "status": "resolved_in_source",
+      "repair": "state.error.is_some() withholds parameter source, preserving original visible error/retry path"
+    },
+    {
+      "id": "parameter-cursor-not-closed-after-authorization",
+      "status": "resolved_in_source",
+      "repair": "author_material_preview_intent repeats session.author_cursor() after strict root authorization and rejects changed cursor; Busy propagates and root-only getter returns None"
+    }
+  ],
+  "explorer_removal_equivalence": {
+    "status": "no blocker",
+    "reason": "Native Explorer projection derives project and generation from the same Core state/revision; existing bound authorize_asset_views strictly validates project, full PR, existence, recovery state and principal asset.view policy. Native authorization and edit_cursor use try_lock; Web uses try_borrow and extra external-generation guard. Removing full Explorer construction preserves these checks plus explicit active-document binding and cursor; no new protocol.",
+    "performance_claim_limit": "Blocking lock and whole-tree construction are source-confirmed; reviewer made no timing profile and does not attribute the 66ms peak."
+  },
+  "review_status": "source review complete; no remaining blocker at recorded SHA; tests and Native acceptance owned by material agent/root",
+  "delta_review": {
+    "controller_sha256": "6621e99fd18109629628b0b7d28e6b8360977c4297d1b755e93d5f2727e5ea44",
+    "checks": [
+      "No unqualified Busy fallback remains",
+      "Terminal full-source error withholds root-only source so existing visible error/retry path wins",
+      "Explorer reconstruction removed without losing Core project/full PR/asset existence/recovery/principal authorization checks",
+      "Cursor closed after authorization; failure/Busy/mismatch cannot yield an Anchor",
+      "No Saved authority or full texture/Draft proof borrowed from root-only preview"
+    ],
+    "test_source_only": [
+      "busy_fresh_authority_query_never_reuses_an_old_parameter_permission covers warm no-Explorer counters, closing cursor Busy, authorization Busy and real policy retirement",
+      "terminal_complete_source_error_is_not_disguised_as_parameters_loading retains error visibility",
+      "existing root-only/full upgrade, cancellation, same-PR cursor change and cold return cases remain"
+    ],
+    "runtime_result_claim": "Reviewer ran no tests, Cargo or GUI and did not attribute a measured 66ms peak to the removed lock"
+  }
+}

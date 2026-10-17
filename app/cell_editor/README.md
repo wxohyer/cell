@@ -1151,3 +1151,5 @@ first/cold及五值/StopSave，现已完成实际收证：新Run79bd5a5cbd4b/087
 监督exit0、原作者/StopSave精确；旧02c68窗口与r02呈现异常保持原来源，未定因，不据后继
 成功宣称修复。当前身份、组件scope和待补字段见
 [本版证据](../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
+
+M6C4已最小接入可信Native helper资源策略：Job前降低并回读CORE/CPU/FD，macOS非root另限NPROC；原deadline、授权、FIFO和reap信用不变。原88产品经Native2891源码等价保留身份，原组件/controls及两轮Native实际首冷/StopSave/正常exit0分别继承；GUI父RLIMIT与失败71未实测，不称完整OS沙箱。Web按9059有效输入继承C3d同14产品及其新字节Actorfirst/cold，无变化不新Trunk。最终Main review/commit仍待Root，D/E未因此关闭。见[资源策略](../../blueprint_function_wasm/docs/native-process-resource-policy.md)和[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。

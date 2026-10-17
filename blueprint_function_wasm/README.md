@@ -195,3 +195,7 @@ Main C3d已最小接入，保留最新Host wrapper和早期所有修补；Native
 闭包相等只允许按原组件/产品身份复用，不等于新跑。C4差异受实际Native owner cfg和独立bin
 目标排除，不能只按文件名推断。本轮固定Web产品的新Actor字节版本窗口收据仍待Root完成，
 未提前接C4/DE，也不将旧呈现异常归因为已修复。
+
+## Native helper可信启动资源策略
+
+M6C4仅在专用runner的Job前安装CORE/CPU/FD及macOS非root NPROC策略，设置/回读失败exit71；保留原更严格继承、wall/fuel与reap。原signed88来源/实际组件及两轮Native证据按scope继承，父GUI RLIMIT、failure71及完整沙箱未验证。Wasm目标不编入这三Native路径，继续继承C3d产品，不重复Trunk。源码合同与限制见[资源策略](docs/native-process-resource-policy.md)，[精选证据](../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)保留原source/产品身份。

@@ -1,4 +1,5 @@
 //! Opt-in C1 Unix supervisor. No Runtime/Project authority and no production ABI switch.
+pub mod resource_policy;
 use crate::{
     ValidatedModule, controlled_animator as animator, controlled_host as host,
     controlled_number as number, process_protocol as wire,

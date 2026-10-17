@@ -1,0 +1,113 @@
+{
+  "Native": [
+    {
+      "case": "native-r01",
+      "stage": "complete",
+      "Run": "bprun:01a147ed-e416-70d0-abe8-009f1ce02c0f",
+      "PID": 10212,
+      "instance": "66185a76-3cd6-48eb-bbe8-b346a6e17da6",
+      "query_checks": 8,
+      "five_Console_values": [
+        "0",
+        "0.25",
+        "0",
+        "4.049849100410938",
+        "5.599935635924339"
+      ],
+      "normal_exit": 0
+    },
+    {
+      "case": "native-cold-r01",
+      "stage": "complete",
+      "Run": "bprun:01a147f0-bb43-7542-8049-f2262388331d",
+      "PID": 11425,
+      "instance": "e903cae6-38c7-409d-ac3e-d1891aff16ab",
+      "query_checks": 8,
+      "five_Console_values": [
+        "0",
+        "0.25",
+        "0",
+        "4.900449126958847",
+        "7.253761909902096"
+      ],
+      "normal_exit": 0
+    }
+  ],
+  "same88helper_same77QA_and_copy": true,
+  "each_session_Query_StopSave_history_cursor_exact": true,
+  "crosssession_cursor_equal_not_claimed": true,
+  "formal_empty_startup": {
+    "first_machine_empty_state": {
+      "active_view": null,
+      "author_state_source": "document.query",
+      "observation_kind": "workbench_view_state",
+      "pending": false,
+      "personal_breakpoint_write_enabled": false,
+      "project": null,
+      "session_generation": 0,
+      "write_enabled": false
+    },
+    "both_launch_env_only_automation_write": true,
+    "both_formal_copy_open_completed": true,
+    "cold_machine_empty_snapshot": "not supplied; do not reuse first snapshot as cold observation"
+  },
+  "visual_scope": "scope-note overrides first template: each only1runtime screenshot, two objects +5Console samples, not temporal motion",
+  "CUA_timeout_reset": {
+    "source": "Root direct report",
+    "actions": "read/focus/observe only, no Run replay",
+    "journal_each_Run_start_count": 1,
+    "not_claimed": "no newUI operation trace manufactured"
+  },
+  "resource_scope": {
+    "original9cd_suite4": "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/component-feedback-r01/summary.json",
+    "original9cd_raw4": "same summary separate raw records, never sum as8tests",
+    "current_signed88_controls2": "both emptyJob return70, trusted startup/readback before decoder, no validguest test from those controls",
+    "parent_limits": "Python test launcher parent before/after only, not GUI App PID",
+    "actual_GUI_App_RLIMIT": "not observed",
+    "actual_GUI_policy_failure71": "not observed; no injection,70!=71",
+    "full_OS_sandbox_RSS_AS_Linux": "not proven"
+  },
+  "Web": "only original C3d exact target/asset closure inheritance; original Editor results separate, no fresh C4Browser or GUI run",
+  "external_originals": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/original-references.json",
+  "Main_C4_source_base": "020c5e7fb17c322ef653004fb4093a1513e42e35",
+  "actual3path_results": {
+    "Main_base": "020c5e7fb17c322ef653004fb4093a1513e42e35",
+    "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/main-c4-preintegration-r01/Main-C4-three-Native.patch",
+    "patch_sha256": "b8f861494491f51bbbcedc3dfc9ad1a4736f372e37174c8410c8fcc3a79d3cd8",
+    "paths": [
+      {
+        "path": "blueprint_function_wasm/src/process/resource_policy.rs",
+        "actual_after_sha256": "e61f1f6c1bb3de367de11fd8faf2b358f35092e1f9b49fd0406b75c4c8aeb9a0",
+        "exact_original_C4product": true
+      },
+      {
+        "path": "blueprint_function_wasm/src/process/mod.rs",
+        "actual_after_sha256": "37138ad16148ad7e2390602e9f1c0ffd720b0108dd1090f1ac761e1b8116960c",
+        "exact_original_C4product": true
+      },
+      {
+        "path": "blueprint_function_wasm/src/bin/cell-function-runner.rs",
+        "actual_after_sha256": "232702665bfef74335d03944d43486ccc7e5a6e076a566803d450459969659e5",
+        "exact_original_C4product": true
+      }
+    ],
+    "Native_Wasm_preintegration_references_preserved": true,
+    "index_not_changed": true,
+    "no_Cargo_or_audit_rerun": true
+  },
+  "Native_effective_input_count": 2891,
+  "Native_effective_hash": "fef6ff5fedc2c8aa439efde8e7e06e385258f06bb9328a353079c0a303ef2987",
+  "Wasm_effective_input_count": 9059,
+  "Wasm_effective_hash": "ed09f8cbe755611b3525fc0b85be3d7bfaf60904e111788755e99adb1b4e8a0d",
+  "original_C4_automated_scope": {
+    "profiles": 10,
+    "SDK": 5,
+    "AppRisk": {
+      "scalar": 12,
+      "Host": 2,
+      "Number": 2,
+      "Actor": 3
+    },
+    "not_new_Main_run": true
+  }
+}

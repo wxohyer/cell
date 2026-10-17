@@ -1054,3 +1054,11 @@ reload+正式Open完整project验证。每轮只有一runtime帧，不claim时�
 不称新Main构建；原02c68候选窗口、r02Native未接受异常仍独立。当前本阶段继承身份与本机
 实际窗口证据已齐，待Rootreviewcommit；未提供的专项、Linux/OS边界与其它M6阶段不关闭。详见
 [本版证据](../evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
+
+## 2026-10-17 M6C4 可信helper资源策略（Main接入，待Root最终review）
+
+在C3d正式提交020c5e7f后仅接入三Native生产路径及本版文档。固定策略在Job/Engine/线程前降低并回读限制，失败封闭；父App无该生产调用，原IPC、deadline、业务grant/FIFO及实际reap信用保持。Native2891源码/配置与原signed88产品有效闭包等价，不为cfgtest独立mod排序重编App；原profiles10、SDK5、App风险19、资源suite4/raw4及signed88空Jobcontrols2各保留原scope。
+
+Root两Native首轮/新进程cold均complete、监督exit0、五Console采样及每轮8完整Query/Stop/validated空Save/会话history-cursor保持；cold独立机器empty-state未提供，单runtime帧不称时序运动。controls返回70不是失败71，Python父limit读数不是GUI App RLIMIT。硬内存、FD/子孙/文件网络完整沙箱、Linux及GUI failure71仍不claim。Web9059有效输入与同14fixed产品不变，沿C3d新字节first/cold继承，不做无变化Trunk/Chrome重跑。
+
+当前仅本阶段源码/证据待Root复核提交，不把组件或正常业务运行扩写为全部M6/DE完成。见[C4证据](../evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。

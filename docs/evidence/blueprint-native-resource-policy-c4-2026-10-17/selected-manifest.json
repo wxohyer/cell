@@ -1,0 +1,123 @@
+{
+  "files": [
+    {
+      "path": "selected/native/empty-startup-launch-cold-r01/launch-receipt.json",
+      "bytes": 705,
+      "sha256": "625693076714bbefd53a098dad2bf3a0a66d0c29a7b52f292dc6fcd285166c24",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/empty-startup-launch-cold-r01/launch-receipt.json"
+    },
+    {
+      "path": "selected/native/empty-startup-launch-cold-r01/process-exit.json",
+      "bytes": 96,
+      "sha256": "c4446954cf7f9da76453e779b045f2bfaf92419f2240ae3bdd136cdddfdc6726",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/empty-startup-launch-cold-r01/process-exit.json"
+    },
+    {
+      "path": "selected/native/empty-startup-launch-r01/launch-receipt.json",
+      "bytes": 549,
+      "sha256": "f3a337a7f2e8613de467ef68345369537e9650944de1bba20ad4a9ddc0b680b4",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/empty-startup-launch-r01/launch-receipt.json"
+    },
+    {
+      "path": "selected/native/empty-startup-launch-r01/process-exit.json",
+      "bytes": 96,
+      "sha256": "3336133c661553118996f904fbf808f52a0438c9d71054d83981864ba57b4104",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/empty-startup-launch-r01/process-exit.json"
+    },
+    {
+      "path": "selected/native/empty-startup-source-proof.json",
+      "bytes": 1758,
+      "sha256": "539254e8de3a5dc83ad80fbd1a3226c158a7dfae2c7287f7b186a883162947cd",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/empty-startup-source-proof.json"
+    },
+    {
+      "path": "selected/native/first-actual-empty-state.json",
+      "bytes": 289,
+      "sha256": "60af2a1312973eed61dd9f1391b42ec4bea962dfe2741ce4e20caeecb9341c6a",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/first-actual-empty-state.json"
+    },
+    {
+      "path": "selected/native/native-cold-r01/actual-run-output.jpeg",
+      "bytes": 327213,
+      "sha256": "aa0ac91e8218e3bbdd2b76d13a47523c11f1bd4990838f8aca521ff64c4203bd",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-cold-r01/actual-run-output.jpeg"
+    },
+    {
+      "path": "selected/native/native-cold-r01/cold-query-transition.json",
+      "bytes": 495,
+      "sha256": "e73c626df25cbeda5933c585fc271015ab57589122ee7e76acd3e74d46b5f043",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-cold-r01/cold-query-transition.json"
+    },
+    {
+      "path": "selected/native/native-cold-r01/compact.json",
+      "bytes": 15486,
+      "sha256": "a338633e9a9e0e6e1625c914a3f59b58b9b7dabc8019ee6ab9cafa3a0465d962",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-cold-r01/compact.json"
+    },
+    {
+      "path": "selected/native/native-cold-r01/root-ui-proof.json",
+      "bytes": 949,
+      "sha256": "f339f728fe528606bddf9f65bcd19e883f3397a52b3a379cf22483c7adac67e0",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-cold-r01/root-ui-proof.json"
+    },
+    {
+      "path": "selected/native/native-cold-r01/stopped-saved.jpeg",
+      "bytes": 331530,
+      "sha256": "c42b85bd85807895a83401cf6dd86aa5ea5234c7c5a97d6da5d5de7e2e9fd210",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-cold-r01/stopped-saved.jpeg"
+    },
+    {
+      "path": "selected/native/native-r01/actual-run-output.jpeg",
+      "bytes": 335139,
+      "sha256": "511d848f9b43a3d507ac7258d240e1223fd438742d1e1e312df4df95d02b3d24",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-r01/actual-run-output.jpeg"
+    },
+    {
+      "path": "selected/native/native-r01/compact.json",
+      "bytes": 15767,
+      "sha256": "8eb87d964872a5474ea9c1b1188519900275287a6b3c16fcf3da92b818038053",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-r01/compact.json"
+    },
+    {
+      "path": "selected/native/native-r01/root-ui-proof.json",
+      "bytes": 927,
+      "sha256": "c9d21eeac2eb9e31472a959db5df98a58e68fbc5c673f64bea37a181d7e6e454",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-r01/root-ui-proof.json"
+    },
+    {
+      "path": "selected/native/native-r01/root-ui-scope-note.json",
+      "bytes": 463,
+      "sha256": "cece2c290ed3427e648fd040c4cda4899faf0c764032c2e711afd7d59eaa0730",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-r01/root-ui-scope-note.json"
+    },
+    {
+      "path": "selected/native/native-r01/stopped-saved.jpeg",
+      "bytes": 331715,
+      "sha256": "7ef5da7bcf2f7a963026ed3cb2c9774b598240326edda7a70feb6aec3330935a",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/native/native-r01/stopped-saved.jpeg"
+    },
+    {
+      "path": "selected/controls/component-reuse-proof.json",
+      "bytes": 1480,
+      "sha256": "b30396452f461b5f19d150a5c4787b2b005302256ec3fd833a16b5f1f22fa4dc",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/controls/component-reuse-proof.json"
+    },
+    {
+      "path": "selected/controls/original9cd-component-and-raw-summary.json",
+      "bytes": 4434,
+      "sha256": "ce260d054552a906c48502bb1ed747546c2eb89cf2e7cade77bbad5505bab733",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/controls/original9cd-component-and-raw-summary.json"
+    },
+    {
+      "path": "selected/controls/signed88-two-startup-controls.json",
+      "bytes": 3539,
+      "sha256": "a5019108200afd4416b23226f52f33d8a70e054bb837b0da16cab432bae22324",
+      "original_selected": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01/selected/controls/signed88-two-startup-controls.json"
+    }
+  ],
+  "count": 19,
+  "bytes": 1372630,
+  "source_external_prep": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c4-closeout-prep-r01",
+  "all_selected_copies_byte_exact": true,
+  "large_raw_logs_journals_binaries_not_copied": true
+}

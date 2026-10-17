@@ -1,0 +1,26 @@
+{
+  "run": "bprun:01a147ed-e416-70d0-abe8-009f1ce02c0f",
+  "console_values": [
+    "0",
+    "0.25",
+    "0",
+    "4.049849100410938",
+    "5.599935635924339"
+  ],
+  "label_mapping": {
+    "first_B": {
+      "component": "scenecomponent:01a1472d-4895-7aa1-90fc-aec6fa603079",
+      "entity": "sceneentity:01a1472d-464c-7961-81d7-ec9ab996fb2f",
+      "kind": "component"
+    },
+    "seek_A": {
+      "component": "scenecomponent:01a1472d-44b7-7861-84cd-1c74a2eea4ce",
+      "entity": "sceneentity:01a1472d-4288-7641-8dec-876ad88af9d7",
+      "kind": "component"
+    }
+  },
+  "evidence": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c4/center-native-driver-prep-r01/runs/native-r01/actual-run-output.jpeg"
+  ],
+  "visual_assessment": "Actual sameRun two separate animated objects visible; poses changed during running; delayed values are actual samples, not a claim of exact 2s timing or simultaneous sampling."
+}

@@ -11,9 +11,12 @@ WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。
 [阶段进展](../docs/development/blueprint-function-library-progress.md)。
 
 2026-10-18：D4/D5/E4 已分别交付并合并至 `15e7ad2c`；以下各阶段保留其交付时的能力边界，
-其中“后续接入”不表示该能力当前仍未实现。E5a 合并产品作用域分源回归与双端实际已完成，E5b 成本比较
-后继独立交付，尚未关闭 M6；见[E5a 证据](../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)
-与[M6 收尾范围](../docs/development/blueprint-function-library-m6-plan.md#2026-10-18-收尾分版)。
+其中“后续接入”不表示该能力当前仍未实现。E5a合并产品作用域分源回归与双端实际已完成并提交`5693864b`；
+E5b新的Native/真实Chrome同包App十二行与pair核对已通过，见[App成本](../app/cell_editor/docs/sync-instance-cost.md)
+与[E5b证据](../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
+批准的M6五类受限方案实现与验证已完成，见[范围矩阵](../docs/development/blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)；
+五个正式样本不证明Release或稳定全产品收益，Fresh继续默认、Qualified显式。旧memory ABI不因此获得复用资格，
+Native2ms/Web4ms、原权威/账本/退池政策不变。[E5a证据](../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)保持其准确产品来源。
 
 M6D2 的正式独立 Number Function profile、SDK 源语言、精确原包证书与 VM 累计计费入口见
 [同步 Number Function 合同](docs/sync-number-function-d2.md)。Main 本阶段 Native 组件16项与

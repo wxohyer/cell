@@ -14,7 +14,11 @@ Native ColdFix在同Codex user-data/qualified下正常Quit0后冷开同B，P4/D1
 cold0/Stop及OS Copy295B通过。两个初wait退役窗口错误保留，同原Open后继completed/pendingfalse，未重发。
 Webr02作用域与r03Copy分源，18项相关绿也保各source/binary，不叠旧13或改挂旧后端矩阵。
 原合并 A 按钮与原 E4 撤权结果保留原产品范围，不增重复窗口项或重标来源。
-E5b 公平成本比较另版执行，不能从功能结果、实例计数或 Web4ms 政策推出性能收益。
+E5a已独立提交`5693864b`；E5b [App成本比较](sync-instance-cost.md)已完成新Native/真实Chrome
+各十二行及严格pair，详见[E5b证据](../../../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
+两端均Fresh创建6对Qualified创建1/复用5；仅每模式五个正式样本，Native复用VM advance
+p95为0.276459ms，高于Fresh0.191917ms。保持Fresh默认/Qualified显式，不从计数、
+Web4ms政策或backend中位数推出稳定全产品或Release收益；原样本继续绑定原产品来源。
 
 Native 在进程启动前读取 `CELL_SYNC_REUSE`：未设置或 `fresh` 为默认，`qualified-one-slot` 为显式选择。
 Web 在页面启动时从 URL 读取 `sync_reuse`，例如 `/?sync_reuse=qualified-one-slot`；缺省或 `fresh` 使用 Fresh。

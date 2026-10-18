@@ -1,7 +1,7 @@
 # 蓝图函数库实施里程碑
 
 > 2026-10-15 历史快照：M0–M5 已完成实现与分阶段验收；用户已批准继续 M6 五类全部能力及[实施方案](blueprint-function-library-m6-plan.md)，当时 M6A 实施中。当前逐版结果见[阶段进展](blueprint-function-library-progress.md)，历史待办不表示当前功能缺失。
-> 2026-10-18 当前：D4、D5、E4 已提交，E5a 合并产品作用域回归与双端实际已完成，E5b 成本比较后继独立交付；整个 M6 尚未关闭。
+> 2026-10-18 当前：M6五类批准的受限方案实现与验证已完成；E5a作用域修补/双端实际已提交`5693864b`，E5b新Native/Chrome同包App成本与回退决定本次独立交付，见[范围矩阵](blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)。Fresh保持默认，五样本不称Release或稳定全产品收益，原失败与未测范围保留。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -22,7 +22,7 @@
 | M3 Bytes 和批量算法 | M2A | Bytes 正式值与 store、预算、staging 接纳、窄整数/f32、gzip/gunzip | 数据跨节点传递、解压上限、取消回收和峰值预算双端通过 |
 | M4 复合类型扩展 | M3 | LibraryType 来源、derive/声明、Record/List/tag Enum、复合值校验 | 类型身份不伪造；同形不同来源拒绝；大小深度与复制一致 |
 | M5 发布与产品验收 | M2A；交付范围含 Bytes/复合类型时再依赖 M3/M4 | 精确闭包发布、离线发行、故障恢复、性能与 UI 报告 | 干净 Native/Web 环境、无全局缓存、缺包/升级/回退验收 |
-| M6 后续能力 | 用户已确认五类全做；方案已批准并逐版实施 | 同步 WASM Function、可捕获错误、额外 Host、进程隔离、实例优化 | 各已提交阶段按原证据成立；E5a 分源回归与双端实际已完成，E5b 成本比较后继独立交付，尚不关闭 M6 |
+| M6 后续能力 | 用户已确认五类全做；方案已批准并逐版实施 | 同步 WASM Function、可捕获错误、额外 Host、进程隔离、实例优化 | 批准受限范围实现与逐版验证已完成；E5a已独立提交，E5b同包App成本/回退判定本次交付，准确证据与未测限制见[收口矩阵](blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵) |
 
 最早可交付的产品范围为 M1A + M2A + 对应 M5：标量函数库，内置 Function 与外部 Task。
 带真实字节压缩的版本再完成 M3 与相应 M5；M4 不作为首个标量版本的强制前置。

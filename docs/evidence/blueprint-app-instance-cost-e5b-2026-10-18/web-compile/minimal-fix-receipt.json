@@ -1,0 +1,18 @@
+{
+  "scope": "Web-test compile repair only; production and Native active cost code unchanged",
+  "changes": [
+    {
+      "path": "app/cell_editor/src/sync_reuse_cost_web_tests.rs",
+      "before_sha256": "179c696d42ca55258a690b8705e024132ab715c7b336c83c5bb331c5c129de59",
+      "after_sha256": "6793aec440945b9bae0a4e9a85a9e3d817309b2424c4f684e4d167d7321a6bf3"
+    },
+    {
+      "path": "app/cell_editor/src/ui/recovery_integration.rs",
+      "before_sha256": "d0cb2459b29009afb42975cdbb904473d2c311d8fd4870b915c81702a7421cd4",
+      "after_sha256": "01742b02cf740ad2bc2b1fb1136a529dd377c833cd7aae7330568599077d1ef2"
+    }
+  ],
+  "patch_sha256": "b4a5172f076a9feca3d29128252538b66db200db5b616f653d5b96f6a7530ab6",
+  "cargo_run": false,
+  "buildtree_mutation": false
+}

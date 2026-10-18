@@ -1,0 +1,68 @@
+{
+  "scope": "one actual Native App cost test; no retry or budget change; Native debug profile, not release-performance conclusion",
+  "actual_test": [
+    1,
+    0,
+    0
+  ],
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/logs/Native-cost-once.json",
+  "gate_sha256": "8d841675848e681270aceaa97e1be834114d34c6eb873d05f0fc5eef516c3ad0",
+  "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/logs/Native-cost-once.log",
+  "raw_log_sha256": "0ff854eede5d41d2155e0fe78d384e7cb34ee9d0c496fce1be568877f4fa470a",
+  "source_and_binary_equal": true,
+  "source_after_sha256": "90686724881756a1649d449296a2c8b397d2231b218dc0a42dc08720124d9eef",
+  "binary_sha256": "bc102c27d06e1fdcc9bed89a31a13dcdfb51fb485dd4069c27763d33b4f12329",
+  "report": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/report-r01/app-native.json",
+  "report_sha256": "368430ac2ad2ae668ddd0041f7a186d61bfa0bbdffb1aad5d31be3e336e83e40",
+  "report_passed": true,
+  "rows": 12,
+  "warmup_per_mode": 1,
+  "measured_samples_per_mode": 5,
+  "instances_before_revoke": {
+    "fresh": {
+      "completed": 6,
+      "created": 6,
+      "discarded": 6,
+      "idle": 0,
+      "reused": 0
+    },
+    "reuse": {
+      "completed": 6,
+      "created": 1,
+      "discarded": 0,
+      "idle": 1,
+      "reused": 5
+    }
+  },
+  "budgets": {
+    "advance_wall_ms": 2,
+    "instruction_budget": 8192,
+    "poll_interval": 256,
+    "budget_initial": {
+      "gas": 1000000,
+      "initialization_units": 512000000,
+      "output_bytes": 8192
+    },
+    "epoch_anchor": "once-per-driver-epoch"
+  },
+  "archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/report-r01/identity.cellfn",
+  "archive_sha256": "05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+  "QA": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/report-r01/ReuseQA.cell",
+  "QA_files": 37,
+  "QA_manifest": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/QA-file-manifest.json",
+  "QA_has_lease_lock": false,
+  "formal_close_and_source_lease_absence_assertions_passed": true,
+  "TMPDIR_empty_after_temp_fixture_drop": true,
+  "load_context": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/actual-once-receipt.json",
+  "no_full_machine_silence_claim": true,
+  "before_build_processes": [],
+  "after_build_processes": [],
+  "Native_build_main": "idle/hold",
+  "not_run": [
+    "retry",
+    "Web",
+    "GUI",
+    "budget changes",
+    "E5a repack"
+  ]
+}

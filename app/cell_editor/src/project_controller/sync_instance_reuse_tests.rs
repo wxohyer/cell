@@ -379,7 +379,7 @@ fn formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority() {
     let mut reuse = Rig::new(reuse_input);
     assert_ne!(fresh.run.observe().run, reuse.run.observe().run);
     let mut rows = Vec::new();
-    for index in 0..6 {
+    'samples: for index in 0..6 {
         let input = index as f64 + 0.125;
         for arm in if index % 2 == 0 {
             ["fresh", "reuse"]
@@ -391,7 +391,23 @@ fn formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority() {
             } else {
                 &mut reuse
             };
-            let (actual, metrics, advance_ms) = rig.call(variable, input);
+            // Preserve the first rejected real App call before failing the test.
+            // This does not retry, renew a budget, or turn a failed row into timing data.
+            let call = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                rig.call(variable, input)
+            }));
+            let (actual, metrics, advance_ms) = match call {
+                Ok(value) => value,
+                Err(error) => {
+                    let message = error
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| error.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                        .unwrap_or_else(|| "non-string App call panic".into());
+                    rows.push(serde_json::json!({"index":index,"warmup":index==0,"mode":arm,"input_bits":format!("{:016x}",input.to_bits()),"expected_bits":format!("{:016x}",e3::independent_identity_oracle(input).to_bits()),"passed":false,"error":message}));
+                    break 'samples;
+                }
+            };
             let expected = e3::independent_identity_oracle(input).to_bits();
             assert_eq!(actual.to_bits(), expected);
             assert_eq!(metrics.reused, arm == "reuse" && index != 0);
@@ -404,7 +420,8 @@ fn formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority() {
         assert_eq!(fresh.stats().idle_instances, 0);
         assert_eq!(authority(&controller), before);
     }
-    let report = serde_json::json!({"schema_id":"cell.app_sync_reuse_compare","schema_version":1,"stage":"M6E4-candidate-unmeasured","platform":"Native","identity":e3::release_identity(&release),"source":entry.package_source,"warmup":1,"samples_per_mode":5,"rows":rows,"instances":{"fresh":stats(fresh.stats()),"reuse":stats(reuse.stats())},"scope":"same original E3 archive and input bits; real Project/VM; timing excludes prepare/compile; no default-enable decision"});
+    let passed = rows.len() == 12 && rows.iter().all(|row| row["passed"] == true);
+    let report = serde_json::json!({"passed":passed,"cost_plan":"M6E5b-app-pair-v1","root_asset":asset,"input_variable":variable,"advance_wall_ms":2,"instruction_budget":8192,"poll_interval":256,"epoch_anchor":"once-per-driver-epoch","budget_initial":{"initialization_units":512000000,"gas":1000000,"output_bytes":8192},"schema_id":"cell.app_sync_reuse_compare","schema_version":1,"stage":"M6E4-candidate-unmeasured","platform":"Native","identity":e3::release_identity(&release),"source":entry.package_source,"warmup":1,"samples_per_mode":5,"rows":rows,"instances":{"fresh":stats(fresh.stats()),"reuse":stats(reuse.stats())},"scope":"same original E3 archive and input bits; real Project/VM; timing excludes prepare/compile; no default-enable decision"});
     println!("M6E4_APP_REPORT={report}");
     let export = std::env::var_os("CELL_SYNC_REUSE_QA_REPORT").map(std::path::PathBuf::from);
     if let Some(destination) = export.as_ref() {
@@ -435,6 +452,16 @@ fn formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority() {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
+        let closed = controller.close_project();
+        assert!(
+            closed.error_code.is_none(),
+            "formal export close: {closed:?}"
+        );
+        while controller.has_pending_operation() || controller.has_pending_recovery_for_test() {
+            settle(&mut controller);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
         drop(controller);
         let source = directory.path().join("Blueprint.cell");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -457,6 +484,10 @@ fn formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority() {
         }
         copy(&source, &destination.join("ReuseQA.cell"));
     }
+    assert!(
+        passed,
+        "first App rejection retained in M6E4_APP_REPORT/export"
+    );
 }
 #[test]
 fn owner_retirement_terminal_gate_and_new_run_do_not_relabel_idle_instances() {

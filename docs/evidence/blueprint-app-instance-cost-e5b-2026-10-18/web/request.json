@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/wasm-bindgen-test-runner",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/App-E5b-cost-host-no-dwarf.wasm",
+    "sync_reuse_cost_web_tests::actual_web_app_fresh_and_qualified_cost_same_saved_release",
+    "--nocapture"
+  ],
+  "env": {
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/tmp",
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CHROMEDRIVER": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/chromedriver-155",
+    "WASM_BINDGEN_TEST_TIMEOUT": "120",
+    "WASM_BINDGEN_TEST_ADDRESS": "127.0.0.1:18306",
+    "NO_HEADLESS": null,
+    "NO_COLOR": "1",
+    "PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools:/Users/wcr/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path:/Users/wcr/.codex/tmp/arg0-macos/codex-arg0oVQRjO:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override:/Users/wcr/.local/bin:/Users/wcr/.unity/bin:/Users/wcr/.cargo/bin:/Users/wcr/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/Applications/ChatGPT.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+  },
+  "headless": "standard runner default, NO_HEADLESS unset; ChromeDriver creates independent temporary profile",
+  "build_processes_before": [],
+  "fixture_sha256": "9713c45a2859b459d3028c7882f7caae30fcacb27045fbfe3d95c9f7e60d51df",
+  "binary_sha256": "7b61b9318e7628cdd4e13ada690802cf307fb47401280880f90cfee6a5d9faef",
+  "source_sha256": "34688a75c24ef919e6707cef4795765610b755bfdbb4aceb3a84f4c4f3817e26",
+  "runtime_budget": "original4ms/8192; no retry/strip/new source/flags",
+  "installed_chrome": "155.0.8059.82",
+  "driver_version": "ChromeDriver 155.0.8059.84 (5869fe313571d75152b77813cf0a4ee26a4e6df0-refs/branch-heads/8059@{#1303})"
+}

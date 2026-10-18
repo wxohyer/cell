@@ -2,7 +2,7 @@
 
 > 2026-10-11 开始实施；分支 `codex/blueprint-function-library`，起点 `5730aef2`。
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
-> 当前结论（2026-10-17）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
+> 2026-10-17 早期阶段快照（以下原状态保留）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
 > 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
 > M6A compute Task 捕获、Inspector Bridge 和 M6B1 受控诊断 Task 已完成双端验收；
 > M6B2a 已完成同Owner UI数值绑定、正式授权与双端实际验收；最终全量原红和修后模块结果分列；
@@ -12,9 +12,10 @@
 > 上述M6早期快照保留；2026-10-17本轮D4/D5必要流程已提交，E4后端双端及共享Console最终双端实际已完成，
 > 详见文末对应阶段。路线图其它能力不据此关闭，冷首2ms拒绝与性能结论限制保持。
 
-2026-10-18 当前收尾为 E5a 合并产品的项目/授权作用域实际验收，以及 E5b 同发布成本比较。
-两版分别采集证据、同步文档和提交；E5a 已完成本版分源回归与双端实际，E5b 后继独立收口，M6 保持开放。
-范围见[M6 收尾分版](blueprint-function-library-m6-plan.md#2026-10-18-收尾分版)。
+2026-10-18 当前：批准的M6五类受限方案实现与逐版验证已完成。E5a分源作用域/双端实际已独立
+提交`5693864b`；E5b新的Native/真实Chrome同包App各十二行及pair核对通过，本次独立交付。
+Fresh保持默认、Qualified显式，五正式样本不称Release或稳定全产品收益。当前范围及原限制见
+[批准范围矩阵](blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)；下方历史记录不倒写。
 
 ## 2026-10-13 基线同步
 
@@ -1222,3 +1223,35 @@ pendingfalse，未重发Open，不宣首次wait无错误。Webr02完成A→B den
 r03仅补必要mount0/Stop和Copy，Root OS回读295B匹配新a15f，TabClipboard空不当产品失败。
 七Rust格式及格式基线由Root实际通过，文档/差异结果随本版证据记录；见[E5a最终证据](../evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
 E5b 的真实性能比较另版推进，不因本版功能验收关闭整个 M6 或宣称复用收益。
+
+
+## 2026-10-18 M6E5b App同包成本与Fresh回退判定
+
+E5a已单独提交`5693864bf54d230b2f78fee4b93cdc82a0e58b93`。本版仅测试/工具与文档，不改生产遥测、
+公开GUI、预算、作者格式或默认开关。Native沿原正式Project/Run/AppHost/VM；Web以同一正式保存37文件
+副本的只读ProjectCore适配走原准备与AppHost/VM，每样本独立RAF/driver epoch。不是物理GUI帧成本。
+Native2ms/Web4ms、8192/poll256、一次锚定和同epoch不续期保留，完整原包/source/独立IEEE754 oracle、
+逐调用收费及累计ledger均通过严格pair。每模式warmup1+正式5；Fresh创建6/丢弃6，Qualified创建1/复用5。
+
+| 本轮观察（ms） | Fresh p50 | Qualified p50 | Fresh p95/max | Qualified p95/max |
+| --- | ---: | ---: | ---: | ---: |
+| Native backend total | .021542 | .006917 | .054042 | .014458 |
+| Native VM advance | .153042 | .144666 | .191917 | .276459 |
+| Web backend total | .065 | .025 | .2 | .025 |
+| Web VM advance | .25 | .205 | .61 | .27 |
+
+Native复用VM尾部更差；五样本、Debug/web-dev与不同平台时钟不构成Release或稳定全产品收益。
+保持Fresh默认、Qualified显式，不算跨平台倍率。原NativeABB/Webr02样本不改挂后继E5a项目预检、
+lifecycle receipt、Recent准入与UI Copy修补；这些不在原cost tick/只读Web准备路径。
+
+新Native实际1/0、Chrome r02实际1/0/0/6filtered、两端各十二行和最终pair均通过。原Web首编
+519.77秒/101及最窄test-only修复保留；原1.19GB Host LoadingWasm 396.95秒超时/零realm报告，
+不是guest4ms拒绝，不推断绝无guest指令。经完整section/header/payload SHA证明，仅移除六个Host
+DWARF custom派生92,229,829B后，独立ChromeDriver155/profile单轮成功；不是guest性能优化。
+原typed-ID与HeadlessChrome UA工具拒绝也保留，原报告不修改。最终八组Python工具门不叠历史轮；
+导出器五合成控制与正式37文件导出分列。Root最终四test-only Rustfmt与格式基线76/79已0，
+仅最终文档/差异门按本次提交前收据记录，不重跑构建、成本或窗口。
+
+精确源码/产品/原失败和31份精选原件见[E5b证据](../evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)，
+测量口径见[App成本](../../app/cell_editor/docs/sync-instance-cost.md)。批准范围的受限完成与未测限制见
+[M6矩阵](blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)，不扩大任意Host/类型/旧ABI池或完整OS沙箱。

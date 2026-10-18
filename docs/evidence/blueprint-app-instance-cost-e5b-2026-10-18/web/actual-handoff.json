@@ -1,0 +1,135 @@
+{
+  "schema": "cell.e5b.actual_browser_handoff.v1",
+  "created_utc": "2026-10-17T17:26:55.494204+00:00",
+  "result": "actual 1 passed / 0 failed / 0 ignored / 6 filtered; one original realm JSON report; no repeated attempt",
+  "execution": {
+    "scope": "single original App actualChrome cost invocation; no automatic retry",
+    "start_utc": "2026-10-17T17:26:09.329280+00:00",
+    "elapsed_seconds": 9.933937750000041,
+    "exit": 0,
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/wasm-bindgen-test-runner",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/App-E5b-cost-host-no-dwarf.wasm",
+      "sync_reuse_cost_web_tests::actual_web_app_fresh_and_qualified_cost_same_saved_release",
+      "--nocapture"
+    ],
+    "source_equal": true,
+    "build_processes_before": [],
+    "build_processes_after": [],
+    "no_full_machine_silence_claim": "old GUI may remain; only build-process guard checked",
+    "binary_sha256_after": "7b61b9318e7628cdd4e13ada690802cf307fb47401280880f90cfee6a5d9faef",
+    "request_sha256": "d3e155d65a5088e7c84f1c4a0f0edbd106601e6ae9213f96122c07f1d5e3f2b6",
+    "stdout_sha256": "ba73721d5259740b9ec0b38260fd2c2353c0b2a75d6c7f87a51b216c67ff9241",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "realm_reports": 1,
+    "fixture_sha256": "9713c45a2859b459d3028c7882f7caae30fcacb27045fbfe3d95c9f7e60d51df",
+    "app_browser_json_sha256": "3e090a84bc58f2b3f6faa76bee8b0936349a76abae0bd0ba7b8b0965069f20e2",
+    "identity_cellfn_sha256": "05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130"
+  },
+  "report": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/app-browser.json",
+    "bytes": 6731,
+    "sha256": "3e090a84bc58f2b3f6faa76bee8b0936349a76abae0bd0ba7b8b0965069f20e2"
+  },
+  "identity": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/identity.cellfn",
+    "bytes": 2146,
+    "sha256": "05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130"
+  },
+  "proof": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/host-dwarf-only-proof.json",
+    "bytes": 10949,
+    "sha256": "9e54d83918671219610b8052f7be6c90e8e3a57a62915ee1fd8a2f94fbab91c4"
+  },
+  "preparation": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/preparation-receipt.json",
+    "bytes": 2600,
+    "sha256": "917955ac3aad1fc52e63ce9ea87327c4739f828e54e82e2feed79418dc653443"
+  },
+  "stdout": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/stdout.log",
+    "bytes": 7320,
+    "sha256": "ba73721d5259740b9ec0b38260fd2c2353c0b2a75d6c7f87a51b216c67ff9241"
+  },
+  "stderr": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/stderr.log",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "request": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/request.json",
+    "bytes": 2468,
+    "sha256": "d3e155d65a5088e7c84f1c4a0f0edbd106601e6ae9213f96122c07f1d5e3f2b6"
+  },
+  "result_metadata": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/result.json",
+    "bytes": 1406,
+    "sha256": "177d491d161c32d747629da66cc819126979fa7a51bd5acb632dd2b5595cbbb7"
+  },
+  "fixture": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-http-fixture-r01/fixture.json",
+    "bytes": 12677,
+    "sha256": "9713c45a2859b459d3028c7882f7caae30fcacb27045fbfe3d95c9f7e60d51df"
+  },
+  "native_report": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-native/report-r01/app-native.json",
+    "bytes": 8660,
+    "sha256": "368430ac2ad2ae668ddd0041f7a186d61bfa0bbdffb1aad5d31be3e336e83e40"
+  },
+  "webdriver_capabilities": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/webdriver.json",
+    "bytes": 275,
+    "sha256": "cc69486bbefc51f8a5e949e78c31904d60f8ca91012dd6e7b6aa83295fe43739"
+  },
+  "report_summary": {
+    "rows": 12,
+    "all_ieee_bits_exact": true,
+    "samples_per_mode": 5,
+    "warmup_per_mode": 1,
+    "instances": {
+      "fresh": {
+        "completed": 6,
+        "created": 6,
+        "discarded": 6,
+        "idle": 0,
+        "reused": 0
+      },
+      "reuse": {
+        "completed": 6,
+        "created": 1,
+        "discarded": 0,
+        "idle": 1,
+        "reused": 5
+      }
+    },
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+    "advance_wall_ms": 4,
+    "instruction_budget": 8192,
+    "poll_interval": 256,
+    "native_report_sha256": "368430ac2ad2ae668ddd0041f7a186d61bfa0bbdffb1aad5d31be3e336e83e40",
+    "identity": {
+      "archive_sha256": "sha256:05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+      "certificate_binding": "sha256:ab69ab9d19a3bf1f7d0aec28d8c6cd06050959002119cb76fd3fa8af81f048e3",
+      "module_digest": "sha256:3a59d85f9a3529b0424a8e4c2f6459a5a36f93ac4fb8cfd1c99612a229e10575",
+      "oracle": "independent Rust finite identity / canonical zero; compare complete f64 IEEE754 bits",
+      "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+      "profile": "cell.sync-number.v1",
+      "work_unit": "one synchronous numeric call",
+      "work_units": 1
+    }
+  },
+  "owned_chrome_processes_after": [],
+  "unchanged_scope": [
+    "source/flags/guest package/budget not changed",
+    "Host derived file only removed .debug_ custom sections; not guest optimization",
+    "original r01 Host LoadingWasm timeout with no comparable report preserved; no claim that no guest instructions ran",
+    "E5a18211 and prior18210 services/tabs unchanged",
+    "reported stage field retained verbatim from original realm; not relabeled"
+  ],
+  "request_text_addendum": {
+    "reason": "run-once inherited two stale prose fields; raw request kept immutable",
+    "headless": "standard headless runner, explicit webdriver.json goog:chromeOptions uses independent Codex chrome-profile directory",
+    "runtime_budget": "original Web4ms/8192/poll256; original WASM immutable; approved derived Host removes only DWARF as proven; no flags/source/guest changes"
+  },
+  "cache_state": "BASE/build idle; no further Cargo or samples scheduled; Native owner notified"
+}

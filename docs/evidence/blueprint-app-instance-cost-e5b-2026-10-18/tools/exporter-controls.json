@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "checks": [
+    "valid exact byte copy and URL encoding",
+    "existing destination rejected",
+    "symlink rejected",
+    "active writer rejected",
+    "archive mismatch rejected"
+  ],
+  "scope": "synthetic exporter controls only; no App/VM or performance execution"
+}

@@ -1,0 +1,171 @@
+{
+  "schema_id": "cell.app_sync_reuse_pair_receipt",
+  "schema_version": 1,
+  "passed": true,
+  "cost_plan": "M6E5b-app-pair-v1",
+  "identity": {
+    "archive_sha256": "sha256:05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+    "certificate_binding": "sha256:ab69ab9d19a3bf1f7d0aec28d8c6cd06050959002119cb76fd3fa8af81f048e3",
+    "module_digest": "sha256:3a59d85f9a3529b0424a8e4c2f6459a5a36f93ac4fb8cfd1c99612a229e10575",
+    "oracle": "independent Rust finite identity / canonical zero; compare complete f64 IEEE754 bits",
+    "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+    "profile": "cell.sync-number.v1",
+    "work_unit": "one synchronous numeric call",
+    "work_units": 1
+  },
+  "source": {
+    "asset": "4498058c-2a1d-55bb-83e1-e14512ece539",
+    "project": "01a14ac6-707a-7bd2-8ce7-7eba7c7b04e2",
+    "revision": "1e40824c-8148-502c-ba2c-7ddf2855a983"
+  },
+  "root_asset": "asset:01a14ac6-7175-7630-83a9-5db1fd813a82",
+  "input_variable": "bpvariable:01a14ac6-744b-7373-8ec1-266d89639f75",
+  "input_report_sha256": {
+    "native": "368430ac2ad2ae668ddd0041f7a186d61bfa0bbdffb1aad5d31be3e336e83e40",
+    "browser": "3e090a84bc58f2b3f6faa76bee8b0936349a76abae0bd0ba7b8b0965069f20e2"
+  },
+  "browser_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+  "summary": {
+    "native": {
+      "fresh": {
+        "instantiate_ms": {
+          "count": 5,
+          "p50": 0.013375,
+          "p95": 0.046,
+          "min": 0.011250000000000001,
+          "max": 0.046,
+          "unit": "ms"
+        },
+        "execution_ms": {
+          "count": 5,
+          "p50": 0.0018750000000000001,
+          "p95": 0.0026249999999999997,
+          "min": 0.001583,
+          "max": 0.0026249999999999997,
+          "unit": "ms"
+        },
+        "total_ms": {
+          "count": 5,
+          "p50": 0.021542000000000002,
+          "p95": 0.054042,
+          "min": 0.017334,
+          "max": 0.054042,
+          "unit": "ms"
+        },
+        "advance_ms": {
+          "count": 5,
+          "p50": 0.15304199999999998,
+          "p95": 0.191917,
+          "min": 0.125125,
+          "max": 0.191917,
+          "unit": "ms"
+        }
+      },
+      "reuse": {
+        "instantiate_ms": {
+          "count": 5,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "unit": "ms"
+        },
+        "execution_ms": {
+          "count": 5,
+          "p50": 0.0036669999999999997,
+          "p95": 0.008167,
+          "min": 0.0018750000000000001,
+          "max": 0.008167,
+          "unit": "ms"
+        },
+        "total_ms": {
+          "count": 5,
+          "p50": 0.006917,
+          "p95": 0.014457999999999999,
+          "min": 0.003708,
+          "max": 0.014457999999999999,
+          "unit": "ms"
+        },
+        "advance_ms": {
+          "count": 5,
+          "p50": 0.144666,
+          "p95": 0.276459,
+          "min": 0.115167,
+          "max": 0.276459,
+          "unit": "ms"
+        }
+      }
+    },
+    "browser": {
+      "fresh": {
+        "instantiate_ms": {
+          "count": 5,
+          "p50": 0.05,
+          "p95": 0.155,
+          "min": 0.04,
+          "max": 0.155,
+          "unit": "ms"
+        },
+        "execution_ms": {
+          "count": 5,
+          "p50": 0.01,
+          "p95": 0.025,
+          "min": 0.005,
+          "max": 0.025,
+          "unit": "ms"
+        },
+        "total_ms": {
+          "count": 5,
+          "p50": 0.06499999999999999,
+          "p95": 0.2,
+          "min": 0.06499999999999999,
+          "max": 0.2,
+          "unit": "ms"
+        },
+        "advance_ms": {
+          "count": 5,
+          "p50": 0.25,
+          "p95": 0.61,
+          "min": 0.225,
+          "max": 0.61,
+          "unit": "ms"
+        }
+      },
+      "reuse": {
+        "instantiate_ms": {
+          "count": 5,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "unit": "ms"
+        },
+        "execution_ms": {
+          "count": 5,
+          "p50": 0.01,
+          "p95": 0.015000000000000001,
+          "min": 0.005,
+          "max": 0.015000000000000001,
+          "unit": "ms"
+        },
+        "total_ms": {
+          "count": 5,
+          "p50": 0.025,
+          "p95": 0.025,
+          "min": 0.015000000000000001,
+          "max": 0.025,
+          "unit": "ms"
+        },
+        "advance_ms": {
+          "count": 5,
+          "p50": 0.205,
+          "p95": 0.27,
+          "min": 0.18000000000000002,
+          "max": 0.27,
+          "unit": "ms"
+        }
+      }
+    }
+  },
+  "scope": "Five post-warmup samples per mode/platform, backend instantiate/execution/total and VM advance reported separately; no cross-platform multiplier, product benefit, automatic enable or hard realtime claim. Fresh remains default. Epoch policy fields are reported metadata, not independent dynamic proof."
+}

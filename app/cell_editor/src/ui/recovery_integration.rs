@@ -395,6 +395,7 @@ mod author_publication_quiet_tests {
         assert_eq!(scheduler.take_save_due(5_000, blocked), Some(1));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn recipe_draft_blocks_publication_without_changing_author_history() {
         use crate::ui::{CellEditor, InspectorOwner};

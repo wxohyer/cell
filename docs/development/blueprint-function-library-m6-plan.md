@@ -37,10 +37,12 @@ D4 `1ecf815b`、D5 `e562ff4c`、E4 `0ef01e41` 已独立提交；合并基线为
   原 E4 撤权实际与 E2/E3 取消/接纳回归按原来源引用，不新增重复窗口项，按真实覆盖补接缝。
   本版已完成：已发布初始正文预检、Native 原Open回执/Recent准入与正式Clipboard请求接缝修补，
   18项相关回归按原来源分列，双端作用域/保存冷开/Copy实际通过，见[本版证据](../evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
-  Native 两次初wait退役窗口错误保留，同原operation后继completed/pendingfalse，未重发Open。
+  Native 两次初wait退役窗口错误保留，同原operation后继completed/pendingfalse，未重发Open。E5a已独立提交`5693864b`。
 - **E5b 成本比较与回退判定**：固定同发布、同输入和独立 oracle，对照 Fresh/qualified 的
   实例构造、调用及 VM advance 成本。原 Debug 功能样本和 Web 4ms 政策调整不能作收益证据；
-  没有收益或资格不满足时保持默认 Fresh。本版尚未完成，不据 E5a 关闭整个 M6。
+  本版新Native/真实Chrome各十二行与严格pair已通过，保原2/4ms、8192/poll256和完整身份/累计账本。
+  每模式warmup1+正式5，Fresh创建6对Qualified创建1/复用5；Native复用VM advance尾部更差，
+  不称Release或稳定全产品收益。保持Fresh默认/Qualified显式，见[E5b证据](../evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
 
 合并提交说明中的 Native 测试构建、105 项相关 Rust 回归、15 项打包测试和 wasm32 检查
 保留为合并时报告，本轮未重跑；它们不替代当前合并产品的实际窗口验收。
@@ -224,4 +226,23 @@ B2a、B2b保持各自已完成的双端范围。B2c公开UI Number实现、分�
 v1构建已通过，Native实际作者、正负运行与首次冷重开已留证；Web已正式导入、正向42.5/0
 及两项撤权诊断实际留图，Save/reload选择确切项目冷开并新Run42.5/0，本版双端功能运行与
 保存冷开通过。Web同选/UndoRedo未做且无完整作者Query，Native另有未知同正文事务保留不归因。
-M6C–M6E组合候选已并行交付，中心编译/运行/双端验收分别推进；M6整体保持开放。 每版编译、测试、实际运行、文档和提交结果追加到阶段进展。
+早期阶段快照：当时M6C–M6E组合候选并行交付、中心验收推进且M6开放。后继各版结果已追加到阶段进展；当前批准范围的收口结论见下表，历史原件不倒写。
+
+
+## 2026-10-18 批准范围收口矩阵
+
+M6五类已按批准的受限切片完成实现与逐版验证；E5a已独立提交`5693864b`，E5b同包App成本
+与回退判定本次独立交付。以下“完成”只指已批准范围，不抹除原失败或未测部分，不开放新类型、
+任意Host、旧内存ABI复用或完整OS沙箱，也不追加新的开发阶段。
+
+| 类别 | 已交付边界与证据 | 保留限制 |
+| --- | --- | --- |
+| A 可捕获错误 | [compute Task显式捕获](../evidence/blueprint-function-library-m6a-2026-10-15/README.md)，以及[D4同步业务错误](../evidence/blueprint-sync-business-d4-2026-10-17/README.md) | trap、Timeout、权限、取消不能捕获为Business；原冷首拒绝保留 |
+| B 额外Host | [诊断Task](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)、[UI值](../evidence/blueprint-ui-value-2026-10-16/README.md)、[Scene Animator](../evidence/blueprint-scene-animator-2026-10-16/README.md)、[公开UI Number](../evidence/blueprint-ui-public-number-2026-10-17/README.md)，以及C3各外部窄Host | 不开放任意文件/网络；B2c Web同选/UndoRedo未做、无完整作者Query；Native未知同正文事务保原件 |
+| C Native进程 | C1/C2协议与父监督、C3正式Task组合、[C4资源策略](../evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)及[E5a作用域](../evidence/blueprint-merged-scope-e5a-2026-10-18/README.md) | 按原reap/信用边界，不称完整OS沙箱；父RLIMIT/失败71等未测范围保留 |
+| D 同步Function | [D3 Number](../evidence/blueprint-sync-number-d3-2026-10-17/README.md)、[D4错误](../evidence/blueprint-sync-business-d4-2026-10-17/README.md)、[D5调试](../evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md) | 无状态受限Number ABI，非任意值/Host函数；原VM软时限不保证硬实时或零Timeout |
+| E 实例优化 | E1成本工具、E2/E3资格与双端单槽、[E4 App](../evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)、[E5b实际App成本](../evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md) | Fresh默认、Qualified显式；五样本不证Release/稳定端到端收益，Native VM尾部更差；旧memory ABI仍不合格 |
+
+各阶段组件、GUI、保存冷开和来源分别见[阶段进展](blueprint-function-library-progress.md)，不将重叠
+专项相加为新全App测试，也不以Native补填Web完整Query。后继E5a修补不在原cost tick/只读Web准备路径，
+E5b样本仍沿原NativeABB/Webr02身份，未改挂或重复测量。最终文档/差异门由提交前收据记录。

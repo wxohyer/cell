@@ -78,15 +78,14 @@ M6B2b 组合根接入 `org.cell.scene_animator` / `cell-scene-animator-1` 的“
 读写均使用原 Scene 动画驱动，普通帧采样提交后在下一 VM slice 前使全局 Query 缓存失效。
 输出面板分别提供动画读取与定位撤权按钮，Bridge `run.scene_animator.revoke` 使用同一
 当前 Run/授权代次 helper，`access` 必须为 `read` 或 `seek`。App 正式来源回归与可选 QA 项目导出
-配方见[Scene Animator 对象函数](docs/scene-animator-library.md)；编译、测试与双端实际验收待中心集成记录。
+配方见[Scene Animator 对象函数](docs/scene-animator-library.md)。分层回归、Native/Web v3实际运行与保存冷重开已完成；Web可见状态不扩为完整Session Query，见[本版证据](../../docs/evidence/blueprint-scene-animator-2026-10-16/README.md)。
 
 M6B2c 组合根接入 `org.cell.ui_public_property` / `cell-ui-public-property-1` 的“读取公开数值”与
 “设置公开数值”。作者选择正式 UI Resource 的完整公开 Property import，`public_target` 接真实
 Owner/Instance Handle；上下文为独立 `UiPublicPropertyNumber`。读取使用实际 SDK Query wrapper，
 设置使用真实 SDK Task 工厂、原 Runtime 目标 FIFO、类型化回执和原 continuation。输出面板与
 Bridge 分别撤销本次 Run 的 read/write 权限，运行变量不写作者或 Undo。正式作者流程、边界、
-回归与可选 QA 导出见[UI 公开 Number 函数库](docs/ui-public-property-library.md)；中心编译与双端
-实际验收仍单独记录。
+回归与可选 QA 导出见[UI 公开 Number 函数库](docs/ui-public-property-library.md)。本版双端功能运行与保存冷开已完成；Web同选/UndoRedo未做且无完整作者Query，Native未知同正文事务保留不归因，见[本版证据](../../docs/evidence/blueprint-ui-public-number-2026-10-17/README.md)。
 
 蓝图 Self 仍是行为 Instance handle；对象上下文要求真实 UiWidget 或 Animator，不按名字、整数
 或 Self 推断对象。公开属性上下文保留原完整接口身份与真实 receiver，不构造 ObjectKind。
@@ -1226,15 +1225,15 @@ Runtime owned身份许可在safe point重建短借用proof，读sample.seconds�
 原epoch与授权规则。Main现按最终同版80路径接入，Native2890与有效Wasm9059输入严格等价，
 保留原30e产品及App19/Scene2/export/Console/Actor各自实际scope，不制造Main新App24。
 本轮复用已修Host wrapper的固定Web产品及原JS87/Rust链2；其全局C4+fix身份保留，Native
-C4代码不进入Main或Wasm。Root须将18135切向该字节产品，重新核14HTTP资产后做同ActorQA
-first/cold及五值/StopSave，现已完成实际收证：新Run79bd5a5cbd4b/0873d266f5dc，
+C4代码不进入当时Main或Wasm。18135当时已切向该字节产品并核14HTTP资产，完成同ActorQA
+first/cold及五值/StopSave实际收证：新Run79bd5a5cbd4b/0873d266f5dc，
 同ActorQA两模型、各五Print、未授权拒绝与确切7cb授权、Stop/无更改Save。每轮仅一runtime帧，
 不称时序运动或新Main构建。原Native诊断r03与普通cold均complete/
 监督exit0、原作者/StopSave精确；旧02c68窗口与r02呈现异常保持原来源，未定因，不据后继
-成功宣称修复。当前身份、组件scope和待补字段见
+成功宣称修复。准确身份、组件scope和覆盖限制见
 [本版证据](../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
 
-M6C4已最小接入可信Native helper资源策略：Job前降低并回读CORE/CPU/FD，macOS非root另限NPROC；原deadline、授权、FIFO和reap信用不变。原88产品经Native2891源码等价保留身份，原组件/controls及两轮Native实际首冷/StopSave/正常exit0分别继承；GUI父RLIMIT与失败71未实测，不称完整OS沙箱。Web按9059有效输入继承C3d同14产品及其新字节Actorfirst/cold，无变化不新Trunk。最终Main review/commit仍待Root，D/E未因此关闭。见[资源策略](../../blueprint_function_wasm/docs/native-process-resource-policy.md)和[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
+M6C4已最小接入可信Native helper资源策略：Job前降低并回读CORE/CPU/FD，macOS非root另限NPROC；原deadline、授权、FIFO和reap信用不变。原88产品经Native2891源码等价保留身份，原组件/controls及两轮Native实际首冷/StopSave/正常exit0分别继承；GUI父RLIMIT与失败71未实测，不称完整OS沙箱。Web按9059有效输入继承C3d同14产品及其新字节Actorfirst/cold，无变化不新Trunk。本阶段已独立提交`c3f5876d`；D/E后继结果分别按各阶段记录，不由C4结果推导。见[资源策略](../../blueprint_function_wasm/docs/native-process-resource-policy.md)和[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
 
 
 M6D3 [同步Number Function](docs/sync-number-functions.md)可用数据口计算Number结果，沿用包导入、
@@ -1266,5 +1265,9 @@ Native r06两模式/保存冷开与Web r11v1首两模式七0、Save冷开/重授
 项目 A→B 拒绝/精确授权、保存冷开/重授与 Output 选择/复制；原 A 按钮和 E4 撤权证据保留原来源。
 18项相关回归按原来源分列，Native旧final的A/B与新ColdFix同B保存冷开、Webr02作用域和r03Copy均已通过；
 两次Native初wait窗口错误保留，同原Open后继completed，无重发。见
-[最终证据](../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。E5b 成本比较另版推进，
-默认 Fresh 与 Native2ms/Web4ms 政策保持，不据功能运行宣称性能收益或整个 M6 完成。
+[最终证据](../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)，E5a已独立提交`5693864b`。
+E5b [App成本比较](docs/sync-instance-cost.md)的新Native/真实Chrome各十二行与严格pair已通过，
+每模式warmup1+正式5；Fresh创建6、Qualified创建1/复用5。Native VM advance p95复用
+0.276459ms高于Fresh0.191917ms，不能仅据backend中位数宣称稳定端到端或Release收益。
+本次批准的M6五类受限方案实现与验证已完成，见[范围矩阵](../../docs/development/blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)与[E5b证据](../../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
+Fresh继续默认、Qualified保持显式，Native2ms/Web4ms共享advance政策不变；既有平台/作者证据限制保留。

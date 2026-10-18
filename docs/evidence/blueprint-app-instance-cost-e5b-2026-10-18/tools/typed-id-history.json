@@ -1,0 +1,23 @@
+{
+  "baseline": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "paths": {
+    "app/cell_editor/tools/check-sync-reuse-report.py": "fd9f24b9fbe94f73dd3c9a81f9ab8fb5d779cc8e502c686b2a32d6b460067ff3",
+    "app/cell_editor/tools/test-sync-reuse-report.py": "ffc5008eb6f8ebe4553bbf8870031a9a85e4d1fd364442cd45031d1f119f9e83"
+  },
+  "test_command": [
+    "python3",
+    "app/cell_editor/tools/test-sync-reuse-report.py"
+  ],
+  "test_exit": 0,
+  "test_groups": 8,
+  "diff_check_exit": 0,
+  "ast_parse": "2/2",
+  "new_text_whitespace_check": "2/2",
+  "two_path_patch_sha256": "636c5fe3ff89f5bb728574b59978f4eece8efba5e03b2996bcfccae1ce74f9cb",
+  "typed_id_contract": {
+    "root_asset": "asset:canonical-nonnil-UUID",
+    "input_variable": "bpvariable:canonical-nonnil-UUID",
+    "source": "three raw CellId UUID values"
+  },
+  "scope": "Python-only typed-ID correction; no changes to harness, Rust, production, budgets, source identity, build tree, Cargo, UI, stage or commit"
+}

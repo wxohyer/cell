@@ -1,0 +1,40 @@
+{
+  "scope": "Root-approved preparation only, no second actual/Chrome/guest samples started",
+  "derived": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/App-E5b-cost-host-no-dwarf.wasm",
+  "derived_sha256": "7b61b9318e7628cdd4e13ada690802cf307fb47401280880f90cfee6a5d9faef",
+  "derived_bytes": 92229829,
+  "original_sha256": "59a3d863d80e873e42392989f40bb5246e6af6694948d7d6620c6334e0a5b17c",
+  "section_proof": "all retained original header+payload byteSHA/order equal; removed only6debug custom",
+  "driver_version": "ChromeDriver 155.0.8059.84 (5869fe313571d75152b77813cf0a4ee26a4e6df0-refs/branch-heads/8059@{#1303})",
+  "Chrome_version": "155.0.8059.82",
+  "profile": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/chrome-profile",
+  "ready_command": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/run-once.py"
+  ],
+  "files": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/strip-host-dwarf.py",
+      "sha256": "e3670dc6a46cdd838e5f77799c9d6cb67763281cb284c2f36d5388913b7fe607"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/host-dwarf-only-proof.json",
+      "sha256": "9e54d83918671219610b8052f7be6c90e8e3a57a62915ee1fd8a2f94fbab91c4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/preflight.json",
+      "sha256": "3b05ac635203f389feb81ed9d32ab301cf957807a5ddebc79e34e11ee5e4d9ce"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/webdriver.json",
+      "sha256": "cc69486bbefc51f8a5e949e78c31904d60f8ca91012dd6e7b6aa83295fe43739"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r02/run-once.py",
+      "sha256": "c0a57b0cdd14b4906a22f7ab1c1e4c480380f905152d7cfdaa973dddd4f9ec73"
+    }
+  ],
+  "original_attempt_retirement": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5b-web/r02/actual-chrome-r01/original-attempt-retirement.json",
+  "previous_result": "Host LoadingWasm timeout0realmreport, not a guest budget failure; do not count as costsample",
+  "wait_for": "Root explicit actual sampling release after Native guard; no Cargo or metrics retry"
+}

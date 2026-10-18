@@ -1,0 +1,84 @@
+{
+  "stage": "M6E5a-source-review",
+  "reviewed_on": "2026-10-18",
+  "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "second_parent": "0ef01e416588e0e64b15dde977b96c498a60ae66",
+  "production_scope": [
+    {
+      "path": "app/cell_editor/src/application_runtime_host/library_sync_number.rs",
+      "sha256": "08f57d73e24deda1161c47652715f9e53494b8863a89283adbd5e0951bcb85b5",
+      "size": 14269,
+      "equal_e4_second_parent": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/sync_instance_factory.rs",
+      "sha256": "5b7ebbbd71e885d6730f37b2fc1df516e312bd66262709efb0a8af93aa149637",
+      "size": 3694,
+      "equal_e4_second_parent": true
+    },
+    {
+      "path": "app/cell_editor/src/runtime_options.rs",
+      "sha256": "9355b97d7bece90e4353781c63e75ffa05bb03da774252485e958fcee0a9d3c7",
+      "size": 3187,
+      "equal_e4_second_parent": true
+    },
+    {
+      "path": "app/cell_editor/src/library_diagnostics.rs",
+      "sha256": "2ac637f6b6ebd18936add3b294fa664a125f314c05c8dfc3ab20feadceba3a57",
+      "size": 22138,
+      "equal_e4_second_parent": true
+    },
+    {
+      "path": "blueprint_function_wasm/src/sync_reuse.rs",
+      "sha256": "ce6c65ba3d4c1585eebe1353cf4d7005d317357f8e8bcfa2c8200056925edad7",
+      "size": 25104,
+      "equal_e4_second_parent": true
+    },
+    {
+      "path": "blueprint_function_wasm/src/sync_web_pool.rs",
+      "sha256": "6a8b75955a6ab6bec4be561f3db8c345d2bf40d526248030ab0f0d0aae643f4a",
+      "size": 24020,
+      "equal_e4_second_parent": true
+    }
+  ],
+  "executed_this_review": {
+    "cargo": false,
+    "browser": false,
+    "native_app": false,
+    "new_tests": false
+  },
+  "prior_merge_results": {
+    "source": "git commit message 15e7ad2c",
+    "rust_tests_reported": 105,
+    "macos_packaging_tests_reported": 15,
+    "native_test_build_reported": "passed",
+    "wasm32_check_reported": "passed",
+    "rerun_this_review": false
+  },
+  "coverage_review": [
+    {
+      "path": "app/cell_editor/src/application_runtime_host/sync_instance_factory_tests.rs",
+      "tests": [
+        "invocation_changes_reuse_but_every_scope_dimension_and_grant_change_retires",
+        "cancellation_cannot_put_a_borrowed_instance_back_in_the_app_slot"
+      ],
+      "scope": "Actual Native instances with controlled opaque scope/source; cancellation token is already cancelled before invoke; not GUI project navigation or mid-call App race."
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/sync_instance_reuse_tests.rs",
+      "tests": [
+        "formal_app_same_run_reuses_exact_e3_release_and_keeps_author_authority",
+        "owner_retirement_terminal_gate_and_new_run_do_not_relabel_idle_instances",
+        "business_and_trap_failures_retire_the_actual_app_instance",
+        "expired_original_advance_retires_idle_app_instance_before_runtime_cleanup"
+      ],
+      "scope": "Existing formal Project/VM and actual backend tests; no new execution in this review; E5b test/tool ownership is separate."
+    }
+  ],
+  "acceptance_status": "pending Native/Web merged-product actual scope receipts",
+  "limitations": [
+    "Same production bytes in this small scope do not establish whole-workspace equivalence or merged binary actual acceptance.",
+    "Browser synchronous invocation cannot consume new UI Stop input mid-call.",
+    "Functional instance counts and debug timings do not establish performance benefit."
+  ]
+}

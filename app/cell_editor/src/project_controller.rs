@@ -3898,7 +3898,22 @@ impl ProjectController {
                         "项目生命周期回执已退役，未替换当前会话",
                     );
                 }
+                #[cfg(feature = "memory-authoring-test")]
+                let result = self.apply_authoring_task_event(*event);
+                #[cfg(not(feature = "memory-authoring-test"))]
                 let result = self.apply_task_event(*event);
+                #[cfg(feature = "memory-authoring-test")]
+                if result.error_code
+                    == Some(ProjectControllerErrorCode::Session(
+                        ProjectSessionErrorCode::Busy,
+                    ))
+                    && self.defer_automation_lifecycle_activation(sequence)
+                {
+                    // The session is installed, but the original activation still
+                    // owns its completion. Do not turn a read-only Busy into a
+                    // terminal Open receipt or dispatch another Open.
+                    return outcome("项目会话已打开，正在等待作者状态就绪…");
+                }
                 if self.lifecycle.active == Some(sequence) {
                     self.complete_automation_lifecycle(
                         sequence,

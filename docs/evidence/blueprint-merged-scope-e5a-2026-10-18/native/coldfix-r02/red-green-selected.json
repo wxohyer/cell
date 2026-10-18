@@ -1,0 +1,90 @@
+{
+  "scope": "Only final real cause old-production red (probe2vs1) and same final14 module green; earlier fixture Disconnected remains external and is not causal red.",
+  "groups": [
+    {
+      "label": "recent-admission-red",
+      "result": {
+        "exit": 101,
+        "actual": [
+          [
+            "0",
+            "1",
+            "0"
+          ]
+        ],
+        "expected_probe_2_vs_1_confirmed": true,
+        "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red-r06/logs/Recent-reader-old-production.log"
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red-r06/result.json",
+      "raw_result_sha256": "561abb344ff4b932e95b31a7d894d8da241eae30f44a618faf0bfa7482a39400",
+      "gate": {
+        "label": "Recent-reader-old-production",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "automation_open_recent_reader_preserves_original_activation_retry_frontier",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T18:22:28.022206+00:00",
+        "elapsed_seconds": 3.550026124999931,
+        "exit": 101,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "a0df275e4fba77873320c9bd521b80e92b358e05012a5f8bd450b22de72c0a40"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red-r06/logs/Recent-reader-old-production.json",
+      "raw_gate_sha256": "6f8fb52a658f23053dcac5df01383588ba297bad0f33c2446723ce3be549126b",
+      "log_gzip": "recent-admission-red.log.gz",
+      "uncompressed_log_sha256": "a0df275e4fba77873320c9bd521b80e92b358e05012a5f8bd450b22de72c0a40"
+    },
+    {
+      "label": "busy14-green",
+      "result": {
+        "actual": [
+          14,
+          0,
+          0
+        ],
+        "source_equal": true,
+        "binary": {
+          "path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/green-r06/binary/cell_editor",
+          "sha256": "4ce7a96a04b9763590b5c5eb2ac139b378870921bfc15526b84630015680f36c",
+          "source_sha256": "96aabe0156f28d83646f90bfc1ec8029998d4e3d25a3b4f0a47f1d19fd8d6ad2",
+          "no_run_seconds": 12.453458416999638
+        },
+        "red": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red-r06/result.json",
+        "no_cost_or_old_matrices_repeated": true
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/green-r06/result.json",
+      "raw_result_sha256": "88b3a4a9d7e7230be44893f15a8610e31644259c4013f6eef6fdb15c1dbe72ea",
+      "gate": {
+        "label": "Busy-module14",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "production_authoring_busy_tests",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T18:23:40.018722+00:00",
+        "elapsed_seconds": 9.591626540999641,
+        "exit": 0,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "6d172f4f9c9ec5bf8f204b0a44acd86be48d679e9fa86b48d00954399fea6f60"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/green-r06/logs/Busy-module14.json",
+      "raw_gate_sha256": "354c2069d11f9261d34a45c51aed970c79626f0dd4b80d09c559d467ded24dc9",
+      "log_gzip": "busy14-green.log.gz",
+      "uncompressed_log_sha256": "6d172f4f9c9ec5bf8f204b0a44acd86be48d679e9fa86b48d00954399fea6f60"
+    }
+  ]
+}

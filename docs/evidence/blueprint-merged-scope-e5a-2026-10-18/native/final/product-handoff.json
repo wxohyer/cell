@@ -1,0 +1,104 @@
+{
+  "scope": "merged M6 Native final functional candidate with lifecycle guard, original Native lifecycle receipt continuation and Output clipboard Host request; actual GUI pending",
+  "base": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "exact_clean_15e7_claim": false,
+  "source_dirty": true,
+  "source_scope": "15e7 + approved ABB Native E5b six test/tool paths + guard + Native receipt two production paths + related test changes + ui.rs Copy fix; no Main Web ctor/cfg-only patch copied",
+  "source_root": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/source.json",
+  "source_snapshot_sha256": "f5e67894756806632b517497f15348cc0c169295be839fa79c9078f5da5bc116",
+  "approved_production_after_hashes": {
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+    "app/cell_editor/src/project_controller.rs": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+    "app/cell_editor/src/project_controller/production_authoring.rs": "54d2e2a15519c15e934e26d60dd74eadf1eaf35340c515aa6cf25219bc7cb9ac",
+    "app/cell_editor/src/ui.rs": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23"
+  },
+  "validation": {
+    "copy_actual": [
+      1,
+      0,
+      0
+    ],
+    "busy_actual": [
+      13,
+      0,
+      0
+    ],
+    "recent_retained_actual": [
+      2,
+      1
+    ],
+    "scope": "17 distinct related greens across their exact original source snapshots; no repeated busy/recent/retained after UI-only change",
+    "actual_gate_metas": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-output-copy-fix/native-gates/green/logs/Copy1.json",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/logs/Production-authoring-busy-module.json",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Recent-projects2.json",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Retained-catalog1.json"
+    ],
+    "final_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-output-copy-fix/native-gates/green/source.json"
+  },
+  "validation_scope": "busy13, original recent2+retained1, Copy1 at their exact original source/binary snapshots; no duplicate newreceipt count; no cost remeasurement",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/products/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.m6.e5a.final.20261018",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "c8a50b8d05e90003766638ac740ec2d91a2c47dbc84219a50819c808fb81174f",
+  "source_binary_sha256": "61b6e630ce92b5faac2ce4cbaa4b08ab33188b891a411bda2dba80ac54a75900",
+  "profile": "debug / workspace formal wasmtime opt3; Native2ms unchanged",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "jobs": 2,
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/pinned-helper/cell-function-runner",
+  "helper_sha256": "37e104833b023b5639746f08073be18708cb1b296ac1759e6cb20628ebab9173",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "37e104833b023b5639746f08073be18708cb1b296ac1759e6cb20628ebab9173"
+  },
+  "helper_manifest_sha256": "5164d021376859f0222b638c797a9e140a9e9618aca3290dd9f81e34334debda",
+  "helper_scope": "official current prepare/sign/hash/pin; helper/source SDK graph has no App dependency; no helper resign after pin",
+  "build_metadata": {
+    "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+    "source_dirty": true,
+    "profile": "debug",
+    "built_at_utc": "2026-10-17T18:02:05.137185+00:00",
+    "startup_environment": {},
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "37e104833b023b5639746f08073be18708cb1b296ac1759e6cb20628ebab9173"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "bundle_id": "dev.cell.blueprint.m6.e5a.final.20261018",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "61b6e630ce92b5faac2ce4cbaa4b08ab33188b891a411bda2dba80ac54a75900",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "build_metadata_sha256": "5f299d175fbced8b64b86345af6a302bc1ffe3e4dc522f9358e88f359d7bc1cb",
+  "codesign_strict": true,
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/logs/Native-product.json",
+  "gate_sha256": "a6e671e85dd4de6edfe4700672d5d7ee38530e863ce8a08fe1da587edf12f9af",
+  "old_apps_QA_windows_untouched": true,
+  "direct_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE",
+      "CELL_FUNCTION_HELPER_SHA256"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "next": "acceptance-exclusive UI; use fresh complete A/B copies; preserve old user-modified author window"
+  },
+  "not_run": [
+    "cost repeated",
+    "old scope/backend matrices",
+    "GUI by builder",
+    "Main stage/commit"
+  ]
+}

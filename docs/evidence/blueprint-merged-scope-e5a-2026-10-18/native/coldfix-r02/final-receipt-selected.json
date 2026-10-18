@@ -1,0 +1,161 @@
+{
+  "raw_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/coldfix-r02/final-receipt.json",
+  "raw_receipt_sha256": "11ef41ba2a065e42b8a80bc776b931678f862b85e10a369479a67cd426e7bec0",
+  "selection_scope": "Small fields and canonical paired author-query hashes only; full schema/query retained in external original receipt. No mutation of original fields or failures.",
+  "receipt": {
+    "scope": "Native-only coldfix B first/cold minimal chain; no AB/backend/cost repeat",
+    "product_handoff": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/handoff.json",
+    "executable_sha256": "0c84ad0e7117a003b283058cf31c407c1f0bf3ee3e2c9b318998695c59fd1cd5",
+    "helper_sha256": "534208724bd4b62b6996c09179e345cf9234cd9c3bb63db6e15bebb9f476caa7",
+    "launch_evidence": "launch.json",
+    "mode": "qualified-one-slot explicitly set",
+    "user_root_same_first_cold": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/coldfix-r02/user-data",
+    "first": {
+      "instance": {
+        "build": "cell_editor 0.1.0:365186656:1792261452431732200",
+        "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+        "instance": "f25a5c6a-6b4d-4899-8a97-bbdd12d475ed",
+        "pid": 27527,
+        "protocol": 1,
+        "schema_id": "cell.automation_instance",
+        "socket": "/tmp/cell-editor-baseline-1-501/f25a5c6a-6b4d-4899-8a97-bbdd12d475ed.sock",
+        "started_unix_ms": 1792261529269
+      },
+      "original_open_operation": "ce3bde00-1c6a-400f-96cb-55aad1a22f3f",
+      "original_open_completed": true,
+      "original_open_result": {
+        "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+        "sequence": 1,
+        "session_generation": 1,
+        "status": "opened"
+      },
+      "initial_wait_known_error_retained": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "error": {
+            "code": "instance_changed",
+            "message": "receipt belongs to a retired project grant; do not replay",
+            "operation": "ce3bde00-1c6a-400f-96cb-55aad1a22f3f"
+          }
+        }
+      },
+      "pendingfalse_before_grant": true,
+      "baseline": {
+        "author_query_header": {
+          "asset": "asset:01a14909-1ccc-7f80-a2f1-c39ecb8b9b39",
+          "dirty": false,
+          "document_revision": 10,
+          "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+          "project_revision": 4,
+          "read_only": false
+        },
+        "full_query_canonical_sha256": "20a8afe0f457a32c5fabccc7856d1be57b6e59a753b536859584a818085df110",
+        "nodes": 25,
+        "full_query_retained_at_external_receipt": true
+      },
+      "run": "bprun:01a14b1e-6234-7751-a8e1-607d3cba2d52",
+      "ui_owner": {
+        "generation": 1,
+        "owner": "bpowner:01a14b1e-6234-7751-a8e1-609374d21a97",
+        "run": "bprun:01a14b1e-6234-7751-a8e1-607d3cba2d52"
+      },
+      "faults": 0,
+      "author_history_changed": false,
+      "stopped_by_normal_UI": true
+    },
+    "cold": {
+      "instance": {
+        "build": "cell_editor 0.1.0:365186656:1792261452431732200",
+        "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+        "instance": "0aa02eac-7ffc-45e8-b5b3-f1846d77a331",
+        "pid": 27910,
+        "protocol": 1,
+        "schema_id": "cell.automation_instance",
+        "socket": "/tmp/cell-editor-baseline-1-501/0aa02eac-7ffc-45e8-b5b3-f1846d77a331.sock",
+        "started_unix_ms": 1792261685963
+      },
+      "original_open_operation": "bdc4c92f-e88a-44a9-a375-00d1549ca1b1",
+      "original_open_completed": true,
+      "original_open_result": {
+        "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+        "sequence": 1,
+        "session_generation": 1,
+        "status": "opened"
+      },
+      "initial_wait_known_error_retained": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "error": {
+            "code": "instance_changed",
+            "message": "receipt belongs to a retired project grant; do not replay",
+            "operation": "bdc4c92f-e88a-44a9-a375-00d1549ca1b1"
+          }
+        }
+      },
+      "pendingfalse_before_grant": true,
+      "baseline": {
+        "author_query_header": {
+          "asset": "asset:01a14909-1ccc-7f80-a2f1-c39ecb8b9b39",
+          "dirty": false,
+          "document_revision": 10,
+          "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+          "project_revision": 4,
+          "read_only": false
+        },
+        "full_query_canonical_sha256": "20a8afe0f457a32c5fabccc7856d1be57b6e59a753b536859584a818085df110",
+        "nodes": 25,
+        "full_query_retained_at_external_receipt": true
+      },
+      "run": "bprun:01a14b1f-96c3-7622-ae76-5c20c3d7ac78",
+      "ui_owner": {
+        "generation": 1,
+        "owner": "bpowner:01a14b1f-96c3-7622-ae76-5c43b9067ea1",
+        "run": "bprun:01a14b1f-96c3-7622-ae76-5c20c3d7ac78"
+      },
+      "faults": 0,
+      "author_history_changed": false,
+      "stopped_by_normal_UI": true
+    },
+    "save": {
+      "revision": 4,
+      "dirty": false,
+      "baseline": "first/B-saved-baseline.json"
+    },
+    "full_author_equal_first_saved_cold_after_Run": true,
+    "copy": {
+      "normal_UI": "AX Log output selectall then enabled 复制原文; Output remained",
+      "OS_pbpaste_match": true,
+      "raw": "cold/mount0-raw.txt",
+      "bytes": 295,
+      "sha256": "0d4cd43488e9e1e0fc64b3128664f8da71c98ea5fcb09ea5e32841897413a370"
+    },
+    "observation_boundary": "Both first wait responses were instance_changed retired project grant; preserved unchanged. Same original IDs later observed completed after pendingfalse, no Open reissue. Root first observation and one authorized cold late observation used. Not claiming first wait error-free.",
+    "old_failures_preserved": [
+      "native/final/cold Busy latch",
+      "native/isolated guard false-positive",
+      "native/first dirty author view"
+    ],
+    "final_UI": "cold process stopped, selected Output retained",
+    "status": "passed with retained initial wait observation-window errors",
+    "files": {
+      "first/current-screen.png": {
+        "sha256": "16818dfc03e8e025a8a603f4fa3b9383789f84f54596afb19076b011624fefbc",
+        "bytes": 234945
+      },
+      "first/mount0-Output.png": {
+        "sha256": "6a798f9245441df09896191edb4e2a9bee41eb2c877eadf6004d07677e4cc8f9",
+        "bytes": 248880
+      },
+      "cold/mount0-Output.png": {
+        "sha256": "ec2dcd55ce23730034253f96b1e2dfd21e824a5d82ec66588b81051ff9e3c797",
+        "bytes": 247513
+      },
+      "cold/mount0-selected-Copy-stable.png": {
+        "sha256": "4219dc8441f56cfbb171e82ed77e8506fb68ccd363e3b0c0fc7725c94cd7334d",
+        "bytes": 266590
+      }
+    }
+  }
+}

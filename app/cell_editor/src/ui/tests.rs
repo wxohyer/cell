@@ -1479,3 +1479,104 @@ fn unchanged_document_updates_keep_idle_ui_mesh_clean_with_hidden_scene() {
         }
     }
 }
+
+#[test]
+fn output_copy_button_emits_one_acknowledged_host_request_without_author_changes() {
+    fn copy_button(node: &eui::SemanticsNode) -> Option<eui::WidgetId> {
+        if node.semantics.label.as_deref() == Some("复制原文") {
+            assert!(
+                node.enabled,
+                "a selected output enables its real Copy button"
+            );
+            return Some(node.id);
+        }
+        node.children.iter().find_map(copy_button)
+    }
+
+    let (_temporary, mut app, _) = super::blueprint_tests::fixture();
+    let size = Vec2::new(1440., 1000.);
+    let session = app.project_controller.automation_session().unwrap();
+    let cursor = session.author_cursor().unwrap();
+    let history = session.history_state().unwrap();
+    let catalog = serde_json::to_value(session.current_catalog().unwrap()).unwrap();
+    let published = session.current_explorer_snapshot().unwrap().generation;
+    let original = "line one\n  line two🙂\n最后一行";
+    app.run_output.publish_console(
+        crate::output_service::OutputSource::default(),
+        None,
+        None,
+        None,
+        original,
+    );
+    app.show_run_output();
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    let log = app.run_output.log_source();
+    let expected = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(log, |widget| {
+            let log = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::LogView>()
+                .unwrap();
+            log.select_all();
+            log.selected_original_text(1024 * 1024).unwrap()
+        })
+        .unwrap();
+    assert!(expected.contains(original));
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    let copy = copy_button(&app.declarative.runtime().scene().semantics_tree().unwrap())
+        .expect("the actual Output panel must expose its Copy button");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: copy,
+            action: eui::SemanticsAction::Activate,
+        });
+    let activated = app.update(&Default::default(), size);
+    assert!(
+        activated
+            .actions
+            .iter()
+            .any(|action| { action.source == copy && action.kind == eui::UiActionKind::Activated })
+    );
+    app.process_frame(activated, size);
+    let copied = app.update(&Default::default(), size);
+    assert_eq!(
+        copied.clipboard_requests.len(),
+        1,
+        "the Host executes requests, so a legacy clipboard_text alone loses Copy"
+    );
+    assert!(copied.clipboard_text.is_none());
+    let request = copied.clipboard_requests[0].clone();
+    assert_eq!(request.operation, eui::ClipboardOperation::Copy);
+    assert_eq!(request.text.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        request.session,
+        app.declarative.runtime().scene().clipboard_session()
+    );
+    app.process_frame(copied, size);
+    app.complete_clipboard(request.completion(Ok(None)));
+    let acknowledged = app.update(&Default::default(), size);
+    assert!(acknowledged.clipboard_requests.is_empty());
+    assert!(acknowledged.clipboard_reports.iter().any(|report| {
+        report.id == request.id && report.status == eui::ClipboardStatus::Copied
+    }));
+    app.process_frame(acknowledged, size);
+    let idle = app.update(&Default::default(), size);
+    assert!(idle.clipboard_requests.is_empty());
+    app.process_frame(idle, size);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published
+    );
+    assert_eq!(
+        serde_json::to_value(session.current_catalog().unwrap()).unwrap(),
+        catalog
+    );
+}

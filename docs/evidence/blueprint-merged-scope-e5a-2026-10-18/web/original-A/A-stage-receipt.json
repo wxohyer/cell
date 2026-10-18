@@ -1,0 +1,36 @@
+{
+  "phase": "E5a original merged15e7 A stage only",
+  "status": "A actual passed; B intentionally not imported or switched pending lifecycle fix",
+  "delivery": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/delivery.json",
+  "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "loaded_module": "cell_editor-c42f1612bb52a77f_bg.wasm",
+  "URL": "http://127.0.0.1:18211/?sync_reuse=qualified-one-slot",
+  "tab": "1849945395",
+  "project_expected_from_formal_import": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+  "exact_source_expected_from_uploaded_QA": {
+    "project": "01a148a9-814d-7482-8c2d-31b711616dea",
+    "asset": "717f94fc-20f8-5665-850c-8c96de11c153",
+    "revision": "e0f5d114-b521-500a-8ba1-28a36a4be517"
+  },
+  "package_prefix_visible": "04b6a693e747",
+  "formal_directory_import_complete61": true,
+  "grant_current_project_session_exact_package": true,
+  "run_display": "00e5d2e2141e",
+  "owner_display": "f41524e2fe43/1",
+  "asset_display": "c6c67a165902",
+  "real_Button_events": 2,
+  "console_zeros": 3,
+  "normal_stop": true,
+  "author_writes_or_Save_sent": 0,
+  "no_active_author_page_Output_selectCopy_stable": true,
+  "raw": "A-two-events-raw.txt",
+  "screenshot": "A-two-events-Output.png",
+  "B_imported": false,
+  "B_Open_or_Run_sent": false,
+  "limits": "No full Web author/history/cursor or machineInstance query claimed. Future fixed product cannot relabel this originalmodule actual.",
+  "files_sha256": {
+    "A-copy-receipt.json": "7271ac55eec36b579c109d878d7a8fb7db8692d699108529a3f8139d9fae1143",
+    "A-two-events-raw.txt": "f8db376ea0bd1f119f270d6b2c2ba121c14021d2d49e344aeaa0db85fff6fefc",
+    "A-two-events-Output.png": "7732f84accda9e8f24f4415151dfaf78553ac4924cee9e3b780edab45fd59d35"
+  }
+}

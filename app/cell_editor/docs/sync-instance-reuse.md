@@ -7,6 +7,15 @@ App 默认仍为 Fresh；仅显式选择 `qualified-one-slot` 后，才为已有
 
 ## 启动与使用
 
+2026-10-18 合并基线为 `15e7ad2c`。E4 下列实际记录继续绑定各原产品；E5a 已完成当前合并
+修后产品的最小 mount0/Stop、项目 A→B 未授权拒绝/精确授权、保存冷开/重授和 Output 选择/复制，见
+[本版证据](../../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
+Native ColdFix在同Codex user-data/qualified下正常Quit0后冷开同B，P4/D10 clean和完整Query等保存基线，
+cold0/Stop及OS Copy295B通过。两个初wait退役窗口错误保留，同原Open后继completed/pendingfalse，未重发。
+Webr02作用域与r03Copy分源，18项相关绿也保各source/binary，不叠旧13或改挂旧后端矩阵。
+原合并 A 按钮与原 E4 撤权结果保留原产品范围，不增重复窗口项或重标来源。
+E5b 公平成本比较另版执行，不能从功能结果、实例计数或 Web4ms 政策推出性能收益。
+
 Native 在进程启动前读取 `CELL_SYNC_REUSE`：未设置或 `fresh` 为默认，`qualified-one-slot` 为显式选择。
 Web 在页面启动时从 URL 读取 `sync_reuse`，例如 `/?sync_reuse=qualified-one-slot`；缺省或 `fresh` 使用 Fresh。
 空值、未知值和重复参数拒绝启动。选项在 Project 打开前冻结，不是作品偏好，同一进程/页面不能换模式。

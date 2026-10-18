@@ -1261,3 +1261,10 @@ Native r06两模式/保存冷开与Web r11v1首两模式七0、Save冷开/重授
 平台政策Native2ms/Web4ms跨builtin+sync共享advance，8192/poll256/epoch/onceanchor保持，无call续期或性能收益。
 原Web2ms typed拒绝保历史；37为最初无Button导出，当前保存Button源61文件。见
 [E4证据](../../docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
+
+2026-10-18：上述已提交阶段已合并至 `15e7ad2c`。当前 E5a 修后产品各补最小 mount0/Stop、
+项目 A→B 拒绝/精确授权、保存冷开/重授与 Output 选择/复制；原 A 按钮和 E4 撤权证据保留原来源。
+18项相关回归按原来源分列，Native旧final的A/B与新ColdFix同B保存冷开、Webr02作用域和r03Copy均已通过；
+两次Native初wait窗口错误保留，同原Open后继completed，无重发。见
+[最终证据](../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。E5b 成本比较另版推进，
+默认 Fresh 与 Native2ms/Web4ms 政策保持，不据功能运行宣称性能收益或整个 M6 完成。

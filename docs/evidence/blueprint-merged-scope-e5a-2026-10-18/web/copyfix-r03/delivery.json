@@ -1,0 +1,43 @@
+{
+  "scope": "E5a copyfix r03 production: base15e7 plus guard1 and ui.rs Clipboard request1; E5b test/tool7 physically present but inactive; actual pending NativeCopygreen and safe18212switch",
+  "gate": {
+    "label": "Web-Editor-product",
+    "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell",
+    "argv": [
+      "python3",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/trunk_from_workspace.py",
+      "build",
+      "--offline",
+      "--locked",
+      "--log",
+      "warn,trunk::pipelines::rust=trace",
+      "--dist",
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/products/web-dist"
+    ],
+    "start_utc": "2026-10-17T17:57:33.943871+00:00",
+    "elapsed_seconds": 87.66866600000048,
+    "exit": 0,
+    "source_equal": true,
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/source.json",
+    "source_sha256": "fa1556505146aa966001a090d162fcea966917c6810c9198af602658ec089b7b",
+    "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+    "log_sha256": "e817d92e8f5dca0ac2641c578057c240d5a3d72d5a24ced4647d7575b41237e1",
+    "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "jobs": "2"
+  },
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/web-product-receipt.json",
+  "product_receipt_sha256": "e736a6be85374985ac748bdf9b51228c4a7dc0d218b61be568ebee5e854a54c0",
+  "compilation_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/actual-compilation-proof.json",
+  "compilation_proof_sha256": "e17d83b50e44e94ec0647af249779b70a2689957c7537aec2f096882fc4c1dbb",
+  "source_sha256": "fa1556505146aa966001a090d162fcea966917c6810c9198af602658ec089b7b",
+  "assets": 14,
+  "module": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/products/web-dist/cell_editor-5d934f6d6417cdb4_bg.wasm",
+    "relative": "cell_editor-5d934f6d6417cdb4_bg.wasm",
+    "size": 102903129,
+    "sha256": "cdc139837d6ee77be3d16ca777576de99648fdff94e2217a0dfd21dd2f67be8c"
+  },
+  "server": "HOLD;18212 remainsguardfixr02, awaiting NativeCopygreen and Root safeStopped/authorclean switch",
+  "cache": "BASE/build idle; no furtherCargo/costtests",
+  "actual": "pending; later onlyB regrant/mount0(ifneeded)/Stop andCopy/Output; no repeatABmatrix"
+}

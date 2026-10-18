@@ -1,0 +1,89 @@
+{
+  "scope": "Native-only known Recent TaskHost activation admission fix; preserves original Open/sequence/retry frontier; actual new cold B pending",
+  "source_base": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "exact_clean_15e7_claim": false,
+  "source_scope": "prior e5a-native-final frozen source plus Native production_authoring recent-lane gate and r06 regression only",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/source.json",
+  "source_snapshot_sha256": "96aabe0156f28d83646f90bfc1ec8029998d4e3d25a3b4f0a47f1d19fd8d6ad2",
+  "production_sha256": "1e20014a72db4865720410a8b869f15232e7516e8689c0e992c0f6caa316a20a",
+  "test_sha256": "f54b559ff6bd81712efb41767a9636c698976f9d9564011506a377a8e8122364",
+  "oldproduction_actual_red": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red-r06/result.json",
+  "old_fixture_Disconnected_not_causal_red": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/red/result.json",
+  "actual_green": [
+    14,
+    0,
+    0
+  ],
+  "green_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/native-gates/green-r06/result.json",
+  "budgets_changed": false,
+  "Web_behavior_changed": false,
+  "prior_product_and_component_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/handoff.json",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/products/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.m6.e5a.coldfix.20261018",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "0c84ad0e7117a003b283058cf31c407c1f0bf3ee3e2c9b318998695c59fd1cd5",
+  "source_binary_sha256": "364091a2900ffb8ffb9be80a724d431a5dd24f67b8b4884641535fa468901715",
+  "profile": "debug / formal manifest wasmtime opt3",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "jobs": 2,
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/pinned-helper/cell-function-runner",
+  "helper_sha256": "534208724bd4b62b6996c09179e345cf9234cd9c3bb63db6e15bebb9f476caa7",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "534208724bd4b62b6996c09179e345cf9234cd9c3bb63db6e15bebb9f476caa7"
+  },
+  "helper_manifest_sha256": "71ad59a1a9da1ed59c951bd46ee9d077acb8594e384207c60fd5ea4d64872c60",
+  "helper_scope": "current official prepare build/sign/hash then App pin; no resign after pin",
+  "codesign_strict": true,
+  "build_metadata": {
+    "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+    "source_dirty": true,
+    "profile": "debug",
+    "built_at_utc": "2026-10-17T18:24:10.829402+00:00",
+    "startup_environment": {},
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "534208724bd4b62b6996c09179e345cf9234cd9c3bb63db6e15bebb9f476caa7"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "bundle_id": "dev.cell.blueprint.m6.e5a.coldfix.20261018",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "364091a2900ffb8ffb9be80a724d431a5dd24f67b8b4884641535fa468901715",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "native_product_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/logs/Native-product.json",
+  "old_apps_and_error_PID25879_untouched": true,
+  "actual_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-coldfix-r02/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_FUNCTION_HELPER_SHA256"
+    ],
+    "env": {
+      "CELL_USER_DATA_PATH": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/coldfix-r02/user-data",
+      "CELL_SYNC_REUSE": "qualified-one-slot",
+      "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/coldfix-r02/tmp",
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "same_env_required_first_and_cold": true,
+    "UserRoot_scope": "formally supported CELL_USER_DATA_PATH; no default real-user recent list migration or modification"
+  },
+  "acceptance_chain": "preexisting fresh B37 under QA root: original Open completed+pendingfalse, qualified grant0/Stop/Save, normal Quit exit0, new PID cold Open same B completed+pendingfalse, regrant0/Stop, OS Copy and fullQuery; preserve old error app/window",
+  "QA_root": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/coldfix-r02/qa",
+  "not_run": [
+    "cost repeated",
+    "recent2/retained1/Copy repeated",
+    "Web build",
+    "old A/B matrix",
+    "GUI by builder",
+    "Main stage/commit"
+  ]
+}

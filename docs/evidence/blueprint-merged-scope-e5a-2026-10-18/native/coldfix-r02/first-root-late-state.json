@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-10-17T18:26:31.304529+00:00",
+  "argv": [
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/fixed-path-dev-r07/products-v1/bridge/bin/cell_editor_bridge",
+    "--instance",
+    "f25a5c6a-6b4d-4899-8a97-bbdd12d475ed",
+    "state"
+  ],
+  "body": null,
+  "exit": 0,
+  "stdout": "{\"schema_id\":\"cell.automation_cli_reply\",\"schema_version\":1,\"value\":{\"active_view\":null,\"author_state_source\":\"document.query\",\"observation_kind\":\"workbench_view_state\",\"pending\":false,\"personal_breakpoint_write_enabled\":true,\"project\":\"project:01a14909-1b9a-75e3-8c83-3b08914d12cf\",\"session_generation\":1,\"write_enabled\":true}}\n",
+  "stderr": ""
+}

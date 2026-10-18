@@ -1,0 +1,29 @@
+{
+  "timestamp": "2026-10-17T18:06:12.447012+00:00",
+  "command": [
+    "rustfmt",
+    "--edition",
+    "2024",
+    "--check",
+    "--config",
+    "skip_children=true",
+    "app/cell_editor/src/project_controller.rs",
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs",
+    "app/cell_editor/src/project_controller/production_authoring.rs",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs",
+    "app/cell_editor/src/project_controller/tests/recent_projects_tests.rs",
+    "app/cell_editor/src/ui.rs",
+    "app/cell_editor/src/ui/tests.rs"
+  ],
+  "exit_code": 0,
+  "source_hashes": {
+    "app/cell_editor/src/project_controller.rs": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+    "app/cell_editor/src/project_controller/production_authoring.rs": "54d2e2a15519c15e934e26d60dd74eadf1eaf35340c515aa6cf25219bc7cb9ac",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs": "a38b6d254c263ac0215aa022764324eb25296d4bba90035471f5836953985882",
+    "app/cell_editor/src/project_controller/tests/recent_projects_tests.rs": "44a06acb6c157f62e01605cc43ef7657b396f6b7240408a88fe7874f7ab9b2c7",
+    "app/cell_editor/src/ui.rs": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23",
+    "app/cell_editor/src/ui/tests.rs": "4827728897dade2931b7d69a5461603e67544b6903efd90535996adccbb007dd"
+  },
+  "scope": "final seven owned E5a Rust files, source check not runtime proof"
+}

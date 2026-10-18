@@ -406,13 +406,58 @@ fn creation_waits_for_busy_metadata_without_replaying_the_accepting_command() {
     fixture.controller.author_interaction_active = true;
     let before = fixture.port.inner.edit_cursor().unwrap();
     let history = fixture.port.inner.history_state().unwrap();
+    let catalog = fixture.port.inner.current_catalog().unwrap();
     fixture.port.busy_remaining.store(2, Ordering::SeqCst);
-    let created = create_asset_for_test(
-        &mut fixture.controller,
-        None,
-        ProjectAssetTemplate::Blueprint,
+    let initial = fixture
+        .controller
+        .create_asset(None, ProjectAssetTemplate::Blueprint);
+    let outcomes = drain_scene_tasks(&mut fixture.controller, initial);
+    assert!(
+        outcomes.iter().all(|result| result.error_code.is_none()),
+        "{outcomes:?}"
     );
-    assert!(!created.is_empty());
+    let accepted_status = format!("创建蓝图 · 会话编辑 {}", before.seq + 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|result| result.model_changed && result.status == accepted_status)
+            .count(),
+        1,
+        "observe the actual CreateAsset acceptance, not the latest recent-project notification: {outcomes:?}"
+    );
+    let after_catalog = fixture.port.inner.current_catalog().unwrap();
+    let created = after_catalog
+        .assets
+        .iter()
+        .filter(|(id, _)| !catalog.assets.contains_key(*id))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        created.len(),
+        1,
+        "one CreateAsset must add exactly one asset"
+    );
+    assert_eq!(created[0].1.kind, AssetKind::Blueprint);
+    for (id, asset) in &catalog.assets {
+        assert_eq!(after_catalog.assets.get(id), Some(asset));
+    }
+    assert!(
+        fixture
+            .controller
+            .model
+            .items
+            .iter()
+            .any(|item| item.key == created[0].0.to_string())
+    );
+    assert!(
+        !fixture
+            .port
+            .inner
+            .session_is_fully_published(
+                fixture.port.inner.manifest().project_id,
+                fixture.port.inner.edit_cursor().unwrap()
+            )
+            .unwrap()
+    );
     assert_eq!(fixture.port.calls.commands.load(Ordering::SeqCst), 1);
     assert_eq!(
         fixture.port.inner.edit_cursor().unwrap().seq,
@@ -504,6 +549,7 @@ impl Fixture {
             .unwrap();
         let mut controller = ProjectController::new();
         controller.set_user_state_root_for_test(temporary.path().join("state"));
+        let generation = controller.application_session_generation();
         let initial = controller.create_project(ProjectSelection::NativePath(
             temporary
                 .path()
@@ -513,18 +559,58 @@ impl Fixture {
         ));
         assert!(initial.error_code.is_none(), "{initial:?}");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while controller.has_pending_operation() {
+        let mut completed_tails = 0;
+        loop {
             if let Some(result) = controller.poll_async() {
-                assert!(result.error_code.is_none(), "{result:?}");
+                if result.error_code.is_some() {
+                    // Real Create installs its session before the read-only
+                    // author capability probe can temporarily report Busy.
+                    // Resume that original tail; never send another Create.
+                    assert_eq!(
+                        result.error_code,
+                        Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy
+                        )),
+                        "fixture Create has a terminal error: {result:?}"
+                    );
+                    assert_eq!(
+                        result.status,
+                        "project session edit cursor failed (Busy): resource session is busy",
+                        "only the original edit-cursor observer may defer: {result:?}"
+                    );
+                    assert!(
+                        !result.model_changed && !result.restore_browser_state,
+                        "Busy is not a completed Create: {result:?}"
+                    );
+                } else if result.model_changed && result.restore_browser_state {
+                    assert_eq!(result.status, "创建项目 · Activation", "{result:?}");
+                    completed_tails += 1;
+                }
             }
-            assert!(Instant::now() < deadline);
+            if completed_tails == 1
+                && !controller.has_pending_operation()
+                && !controller.authoring_activation_retry_pending()
+                && matches!(
+                    controller.production_authoring_mode(),
+                    Ok(ProjectAuthoringMode::Session)
+                )
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "original fixture Create did not become ready"
+            );
             std::thread::yield_now();
         }
-        assert_eq!(
-            controller.production_authoring_mode().unwrap(),
-            ProjectAuthoringMode::Session
-        );
+        assert_eq!(completed_tails, 1);
+        assert_eq!(controller.application_session_generation(), generation + 1);
         let inner = controller.session.as_ref().unwrap().clone();
+        assert_eq!(
+            controller.current_project_id(),
+            Some(inner.manifest().project_id)
+        );
+        assert_eq!(inner.manifest().name, "Activation");
         let catalog = inner.current_catalog().unwrap();
         let history = inner.history_state().unwrap();
         let cursor = inner.edit_cursor().unwrap();
@@ -768,4 +854,319 @@ fn project_open_busy_resumes_only_the_remaining_initialization() {
     );
     assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 2);
     f.authority_unchanged();
+}
+
+/// Wrap the real provider's one Open result with the existing deterministic
+/// capability observer. The provider still opens the real project; no session,
+/// author image or accepting command is reconstructed by this test.
+struct ActivationOpenProvider {
+    inner: cell_project::ProjectStoreProviderHandle,
+    opened: Mutex<Option<Arc<ProbePort>>>,
+    opens: AtomicUsize,
+}
+
+impl ProjectStoreProvider for ActivationOpenProvider {
+    fn capabilities(&self) -> cell_project::ProjectStoreCapabilities {
+        self.inner.capabilities()
+    }
+    fn list_projects(&self) -> cell_project::ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+        self.inner.list_projects()
+    }
+    fn create_project(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> cell_project::ProjectStoreFuture<'_, ProjectSessionHandle> {
+        self.inner.create_project(request)
+    }
+    fn open_project(
+        &self,
+        locator: ProjectLocator,
+        access: ProjectAccessMode,
+    ) -> cell_project::ProjectStoreFuture<'_, ProjectSessionHandle> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let inner = self.inner.open_project(locator, access).await?;
+            let port = Arc::new(ProbePort::new(inner, 100));
+            *self.opened.lock().unwrap() = Some(port.clone());
+            Ok(port as ProjectSessionHandle)
+        })
+    }
+    fn read_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+    ) -> cell_project::ProjectStoreFuture<'_, Option<Vec<u8>>> {
+        self.inner.read_user_state(project, key)
+    }
+    fn write_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> cell_project::ProjectStoreFuture<'_, ()> {
+        self.inner.write_user_state(project, key, bytes)
+    }
+}
+
+#[test]
+fn automation_open_busy_keeps_original_receipt_pending_until_same_activation_finishes() {
+    exercise_original_automation_open_activation(false);
+}
+
+#[test]
+fn automation_open_recent_reader_preserves_original_activation_retry_frontier() {
+    exercise_original_automation_open_activation(true);
+}
+
+fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
+    let samples = if hold_recent_reader {
+        vec![(None, false)]
+    } else {
+        vec![
+            (None, false),
+            (Some(ProjectSessionErrorCode::PermissionDenied), false),
+            (Some(ProjectSessionErrorCode::PermissionDenied), true),
+        ]
+    };
+    for (terminal, explicit) in samples {
+        let f = Fixture::new(0);
+        let provider = Arc::new(ActivationOpenProvider {
+            inner: f.controller.provider.as_ref().unwrap().clone(),
+            opened: Mutex::new(None),
+            opens: AtomicUsize::new(0),
+        });
+        let mut controller = ProjectController::new();
+        controller.set_user_state_root_for_test(f._temporary.path().join("lifecycle-state"));
+        controller.provider = Some(provider.clone());
+        let generation = controller.application_session_generation();
+        let sequence = 8102;
+        let initial = controller.begin_automation_lifecycle(
+            sequence,
+            crate::automation::ProjectIntent::Open {
+                locator: ProjectLocator::DesktopPath(f._temporary.path().join("Activation.cell")),
+                access: ProjectAccessMode::Writable,
+                expected_session_generation: generation,
+            },
+        );
+        assert!(initial.error_code.is_none(), "{initial:?}");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let port = loop {
+            if let Some(result) = controller.poll_async_without_publication() {
+                assert!(
+                    result.error_code.is_none(),
+                    "transient Busy must stay pending: {result:?}"
+                );
+                assert!(
+                    !result.restore_browser_state,
+                    "activation tail ran while Busy"
+                );
+            }
+            let observed = provider.opened.lock().unwrap().clone();
+            if let Some(port) = observed
+                && port.calls.probes.load(Ordering::SeqCst) == 1
+            {
+                break port;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "original Open did not install its session"
+            );
+            std::thread::yield_now();
+        };
+        let binding: ProjectSessionHandle = port.clone();
+        assert_eq!(controller.lifecycle.active, Some(sequence));
+        assert!(
+            controller
+                .take_automation_lifecycle_completion(sequence)
+                .is_none()
+        );
+        assert!(controller.tracks_automation_lifecycle(sequence));
+        assert_eq!(controller.application_session_generation(), generation + 1);
+        assert!(ProjectSessionHandle::ptr_eq(
+            controller.session.as_ref().unwrap(),
+            &binding
+        ));
+        assert_eq!(
+            controller.production_authoring_mode().unwrap_err().code(),
+            ProjectSessionErrorCode::Busy
+        );
+
+        let recent_release = if hold_recent_reader {
+            // set_user_state_root_for_test explicitly enables Recent, so the
+            // original Open already submitted discovery. Drain only that lane;
+            // a whole-controller poll would spend the old activation frontier.
+            while controller.recent_projects.is_pending() {
+                if let Some(result) = controller.poll_recent_projects() {
+                    assert!(
+                        result.error_code.is_none() && !result.restore_browser_state,
+                        "{result:?}"
+                    );
+                }
+                assert_eq!(port.calls.probes.load(Ordering::SeqCst), 1);
+                assert_eq!(controller.lifecycle.active, Some(sequence));
+                assert!(
+                    controller
+                        .take_automation_lifecycle_completion(sequence)
+                        .is_none()
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "original Recent lane did not settle"
+                );
+                std::thread::yield_now();
+            }
+            let source = port.inner.clone();
+            let project = source.manifest().project_id;
+            let revision = f.published;
+            let (ready, observed) = std::sync::mpsc::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let dispatched = controller
+                .recent_projects
+                .tasks
+                .dispatch(move || async move {
+                    // Execute the real source's authorized root read in the actual
+                    // Recent TaskHost, then retain its completion until released.
+                    // Busy is provided by the same existing deterministic Port hook;
+                    // neither this reader nor its wait changes author state.
+                    let context = OperationContext::default();
+                    let root = cell_project::retry_immutable_session_read(
+                        &context,
+                        "controlled recent-project read",
+                        || source.query_local_project_root(project, revision),
+                    )
+                    .await;
+                    ready.send((project, root)).unwrap();
+                    let _ = wait.recv();
+                    (None, None)
+                })
+                .unwrap();
+            assert!(
+                matches!(dispatched, ProjectTaskDispatch::Pending),
+                "controlled Recent reader must actually be admitted, not Busy"
+            );
+            let (actual_project, actual_root) =
+                observed.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(actual_project, binding.manifest().project_id);
+            let actual_root = actual_root.expect("the same source's actual root read must succeed");
+            assert_eq!(actual_root, f._temporary.path().join("Activation.cell"));
+            assert!(controller.recent_projects.is_pending());
+            let held_until = Instant::now() + Duration::from_millis(150);
+            while Instant::now() < held_until {
+                if let Some(result) = controller.poll_async_without_publication() {
+                    assert!(
+                        result.error_code.is_none() && !result.restore_browser_state,
+                        "{result:?}"
+                    );
+                }
+                assert!(controller.recent_projects.is_pending());
+                assert_eq!(
+                    port.calls.probes.load(Ordering::SeqCst),
+                    1,
+                    "a known pending recent reader must not consume an activation retry"
+                );
+                assert_eq!(controller.lifecycle.active, Some(sequence));
+                assert!(
+                    controller
+                        .take_automation_lifecycle_completion(sequence)
+                        .is_none()
+                );
+                std::thread::yield_now();
+            }
+            Some(release)
+        } else {
+            None
+        };
+        *port.terminal.lock().unwrap() = terminal;
+        port.busy_remaining.store(0, Ordering::SeqCst);
+        if let Some(release) = recent_release {
+            release.send(()).unwrap();
+        }
+        if explicit {
+            assert_eq!(
+                controller
+                    .activate_production_authoring()
+                    .unwrap_err()
+                    .code(),
+                terminal.unwrap()
+            );
+            assert_eq!(
+                controller.lifecycle.active, None,
+                "explicit terminal probe must not depend on a future poll"
+            );
+        }
+        let mut restored = false;
+        let completion = loop {
+            if let Some(result) = controller.poll_async_without_publication() {
+                if result.error_code.is_some() {
+                    assert_eq!(
+                        result.error_code,
+                        terminal.map(ProjectControllerErrorCode::Session),
+                        "{result:?}"
+                    );
+                }
+                if result.restore_browser_state {
+                    assert!(
+                        terminal.is_none(),
+                        "a failed original lifecycle cannot restore its success tail: {result:?}"
+                    );
+                    assert!(result.model_changed, "{result:?}");
+                    assert_eq!(result.status, "打开项目 · Activation", "{result:?}");
+                    restored = true;
+                }
+            }
+            if let Some(completion) = controller.take_automation_lifecycle_completion(sequence) {
+                break completion;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the original receipt never completed"
+            );
+            std::thread::yield_now();
+        };
+        assert_eq!(completion.sequence, sequence);
+        assert_eq!(completion.project, Some(binding.manifest().project_id));
+        assert_eq!(completion.generation, generation + 1);
+        assert_eq!(
+            completion.error,
+            terminal.map(ProjectControllerErrorCode::Session)
+        );
+        assert_eq!(restored, terminal.is_none());
+        if terminal.is_none() {
+            assert_eq!(completion.status, "打开项目 · Activation");
+            assert_eq!(
+                controller.production_authoring_mode().unwrap(),
+                ProjectAuthoringMode::Session
+            );
+        } else {
+            assert_eq!(
+                controller.production_authoring_mode().unwrap_err().code(),
+                terminal.unwrap()
+            );
+        }
+        assert_eq!(controller.lifecycle.active, None);
+        assert!(
+            controller
+                .take_automation_lifecycle_completion(sequence)
+                .is_none()
+        );
+        assert_eq!(provider.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(port.calls.probes.load(Ordering::SeqCst), 2);
+        assert_eq!(controller.application_session_generation(), generation + 1);
+        assert!(ProjectSessionHandle::ptr_eq(
+            controller.session.as_ref().unwrap(),
+            &binding
+        ));
+        assert_eq!(port.calls.commands.load(Ordering::SeqCst), 0);
+        assert_eq!(port.calls.body_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(port.calls.codec_queries.load(Ordering::SeqCst), 0);
+        assert_eq!(port.calls.verified_blob_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(port.inner.current_catalog().unwrap(), f.catalog);
+        assert_eq!(
+            port.inner.current_explorer_snapshot().unwrap().generation,
+            f.published.value()
+        );
+        assert_eq!(port.inner.edit_cursor().unwrap(), f.cursor);
+        assert_eq!(port.inner.history_state().unwrap(), f.history);
+        f.authority_unchanged();
+    }
 }

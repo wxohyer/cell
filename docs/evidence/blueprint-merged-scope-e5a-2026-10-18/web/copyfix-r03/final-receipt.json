@@ -1,0 +1,48 @@
+{
+  "scope": "UI Copy fix only; prior r02 A/B/Savecold remains at original source",
+  "product_handoff": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/served-handoff.json",
+  "origin": "http://127.0.0.1:18212/?sync_reuse=qualified-one-slot",
+  "tab": "1849945398",
+  "loaded_module": "cell_editor-5d934f6d6417cdb4_bg.wasm",
+  "wasm_sha256": "cdc139837d6ee77be3d16ca777576de99648fdff94e2217a0dfd21dd2f67be8c",
+  "procedure": "readonly old Stopped selected Output unchanged; normal reload/Open savedB/regrant; logs lost on reload so unique necessary mount0/Stop; real CDP LogView focus+SelectAll+Copy button",
+  "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+  "run": "a15f057337dc",
+  "owner": "106f1411b55a/1",
+  "asset_suffix": "c39ecb8b9b39",
+  "output": [
+    0
+  ],
+  "stopped": true,
+  "Output_selection_stable": true,
+  "tab_clipboard_readText": {
+    "length": 0,
+    "exception": null,
+    "scope": "readback channel limitation, not product Copy failure"
+  },
+  "independent_Root_OS_clipboard": {
+    "raw_metadata": "root-os-clipboard.json",
+    "bytes": 295,
+    "sha256": "1283d03e5272b7c48a5ccb1cd77930bbbc78585ebaaf70dd31b7b3945a3d4a14",
+    "contains_current_run": true,
+    "excludes_old_Native_run_c997": true,
+    "matched": true
+  },
+  "copy_actual_passed": true,
+  "no_AB_matrix_repeat": true,
+  "no_author_edits": true,
+  "files": {
+    "root-os-clipboard.json": {
+      "bytes": 236,
+      "sha256": "2c7e835a026d4b2e4989fff0923d7741a3a3b37b01aa9540e32d82c6848136e7"
+    },
+    "root-os-clipboard.raw": {
+      "bytes": 295,
+      "sha256": "1283d03e5272b7c48a5ccb1cd77930bbbc78585ebaaf70dd31b7b3945a3d4a14"
+    },
+    "mount0-selected-Copy-stable.png": {
+      "bytes": 55563,
+      "sha256": "d0a1ae4d91d154aff41c360847521ba156f7aa80e6942c9a4b8d923f99a148ac"
+    }
+  }
+}

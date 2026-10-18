@@ -1,0 +1,494 @@
+{
+  "product_handoff": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/handoff.json",
+  "mode_evidence": "launch.json",
+  "first_instance": {
+    "build": "cell_editor 0.1.0:365186656:1792260126687347329",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "2156d5d0-46f3-490a-a924-4d78e928cfb0",
+    "pid": 25250,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/2156d5d0-46f3-490a-a924-4d78e928cfb0.sock",
+    "started_unix_ms": 1792260294994
+  },
+  "first_original_operations": {
+    "open-A": {
+      "operation": "dbdb2707-0d2b-4779-bc97-0575f355ee31",
+      "state": "completed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "dbdb2707-0d2b-4779-bc97-0575f355ee31",
+          "receipt": {
+            "result": {
+              "project": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+              "sequence": 1,
+              "session_generation": 1,
+              "status": "opened"
+            },
+            "state": "completed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 1
+        }
+      }
+    },
+    "grant-A": {
+      "operation": "0f4801c9-6b24-4c98-b2b5-0191ea955db8",
+      "state": "completed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "0f4801c9-6b24-4c98-b2b5-0191ea955db8",
+          "receipt": {
+            "result": {
+              "action": "grant",
+              "message": "已允许此精确函数包在本项目、本次应用会话中执行",
+              "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+              "project": "project:01a148a9-814d-7482-8c2d-31b711616dea",
+              "source": {
+                "asset": "717f94fc-20f8-5665-850c-8c96de11c153",
+                "project": "01a148a9-814d-7482-8c2d-31b711616dea",
+                "revision": "e0f5d114-b521-500a-8ba1-28a36a4be517"
+              },
+              "status": "completed"
+            },
+            "state": "completed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 1
+        }
+      }
+    },
+    "open-B": {
+      "operation": "f5acbded-e1d9-4d98-9734-5d936ba5383f",
+      "state": "completed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "f5acbded-e1d9-4d98-9734-5d936ba5383f",
+          "receipt": {
+            "result": {
+              "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+              "sequence": 2,
+              "session_generation": 2,
+              "status": "opened"
+            },
+            "state": "completed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    },
+    "deny-b": {
+      "operation": "5a60490b-f72c-4ae0-882f-f26b3936e965",
+      "state": "failed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "5a60490b-f72c-4ae0-882f-f26b3936e965",
+          "receipt": {
+            "error": {
+              "code": "run_start_failed",
+              "message": "run preparation or installation failed; inspect editor diagnostics"
+            },
+            "state": "failed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    },
+    "grant-B": {
+      "operation": "dddf2fc6-49d9-4818-afd8-c64d675bac6f",
+      "state": "completed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "dddf2fc6-49d9-4818-afd8-c64d675bac6f",
+          "receipt": {
+            "result": {
+              "action": "grant",
+              "message": "已允许此精确函数包在本项目、本次应用会话中执行",
+              "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+              "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf",
+              "source": {
+                "asset": "b747fc7c-dd5f-503a-9034-e06be45be5bd",
+                "project": "01a14909-1b9a-75e3-8c83-3b08914d12cf",
+                "revision": "ce72bb62-89c6-5ff9-9a5e-b9134ffb5f85"
+              },
+              "status": "completed"
+            },
+            "state": "completed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    },
+    "save-B": {
+      "operation": "1bb4df9d-399e-4ec3-985d-6395b9ca79df",
+      "state": "completed",
+      "last": {
+        "schema_id": "cell.automation_cli_reply",
+        "schema_version": 1,
+        "value": {
+          "operation": "1bb4df9d-399e-4ec3-985d-6395b9ca79df",
+          "receipt": {
+            "result": {
+              "command": {
+                "command_id": "projectcmd:01a14b0b-da04-74a3-9b6d-1c39e0f03974",
+                "diagnostics": [],
+                "diff": {
+                  "changes": [],
+                  "from_revision": 4,
+                  "history": {
+                    "can_redo": false,
+                    "can_undo": false,
+                    "redo_len": 0,
+                    "undo_len": 0
+                  },
+                  "to_revision": 4
+                },
+                "history": {
+                  "can_redo": false,
+                  "can_undo": false,
+                  "redo_len": 0,
+                  "undo_len": 0
+                },
+                "revision": 4,
+                "status": "validated"
+              },
+              "saved_through": {
+                "seq": 0,
+                "session": "projectedit:01a14b0a-d797-72e3-ab43-568df1446c82"
+              }
+            },
+            "state": "completed"
+          },
+          "runtime_preparation": null,
+          "session_generation": 2
+        }
+      }
+    }
+  },
+  "run_A": {
+    "active_seconds": 0.0,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14b0a-5aa0-79d2-b628-68821b6ac265",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14b0a-5a9c-7401-8886-b821732f7d79",
+            "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a148a9-822a-7641-b4b1-c6c67a165902",
+          "definition": "bpdefinition:01a148a9-8243-7942-9e88-f626056a402d",
+          "project": "project:01a148a9-814d-7482-8c2d-31b711616dea"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": true,
+      "grant_generation": 1
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0a-5a9c-7401-8886-b81c13552f6f",
+          "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+        },
+        "instances": [],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      },
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0a-5a9c-7401-8886-b821732f7d79",
+          "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14b0a-5aa0-79d2-b628-68821b6ac265",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14b0a-5a9c-7401-8886-b821732f7d79",
+              "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+            }
+          }
+        ],
+        "kind": "ui",
+        "parent": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0a-5a9c-7401-8886-b81c13552f6f",
+          "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+        },
+        "state": "ready"
+      }
+    ],
+    "public_number_access": null,
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 2,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63",
+        "size": {
+          "height": 865.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": false,
+        "generation": 2,
+        "name": "main",
+        "occupant": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0a-5a9c-7401-8886-b821732f7d79",
+          "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+        },
+        "reserved": null,
+        "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63",
+        "size": {
+          "height": 865.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 2,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63",
+        "size": {
+          "height": 865.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63",
+    "scene_animator_access": null,
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "running",
+    "tasks": 0,
+    "ui": [
+      {
+        "asset": "asset:01a148a9-822a-7641-b4b1-c6c67a165902",
+        "mount_generation": 2,
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0a-5a9c-7401-8886-b821732f7d79",
+          "run": "bprun:01a14b0a-5a9b-73a2-a6a6-2485f08dbf63"
+        },
+        "region": "main",
+        "root": "uinode:44828e81-bc1e-51f5-917a-9d0b019256b6"
+      }
+    ],
+    "ui_value_access": null,
+    "waiting": 0
+  },
+  "run_B": {
+    "active_seconds": 0.0,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14b0b-7571-7670-9201-a0ebff46ee21",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14b0b-756d-7081-847f-c9b7b4f6ba2f",
+            "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a14909-1ccc-7f80-a2f1-c39ecb8b9b39",
+          "definition": "bpdefinition:01a14909-1cd9-76d2-a91a-cc47296ada8d",
+          "project": "project:01a14909-1b9a-75e3-8c83-3b08914d12cf"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": true,
+      "grant_generation": 1
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0b-756d-7081-847f-c9a1e903e509",
+          "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+        },
+        "instances": [],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      },
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0b-756d-7081-847f-c9b7b4f6ba2f",
+          "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14b0b-7571-7670-9201-a0ebff46ee21",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14b0b-756d-7081-847f-c9b7b4f6ba2f",
+              "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+            }
+          }
+        ],
+        "kind": "ui",
+        "parent": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0b-756d-7081-847f-c9a1e903e509",
+          "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+        },
+        "state": "ready"
+      }
+    ],
+    "public_number_access": null,
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 2,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10",
+        "size": {
+          "height": 865.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": false,
+        "generation": 2,
+        "name": "main",
+        "occupant": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0b-756d-7081-847f-c9b7b4f6ba2f",
+          "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+        },
+        "reserved": null,
+        "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10",
+        "size": {
+          "height": 865.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 2,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10",
+        "size": {
+          "height": 865.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10",
+    "scene_animator_access": null,
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "running",
+    "tasks": 0,
+    "ui": [
+      {
+        "asset": "asset:01a14909-1ccc-7f80-a2f1-c39ecb8b9b39",
+        "mount_generation": 2,
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a14b0b-756d-7081-847f-c9b7b4f6ba2f",
+          "run": "bprun:01a14b0b-756d-7081-847f-c99715bf6d10"
+        },
+        "region": "main",
+        "root": "uinode:659c0e84-4bdd-5577-a5ab-14c01f44cc85"
+      }
+    ],
+    "ui_value_access": null,
+    "waiting": 0
+  },
+  "visible_outputs": "A2485f08dbf63 ownerb821732f7d79/1=0; Bc99715bf6d10 ownerc9b7b4f6ba2f/1=0; both normal UIStop",
+  "first_quit": {
+    "normal_menu": true,
+    "supervisor_session": 53119,
+    "exit": 0
+  },
+  "copy": {
+    "steps": "AX Log output click36; super+a; AX 复制原文32; Output stayed; /usr/bin/pbpaste conditional task-run match",
+    "raw": "A-B-raw.txt",
+    "bytes": 792,
+    "sha256": "b617bc873235604d6dd6b245796ed3e1209cc102d44fdec7ce756d1b119186f4",
+    "passed": true
+  },
+  "cold_instance": {
+    "build": "cell_editor 0.1.0:365186656:1792260126687347329",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "bd78ed71-bbaf-4a80-8fa0-4e841ff7d0ce",
+    "pid": 25879,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/bd78ed71-bbaf-4a80-8fa0-4e841ff7d0ce.sock",
+    "started_unix_ms": 1792260516057
+  },
+  "cold": "originalOpenB fb20f385-8352-42e4-a50d-08b17c89b3f7 known_error retiredgrant; current B pendingtrue; no grant/Run/save replay. Root diagnosis pending.",
+  "limits": [
+    "No full UI/backend repeat",
+    "No derived pool counters from0 output",
+    "Source dirty declared in product handoff",
+    "Old apps and dirtyA untouched"
+  ],
+  "status": "partial: first A/B/Copy passed; cold blocked pending original operation"
+}

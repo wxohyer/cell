@@ -4258,7 +4258,12 @@ impl EuiApplication for CellEditor {
         self.finish_application_input_batch();
         self.merge_application_platform(&mut frame);
         if let Some(text) = self.run_output.take_clipboard_text() {
-            frame.clipboard_text = Some(text);
+            let request = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_clipboard_copy(text);
+            frame.clipboard_requests.push(request);
         }
         if self.declarative.runtime().scene().overlay_keyboard_owned()
             && let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()

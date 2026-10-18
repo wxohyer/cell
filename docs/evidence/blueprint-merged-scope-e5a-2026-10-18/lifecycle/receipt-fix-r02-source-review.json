@@ -1,0 +1,23 @@
+{
+  "base_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "scope": [
+    "app/cell_editor/src/project_controller.rs",
+    "app/cell_editor/src/project_controller/production_authoring.rs",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs"
+  ],
+  "sha256": {
+    "app/cell_editor/src/project_controller.rs": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+    "app/cell_editor/src/project_controller/production_authoring.rs": "54d2e2a15519c15e934e26d60dd74eadf1eaf35340c515aa6cf25219bc7cb9ac",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs": "9cb02e84da2bfadbc6bd1cd7832327508f6db92a3ce8478614411c8f4ecf18fc"
+  },
+  "full_patch_sha256": "44b9e2263d30d0ae402712a2d33ec1c42bafc5cb40218e00fdb1045d1da4084d",
+  "incremental_patch_sha256": "8e9061332dcb36c1efe0cc02e67779b61f9e081423ae1167c5fef8c1b84b1d51",
+  "fix": "A terminal probe finalizes its exact Native deferred lifecycle sequence at the shared probe point, including public explicit activate_production_authoring without another poll. Only matching session pointer + generation + active original sequence; clears sequence before completion. Retryable Busy remains Pending.",
+  "regression": "automation_open_busy_keeps_original_receipt_pending_until_same_activation_finishes: success, natural PermissionDenied, explicit PermissionDenied; explicit sample asserts no active lifecycle immediately before any future poll",
+  "checks": {
+    "targeted_rustfmt_check": 0,
+    "targeted_git_diff_check": 0,
+    "cargo": "not run; Root owns cache",
+    "gui": "not run; acceptance agent exclusive"
+  }
+}

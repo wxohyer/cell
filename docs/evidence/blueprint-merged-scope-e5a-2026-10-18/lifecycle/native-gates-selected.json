@@ -1,0 +1,276 @@
+{
+  "scope": "E5a separate Native causal red and accepted green scopes; not one same-binary suite. Final busy13 counted once; current selected result does not include pending Copy green or GUI/product.",
+  "groups": [
+    {
+      "label": "guard-red",
+      "result": {
+        "actual": [
+          0,
+          1,
+          0
+        ],
+        "phase_confirmed": true,
+        "phase": "formal Open B lifecycle",
+        "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-guard-fix/native-gates/red-r02/logs/New-test-old-guard.json",
+        "binary": {
+          "cache_path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-guard-fix/native-gates/red-r02/binary/cell_editor",
+          "sha256": "3aa302640ef4af11fbce6f2a57ceb922626da7830fe457bbc19eec9aa33e1f24",
+          "source_sha256": "cde7988394a4c80d234e5286b481db9cf8234ec6b76e2f9ce5f7730e26e7ab1d",
+          "no_run_seconds": 36.20735262499966,
+          "source_equal": true
+        }
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-guard-fix/native-gates/red-r02/result.json",
+      "raw_result_sha256": "90e062b76e11d7185f2a19cda941b2f9535d2eafaad97cb9262cd1d129600328",
+      "gate": {
+        "label": "New-test-old-guard",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "recent_project_open_accepts_published_initial_document_but_rejects_unsaved_creation",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T17:27:56.890265+00:00",
+        "elapsed_seconds": 4.538461707999886,
+        "exit": 101,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "ab5d22e227e54dc9be1bb965259a436bfd76247ce4bf9996b5eba005df21b9ac"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-guard-fix/native-gates/red-r02/logs/New-test-old-guard.json",
+      "raw_gate_sha256": "6a26054b9fb9ef582e41b3d66a4925b315dac93074de7f6c99bbb26a3d13e4ab",
+      "raw_log_gzip": "guard-red.log.gz",
+      "raw_log_uncompressed_sha256": "ab5d22e227e54dc9be1bb965259a436bfd76247ce4bf9996b5eba005df21b9ac"
+    },
+    {
+      "label": "receipt-red",
+      "result": {
+        "exit": 101,
+        "actual": [
+          [
+            0,
+            1,
+            0
+          ]
+        ],
+        "binary": {
+          "cache_path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/red/binary/cell_editor",
+          "sha256": "444236b3742dfa7d6340f5f4d20adbb8a5d303385bbf0aabc3a2889224e8912b",
+          "source_sha256": "c08f341945b792f5acd02310a4f0ae7b7841ecec16774d9b48a1686fc91d3b10",
+          "no_run_seconds": 36.91993241699947
+        },
+        "new_test_only": true,
+        "old_production_files_retained": true,
+        "raw_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/red/logs/New-receipt-old-production.log"
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/red/result.json",
+      "raw_result_sha256": "19fcf18618ff37ce288056e06d4c0c9537cdf63d0b9c12f4a7b360535babb83e",
+      "gate": {
+        "label": "New-receipt-old-production",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "automation_open_busy_keeps_original_receipt_pending_until_same_activation_finishes",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T17:48:35.927915+00:00",
+        "elapsed_seconds": 3.3793672500005414,
+        "exit": 101,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "ae973bd1b23bd5347d2ab86df38c7e9d68ee9710a7367fb284bd9982b514f323"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/red/logs/New-receipt-old-production.json",
+      "raw_gate_sha256": "aecf644ed3ac3d041885f01d65d1978b667902a2d8798fa832ed5c9fc2ecc113",
+      "raw_log_gzip": "receipt-red.log.gz",
+      "raw_log_uncompressed_sha256": "ae973bd1b23bd5347d2ab86df38c7e9d68ee9710a7367fb284bd9982b514f323"
+    },
+    {
+      "label": "recent2-green",
+      "result": {
+        "binary": {
+          "cache_path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/binary/cell_editor",
+          "sha256": "5fb49c5e2117494e8418d4c9ae2efccee7af817859b45c68309ea7d58b88d738",
+          "source_sha256": "4290d184356b973aa4e915f1eab56ab22cde8e67132b576c699e904fc18e8d6b",
+          "no_run_seconds": 39.11639320799986
+        },
+        "gates": [
+          {
+            "label": "Recent-projects2",
+            "exit": 0,
+            "actual": [
+              [
+                2,
+                0,
+                0
+              ]
+            ],
+            "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Recent-projects2.json",
+            "source_equal": true
+          },
+          {
+            "label": "Retained-catalog1",
+            "exit": 0,
+            "actual": [
+              [
+                1,
+                0,
+                0
+              ]
+            ],
+            "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Retained-catalog1.json",
+            "source_equal": true
+          }
+        ],
+        "module_initialization_issue_pending": true,
+        "no_product_or_module_retry": true
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/independent-result.json",
+      "raw_result_sha256": "ab6c67e213212f6b3021a4556d6102b082717b731754bb3c2f707ae8936068dc",
+      "gate": {
+        "label": "Recent-projects2",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "recent_projects_tests",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T17:52:22.001997+00:00",
+        "elapsed_seconds": 1.3044150830000945,
+        "exit": 0,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "729dccaebdee4ede180c0d3c097a49b450354204f8e744137ef8484fa98ee45a"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Recent-projects2.json",
+      "raw_gate_sha256": "dc24d362c862ea94721a31996d0476655f8dbcba7ae3f5a0d3a2a1d119507b75",
+      "raw_log_gzip": "recent2-green.log.gz",
+      "raw_log_uncompressed_sha256": "729dccaebdee4ede180c0d3c097a49b450354204f8e744137ef8484fa98ee45a"
+    },
+    {
+      "label": "retained1-green",
+      "result": {
+        "binary": {
+          "cache_path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/binary/cell_editor",
+          "sha256": "5fb49c5e2117494e8418d4c9ae2efccee7af817859b45c68309ea7d58b88d738",
+          "source_sha256": "4290d184356b973aa4e915f1eab56ab22cde8e67132b576c699e904fc18e8d6b",
+          "no_run_seconds": 39.11639320799986
+        },
+        "gates": [
+          {
+            "label": "Recent-projects2",
+            "exit": 0,
+            "actual": [
+              [
+                2,
+                0,
+                0
+              ]
+            ],
+            "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Recent-projects2.json",
+            "source_equal": true
+          },
+          {
+            "label": "Retained-catalog1",
+            "exit": 0,
+            "actual": [
+              [
+                1,
+                0,
+                0
+              ]
+            ],
+            "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Retained-catalog1.json",
+            "source_equal": true
+          }
+        ],
+        "module_initialization_issue_pending": true,
+        "no_product_or_module_retry": true
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/independent-result.json",
+      "raw_result_sha256": "ab6c67e213212f6b3021a4556d6102b082717b731754bb3c2f707ae8936068dc",
+      "gate": {
+        "label": "Retained-catalog1",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "cold_retained_catalog_root_switch_keeps_original_source_and_reopens_same_authority",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T17:52:23.939974+00:00",
+        "elapsed_seconds": 1.0433838340004513,
+        "exit": 0,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "2eda6ae8095b775752b11205277e018567949932fda2b365f6fc73c869c6505f"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green/logs/Retained-catalog1.json",
+      "raw_gate_sha256": "a15a3cc9645971bb38dd23c096f5c89f69d873e06f213526f6c45ba47305809a",
+      "raw_log_gzip": "retained1-green.log.gz",
+      "raw_log_uncompressed_sha256": "2eda6ae8095b775752b11205277e018567949932fda2b365f6fc73c869c6505f"
+    },
+    {
+      "label": "busy13-green",
+      "result": {
+        "actual": [
+          13,
+          0,
+          0
+        ],
+        "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/logs/Production-authoring-busy-module.json",
+        "binary": {
+          "cache_path": "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/binary/cell_editor",
+          "sha256": "70d419db97a94d2a4158fbd08ea1868df2f11e670bbb3cd0cb062e4528ba873a",
+          "source_sha256": "e69b341e7bbcf89526d3819a2487353996ebe6870d97ecfe8090eec0cbe0e2b8",
+          "no_run_seconds": 35.93309158399916
+        }
+      },
+      "raw_result": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/busy13-result.json",
+      "raw_result_sha256": "473d62e2f282dcd921c281f61dc9f633c325f20b3abba53545463608ff05b994",
+      "gate": {
+        "label": "Production-authoring-busy-module",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "production_authoring_busy_tests",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T17:59:58.103645+00:00",
+        "elapsed_seconds": 9.77481645899934,
+        "exit": 0,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "a438ebee605651e98c5dc63c3f64ba1348c5b544334f6dcf51ef66a9066fe4e4"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/logs/Production-authoring-busy-module.json",
+      "raw_gate_sha256": "f76b022d2d8aa32435158640d7a85b76619b10b91b7362aa058381282842278c",
+      "raw_log_gzip": "busy13-green.log.gz",
+      "raw_log_uncompressed_sha256": "a438ebee605651e98c5dc63c3f64ba1348c5b544334f6dcf51ef66a9066fe4e4"
+    }
+  ]
+}

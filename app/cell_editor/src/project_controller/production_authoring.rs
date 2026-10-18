@@ -80,6 +80,8 @@ struct DeferredProjectOpen {
     binding: ProjectSessionHandle,
     generation: u64,
     already_open: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    lifecycle_sequence: Option<u64>,
 }
 
 pub(super) struct DeferredSceneSnapshot {
@@ -213,6 +215,18 @@ impl ProjectController {
             })
         {
             return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(sequence) = retry
+            .deferred_open
+            .as_ref()
+            .and_then(|open| open.lifecycle_sequence)
+        {
+            self.complete_automation_lifecycle(
+                sequence,
+                Some(ProjectControllerErrorCode::StaleSource),
+                "原项目激活来源已退役".into(),
+            );
         }
         self.authoring_activation_retry = AuthoringActivationRetry::default();
     }
@@ -917,16 +931,29 @@ impl ProjectController {
     ) -> Result<ProjectAuthoringMode, ProjectSessionPortError> {
         // This public entry is an explicit retry. Automatic ticks use the probe
         // below without resetting this binding's retry frontier.
-        let deferred_open = self
-            .authoring_activation_retry
-            .deferred_open
-            .take()
-            .filter(|open| {
-                self.session
-                    .as_ref()
-                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &open.binding))
-                    && open.generation == self.session_binding_generation
-            });
+        let deferred_open =
+            self.authoring_activation_retry
+                .deferred_open
+                .take()
+                .filter(|open| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if (open.generation != self.session_binding_generation
+                        || self.session.as_ref().is_none_or(|bound| {
+                            !ProjectSessionHandle::ptr_eq(bound, &open.binding)
+                        }))
+                        && let Some(sequence) = open.lifecycle_sequence
+                    {
+                        self.complete_automation_lifecycle(
+                            sequence,
+                            Some(ProjectControllerErrorCode::StaleSource),
+                            "原项目激活来源已变化".into(),
+                        );
+                    }
+                    self.session
+                        .as_ref()
+                        .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &open.binding))
+                        && open.generation == self.session_binding_generation
+                });
         self.authoring_activation_retry = AuthoringActivationRetry {
             binding: self.session.clone(),
             generation: self.session_binding_generation,
@@ -1002,6 +1029,27 @@ impl ProjectController {
                     && self.authoring_activation_retry.retries < MAX_ACTIVATION_RETRIES)
                     .then(|| activation_deadline(self.authoring_activation_retry.retries));
                 self.scene.authoring_error = Some(error.clone());
+                #[cfg(not(target_arch = "wasm32"))]
+                if !self.authoring_activation_retry_scheduled()
+                    && let Some(open) = self.authoring_activation_retry.deferred_open.as_mut()
+                    && open.generation == self.session_binding_generation
+                    && self
+                        .session
+                        .as_ref()
+                        .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &open.binding))
+                    && let Some(sequence) = open.lifecycle_sequence
+                    && self.lifecycle.active == Some(sequence)
+                {
+                    // An explicit probe can terminate without another poll.
+                    // Finish only this exact activation's original receipt now;
+                    // a later successful manual retry must not upgrade it.
+                    open.lifecycle_sequence = None;
+                    self.complete_automation_lifecycle(
+                        sequence,
+                        Some(ProjectControllerErrorCode::Session(error.code())),
+                        error.to_string(),
+                    );
+                }
                 Err(error)
             }
         }
@@ -1017,6 +1065,13 @@ impl ProjectController {
     }
 
     fn activation_probe_admitted(&self) -> bool {
+        // Native recent-project discovery reads the same Session resource while
+        // authorizing its root. Wait for that original lane to drain before
+        // consuming this activation's bounded retry frontier.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.recent_projects.is_pending() {
+            return false;
+        }
         !self.external_command_pending
             && !self.recovery_pending
             && !self.tasks.is_pending()
@@ -1071,7 +1126,31 @@ impl ProjectController {
             self.probe_production_authoring()
         };
         Some(match result {
-            Err(error) => scene_port_outcome(error),
+            Err(error) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(sequence) = self
+                    .authoring_activation_retry
+                    .deferred_open
+                    .as_ref()
+                    .and_then(|open| open.lifecycle_sequence)
+                {
+                    if error.code() == ProjectSessionErrorCode::Busy
+                        && self.authoring_activation_retry_scheduled()
+                        && self.lifecycle.active == Some(sequence)
+                    {
+                        return Some(outcome("项目会话已打开，正在等待作者状态就绪…"));
+                    }
+                    if let Some(open) = self.authoring_activation_retry.deferred_open.as_mut() {
+                        open.lifecycle_sequence = None;
+                    }
+                    self.complete_automation_lifecycle(
+                        sequence,
+                        Some(ProjectControllerErrorCode::Session(error.code())),
+                        error.to_string(),
+                    );
+                }
+                scene_port_outcome(error)
+            }
             Ok(_) => {
                 if let Some(open) = self.authoring_activation_retry.deferred_open.take() {
                     self.finish_deferred_project_open(open)
@@ -1089,12 +1168,41 @@ impl ProjectController {
         })
     }
 
+    /// Bind a transient activation to the accepted Native Open/Create receipt.
+    /// This is only continuation bookkeeping: session and author authority stay
+    /// with the original provider, and each retry consumes the existing frontier.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn defer_automation_lifecycle_activation(&mut self, sequence: u64) -> bool {
+        if self.lifecycle.active != Some(sequence) || !self.authoring_activation_retry_scheduled() {
+            return false;
+        }
+        let Some(open) = self.authoring_activation_retry.deferred_open.as_mut() else {
+            return false;
+        };
+        if open.generation != self.session_binding_generation
+            || !self
+                .session
+                .as_ref()
+                .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &open.binding))
+        {
+            return false;
+        }
+        open.lifecycle_sequence = Some(sequence);
+        true
+    }
+
     /// Preserve ProjectOpened's remaining UI initialization without reinstalling
     /// its session, resetting Scene state, or incrementing the binding generation.
     pub(super) fn apply_authoring_task_event(
         &mut self,
         event: ProjectTaskEvent,
     ) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(&event, ProjectTaskEvent::LifecycleCompleted { .. }) {
+            // The wrapper consumes its inner ProjectOpened through this same
+            // function before deciding whether its original receipt is final.
+            return self.apply_task_event(event);
+        }
         let continuation = match project_open_event(&event) {
             ProjectTaskEvent::ProjectOpened {
                 session,
@@ -1132,6 +1240,8 @@ impl ProjectController {
                 binding,
                 generation: self.session_binding_generation,
                 already_open,
+                #[cfg(not(target_arch = "wasm32"))]
+                lifecycle_sequence: None,
             });
         }
         outcome
@@ -1141,12 +1251,35 @@ impl ProjectController {
         &mut self,
         open: DeferredProjectOpen,
     ) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        if open
+            .lifecycle_sequence
+            .is_some_and(|sequence| self.lifecycle.active != Some(sequence))
+        {
+            return controller_error(
+                ProjectControllerErrorCode::StaleSource,
+                "原项目激活回执已退役，未恢复旧项目视图",
+            );
+        }
         if open.generation != self.session_binding_generation
             || self
                 .session
                 .as_ref()
                 .is_none_or(|current| !ProjectSessionHandle::ptr_eq(current, &open.binding))
         {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(sequence) = open.lifecycle_sequence {
+                let result = controller_error(
+                    ProjectControllerErrorCode::StaleSource,
+                    "原项目激活来源已变化，未恢复旧项目视图",
+                );
+                self.complete_automation_lifecycle(
+                    sequence,
+                    result.error_code,
+                    result.status.clone(),
+                );
+                return result;
+            }
             return outcome("Original project activation completed");
         }
         let ProjectTaskEvent::ProjectOpened {
@@ -1177,7 +1310,7 @@ impl ProjectController {
         self.browser_projection = BrowserProjection::Full;
         self.clear_clipboard();
         self.refresh();
-        ProjectControllerOutcome {
+        let result = ProjectControllerOutcome {
             status: if open.already_open {
                 format!("{label}（已打开）")
             } else {
@@ -1187,7 +1320,12 @@ impl ProjectController {
             project_list_changed: cfg!(target_arch = "wasm32"),
             restore_browser_state: true,
             ..Default::default()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(sequence) = open.lifecycle_sequence {
+            self.complete_automation_lifecycle(sequence, result.error_code, result.status.clone());
         }
+        result
     }
 
     pub fn production_authoring_mode(

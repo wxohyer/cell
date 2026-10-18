@@ -1,0 +1,23 @@
+{
+  "base_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "incremental_scope": [
+    "app/cell_editor/src/project_controller/production_authoring.rs",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs"
+  ],
+  "sha256": {
+    "app/cell_editor/src/project_controller.rs": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+    "app/cell_editor/src/project_controller/production_authoring.rs": "1e20014a72db4865720410a8b869f15232e7516e8689c0e992c0f6caa316a20a",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs": "92091d9f02a601334e0e9c2b44fc3dbedb14140c1ad839c91573d383649bbab6"
+  },
+  "full_patch_sha256": "582d72f0acafbce3d094cfb388786831ab9bb9551a1fa73704a54ceed834427e",
+  "incremental_patch_sha256": "84b081b656612763c7a62439bbc5e63c9af447374fd9db153c678630f81294c1",
+  "production_change": "Native-only activation admission waits for existing RecentProjects TaskHost/queue; initial probe, 3 retries, budget, Bridge and author state unchanged. Web effective code unchanged.",
+  "regression": "automation_open_recent_reader_preserves_original_activation_retry_frontier",
+  "regression_scope": "same formal 8102 Open captures initial Busy; real Recent TaskHost executes actual authorized root read against the same authority; channel retains reader completion for a 150ms observation window (no sleep, no production time-limit change). While lane pending, natural poll must not add probes or terminal receipts. Release returns same original sequence success, Open1, probes2, generation+1 and authority unchanged. Sender drop unblocks receiver on assertion unwind. This proves Recent lane admission, not physical disk lock duration.",
+  "checks": {
+    "targeted_rustfmt_check": 0,
+    "targeted_diff_check": 0,
+    "cargo": "not run; Root Native owner runs red/green",
+    "gui": "not run; acceptance/root owns Native cold reproduction"
+  }
+}

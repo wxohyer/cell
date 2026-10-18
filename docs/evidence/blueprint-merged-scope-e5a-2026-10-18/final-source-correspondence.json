@@ -1,0 +1,66 @@
+{
+  "scope": "Seven exact E5a Main Rust paths against frozen final Native input; Web runtime production only guard/ui is compiled, Native receipt block is cfg(not wasm32), tests inactive. Not full workspace equivalence.",
+  "base": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "native_input": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-final/source.json",
+  "native_input_sha256": "f5e67894756806632b517497f15348cc0c169295be839fa79c9078f5da5bc116",
+  "web_input": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web-copyfix-r03/source.json",
+  "web_input_sha256": "fa1556505146aa966001a090d162fcea966917c6810c9198af602658ec089b7b",
+  "paths": [
+    {
+      "path": "app/cell_editor/src/project_controller/lifecycle_guard.rs",
+      "main_sha256": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+      "native_final_sha256": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+      "equal_native": true,
+      "web_r03_sha256": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+      "equal_web": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/tests/recent_projects_tests.rs",
+      "main_sha256": "44a06acb6c157f62e01605cc43ef7657b396f6b7240408a88fe7874f7ab9b2c7",
+      "native_final_sha256": "44a06acb6c157f62e01605cc43ef7657b396f6b7240408a88fe7874f7ab9b2c7",
+      "equal_native": true,
+      "web_r03_sha256": "02c011a841522d76a70afa69b95277078c9971e36ed829ab8718cd5e798209e5",
+      "equal_web": false
+    },
+    {
+      "path": "app/cell_editor/src/project_controller.rs",
+      "main_sha256": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+      "native_final_sha256": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+      "equal_native": true,
+      "web_r03_sha256": "4e331c220e2a6f384d196efa1c16be4f7080a83b319bd8c452ec02f5e27f2c68",
+      "equal_web": false
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/production_authoring.rs",
+      "main_sha256": "54d2e2a15519c15e934e26d60dd74eadf1eaf35340c515aa6cf25219bc7cb9ac",
+      "native_final_sha256": "54d2e2a15519c15e934e26d60dd74eadf1eaf35340c515aa6cf25219bc7cb9ac",
+      "equal_native": true,
+      "web_r03_sha256": "451937818d8da24185d1c1000bd41ce5e60b57066f355fb6e673682320350859",
+      "equal_web": false
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs",
+      "main_sha256": "a38b6d254c263ac0215aa022764324eb25296d4bba90035471f5836953985882",
+      "native_final_sha256": "a38b6d254c263ac0215aa022764324eb25296d4bba90035471f5836953985882",
+      "equal_native": true,
+      "web_r03_sha256": null,
+      "equal_web": null
+    },
+    {
+      "path": "app/cell_editor/src/ui.rs",
+      "main_sha256": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23",
+      "native_final_sha256": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23",
+      "equal_native": true,
+      "web_r03_sha256": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23",
+      "equal_web": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/tests.rs",
+      "main_sha256": "4827728897dade2931b7d69a5461603e67544b6903efd90535996adccbb007dd",
+      "native_final_sha256": "4827728897dade2931b7d69a5461603e67544b6903efd90535996adccbb007dd",
+      "equal_native": true,
+      "web_r03_sha256": "a8f631c405e2010e9df5a408e864fe133c6cdaf9503ed866733cb3eb21825272",
+      "equal_web": false
+    }
+  ]
+}

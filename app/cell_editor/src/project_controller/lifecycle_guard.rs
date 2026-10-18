@@ -51,6 +51,7 @@ pub(super) async fn guard_author_state(
         )));
     }
     let expected = cell_project::ProjectRevision::new(before.generation);
+    let mut has_initial_documents = false;
     for asset in catalog.assets.values() {
         let read = cell_project::retry_immutable_session_read(
             &context,
@@ -69,14 +70,14 @@ pub(super) async fn guard_author_state(
         )
         .await;
         match read {
-            Ok(doc) if doc.document.dirty || doc.saved_revision.is_none() => {
+            Ok(doc) if doc.document.dirty => {
                 return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
                     ProjectSessionErrorCode::InvalidRequest,
                     "project lifecycle",
                     "项目存在未保存作者状态，请明确保存或处理后再切换",
                 )));
             }
-            Ok(_) => {}
+            Ok(doc) => has_initial_documents |= doc.saved_revision.is_none(),
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Unsupported
                     && asset.current_revision.is_some() => {}
@@ -103,6 +104,32 @@ pub(super) async fn guard_author_state(
             "project lifecycle",
             "切换前作者状态发生变化",
         )));
+    }
+    if has_initial_documents {
+        // CreateAsset may publish catalog metadata without a content revision.
+        // Its clean initial document is not itself an unsaved author edit, but
+        // only the original session can prove that the complete accepted root
+        // is published. A clean body alone cannot prove a new catalog entry safe.
+        #[cfg(feature = "memory-first-authoring")]
+        let initial_documents_are_published = match cursor {
+            Some(cursor) => cell_project::retry_immutable_session_read(
+                &context,
+                "project switch preflight",
+                || std::future::ready(session.session_is_fully_published(project, cursor)),
+            )
+            .await
+            .map_err(ProjectTaskFailure::Session)?,
+            None => false,
+        };
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let initial_documents_are_published = false;
+        if !initial_documents_are_published {
+            return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidRequest,
+                "project lifecycle",
+                "项目存在未保存作者状态，请明确保存或处理后再切换",
+            )));
+        }
     }
     Ok(())
 }

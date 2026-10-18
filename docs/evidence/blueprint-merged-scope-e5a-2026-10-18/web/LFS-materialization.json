@@ -1,0 +1,638 @@
+{
+  "scope": "materialize only exact tracked LFS objects in owned compiler checkout; no Main writes/network/author changes",
+  "count": 79,
+  "files": [
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/cold-mount-button-zero.png",
+      "oid_sha256": "ced33ac353cd2de94ba5550c26aadf5ec6f47f251b4469c27482cdc2d28460f8",
+      "size": 265794,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ce/d3/ced33ac353cd2de94ba5550c26aadf5ec6f47f251b4469c27482cdc2d28460f8",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/fresh-corrected-six-events.png",
+      "oid_sha256": "6d62fe949a91270372e676957ff90eebbdd6963bb274b65b4cf620bf333f498c",
+      "size": 322087,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/6d/62/6d62fe949a91270372e676957ff90eebbdd6963bb274b65b4cf620bf333f498c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/fresh-six-clicks-actual-console.png",
+      "oid_sha256": "da3212cc06739aaa31030a77a976b62e86f5c8f1b1451609dfefb339ffb3c85f",
+      "size": 247370,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/da/32/da3212cc06739aaa31030a77a976b62e86f5c8f1b1451609dfefb339ffb3c85f",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/qualified-seven-zero-top.png",
+      "oid_sha256": "158bd4b4325a0f4ee4073d1f1bcc385551bc1f1c15fff33a3a8ba674d302b393",
+      "size": 238283,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/15/8b/158bd4b4325a0f4ee4073d1f1bcc385551bc1f1c15fff33a3a8ba674d302b393",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/qualified-six-events.png",
+      "oid_sha256": "f324f744c295893dcd095d6c0e2a03331370701751ae15ee88e3fe7705f0d6ec",
+      "size": 343503,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/f3/24/f324f744c295893dcd095d6c0e2a03331370701751ae15ee88e3fe7705f0d6ec",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r11/noauthor-output-stable-selected0.png",
+      "oid_sha256": "d3609dbbdeaff71e51c6111b93f0c813bdf90801b4d5f348e4c072fecc352f85",
+      "size": 361807,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/d3/60/d3609dbbdeaff71e51c6111b93f0c813bdf90801b4d5f348e4c072fecc352f85",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r10/fresh-original-and-control.png",
+      "oid_sha256": "fac979efb7fb172d646b1307acccdb18d06583d0ac5a41744b93f8b25aeea4af",
+      "size": 148510,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/fa/c9/fac979efb7fb172d646b1307acccdb18d06583d0ac5a41744b93f8b25aeea4af",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r10/qualified-seven-zero.png",
+      "oid_sha256": "eeb1bd723ac0c7e47fa7cf9f9fd9daba29e98d0b71d8638492b37041761f45a8",
+      "size": 119495,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ee/b1/eeb1bd723ac0c7e47fa7cf9f9fd9daba29e98d0b71d8638492b37041761f45a8",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/cold-mount-button-zero.png",
+      "oid_sha256": "53344dd434605c95cd964109affc644f107c6656aafbb7b4db6ad35079c52979",
+      "size": 112823,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/53/34/53344dd434605c95cd964109affc644f107c6656aafbb7b4db6ad35079c52979",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/fresh-output-stable-selected.png",
+      "oid_sha256": "5a84fa1c19a51336e843af422ab27f8e21d4b7d974b86052db9044779c7396e7",
+      "size": 72528,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5a/84/5a84fa1c19a51336e843af422ab27f8e21d4b7d974b86052db9044779c7396e7",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/qualified-output-stable-selected.png",
+      "oid_sha256": "e932d42f1d3ba851cdc4f103661eaedb4f1398f3524d929669e803b4d2090003",
+      "size": 72502,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e9/32/e932d42f1d3ba851cdc4f103661eaedb4f1398f3524d929669e803b4d2090003",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/revoke-denied.png",
+      "oid_sha256": "ea4a9d04abd97564ba57ea4af5e29ad4a5544030a46819ea6dbaf7e3a7b05917",
+      "size": 130968,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ea/4a/ea4a9d04abd97564ba57ea4af5e29ad4a5544030a46819ea6dbaf7e3a7b05917",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v2/noauthor-output-stable-copy0.png",
+      "oid_sha256": "82fd70babe682c9458dff303476b61acd179edf04d40bcbdd1dbbbac173b6391",
+      "size": 55592,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/82/fd/82fd70babe682c9458dff303476b61acd179edf04d40bcbdd1dbbbac173b6391",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-cold-r01/actual-run-output.jpeg",
+      "oid_sha256": "aa0ac91e8218e3bbdd2b76d13a47523c11f1bd4990838f8aca521ff64c4203bd",
+      "size": 327213,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/aa/0a/aa0ac91e8218e3bbdd2b76d13a47523c11f1bd4990838f8aca521ff64c4203bd",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-cold-r01/stopped-saved.jpeg",
+      "oid_sha256": "c42b85bd85807895a83401cf6dd86aa5ea5234c7c5a97d6da5d5de7e2e9fd210",
+      "size": 331530,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/c4/2b/c42b85bd85807895a83401cf6dd86aa5ea5234c7c5a97d6da5d5de7e2e9fd210",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-r01/actual-run-output.jpeg",
+      "oid_sha256": "511d848f9b43a3d507ac7258d240e1223fd438742d1e1e312df4df95d02b3d24",
+      "size": 335139,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/51/1d/511d848f9b43a3d507ac7258d240e1223fd438742d1e1e312df4df95d02b3d24",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-r01/stopped-saved.jpeg",
+      "oid_sha256": "7ef5da7bcf2f7a963026ed3cb2c9774b598240326edda7a70feb6aec3330935a",
+      "size": 331715,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/7e/f5/7ef5da7bcf2f7a963026ed3cb2c9774b598240326edda7a70feb6aec3330935a",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/cold-negative-code.png",
+      "oid_sha256": "53decbf937d0c79ceeac34aba5a4cda288826170332db7b51aee31b96aa6ba0f",
+      "size": 542103,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/53/de/53decbf937d0c79ceeac34aba5a4cda288826170332db7b51aee31b96aa6ba0f",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/input3-output7.png",
+      "oid_sha256": "c3893ca81feea6188095d0d2761fc0d8ea34da97a4eee2c41a2d78b6937a3eef",
+      "size": 600855,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/c3/89/c3893ca81feea6188095d0d2761fc0d8ea34da97a4eee2c41a2d78b6937a3eef",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/input4-output9.png",
+      "oid_sha256": "7492706fb8d9aacd59723881d38b4e2015333740aa655dda62846c0c0f1aa400",
+      "size": 631219,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/74/92/7492706fb8d9aacd59723881d38b4e2015333740aa655dda62846c0c0f1aa400",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/negative-code.png",
+      "oid_sha256": "9354f93dc4ef3d4307c434743418a73866f99748ca1207dc36e673038010e84c",
+      "size": 542111,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/93/54/9354f93dc4ef3d4307c434743418a73866f99748ca1207dc36e673038010e84c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r3-unaccepted/first-negative-deadline.png",
+      "oid_sha256": "753521679c627a78bdae1227aac840d847ed94ca9b36d010de4ce5da8b91d34a",
+      "size": 283814,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/75/35/753521679c627a78bdae1227aac840d847ed94ca9b36d010de4ce5da8b91d34a",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r3-unaccepted/single-negative-control-expired-business.png",
+      "oid_sha256": "08ba3b990f744b64322a3d9b48abbd8ade36df340b88919f5a4d806325bbb5e3",
+      "size": 270590,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/08/ba/08ba3b990f744b64322a3d9b48abbd8ade36df340b88919f5a4d806325bbb5e3",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r08-first-negative-deadline.png",
+      "oid_sha256": "68039c65a33eca29cc3edf0d926c3180a29a9a20d61b9896a6ab8b1d65b45512",
+      "size": 63891,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/68/03/68039c65a33eca29cc3edf0d926c3180a29a9a20d61b9896a6ab8b1d65b45512",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/cold-control.png",
+      "oid_sha256": "e6c275348989947062d67d137362cf62ec46193fba15d6f9f0a7efa701c84c54",
+      "size": 167792,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e6/c2/e6c275348989947062d67d137362cf62ec46193fba15d6f9f0a7efa701c84c54",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/cold1-system-timeout.png",
+      "oid_sha256": "5392d9be40fb11ff482ec09fe6a20aa16ed37c898d89025b52a00f7e30799996",
+      "size": 64600,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/53/92/5392d9be40fb11ff482ec09fe6a20aa16ed37c898d89025b52a00f7e30799996",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/connected-propagate-rejected.png",
+      "oid_sha256": "a40f41bc33f532b26d35f1e71217782bd0d99297b8d7d87c068c961cccfe0df7",
+      "size": 154596,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/a4/0f/a40f41bc33f532b26d35f1e71217782bd0d99297b8d7d87c068c961cccfe0df7",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/final-author-negative.png",
+      "oid_sha256": "eac82a05e20513ddce3c8f0bae4094f94b0cf9c7a748b8a8eda8878f0385d848",
+      "size": 185558,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ea/c8/eac82a05e20513ddce3c8f0bae4094f94b0cf9c7a748b8a8eda8878f0385d848",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/input3-output7.png",
+      "oid_sha256": "68c110a50815592c0339901a365a29d2e10e6cbb7d0c555f0f83295c45d5ba67",
+      "size": 159316,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/68/c1/68c110a50815592c0339901a365a29d2e10e6cbb7d0c555f0f83295c45d5ba67",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/input4-output9.png",
+      "oid_sha256": "3825a27aebf1c087843721ee9d90e784a2388a859f442517bd1c67a4af8319d8",
+      "size": 155601,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/38/25/3825a27aebf1c087843721ee9d90e784a2388a859f442517bd1c67a4af8319d8",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/revoke-denied.png",
+      "oid_sha256": "9f69b6894d1ad06a9ed5c7f491a6b4baccccc682744b604cb4efe7df40af8581",
+      "size": 185668,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/9f/69/9f69b6894d1ad06a9ed5c7f491a6b4baccccc682744b604cb4efe7df40af8581",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/cold3-output7.png",
+      "oid_sha256": "266aa26b2be00cf55f453aa83b6f409c511df5f821f9ceae59a530997501211a",
+      "size": 496500,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/26/6a/266aa26b2be00cf55f453aa83b6f409c511df5f821f9ceae59a530997501211a",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/control-debug-output7.png",
+      "oid_sha256": "ef43c2c05a17ebbcc236b3ebca155014f7018a80c0e137764e17521230e5cae5",
+      "size": 642061,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ef/43/ef43c2c05a17ebbcc236b3ebca155014f7018a80c0e137764e17521230e5cae5",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/debug-third-step-deadline.png",
+      "oid_sha256": "683c7431a18660aaa1657055fc67545ea31c9b626a39f941c07ff9edd5283b10",
+      "size": 275165,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/68/3c/683c7431a18660aaa1657055fc67545ea31c9b626a39f941c07ff9edd5283b10",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r06/input3-output7.png",
+      "oid_sha256": "e26e28438526516aa736cc713b6a9478614bc78f197a1a670aaaa8b170b7cbb3",
+      "size": 496370,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e2/6e/e26e28438526516aa736cc713b6a9478614bc78f197a1a670aaaa8b170b7cbb3",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/cold-first-output7.png",
+      "oid_sha256": "b1374b3ede8891d7ea6c4672267a86bde4a14557281000662b6e19e03650eb3c",
+      "size": 109439,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/b1/37/b1374b3ede8891d7ea6c4672267a86bde4a14557281000662b6e19e03650eb3c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/final-author3.png",
+      "oid_sha256": "4c15faabeffeecdd792bd48a5260642db7145f252fdf620553b4b2e2576e1e9f",
+      "size": 135286,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/4c/15/4c15faabeffeecdd792bd48a5260642db7145f252fdf620553b4b2e2576e1e9f",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-complete-paused.png",
+      "oid_sha256": "5e0787b4f74192b6c5dbd91f45a09afc6fc0c56c52b9320d968e0fc8b37196fe",
+      "size": 44149,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5e/07/5e0787b4f74192b6c5dbd91f45a09afc6fc0c56c52b9320d968e0fc8b37196fe",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-output7-visible.png",
+      "oid_sha256": "891dce3f5dcd7e813b1e22cad885f5532ed3fcf9ba9d62ea09e6dc4354a2dea4",
+      "size": 146578,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/89/1d/891dce3f5dcd7e813b1e22cad885f5532ed3fcf9ba9d62ea09e6dc4354a2dea4",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step1.png",
+      "oid_sha256": "9ab0f8cda7e19b2a4c4bc437fa9e8e3001aa260268610ab7bdacd9e23d633813",
+      "size": 49281,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/9a/b0/9ab0f8cda7e19b2a4c4bc437fa9e8e3001aa260268610ab7bdacd9e23d633813",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step2.png",
+      "oid_sha256": "5acda2287a0f0d57ec7217006b3a487511f8fc9780ac03e0c4c9d69af12743ac",
+      "size": 49283,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5a/cd/5acda2287a0f0d57ec7217006b3a487511f8fc9780ac03e0c4c9d69af12743ac",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step3.png",
+      "oid_sha256": "759a26974d337a120342fd60911de1127fbfe9214d0c8881fba9185fc3a375a4",
+      "size": 49260,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/75/9a/759a26974d337a120342fd60911de1127fbfe9214d0c8881fba9185fc3a375a4",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-level-single-debug-paused.png",
+      "oid_sha256": "e089a52760164f0757fad93a9ee06e73d89ae2bb99363ac2502abc3ea985004e",
+      "size": 81743,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e0/89/e089a52760164f0757fad93a9ee06e73d89ae2bb99363ac2502abc3ea985004e",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/ordinary-control.png",
+      "oid_sha256": "bba9143c2daf83b62e7ef37229206c7215e87cb686550a2faecd8cadc1c2a04a",
+      "size": 157633,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/bb/a9/bba9143c2daf83b62e7ef37229206c7215e87cb686550a2faecd8cadc1c2a04a",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/ordinary-first-deadline.png",
+      "oid_sha256": "e5e1c795f573135cc561bdf80e844d5ac612a7876ca602bdd97b94afcf99fa98",
+      "size": 137618,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e5/e1/e5e1c795f573135cc561bdf80e844d5ac612a7876ca602bdd97b94afcf99fa98",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/chrome3/summary.png",
+      "oid_sha256": "bb993ded186583c253f21d844ee88b25086d81994f989d9b68c2a4ed6bae02c1",
+      "size": 36935,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/bb/99/bb993ded186583c253f21d844ee88b25086d81994f989d9b68c2a4ed6bae02c1",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/history/r2-Web-timeout/first-run-timeout.png",
+      "oid_sha256": "ae123023486fa009bbf6b18c7e6c78233abba7b8ed94ea578cc021ab9bb727ed",
+      "size": 54975,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ae/12/ae123023486fa009bbf6b18c7e6c78233abba7b8ed94ea578cc021ab9bb727ed",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/history/r2-Web-timeout/quiet-run3-timeout.png",
+      "oid_sha256": "c147ddadd9d85834689d2b3ffca59819f8294c06f31f318d5b4ee303d3248838",
+      "size": 54949,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/c1/47/c147ddadd9d85834689d2b3ffca59819f8294c06f31f318d5b4ee303d3248838",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-cold3-output7.png",
+      "oid_sha256": "dc9e34b042e6df5e09842e17b550fd79a86bbeec12ddad119c7d56d62387f1ab",
+      "size": 496561,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/dc/9e/dc9e34b042e6df5e09842e17b550fd79a86bbeec12ddad119c7d56d62387f1ab",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-edited4-output9.png",
+      "oid_sha256": "882aa55bee682ebc912d23263f9eb8115e7b56017b51eb50090ac743c4773937",
+      "size": 555322,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/88/2a/882aa55bee682ebc912d23263f9eb8115e7b56017b51eb50090ac743c4773937",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-first7-output.png",
+      "oid_sha256": "cae6a5b91c5c0268841334968186ae8636b48fa4bedbe7edf419c857c51d4bcb",
+      "size": 495027,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ca/e6/cae6a5b91c5c0268841334968186ae8636b48fa4bedbe7edf419c857c51d4bcb",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-revoked-denied.png",
+      "oid_sha256": "46c775e58f58d315236b39d6e46f677218c94f43a808c700a1300707174cf61e",
+      "size": 568056,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/46/c7/46c775e58f58d315236b39d6e46f677218c94f43a808c700a1300707174cf61e",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-cold3-output7.png",
+      "oid_sha256": "b33c96b2ff6e6f988aea505bee832d0a0f6317b7d144109d893cf75fd8c150e5",
+      "size": 496647,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/b3/3c/b33c96b2ff6e6f988aea505bee832d0a0f6317b7d144109d893cf75fd8c150e5",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-first7.png",
+      "oid_sha256": "e5dccb9eadc9301490a64fa70c0e675e0bae5565e1369dc4d2a18f5e2f7e4aa2",
+      "size": 559418,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/e5/dc/e5dccb9eadc9301490a64fa70c0e675e0bae5565e1369dc4d2a18f5e2f7e4aa2",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-input4-output9.png",
+      "oid_sha256": "74ed52a8a73f6da24d0f8d6343b248a4db1cd6965040edfd1cb4d2670eed1457",
+      "size": 585255,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/74/ed/74ed52a8a73f6da24d0f8d6343b248a4db1cd6965040edfd1cb4d2670eed1457",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-revoked-denied.png",
+      "oid_sha256": "cec5b840ecfdf33a68a7b53c96351fdb37b70cecb953cc4871a6b0e27eec1595",
+      "size": 568024,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ce/c5/cec5b840ecfdf33a68a7b53c96351fdb37b70cecb953cc4871a6b0e27eec1595",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/blur-confirmed4-one-edit.png",
+      "oid_sha256": "1a1cbbc8304c3af1a18ac31877b9b33927f0ef6970292b438c87fea688f69e76",
+      "size": 116870,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/1a/1c/1a1cbbc8304c3af1a18ac31877b9b33927f0ef6970292b438c87fea688f69e76",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/cold3-output7.png",
+      "oid_sha256": "943b1ae4e4dfd8af5d5eb511e5af55de2a8fa8a39214535057aed2313b77f919",
+      "size": 117165,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/94/3b/943b1ae4e4dfd8af5d5eb511e5af55de2a8fa8a39214535057aed2313b77f919",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/delayed-unconfirmed-draft4.png",
+      "oid_sha256": "69ffdef3cad61ec35f04d7cfd7bdb560d74dc36efa0891bb4974b00e8f2d41d2",
+      "size": 117192,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/69/ff/69ffdef3cad61ec35f04d7cfd7bdb560d74dc36efa0891bb4974b00e8f2d41d2",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/explicit-draft4-escape3.png",
+      "oid_sha256": "585a9b398c772c44288e21ca5511e4c4012731ca399e528e041d74235d1d197c",
+      "size": 135418,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/58/5a/585a9b398c772c44288e21ca5511e4c4012731ca399e528e041d74235d1d197c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/first3-output7.png",
+      "oid_sha256": "2c29140b83a71536952a13ccedd2acd6779b5f29e29e45dfa269d80104bcf2cd",
+      "size": 117266,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/2c/29/2c29140b83a71536952a13ccedd2acd6779b5f29e29e45dfa269d80104bcf2cd",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/input4-output9.png",
+      "oid_sha256": "caf4e291606057d96304f1dffd9438b78cb25351947dc43103e12c4154dd260c",
+      "size": 136028,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/ca/f4/caf4e291606057d96304f1dffd9438b78cb25351947dc43103e12c4154dd260c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/reset0-one-control-output1.png",
+      "oid_sha256": "5c990395f5dea3f6cdcb4dfe09f6f674cae6e705e3dac45f71d336f2e5dd256d",
+      "size": 136990,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5c/99/5c990395f5dea3f6cdcb4dfe09f6f674cae6e705e3dac45f71d336f2e5dd256d",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/reset0-quiet-browser-trap.png",
+      "oid_sha256": "15cfd7cac866c63472f56445006773a495b00a9b8b9e6c9031e46fca74308907",
+      "size": 54263,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/15/cf/15cfd7cac866c63472f56445006773a495b00a9b8b9e6c9031e46fca74308907",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/revoked-denied.png",
+      "oid_sha256": "569d91bff6d5d8981c8819b6a4860e5c07630f340125b34c39deae0b12f40921",
+      "size": 135668,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/56/9d/569d91bff6d5d8981c8819b6a4860e5c07630f340125b34c39deae0b12f40921",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/same3-noop-clean.png",
+      "oid_sha256": "5b8c4e7214c5bbfe6a511b441220094023f804c7a02d056fcf921c25d8f498d3",
+      "size": 135506,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5b/8c/5b8c4e7214c5bbfe6a511b441220094023f804c7a02d056fcf921c25d8f498d3",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/chrome3/summary.png",
+      "oid_sha256": "dbcb7ef83fc983c2393bc2370124739a7dfe31ce762394586f5a4312ea3a1de8",
+      "size": 36274,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/db/cb/dbcb7ef83fc983c2393bc2370124739a7dfe31ce762394586f5a4312ea3a1de8",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/reset0-one-control-output1.png",
+      "oid_sha256": "5c990395f5dea3f6cdcb4dfe09f6f674cae6e705e3dac45f71d336f2e5dd256d",
+      "size": 136990,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/5c/99/5c990395f5dea3f6cdcb4dfe09f6f674cae6e705e3dac45f71d336f2e5dd256d",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/reset0-quiet-browser-trap.png",
+      "oid_sha256": "15cfd7cac866c63472f56445006773a495b00a9b8b9e6c9031e46fca74308907",
+      "size": 54263,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/15/cf/15cfd7cac866c63472f56445006773a495b00a9b8b9e6c9031e46fca74308907",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/web-first3-output7.png",
+      "oid_sha256": "2c29140b83a71536952a13ccedd2acd6779b5f29e29e45dfa269d80104bcf2cd",
+      "size": 117266,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/2c/29/2c29140b83a71536952a13ccedd2acd6779b5f29e29e45dfa269d80104bcf2cd",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/browser--actual-chrome--summary.png",
+      "oid_sha256": "0537c97ce288daf98d0b876c1a580557b165bf0007ca313714e7d282dcbdbe9c",
+      "size": 45365,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/05/37/0537c97ce288daf98d0b876c1a580557b165bf0007ca313714e7d282dcbdbe9c",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/first-run-admission-expired.png",
+      "oid_sha256": "22afee7e787a64bfce6223368c3a64d4a68c56372e406e97485bc058cba96509",
+      "size": 54406,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/22/af/22afee7e787a64bfce6223368c3a64d4a68c56372e406e97485bc058cba96509",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/first-run-stopped-console.png",
+      "oid_sha256": "a038d5cb50bf278712bc814c7866388ad7921ef915f00d75a73dcb093c6edcdd",
+      "size": 136950,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/a0/38/a038d5cb50bf278712bc814c7866388ad7921ef915f00d75a73dcb093c6edcdd",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/single-control-instance-setup-expired.png",
+      "oid_sha256": "435fa49a71e13f8bab46408271391e350a52c5fdeceaab555723ee5164408685",
+      "size": 55211,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/43/5f/435fa49a71e13f8bab46408271391e350a52c5fdeceaab555723ee5164408685",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/cold-project-id.png",
+      "oid_sha256": "d5314c84f11badd5f2be33cc5813927f6a6a558a033f67fd7f16c45557b1952d",
+      "size": 37149,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/d5/31/d5314c84f11badd5f2be33cc5813927f6a6a558a033f67fd7f16c45557b1952d",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/cold3-output7.png",
+      "oid_sha256": "05277718cf841abe58a4c5b82447912cfe106447f4d9b54942771a55f395cdf2",
+      "size": 117119,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/05/27/05277718cf841abe58a4c5b82447912cfe106447f4d9b54942771a55f395cdf2",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/first3-browser-trap.png",
+      "oid_sha256": "25c20cfc1423d6c513d2c8f3a73f830513897aa14f80413d534af905d6199833",
+      "size": 54246,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/25/c2/25c20cfc1423d6c513d2c8f3a73f830513897aa14f80413d534af905d6199833",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/revoked-denied.png",
+      "oid_sha256": "56b4ed8f03672a151e7dd42c3442a1d32b6eebc2a169c4c80c738a0d1a8e54fc",
+      "size": 135658,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/56/b4/56b4ed8f03672a151e7dd42c3442a1d32b6eebc2a169c4c80c738a0d1a8e54fc",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    },
+    {
+      "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/single-control3-output7.png",
+      "oid_sha256": "77b9a5ec8663bfcb77ac606a69b764e78ca75033cfac79f4c303807d7604929a",
+      "size": 137883,
+      "copied_from": "/Volumes/App/Cell/.git/lfs/objects/77/b9/77b9a5ec8663bfcb77ac606a69b764e78ca75033cfac79f4c303807d7604929a",
+      "oid_verified": true,
+      "write": "copyfile newmtime, not copy2"
+    }
+  ]
+}

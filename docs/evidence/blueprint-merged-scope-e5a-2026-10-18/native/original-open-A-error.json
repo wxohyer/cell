@@ -1,0 +1,36 @@
+{
+  "source_journal": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/first/journal.json",
+  "source_journal_sha256_at_selection": "206727439b41b7261a1bc5d61b41e16090b7ed2b336740298a0da69033b0861b",
+  "source_journal_seq_at_selection": 35,
+  "selection_scope": "Original open-A operation only; live journal may later advance. Operation is not replayed or relabeled.",
+  "operation": {
+    "method": "project-open",
+    "body": {
+      "locator": {
+        "kind": "desktop_path",
+        "value": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/qa/ProjectA.cell"
+      },
+      "access": "writable",
+      "expected_session_generation": 0
+    },
+    "state": "known_error",
+    "last": {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "value": {
+        "error": {
+          "code": "instance_changed",
+          "message": "receipt belongs to a retired project grant; do not replay",
+          "operation": "b436d49f-af60-4e39-a689-748cc5da4893"
+        }
+      }
+    },
+    "operation": "b436d49f-af60-4e39-a689-748cc5da4893"
+  },
+  "later_read_only_observation": {
+    "path": "observed-A-after-original-open-error.json.gz",
+    "uncompressed_sha256": "646d1de2c68f61947074493736d8a2b4c334533f911322dd642441761ce9c264",
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/acceptance/native/first/observed-A-after-original-Open-error.json",
+    "scope": "A is current, P8/D17 dirtyfalse/read_onlyfalse; independent query does not change original operation known_error status."
+  }
+}

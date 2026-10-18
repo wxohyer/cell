@@ -59,3 +59,189 @@ fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
         before_head
     );
 }
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_creation() {
+    fn read_initial(
+        session: &ProjectSessionHandle,
+        asset: AssetId,
+    ) -> cell_project::ProjectAuthorDocument {
+        pollster::block_on(session.read_author_document(
+            cell_project::ProjectAuthorDocumentRequest {
+                project: session.manifest().project_id,
+                asset,
+                expected_project_revision: cell_project::ProjectRevision::new(
+                    session.current_explorer_snapshot().unwrap().generation,
+                ),
+                max_bytes: 32 * 1024 * 1024,
+            },
+            cell_storage::OperationContext::default(),
+        ))
+        .unwrap()
+    }
+
+    let name = "PublishedInitialDocument";
+    let (temporary, mut first) = controller_fixture(name);
+    let root = temporary.path().join(format!("{name}.cell"));
+    let asset: AssetId = create_asset_for_test(&mut first, None, ProjectAssetTemplate::Blueprint)
+        .parse()
+        .unwrap();
+    let original = first.session.as_ref().unwrap().clone();
+    let project = original.manifest().project_id;
+    let initial = read_initial(&original, asset);
+    assert_eq!(initial.saved_revision, None);
+    assert_eq!(initial.document.revision, 0);
+    assert!(!initial.document.dirty);
+    assert!(!original.has_unsaved_author_changes().unwrap());
+    assert!(
+        !original
+            .session_is_fully_published(project, original.edit_cursor().unwrap())
+            .unwrap(),
+        "the accepted catalog creation is unsaved despite its clean initial body"
+    );
+    let history = original.history_state().unwrap();
+    let cursor = original.edit_cursor().unwrap();
+    assert!(
+        pollster::block_on(super::super::lifecycle_guard::guard_author_state(Some(
+            original.as_ref(),
+        )))
+        .is_err(),
+        "a clean initial body cannot make accepted unsaved creation safe to switch"
+    );
+    assert_eq!(original.edit_cursor().unwrap(), cursor);
+    assert_eq!(original.history_state().unwrap(), history);
+
+    // Save the actual catalog creation. SaveAll deliberately does not invent a
+    // body revision for an unchanged domain initial document.
+    save_fixture_before_durable_operation(&mut first);
+    let saved = read_initial(&original, asset);
+    assert_eq!(saved.saved_revision, None);
+    assert_eq!(saved.document, initial.document);
+    let path = original.current_catalog().unwrap().assets[&asset]
+        .path
+        .as_str()
+        .to_owned();
+    assert!(!root.join("Content").join(&path).exists());
+    let original_weak = Arc::downgrade(&original);
+    drop(original);
+    let closed = first.close_project();
+    let outcomes = drain_scene_tasks(&mut first, closed);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "first close after published catalog creation: {outcomes:?}"
+    );
+    drop(first);
+    assert_eq!(
+        original_weak.strong_count(),
+        0,
+        "the following opener must acquire a cold session, not reuse the old writer"
+    );
+
+    let mut cold = ProjectController::new();
+    cold.set_user_state_root_for_test(temporary.path().join("cold-user-state"));
+    let generation = cold.application_session_generation();
+    let opened = cold.open_project(ProjectSelection::NativePath(
+        root.to_string_lossy().into_owned(),
+    ));
+    let outcomes = drain_scene_tasks(&mut cold, opened);
+    // ProjectOpened may defer its read-only activation probe while an original
+    // reader owns the session. Natural polling resumes that same open's tail;
+    // do not resend Open or treat the intermediate Busy as terminal success.
+    for outcome in &outcomes {
+        if outcome.error_code.is_some() {
+            assert_eq!(
+                outcome.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy
+                )),
+                "cold open has a non-observer error: {outcomes:?}"
+            );
+            assert_eq!(
+                outcome.status,
+                "project session edit cursor failed (Busy): resource session is busy",
+                "only the original read-only activation probe may defer: {outcomes:?}"
+            );
+            eprintln!("cold initial-document activation observer deferred: {outcome:?}");
+        }
+    }
+    assert!(
+        outcomes.iter().any(|outcome| {
+            outcome.error_code.is_none()
+                && outcome.model_changed
+                && outcome.restore_browser_state
+                && outcome.status == format!("打开项目 · {name}")
+        }),
+        "the original cold Open must complete its initialization: {outcomes:?}"
+    );
+    assert_eq!(cold.current_project_id(), Some(project));
+    assert_eq!(cold.application_session_generation(), generation + 1);
+    assert_eq!(
+        cold.production_authoring_mode().unwrap(),
+        ProjectAuthoringMode::Session
+    );
+    assert!(!cold.authoring_activation_retry_pending());
+    let source = cold.session.as_ref().unwrap().clone();
+    let before_document = read_initial(&source, asset);
+    assert_eq!(before_document.saved_revision, None);
+    assert_eq!(before_document.document, initial.document);
+    let cursor = source.edit_cursor().unwrap();
+    assert!(source.session_is_fully_published(project, cursor).unwrap());
+    let history = source.history_state().unwrap();
+    let head = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
+    let catalog = serde_json::to_value(source.current_catalog().unwrap()).unwrap();
+
+    let (other_temporary, mut other) = controller_fixture("PublishedInitialTarget");
+    let target = other.current_project_id().unwrap();
+    let target_root = other_temporary.path().join("PublishedInitialTarget.cell");
+    let closed = other.close_project();
+    let outcomes = drain_scene_tasks(&mut other, closed);
+    assert!(outcomes.iter().all(|outcome| outcome.error_code.is_none()));
+    drop(other);
+    assert!(
+        cold.browser_state_writer
+            .flush_blocking(Duration::from_secs(2))
+    );
+    let target_generation = cold.application_session_generation();
+    let opened = cold.begin_automation_lifecycle(
+        8101,
+        crate::automation::ProjectIntent::Open {
+            locator: ProjectLocator::DesktopPath(target_root),
+            access: ProjectAccessMode::Writable,
+            expected_session_generation: cold.application_session_generation(),
+        },
+    );
+    let outcomes = drain_scene_tasks(&mut cold, opened);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "published metadata placeholder must pass formal lifecycle: {outcomes:?}"
+    );
+    assert_eq!(cold.current_project_id(), Some(target));
+    assert_eq!(cold.application_session_generation(), target_generation + 1);
+    assert_eq!(
+        cold.production_authoring_mode().unwrap(),
+        ProjectAuthoringMode::Session
+    );
+    assert!(!cold.authoring_activation_retry_pending());
+    let completion = cold
+        .take_automation_lifecycle_completion(8101)
+        .expect("the original Open B lifecycle must publish its own terminal receipt");
+    assert_eq!(completion.sequence, 8101);
+    assert_eq!(completion.project, Some(target));
+    assert_eq!(completion.generation, target_generation + 1);
+    assert_eq!(
+        completion.error, None,
+        "the original Open B receipt must be successful: {}",
+        completion.status
+    );
+    assert_eq!(completion.status, "打开项目 · PublishedInitialTarget");
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(source.history_state().unwrap(), history);
+    assert_eq!(std::fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
+    assert_eq!(
+        serde_json::to_value(source.current_catalog().unwrap()).unwrap(),
+        catalog
+    );
+    assert_eq!(read_initial(&source, asset), before_document);
+    assert!(!root.join("Content").join(path).exists());
+}

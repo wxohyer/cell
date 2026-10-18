@@ -1,0 +1,198 @@
+{
+  "scope": "actual fixed15e7 merge build compilation provenance, not only source_equal; no cache clear",
+  "log": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/logs/Web-Editor-product.log",
+  "log_sha256": "eda91d4deb5e04c37697f5d2b42aee9f9001aa7a8cd606b87a4fa5032dfe98fd",
+  "local_actual_Compiling": [
+    {
+      "line": 129,
+      "text": "Compiling blueprint_definition v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/blueprint_definition)",
+      "line_sha256": "9ee43f7201c228edde7100f9f35b629c1cc8950edc72620cdab7e121e5d242cc"
+    },
+    {
+      "line": 170,
+      "text": "Compiling cell_graphics v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/graphics)",
+      "line_sha256": "e73a4a6f37bac14b6b44fe9fb4be70bd5b306bf208ba15b2e30fa83b2d95a1c2"
+    },
+    {
+      "line": 183,
+      "text": "Compiling cell_icons v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/icons)",
+      "line_sha256": "829187ccc3c3d8c2ee562dfb368390bc6babea1a791cffbb18d0193440a5ea6e"
+    },
+    {
+      "line": 199,
+      "text": "Compiling eui v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/eui)",
+      "line_sha256": "a46b30775b2e0c77cd279232cd0be138d39fab6461ad4950dbf57a6dec0f2a2f"
+    },
+    {
+      "line": 202,
+      "text": "Compiling cell_project v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/project)",
+      "line_sha256": "71bf5134623d5467a74decf7ab6e06ba8b321ab5451883d4dbb8f350a6cfbd90"
+    },
+    {
+      "line": 221,
+      "text": "Compiling cell_3d v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/three_d)",
+      "line_sha256": "93f840356420aa4a4f9f6a28168befd7c40cd917f9ab6cd4475487c6a164a467"
+    },
+    {
+      "line": 231,
+      "text": "Compiling cell_blueprint_function v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/blueprint_function)",
+      "line_sha256": "9974ca2a5a8bdf1a290b492b69745651f9d827ae0bc755ad7c463d096f9bcae4"
+    },
+    {
+      "line": 251,
+      "text": "Compiling blueprint v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/blueprint)",
+      "line_sha256": "847d2e381a9363889389a0df89828ed2a2a15960ff73ab2e267b30d2cc538630"
+    },
+    {
+      "line": 285,
+      "text": "Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/blueprint_function_wasm)",
+      "line_sha256": "ce5375bdd44e16b3251cc7e0eb33bb1246b68193e08a427efece1757717731e2"
+    },
+    {
+      "line": 358,
+      "text": "Compiling blueprint_editor v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/editor/blueprint)",
+      "line_sha256": "5d8cdf3a16c2c267bc648ee10c779e6bd443f796ca2746a84539237ba3da3136"
+    },
+    {
+      "line": 364,
+      "text": "Compiling eui_components v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/eui_components)",
+      "line_sha256": "d9c4ef644c5a67a24edbad04408810ca66757fe2db72e442585493000a7b861c"
+    },
+    {
+      "line": 375,
+      "text": "Compiling render v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/render)",
+      "line_sha256": "ca8cc76ca89225505519e96a7a8c9d3ba2b62e40619effec04764f00295c20a0"
+    },
+    {
+      "line": 383,
+      "text": "Compiling editor_resources v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/editor/resources)",
+      "line_sha256": "4455ba453746b2cb1306a4380a1f676bda8a1f2319f7a6878fecd2b60181e681"
+    },
+    {
+      "line": 388,
+      "text": "Compiling eui_winit v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/eui_winit)",
+      "line_sha256": "3b7d6418b4bf46d60f1ff0716ec0432eb0618409bfb8117689125fb678cdbfd9"
+    },
+    {
+      "line": 403,
+      "text": "Compiling cell_3d_tools v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/three_d_tools)",
+      "line_sha256": "4b62f59f2958c4d241a93b3f82adb7f16790d16d3b570a45c36250f40d48eba4"
+    },
+    {
+      "line": 406,
+      "text": "Compiling editor_ui_shared v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/shared)",
+      "line_sha256": "edc64685ec18ab4540c2c1394a2e6e5803f2268ba2115237fd2e500efbaa03f6"
+    },
+    {
+      "line": 411,
+      "text": "Compiling scene_editor v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/editor/scene)",
+      "line_sha256": "9f5205b04647c50d1afc0861c521520bbeede999e66d965398bba495e3d165a9"
+    },
+    {
+      "line": 415,
+      "text": "Compiling effect_render_shared v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/effect_runtime)",
+      "line_sha256": "bf163835dc1190064f09a2b78b5688d010b737dbab33d2c74952e5f2643efc60"
+    },
+    {
+      "line": 434,
+      "text": "Compiling eui_project v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/eui_project)",
+      "line_sha256": "62a4ab85f3bb1d404568c7db51e1806305e6bad7f15ce08ebce07b351416a753"
+    },
+    {
+      "line": 437,
+      "text": "Compiling ui_editor v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/editor/ui)",
+      "line_sha256": "a4a5dc9b2ecb5ef631791eff1a5ea07a01cf44307794b006d93efc5e4a1fab61"
+    },
+    {
+      "line": 440,
+      "text": "Compiling scene_view v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/scene_view)",
+      "line_sha256": "845a1c00510ff6e7812fd41a50de64e8b15e27ba2979740fafe2659946e93a61"
+    },
+    {
+      "line": 446,
+      "text": "Compiling asset_preview v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/asset_preview)",
+      "line_sha256": "dc6e69bbf17ab6957b1e75d4e24774cbe1fbd94923bac030ae203d40e5078357"
+    },
+    {
+      "line": 449,
+      "text": "Compiling scene_editor_frontend v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/scene)",
+      "line_sha256": "f1e62b7fd6d3c900e1ec6068a7bef0393b0400a4846a6620d3c08442b28c245e"
+    },
+    {
+      "line": 452,
+      "text": "Compiling ui_editor_frontend v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/ui)",
+      "line_sha256": "4864d4570b8fffa34fb4b6df6a602c7c2a9f49496220d6a715c717d1ca446812"
+    },
+    {
+      "line": 455,
+      "text": "Compiling resource_browser v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/resource_browser)",
+      "line_sha256": "27188131adbeb5337dad660639425a6e9d7d9a0afadb80e33bfddfe076cbd563"
+    },
+    {
+      "line": 459,
+      "text": "Compiling cell_audio v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/audio)",
+      "line_sha256": "bd7d477c4f8df2b7db401e1abf3848562b645fdb70dbf3ecaac2a84311e4f018"
+    },
+    {
+      "line": 462,
+      "text": "Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/frontend/blueprint)",
+      "line_sha256": "e496db97fe254c13006260b5ba6c61600bc7aa735db01e974fcc096dcf0a5edd"
+    },
+    {
+      "line": 465,
+      "text": "Compiling cell_runtime v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/runtime)",
+      "line_sha256": "11bec19bbb98cd04c9e0e1aecb117e95714e9f078c1c38ed2372a3b57074485a"
+    },
+    {
+      "line": 469,
+      "text": "Compiling cell_editor v0.1.0 (/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-products-fixed/Cell/app/cell_editor)",
+      "line_sha256": "69d40930341d198a36f9bd67bf6af5be540702df76d386dfdbd0263fb050104f"
+    }
+  ],
+  "selected_actual_wasm_rustc": [
+    {
+      "crate": "blueprint",
+      "line": 252,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name blueprint --edition=2024 blueprint/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=3 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=c7bf5d7c347292da -C extra-filename=-f4e09b56e40cb0d7 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern blueprint_definition=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_definition-75af8beea2dcb645.rmeta --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rmeta --extern web_time=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libweb_time-d6ff4773ed071bd5.rmeta`",
+      "line_sha256": "1cf50d9366259ce4c80cf90b3a3af74eea736efe999b4dceca09cc448b8cd2ec"
+    },
+    {
+      "crate": "blueprint_editor",
+      "line": 359,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name blueprint_editor --edition=2024 editor/blueprint/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --cfg 'feature=\"memory-first-authoring\"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values(\"memory-first-authoring\"))' -C metadata=08ce0dcf4036c3fe -C extra-filename=-fe4d03a0e6bf8050 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern blueprint=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint-f4e09b56e40cb0d7.rmeta --extern blueprint_definition=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_definition-75af8beea2dcb645.rmeta --extern cell_blueprint_function=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_blueprint_function-50f4e1c61bcc4ac0.rmeta --extern cell_blueprint_function_wasm=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_blueprint_function_wasm.rlib --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rmeta --extern cell_project=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_project-c12c29b4601e701a.rmeta --extern cell_semantics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_semantics-e92b94277125b078.rmeta --extern cell_storage=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_storage-3e1296bfd4457875.rmeta --extern db=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libdb-edb96ba7192f2f5e.rmeta --extern math=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libmath-0c0a7fe61ab644fe.rmeta --extern serde=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde-86e2b0cbb4a8790e.rmeta --extern serde_json=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde_json-95315b06b97c3d89.rmeta`",
+      "line_sha256": "008cea72129fb00147806ff04a742010aaa0852cb378e35c4d020abd51a0e6d1"
+    },
+    {
+      "crate": "eui_components",
+      "line": 365,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name eui_components --edition=2024 eui_components/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=396cf84ccb43af47 -C extra-filename=-68b3ed3bf3e6b268 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern cell_graphics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_graphics-877bb181895b704d.rmeta --extern eui=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui-0870f84d3126aacc.rmeta --extern math=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libmath-0c0a7fe61ab644fe.rmeta --extern serde=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde-86e2b0cbb4a8790e.rmeta --extern thiserror=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libthiserror-c8a13545024ff82a.rmeta --extern uuid=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libuuid-0449a05a61a26c7e.rmeta --extern web_time=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libweb_time-d6ff4773ed071bd5.rmeta`",
+      "line_sha256": "834ea921cae46934a52b8357e8df6d5aa3df15fbd412e9868c14d06648d74913"
+    },
+    {
+      "crate": "scene_editor",
+      "line": 412,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name scene_editor --edition=2024 editor/scene/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --cfg 'feature=\"memory-first-authoring\"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values(\"memory-first-authoring\"))' -C metadata=3b57cd29ea81d9b1 -C extra-filename=-2c18b51e0d420b2c --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern blueprint_definition=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_definition-75af8beea2dcb645.rmeta --extern blueprint_editor=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_editor-fe4d03a0e6bf8050.rmeta --extern cell_3d=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_3d-5462a8f6bf7f3587.rmeta --extern cell_3d_tools=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_3d_tools-37434cbaa439c81c.rmeta --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rmeta --extern cell_project=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_project-c12c29b4601e701a.rmeta --extern cell_semantics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_semantics-e92b94277125b078.rmeta --extern cell_storage=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_storage-3e1296bfd4457875.rmeta --extern db=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libdb-edb96ba7192f2f5e.rmeta --extern editor_resources=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeditor_resources-03e8cd14e473e2e4.rmeta --extern serde=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde-86e2b0cbb4a8790e.rmeta --extern serde_json=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde_json-95315b06b97c3d89.rmeta`",
+      "line_sha256": "0ff76e9e390f84b9dccf221c9b366ef1ff80c0ede06047c22745655c6fa23595"
+    },
+    {
+      "crate": "ui_editor",
+      "line": 438,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name ui_editor --edition=2024 editor/ui/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --cfg 'feature=\"memory-first-authoring\"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values(\"memory-first-authoring\"))' -C metadata=6f43f052b943238d -C extra-filename=-13a30c3cbac31149 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern blueprint_definition=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_definition-75af8beea2dcb645.rmeta --extern blueprint_editor=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_editor-fe4d03a0e6bf8050.rmeta --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rmeta --extern cell_project=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_project-c12c29b4601e701a.rmeta --extern cell_semantics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_semantics-e92b94277125b078.rmeta --extern db=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libdb-edb96ba7192f2f5e.rmeta --extern eui=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui-0870f84d3126aacc.rmeta --extern math=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libmath-0c0a7fe61ab644fe.rmeta --extern serde=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde-86e2b0cbb4a8790e.rmeta --extern serde_json=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde_json-95315b06b97c3d89.rmeta`",
+      "line_sha256": "5b9e679b987fc95989c04109457433cea6bf92f61dd66629689aabd1ffe4a789"
+    },
+    {
+      "crate": "cell_runtime",
+      "line": 466,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name cell_runtime --edition=2024 runtime/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=23de1d30596b89df -C extra-filename=-725a76b6b5378a95 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern blueprint=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint-f4e09b56e40cb0d7.rmeta --extern blueprint_definition=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_definition-75af8beea2dcb645.rmeta --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rmeta`",
+      "line_sha256": "c7d108da356c391039b8279ba64aa01fa7efade54ef4e54cb9c8eeb9e29ffc96"
+    },
+    {
+      "crate": "cell_editor",
+      "line": 470,
+      "command": "Running `/Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/bin/rustc --crate-name cell_editor --edition=2024 app/cell_editor/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type cdylib --crate-type rlib --emit=dep-info,link -C opt-level=2 -C embed-bitcode=no -C debuginfo=2 -C debug-assertions=on --cfg 'feature=\"default\"' --cfg 'feature=\"memory-authoring-test\"' --cfg 'feature=\"memory-first-authoring\"' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values(\"audio-demo\", \"default\", \"image-browser-acceptance\", \"memory-authoring-test\", \"memory-first-authoring\", \"pathtrace\", \"pathtrace-denoise-oidn\", \"scene-demo\", \"three-d-acceptance\"))' -C metadata=52f76fb8fb5466f5 --out-dir /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps --target wasm32-unknown-unknown -C incremental=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/incremental -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps -L dependency=/Volumes/App/codex/cell/blueprint-function-library/build/web-dev/deps --extern anyhow=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libanyhow-1c898d22329ce2a0.rlib --extern asset_preview=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libasset_preview-e07d8aad46d13eb0.rlib --extern blueprint=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint-f4e09b56e40cb0d7.rlib --extern blueprint_editor=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_editor-fe4d03a0e6bf8050.rlib --extern blueprint_editor_frontend=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libblueprint_editor_frontend-340dec5b14676624.rlib --extern cell_3d=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_3d-5462a8f6bf7f3587.rlib --extern cell_3d_tools=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_3d_tools-37434cbaa439c81c.rlib --extern cell_audio=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_audio-c81499e1945802e3.rlib --extern cell_blueprint_function=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_blueprint_function-50f4e1c61bcc4ac0.rlib --extern cell_blueprint_function_wasm=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_blueprint_function_wasm.rlib --extern cell_graphics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_graphics-877bb181895b704d.rlib --extern cell_icons=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_icons-cae57700b3d723ec.rlib --extern cell_id=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_id-224166ffb2bb9455.rlib --extern cell_permission=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_permission-97e0792cd700606f.rlib --extern cell_project=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_project-c12c29b4601e701a.rlib --extern cell_runtime=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_runtime-725a76b6b5378a95.rlib --extern cell_semantics=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_semantics-e92b94277125b078.rlib --extern cell_storage=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcell_storage-3e1296bfd4457875.rlib --extern console_error_panic_hook=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libconsole_error_panic_hook-1cc03a933c305fd4.rlib --extern crc32fast=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libcrc32fast-b7986e847fb39063.rlib --extern db=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libdb-edb96ba7192f2f5e.rlib --extern editor_resources=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeditor_resources-03e8cd14e473e2e4.rlib --extern editor_ui_shared=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeditor_ui_shared-8c6e0f1d2d91cef4.rlib --extern effect_render_shared=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeffect_render_shared-85bd30752ddbdbfd.rlib --extern eui=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui-0870f84d3126aacc.rlib --extern eui_components=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui_components-68b3ed3bf3e6b268.rlib --extern eui_project=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui_project-f9d7a99af0ab8e8b.rlib --extern eui_winit=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libeui_winit-28ecd789be13d071.rlib --extern image=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libimage-47b9891e49728966.rlib --extern input=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libinput-389978161cd9f5d0.rlib --extern js_sys=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libjs_sys-93b3d90b7ce99f6f.rlib --extern log=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/liblog-5f8ac89e746a317a.rlib --extern math=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libmath-0c0a7fe61ab644fe.rlib --extern render=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/librender-58a63c2b6e27c3f1.rlib --extern resource_browser=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libresource_browser-e1c1862056642daa.rlib --extern rfd=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/librfd-1804034bb947dfb4.rlib --extern scene_editor=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libscene_editor-2c18b51e0d420b2c.rlib --extern scene_editor_frontend=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libscene_editor_frontend-6e20c873479f7168.rlib --extern serde=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde-86e2b0cbb4a8790e.rlib --extern serde_json=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libserde_json-95315b06b97c3d89.rlib --extern sha2=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libsha2-cd093a47498802c3.rlib --extern ui_editor=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libui_editor-13a30c3cbac31149.rlib --extern ui_editor_frontend=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libui_editor_frontend-8c92f7aba4b5492b.rlib --extern uuid=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libuuid-0449a05a61a26c7e.rlib --extern wasm_bindgen=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libwasm_bindgen-aa0b130e591959c3.rlib --extern wasm_bindgen_futures=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libwasm_bindgen_futures-1b61d63ab1669579.rlib --extern web_sys=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libweb_sys-b2cf17cce66c8383.rlib --extern web_time=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libweb_time-d6ff4773ed071bd5.rlib --extern wgpu=/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/web-dev/deps/libwgpu-d14d9ae63306cc45.rlib -C link-arg=-zstack-size=8388608`",
+      "line_sha256": "c2c7c8b255b850b71655951c2148a6d038ff796e8289e15ddcf45c1f2bfd0453"
+    }
+  ],
+  "source_write": "git checkout fixedcommit uses fresh changed-source mtimes; LFS exact entitycopy newmtime only, no copy2 source restoration",
+  "profile": "actual wasm32-unknown-unknown/web-dev commands retained"
+}

@@ -12,6 +12,10 @@
 > 上述M6早期快照保留；2026-10-17本轮D4/D5必要流程已提交，E4后端双端及共享Console最终双端实际已完成，
 > 详见文末对应阶段。路线图其它能力不据此关闭，冷首2ms拒绝与性能结论限制保持。
 
+2026-10-18 当前收尾为 E5a 合并产品的项目/授权作用域实际验收，以及 E5b 同发布成本比较。
+两版分别采集证据、同步文档和提交；E5a 已完成本版分源回归与双端实际，E5b 后继独立收口，M6 保持开放。
+范围见[M6 收尾分版](blueprint-function-library-m6-plan.md#2026-10-18-收尾分版)。
+
 ## 2026-10-13 基线同步
 
 函数库提交重放到 `d4e861fc`。保留基线的共享执行内核、准备缓存、公开同步调用与调试行为，
@@ -1196,3 +1200,25 @@ P8D17clean、SavedHeadg8保持。Web无fullquery/history/cursor/机器Instance�
 原坐标miss/首3误期/遗漏grantFailed不重放/43s发现延迟及AudioXrun各保原件，不称crash或Bridge缺功能。
 不保证零超时、硬实时、无条件冷可用或性能收益。见[App用法](../../app/cell_editor/docs/sync-instance-reuse.md)和
 [E4最终证据](../evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
+
+## 2026-10-18 M6E5a 合并产品作用域验收（实际验收完成）
+
+合并基线 `15e7ad2cd666d35cd9ed36d51cf90c974a803bdb` 已包含 D4/D5/E4；本版只补当前组合入口的
+Native/Web 修后各最小 mount0/Stop、项目 A→B 未授权拒绝/精确授权、保存冷开/重授与 Output 选择/复制。
+原合并 A 按钮结果保留原源；原 E4 撤权实际与受控回归仅按原来源引用，不额外重跑。合并说明中的 105 项 Rust、
+15 项打包测试、Native 测试构建和 wasm32 检查沿原报告引用，本轮未重跑。
+后端/factory/预算源码相对 E4 不变，应用打开/生命周期与 UI 组合路径有合并增量，不能把旧产品窗口
+结果直接改挂到该合并产品。
+
+已有 E2/E3 取消/接纳、完整身份和来源回归以及 E4 实际实例退池回归继续保留准确来源；
+本版不靠新增镜像测试增加计数。Web 同步调用无法处理新的 UI 输入，调用间 Stop 不当调用中抢占。
+本版修补已发布干净初始正文 savedNone 的预检、Native原Open在只读Busy后的回执续接、
+已知Recent reader准入及Output的正式Clipboard请求。最终busy14、recent2、retained1、Copy1共18项
+相关绿各保原source/binary，旧13不重复计入；真因果红与准备失败分列。
+Native旧final完成A→B deny/grant及OS Copy，后继Native-only ColdFix仅复验同B：first27527正常Quit0→
+cold27910，同Codex user-data/qualified；首Run607d与cold5c20各0/Stop，Save P4/D10 clean、
+完整Query等保存基线，OS Copy295B相同。两次初wait退役窗口错误保留，后继同原Open ID已completed/
+pendingfalse，未重发Open，不宣首次wait无错误。Webr02完成A→B deny/grant、Save无更改及cold重授0；
+r03仅补必要mount0/Stop和Copy，Root OS回读295B匹配新a15f，TabClipboard空不当产品失败。
+七Rust格式及格式基线由Root实际通过，文档/差异结果随本版证据记录；见[E5a最终证据](../evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
+E5b 的真实性能比较另版推进，不因本版功能验收关闭整个 M6 或宣称复用收益。

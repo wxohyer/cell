@@ -1,0 +1,103 @@
+{
+  "scope": "E5a merged Main15e7 formal web-dev product for minimal A/B project scope/authorization/Stop/Output actual; no E5b cost test source or GUI result claimed",
+  "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/source.json",
+  "source_sha256": "3fd20fbc2c24cc54ea11f8146a56a4a0fdc688b75cc2f89eb363fbf1276acd82",
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/logs/Web-Editor-product.json",
+  "gate_sha256": "1cf5e46463e3590e93d9a85460910dc9d9008b1b9f58a58f5f85dab02d70e5eb",
+  "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist",
+  "assets": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/app-icons/apple-touch-icon.png",
+      "relative": "app-icons/apple-touch-icon.png",
+      "size": 37195,
+      "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/app-icons/favicon.png",
+      "relative": "app-icons/favicon.png",
+      "size": 1442,
+      "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/app-icons/favicon.svg",
+      "relative": "app-icons/favicon.svg",
+      "size": 715,
+      "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell-function-wasm/animator-task.js",
+      "relative": "cell-function-wasm/animator-task.js",
+      "size": 1338,
+      "sha256": "cbe36851a1aa7041d7dc5cc698586f61b859ccb1e9a9c50abdb6f3b9d05504be"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell-function-wasm/host-task.js",
+      "relative": "cell-function-wasm/host-task.js",
+      "size": 1390,
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell-function-wasm/number-task.js",
+      "relative": "cell-function-wasm/number-task.js",
+      "size": 1333,
+      "sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell-function-wasm/runner.js",
+      "relative": "cell-function-wasm/runner.js",
+      "size": 68146,
+      "sha256": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell-function-wasm/worker.js",
+      "relative": "cell-function-wasm/worker.js",
+      "size": 23137,
+      "sha256": "d4d0052e68d1ef5c0974910671a8c5e54302c2b1918cf2068cb376ac2da4fc16"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell_editor-c42f1612bb52a77f.js",
+      "relative": "cell_editor-c42f1612bb52a77f.js",
+      "size": 224424,
+      "sha256": "a3e656c55b4147cb34aa46097a24da4b82a32e35064dae7e59c90490d7b4fccd"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/cell_editor-c42f1612bb52a77f_bg.wasm",
+      "relative": "cell_editor-c42f1612bb52a77f_bg.wasm",
+      "size": 102897485,
+      "sha256": "57c56d6560ca80258f4463c71882e2a50e092647bede72521c558f8413820031"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/index.html",
+      "relative": "index.html",
+      "size": 13015,
+      "sha256": "d6f1d6a928a409c9f98ada44bf18c76e2a5f65154064c0126578b46b0cb01e82"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "relative": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "size": 557,
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "relative": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "size": 22482,
+      "sha256": "65118c348b52a2d8f5aca3d9cb81dd0af7b1afcd6ce2a0169292df6b4fc97496"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/products/web-dist/web-splash-cosmic-ark-v7.png",
+      "relative": "web-splash-cosmic-ark-v7.png",
+      "size": 2077087,
+      "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903"
+    }
+  ],
+  "serve_url": "http://127.0.0.1:18211/",
+  "serve_argv": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/serve-web.py"
+  ],
+  "origin_policy": "Root approved18211 isolation;18210 retained; no IDB clears/injection",
+  "QA": "Root selected formally saved A/B projects via public directory import; builder creates no author project/edits",
+  "actual": "pending acceptance; identify each current project/source/grant separately"
+}

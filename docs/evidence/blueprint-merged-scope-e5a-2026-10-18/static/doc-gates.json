@@ -1,0 +1,82 @@
+{
+  "status": "passed",
+  "scope": "Only documentation/link and exact E5a diff checks; no Rust test/build or UI rerun. Existing E5b new topic/evidence participates in check_docs inventory but is excluded from E5a allowlist.",
+  "results": [
+    {
+      "label": "check_docs",
+      "argv": [
+        "python3",
+        "-B",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.7284730419996777,
+      "stdout": "Documentation checks passed (779 Markdown files).\n",
+      "stderr": ""
+    },
+    {
+      "label": "owned-diff-check",
+      "argv": [
+        "git",
+        "diff",
+        "--check",
+        "--",
+        "app/cell_editor/src/project_controller.rs",
+        "app/cell_editor/src/project_controller/lifecycle_guard.rs",
+        "app/cell_editor/src/project_controller/production_authoring.rs",
+        "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs",
+        "app/cell_editor/src/project_controller/tests/recent_projects_tests.rs",
+        "app/cell_editor/src/ui.rs",
+        "app/cell_editor/src/ui/tests.rs",
+        "docs/development/blueprint-function-library-m6-plan.md",
+        "docs/development/blueprint-function-library-progress.md",
+        "docs/development/blueprint-function-library-milestones.md",
+        "blueprint_function_wasm/README.md",
+        "app/cell_editor/README.md",
+        "app/cell_editor/docs/sync-instance-reuse.md",
+        "app/cell_editor/docs/open-recent-projects.md",
+        "docs/evidence/blueprint-merged-scope-e5a-2026-10-18"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.023761791999277193,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "label": "new-evidence-text-diff-check",
+      "argv_template": [
+        "git",
+        "diff",
+        "--no-index",
+        "--check",
+        "/dev/null",
+        "<path>"
+      ],
+      "files": 59,
+      "exit_code": 0,
+      "failures": [],
+      "noindex_return_convention": "git diff --no-index returns 1 for differing new content even with --check and no whitespace diagnostics. Accept 0/1 only when stdout/stderr both empty; original 59 commands had empty diagnostics.",
+      "observed_raw_returncode_1": 59
+    }
+  ],
+  "owned_rust_doc_hashes": {
+    "app/cell_editor/src/project_controller.rs": "8f2d7134f766f038a1085d48b4e6a870aacb2f8373f8298e5eaa2787a6c6c1ef",
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+    "app/cell_editor/src/project_controller/production_authoring.rs": "1e20014a72db4865720410a8b869f15232e7516e8689c0e992c0f6caa316a20a",
+    "app/cell_editor/src/project_controller/tests/production_authoring_busy_tests.rs": "f54b559ff6bd81712efb41767a9636c698976f9d9564011506a377a8e8122364",
+    "app/cell_editor/src/project_controller/tests/recent_projects_tests.rs": "44a06acb6c157f62e01605cc43ef7657b396f6b7240408a88fe7874f7ab9b2c7",
+    "app/cell_editor/src/ui.rs": "8d2a6640a5a8408b36310003a982062a4efa2504f78a138abd06e55e4b379d23",
+    "app/cell_editor/src/ui/tests.rs": "4827728897dade2931b7d69a5461603e67544b6903efd90535996adccbb007dd",
+    "docs/development/blueprint-function-library-m6-plan.md": "f73b25dbb64885b49713f950d3dee2281ef9843bd3577f95982b841a4d40d046",
+    "docs/development/blueprint-function-library-progress.md": "d6e40a24595847dd4951112a89adcd09e56a5224a717fa583d5d836d77a3a167",
+    "docs/development/blueprint-function-library-milestones.md": "b618f32f35b6e3ca02295831a9c533fd29addb0b5dad4d13bd9b6d2b1db7678f",
+    "blueprint_function_wasm/README.md": "bdd715033b97e75b55c08d78e1ba1ecbc8bace5758cf267f95a850ab6786c55f",
+    "app/cell_editor/README.md": "47972e3bca3d4ef502197673db0666e0c7cf873cd42ad13a652fb22588620ea7",
+    "app/cell_editor/docs/sync-instance-reuse.md": "41e1dd39bd7c52efa9ec3d9fc91d71fb82d43861e0fe1cddc40c789dc1730642",
+    "app/cell_editor/docs/open-recent-projects.md": "01ef86aad95994f83943e95d10374a71a72f7501cc3c478747a89fb804187ce1"
+  },
+  "source_equal": true,
+  "rustfmt": "Root final-r06 receipt, no repeat",
+  "format_baseline": "Root existing 76 families /79 headers receipt, no repeat",
+  "classifier_correction": "Initial wrapper treated no-index difference exit1 as a check error. Corrected result classification only, no source/test changes or check_docs rerun; raw initial wrapper receipt retained externally."
+}

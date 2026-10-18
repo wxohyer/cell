@@ -10,6 +10,11 @@ WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。
 [标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)、
 [阶段进展](../docs/development/blueprint-function-library-progress.md)。
 
+2026-10-18：D4/D5/E4 已分别交付并合并至 `15e7ad2c`；以下各阶段保留其交付时的能力边界，
+其中“后续接入”不表示该能力当前仍未实现。E5a 合并产品作用域分源回归与双端实际已完成，E5b 成本比较
+后继独立交付，尚未关闭 M6；见[E5a 证据](../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)
+与[M6 收尾范围](../docs/development/blueprint-function-library-m6-plan.md#2026-10-18-收尾分版)。
+
 M6D2 的正式独立 Number Function profile、SDK 源语言、精确原包证书与 VM 累计计费入口见
 [同步 Number Function 合同](docs/sync-number-function-d2.md)。Main 本阶段 Native 组件16项与
 共享 wasm 静态检查已通过；Native/Web 执行器和 Editor 作者接入仍属后续 E2/D3/E3，

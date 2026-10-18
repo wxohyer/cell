@@ -1,0 +1,75 @@
+{
+  "scope": "merged M6 E5a Native functional candidate; A/B project scope, exact grant, Stop and Output actual acceptance pending; not E5b cost/performance",
+  "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "source_root": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/source.json",
+  "source_snapshot_sha256": "81877c57431d038cf9071734bac5946d76cbcf21f317f7272d21c220317a9feb",
+  "source_dirty": true,
+  "source_dirty_explanation": "79 newly tracked LFS evidence images materialized to exact committed OID/size; git content diff empty and index tree unchanged; no source edits/stage/commit",
+  "LFS_proof": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/LFS-materialization.json",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/products/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.m6.e5a.native.20261018",
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "b86e6ef76a711f3d55d66b4e2e2dabc82ddaabe0ff93d99887a8482898f5be4a",
+  "source_binary_sha256": "9ae32cf5ce9137a61b64fc7a04efb4216a0dd91a82fa960755160bd183247d8f",
+  "profile": "debug",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+  "jobs": 2,
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/pinned-helper/cell-function-runner",
+  "helper_sha256": "89e33502d0f3da77d72e41211777edfd34a148f87a7bfffefe1f75a3c466f655",
+  "helper_manifest": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "89e33502d0f3da77d72e41211777edfd34a148f87a7bfffefe1f75a3c466f655"
+  },
+  "helper_manifest_sha256": "a6ab07a0f66d0bf7377aad2d414a1f27eb053622fb02baa5aa6659a0720b14ab",
+  "helper_scope": "new helper built and signed by exact current official package prepare; no 8f reuse, no post-pin resign",
+  "build_metadata": {
+    "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+    "source_dirty": true,
+    "profile": "debug",
+    "built_at_utc": "2026-10-17T16:23:58.170060+00:00",
+    "startup_environment": {},
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "89e33502d0f3da77d72e41211777edfd34a148f87a7bfffefe1f75a3c466f655"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+    "bundle_id": "dev.cell.blueprint.m6.e5a.native.20261018",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "9ae32cf5ce9137a61b64fc7a04efb4216a0dd91a82fa960755160bd183247d8f",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "build_metadata_sha256": "a5dbbce63f887384b908c1ca5a54b54f7c21a353294aa1de1f3498641861a578",
+  "codesign_strict": true,
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/logs/Native-product.json",
+  "gate_sha256": "14669b4d37bca33acb3d3669a8d77095457fa70cbe04f9fa5a5cd8163725101a",
+  "recipe": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/recipe.json",
+  "direct_no_project_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE",
+      "CELL_FUNCTION_HELPER_SHA256"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    },
+    "next": "officially open independent A/B copies and explicitly grant exact current project/run through existing author driver; no embedded project"
+  },
+  "not_run": [
+    "GUI by builder",
+    "new tests",
+    "105 regressions repeated",
+    "cost",
+    "Release profile",
+    "Bridge build"
+  ]
+}

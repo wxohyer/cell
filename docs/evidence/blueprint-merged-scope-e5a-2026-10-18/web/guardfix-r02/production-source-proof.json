@@ -1,0 +1,27 @@
+{
+  "base": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "old_product_source": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-web/source.json",
+  "watched_old_inputs_equal_except_authorized": true,
+  "equal_old_inputs_count": 253,
+  "production_delta": [
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs"
+  ],
+  "guard_main_sha256": "ee73fdae4bd2d4e5a000d7006fb3b14c13e6996f20a5c35486544dc1781c1480",
+  "E5b_original_and_compile_repair_inputs_unchanged": [
+    "app/cell_editor/src/lib.rs",
+    "app/cell_editor/src/project_controller/sync_instance_reuse_tests.rs",
+    "app/cell_editor/src/sync_reuse_cost_web_tests.rs",
+    "app/cell_editor/tools/export-sync-reuse-fixture.py",
+    "app/cell_editor/tools/check-sync-reuse-report.py",
+    "app/cell_editor/tools/test-sync-reuse-report.py",
+    "app/cell_editor/src/ui/recovery_integration.rs"
+  ],
+  "git_tracked_diff_names": [
+    "app/cell_editor/src/lib.rs",
+    "app/cell_editor/src/project_controller/lifecycle_guard.rs",
+    "app/cell_editor/src/project_controller/sync_instance_reuse_tests.rs",
+    "app/cell_editor/src/ui/recovery_integration.rs",
+    "app/cell_editor/tools/check-sync-reuse-report.py"
+  ],
+  "not_claimed": "new production product is not original exact15e7; cfgtest-only changes are present in physical tree but inactive for Trunk production"
+}

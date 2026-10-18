@@ -1,0 +1,57 @@
+{
+  "scope": "One same regression under old/new UI production; old0/1 then new1/0. Not additional busy/recent tests or backend cost.",
+  "groups": [
+    {
+      "label": "copy-old-red",
+      "gate": {
+        "label": "Copy-old-production",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "output_copy_button_emits_one_acknowledged_host_request_without_author_changes",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T18:00:08.694618+00:00",
+        "elapsed_seconds": 7.956328708000001,
+        "exit": 101,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "3672f2543d34fdf207d227113e3fb746d6a6293b054863a472c95c469240ffb9"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-lifecycle-receipt-fix/native-gates/green-r04-copy-red/logs/Copy-old-production.json",
+      "raw_gate_sha256": "790f170717e8f0cff1ff2ab50338777bbe0eea90e48ca2dbd64b668bd9174f89",
+      "log_gzip": "copy-old-red.log.gz",
+      "uncompressed_log_sha256": "3672f2543d34fdf207d227113e3fb746d6a6293b054863a472c95c469240ffb9"
+    },
+    {
+      "label": "copy-new-green",
+      "gate": {
+        "label": "Copy1",
+        "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell",
+        "argv": [
+          "/Volumes/App/codex/cell/blueprint-function-library/build-main/debug/deps/cell_editor-cc807e6c9b77651c",
+          "output_copy_button_emits_one_acknowledged_host_request_without_author_changes",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "cargo_build_jobs": "2",
+        "cargo_target_dir": "/Volumes/App/codex/cell/blueprint-function-library/build-main",
+        "cargo_home": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+        "start_utc": "2026-10-17T18:01:21.725663+00:00",
+        "elapsed_seconds": 10.214758250000159,
+        "exit": 0,
+        "head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+        "source_equal": true,
+        "log_sha256": "fab31f6455d8a99376c49cc3cb7b7f66e12ae9fa7232bc9a024c0ab164d90c18"
+      },
+      "raw_gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-output-copy-fix/native-gates/green/logs/Copy1.json",
+      "raw_gate_sha256": "3453768ca63c5766afdb0a9fe362d8c159e8dd2928599bf6a98ec39b7bb18aea",
+      "log_gzip": "copy-new-green.log.gz",
+      "uncompressed_log_sha256": "fab31f6455d8a99376c49cc3cb7b7f66e12ae9fa7232bc9a024c0ab164d90c18"
+    }
+  ]
+}

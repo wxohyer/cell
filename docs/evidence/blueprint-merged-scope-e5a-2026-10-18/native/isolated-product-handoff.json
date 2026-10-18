@@ -1,0 +1,69 @@
+{
+  "scope": "authorized isolated bundle identity/signature repack of frozen E5a product; no Cargo or source change; no author/live-process action",
+  "original_handoff": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/handoff.json",
+  "original_handoff_sha256": "05d54d66b8d4cbfd3cfe61710777ff13adffe3ab6e3b5c1293058996527c1a3d",
+  "original_bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native/products/Cell Editor.app",
+  "original_bundle_id": "dev.cell.blueprint.m6.e5a.native.20261018",
+  "original_executable_sha256": "b86e6ef76a711f3d55d66b4e2e2dabc82ddaabe0ff93d99887a8482898f5be4a",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-isolated/products/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.m6.e5a.isolated.20261018",
+  "display_name": "Cell Editor",
+  "display_name_changed": false,
+  "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-isolated/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "executable_sha256": "da03df7eb9d14d131cb092064ebd280ef0b69f5859725d631036e6838cb82d88",
+  "source_head": "15e7ad2cd666d35cd9ed36d51cf90c974a803bdb",
+  "source_binary_sha256": "9ae32cf5ce9137a61b64fc7a04efb4216a0dd91a82fa960755160bd183247d8f",
+  "code_source_changed": false,
+  "complete_copy_before_edits_verified": true,
+  "changed_files_after_resign": {
+    "Contents/Info.plist": {
+      "before": "e118a95f40293101e9cab5d92d9ec3ae5a67735a64c58a3b44d922b9542ea432",
+      "after": "e4d7534372ae3866e81014c163f08f441c9ba961d908fa5a0885fe5a25bede73"
+    },
+    "Contents/MacOS/cell_editor_desktop": {
+      "before": "b86e6ef76a711f3d55d66b4e2e2dabc82ddaabe0ff93d99887a8482898f5be4a",
+      "after": "da03df7eb9d14d131cb092064ebd280ef0b69f5859725d631036e6838cb82d88"
+    },
+    "Contents/Resources/cell-dev-build.json": {
+      "before": "a5dbbce63f887384b908c1ca5a54b54f7c21a353294aa1de1f3498641861a578",
+      "after": "58b3f4b83331f1420bc1288b92acefa676dcdfae7e7a56dcd86eb1a8a556907b"
+    },
+    "Contents/_CodeSignature/CodeResources": {
+      "before": "6069991b997cdb6e97200db7e5b3b07117ccb189f75bb80f5f15d3892cb9242d",
+      "after": "004c7262dd505e769f37c7a3b98ee24f0afd0b82c1fb2ca615fbc6d8b75f5099"
+    }
+  },
+  "helper": "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-isolated/products/Cell Editor.app/Contents/Helpers/cell-function-runner",
+  "helper_sha256": "89e33502d0f3da77d72e41211777edfd34a148f87a7bfffefe1f75a3c466f655",
+  "helper_signature_preserved": true,
+  "helper_resigned": false,
+  "helper_manifest_sha256": "a6ab07a0f66d0bf7377aad2d414a1f27eb053622fb02baa5aa6659a0720b14ab",
+  "helper_manifest_unchanged": true,
+  "codesign_strict": true,
+  "official_functions": [
+    "checked_tree",
+    "sign_bundle",
+    "verify_signature",
+    "validate_bundle"
+  ],
+  "official_script": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-d2-e1-e2-ready-r01/Cell/scripts/package_macos_app.py",
+  "official_script_sha256": "27235719e9c25c36b16c04448312e3a1f0eff62086768322a01363139929f8c0",
+  "old_bundle_unchanged": true,
+  "cache": "build-main remains idle",
+  "GUI": "pending acceptance using new independent A/B copies; old author window untouched",
+  "direct_launch": {
+    "argv": [
+      "/Volumes/App/codex/cell/blueprint-function-library/m6/closeout-2026-10-18/e5a-native-isolated/products/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+    ],
+    "remove_env": [
+      "CELL_PROJECT_PATH",
+      "CELL_PROJECT_ACCESS",
+      "CELL_SYNC_REUSE",
+      "CELL_FUNCTION_HELPER_SHA256"
+    ],
+    "env": {
+      "CELL_EDITOR_AUTOMATION_WRITE": "1"
+    }
+  },
+  "created_utc": "2026-10-17T16:35:42.777212+00:00"
+}

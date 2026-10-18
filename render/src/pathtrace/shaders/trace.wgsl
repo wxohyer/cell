@@ -29,6 +29,19 @@ fn local_ray(ray:Ray,inst:Instance)->Ray {
 }
 fn plane_bary(t:Triangle,origin:vec3<f32>,direction:vec3<f32>)->vec3<f32> {
     let e1=t.positions[1].xyz-t.positions[0].xyz;let e2=t.positions[2].xyz-t.positions[0].xyz;
+    if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(direction)) {
+        let divisor=geometry_scale(max(max_abs3(e1),max(max_abs3(e2),max(max_abs3(t.positions[0].xyz-origin),max_abs3(direction)))));
+        let a=e1/divisor;let b=e2/divisor;let d=direction/divisor;
+        let n=safe_normalize(cross(a,b));let denominator=dot(n,d);
+        if abs(denominator)<=1e-7*length(d) {return vec3<f32>(0.0);}
+        let relative=(origin-t.positions[0].xyz)/divisor;
+        let distance=-dot(n,relative)/denominator;
+        let delta=relative+distance*d;
+        let area=dot(cross(a,b),n);if area<=0.0 {return vec3<f32>(0.0);}
+        let bary=vec2<f32>(dot(cross(delta,b),n),dot(cross(a,delta),n))/area;
+        if !all(abs(bary)<vec2<f32>(1e25)) {return vec3<f32>(0.0);}
+        return vec3<f32>(bary,1.0);
+    }
     let scale=max(length(e1),length(e2));let a=e1/scale;let b=e2/scale;
     let n=safe_normalize(cross(a,b));let denominator=dot(n,direction);
     if abs(denominator)<=1e-7*length(direction) {return vec3<f32>(0.0);}
@@ -67,6 +80,25 @@ fn safe_normalize(v:vec3<f32>)->vec3<f32> {
     if scale==0.0 {return vec3<f32>(0.0);}
     let scaled=v/scale;
     return scaled*inverseSqrt(dot(scaled,scaled));
+}
+// Ordinary geometry keeps its original arithmetic. Exceptional local scales
+// are divided by a positive power of two before products can lose their range.
+fn max_abs3(v:vec3<f32>)->f32 {return max(max(abs(v.x),abs(v.y)),abs(v.z));}
+fn geometry_scale_risk(scale:f32)->bool {return scale>0.0 && (scale<0.00000095367431640625 || scale>1048576.0);}
+fn geometry_scale(scale:f32)->f32 {
+    return bitcast<f32>(max(bitcast<u32>(scale)&0x7f800000u,0x00800000u));
+}
+fn geometric_normal(inst:Instance,e1:vec3<f32>,e2:vec3<f32>)->vec3<f32> {
+    let a=max_abs3(e1);let b=max_abs3(e2);
+    let matrix_scale=max(max_abs3(inst.normal[0].xyz),max(max_abs3(inst.normal[1].xyz),max_abs3(inst.normal[2].xyz)));
+    if !geometry_scale_risk(a) && !geometry_scale_risk(b) && !geometry_scale_risk(matrix_scale) {
+        return safe_normalize(vector(inst.normal,cross(e1,e2)));
+    }
+    if a==0.0 || b==0.0 || matrix_scale==0.0 {return vec3<f32>(0.0);}
+    let local=safe_normalize(cross(e1/geometry_scale(a),e2/geometry_scale(b)));
+    let divisor=geometry_scale(matrix_scale);
+    let transformed=vec3<f32>(dot(inst.normal[0].xyz/divisor,local),dot(inst.normal[1].xyz/divisor,local),dot(inst.normal[2].xyz/divisor,local));
+    return safe_normalize(transformed);
 }
 fn point(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { let q=vec4<f32>(v,1.0); return vec3<f32>(dot(rows[0],q),dot(rows[1],q),dot(rows[2],q)); }
 fn vector(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { return vec3<f32>(dot(rows[0].xyz,v),dot(rows[1].xyz,v),dot(rows[2].xyz,v)); }
@@ -169,7 +201,7 @@ fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
     var near=0.0; var far=maximum;
     for(var axis=0u;axis<3u;axis++) {
         let d=ray.direction[axis]; let o=ray.origin[axis];
-        if abs(d)<1e-20 { if o<node.minimum[axis] || o>node.maximum[axis] {return -1.0;} }
+        if d==0.0 { if o<node.minimum[axis] || o>node.maximum[axis] {return -1.0;} }
         else { let a=(node.minimum[axis]-o)/d; let b=(node.maximum[axis]-o)/d; near=max(near,min(a,b)); far=min(far,max(a,b)); if near>far {return -1.0;} }
     }
     if far<near {return -1.0;}
@@ -187,18 +219,38 @@ fn push_children(ray:Ray,node:BvhNode,maximum:f32,stack:ptr<function,array<Trave
 }
 
 
+fn scaled_triangle_hit(e1:vec3<f32>,e2:vec3<f32>,delta:vec3<f32>,direction:vec3<f32>,maximum:f32,double_sided:u32)->vec3<f32> {
+    let normal=cross(e1,e2);
+    if double_sided==0u && dot(normal,direction)>=0.0 {return vec3<f32>(-1.0);}
+    let q=cross(direction,e2);let determinant=dot(e1,q);
+    if abs(determinant)<=1e-7*length(normal)*length(direction) {return vec3<f32>(-1.0);}
+    let inverse=1.0/determinant;
+    let u=dot(delta,q)*inverse;if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
+    let r=cross(delta,e1);let v=dot(direction,r)*inverse;
+    if v<0.0 || u+v>1.0 {return vec3<f32>(-1.0);}
+    let distance=dot(e2,r)*inverse;
+    if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
+    return vec3<f32>(distance,u,v);
+}
 fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
     if CELL_SOLID_TRANSPORT {return solid_triangle_hit(ray,triangle_index,maximum,double_sided,false);}
     // Opaque traversal never loads normals, tangents, UVs or vertex colors.
     let p0=triangles[triangle_index].positions[0].xyz;
     let e1=triangles[triangle_index].positions[1].xyz-p0;
     let e2=triangles[triangle_index].positions[2].xyz-p0;
+    let delta=ray.origin-p0;
+    if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {
+        // Scale the entire local coordinate system, including direction, so t
+        // remains the original world ray parameter. Cull only after scaling.
+        let divisor=geometry_scale(max(max_abs3(e1),max(max_abs3(e2),max(max_abs3(delta),max_abs3(ray.direction)))));
+        return scaled_triangle_hit(e1/divisor,e2/divisor,delta/divisor,ray.direction/divisor,maximum,double_sided);
+    }
     let normal=cross(e1,e2);
     if double_sided==0u && dot(normal,ray.direction)>=0.0 {return vec3<f32>(-1.0);}
     let q=cross(ray.direction,e2);let determinant=dot(e1,q);
     // Preserve world t in the unnormalized local ray; use a scale-relative parallel test.
     if abs(determinant)<=1e-7*length(normal)*length(ray.direction) {return vec3<f32>(-1.0);}
-    let inverse=1.0/determinant;let delta=ray.origin-p0;
+    let inverse=1.0/determinant;
     let u=dot(delta,q)*inverse;if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
     let r=cross(delta,e1);let v=dot(ray.direction,r)*inverse;
     if v<0.0 || u+v>1.0 {return vec3<f32>(-1.0);}
@@ -362,7 +414,7 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     let triangle=triangles[hit.triangle]; let inst=load_instance(hit.instance); let m=load_material(inst.header.y);
     let w=vec3<f32>(1.0-hit.bary.x-hit.bary.y,hit.bary.x,hit.bary.y);
     let f=footprint(triangle,local_ray(ray,inst),hit.bary);
-    let ng=safe_normalize(vector(inst.normal,cross(triangle.positions[1].xyz-triangle.positions[0].xyz,triangle.positions[2].xyz-triangle.positions[0].xyz)));
+    let ng=geometric_normal(inst,triangle.positions[1].xyz-triangle.positions[0].xyz,triangle.positions[2].xyz-triangle.positions[0].xyz);
     var normal=safe_normalize(vector(inst.normal,triangle.normals[0].xyz*w.x+triangle.normals[1].xyz*w.y+triangle.normals[2].xyz*w.z));
     if dot(normal,ng)<0.0 {normal=-normal;}
     var normal_mean_length=1.0;var filter_normal_mean=false;

@@ -1,0 +1,24 @@
+{
+  "label": "intersection-s1-fixed",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_scaled_intersection",
+    "--",
+    "--include-ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 10.251087665557861,
+  "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/intersection-s1-fixed.log",
+  "sha256": "8a50cba27aed5ce5c4c3f84dc0ddbb5e81eda2ed7b5557ba0f745eddfeb44920",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

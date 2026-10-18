@@ -1,9 +1,11 @@
 //! Manual actual-device reproduction of tiny local geometry at normal world scale.
 //! Explicit execution returns 1 for a captured equivalence defect, 101 for a
-//! harness/adapter failure. This example is not a passing GPU regression gate.
+//! harness/adapter failure, and 0 when the scale-expression regression passes.
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
 mod gpu_repro {
-    use cell_3d::asset::DecodedPrimitive;
+    use cell_3d::asset::{
+        DecodedPrimitive, PbrExtensions, PbrTransmission, PbrTransmissionProfile,
+    };
     use render::{
         core::{
             device_profile::{self, GpuRequirements},
@@ -76,7 +78,7 @@ mod gpu_repro {
         for (axis, column) in world.iter_mut().enumerate().take(3) {
             column[axis] = 1. / f64::from(local_scale);
         }
-        let input = TraceScene {
+        let mut input = TraceScene {
             name: format!("opaque local scale {local_scale:e}"),
             meshes: vec![TraceMesh {
                 name: "one finite nonzero triangle".into(),
@@ -118,11 +120,90 @@ mod gpu_repro {
             },
             ..Default::default()
         };
+        let closed = std::env::var_os("CELL_PATHTRACE_SCALE_CLOSED").is_some();
+        if closed {
+            // A qualified, offscreen closed shell activates the scene-wide solid
+            // traversal, including for this visible ordinary tiny triangle.
+            let mut cube = input.meshes[0].geometry.clone();
+            cube.positions = vec![
+                [-1., -1., -1.],
+                [1., -1., -1.],
+                [1., 1., -1.],
+                [-1., 1., -1.],
+                [-1., -1., 1.],
+                [1., -1., 1.],
+                [1., 1., 1.],
+                [-1., 1., 1.],
+            ];
+            cube.normals = None;
+            cube.indices = vec![
+                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 0, 1, 5, 0,
+                5, 4, 3, 7, 6, 3, 6, 2,
+            ];
+            input.meshes.push(TraceMesh {
+                name: "qualified offscreen closed shell".into(),
+                geometry: cube,
+            });
+            let mut world = IDENTITY;
+            world[3][0] = 10.;
+            input.instances.push(TraceInstance {
+                mesh: 1,
+                material: 1,
+                world,
+            });
+            input.materials.push(TraceMaterial {
+                base_color: [1.; 4],
+                roughness: 0.,
+                double_sided: true,
+                extensions: PbrExtensions {
+                    transmission: PbrTransmission {
+                        profile: PbrTransmissionProfile::Solid,
+                        factor: 1.,
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        }
+        let glass = std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some();
+        if glass {
+            assert!(
+                closed,
+                "glass regression also requires CELL_PATHTRACE_SCALE_CLOSED"
+            );
+            input.meshes[1]
+                .geometry
+                .positions
+                .iter_mut()
+                .for_each(|p| p.iter_mut().for_each(|v| *v *= local_scale));
+            input.meshes.remove(0);
+            input.materials.remove(0);
+            input.instances = vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world,
+            }];
+            input.environment.pixels = vec![[1.; 3]];
+            input.default_camera.projection = TraceProjection::Orthographic { half_height: 0.125 };
+        }
         let prepared = prepare::prepare(&input)
             .unwrap_or_else(|error| panic!("scale {local_scale:e} preparation failed: {error}"));
-        assert_eq!(prepared.triangle_count(), 1, "must retain finite triangle");
-        assert_eq!(prepared.instance_count(), 1);
-        assert_eq!(prepared.blas_count(), 1);
+        assert_eq!(
+            prepared.triangle_count(),
+            if glass {
+                12
+            } else if closed {
+                13
+            } else {
+                1
+            },
+            "must retain finite triangles"
+        );
+        assert_eq!(
+            prepared.instance_count(),
+            if closed && !glass { 2 } else { 1 }
+        );
+        assert_eq!(prepared.blas_count(), if closed && !glass { 2 } else { 1 });
         Arc::new(prepared)
     }
 
@@ -186,12 +267,14 @@ mod gpu_repro {
         let mut job = candidate.unwrap();
         assert_eq!(job.actual_abi(), abi);
         job.tile_pixels = 257;
+        let glass = std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some();
+        let depth = if glass { 16 } else { 1 };
         job.settings = TraceSettings {
             seed: SEED,
-            max_bounces: 1,
-            diffuse_bounces: 1,
-            glossy_bounces: 1,
-            roulette_start: 2,
+            max_bounces: depth,
+            diffuse_bounces: depth,
+            glossy_bounces: depth,
+            roulette_start: depth + 1,
             debug_mode,
             background_mode: 4,
             ..Default::default()
@@ -286,6 +369,8 @@ mod gpu_repro {
             ("reference", 1.),
             ("binary-tiny", 2.0_f32.powi(-50)),
             ("decimal-tiny", 1e-15),
+            ("binary-tinier", 2.0_f32.powi(-80)),
+            ("binary-large", 2.0_f32.powi(16)),
         ];
         let scenes: Vec<_> = variants.iter().map(|(_, scale)| scene(*scale)).collect();
         let mut report = format!(
@@ -305,9 +390,26 @@ mod gpu_repro {
             // Debug 2 executes production nearest-hit traversal and records depth.
             // Beauty additionally exercises shading normals, emission and guides.
             for (mode, mode_name) in [(0, "beauty"), (2, "closest-depth")] {
+                // Closed-medium transport formally admits Beauty only.
+                if mode != 0 && std::env::var_os("CELL_PATHTRACE_SCALE_CLOSED").is_some() {
+                    continue;
+                }
                 let mut reference: Option<Arc<TraceImage>> = None;
                 for ((label, _), prepared) in variants.iter().zip(&scenes) {
                     let image = render(&domain, &admission, prepared, abi, mode);
+                    if std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some() {
+                        assert!(
+                            image.normals.as_ref().unwrap().iter().all(|n| n[2] > 0.99),
+                            "every primary ray must hit the closed shell"
+                        );
+                        assert!(
+                            image
+                                .pixels
+                                .iter()
+                                .all(|p| p[..3].iter().all(|v| (*v - 1.).abs() < 1e-5)),
+                            "lossless closed glass in unit environment must retain unit radiance"
+                        );
+                    }
                     let capture = format!("{abi:?}-{mode_name}-{label}");
                     save(&out, &capture, &image);
                     let covered = image
@@ -346,7 +448,9 @@ mod gpu_repro {
                     } else {
                         // A fully empty pair must never satisfy the equivalence check.
                         assert!(
-                            covered > 500 && covered < 3_000,
+                            covered > 500
+                                && (covered < 3_000
+                                    || std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some()),
                             "nonempty reference: {capture}, covered={covered}"
                         );
                         assert!(
@@ -376,4 +480,14 @@ fn main() {
 fn main() {
     eprintln!("This reproducer requires a native target and --features pathtrace.");
     std::process::exit(2);
+}
+
+#[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "actual two-ABI scale-expression regression; set capture directory and serialize GPU"]
+fn scale_expression_actual_gpu_regression() {
+    assert!(
+        gpu_repro::run(),
+        "scale expression changed production closest-hit/Beauty"
+    );
 }

@@ -1,0 +1,5 @@
+{
+  "render/src/pathtrace/shaders/trace.wgsl": "169113e5857f51b94ae1b1daad1c44ed85cd2a69baddba57c2c908fc05da7afb",
+  "render/src/pathtrace/shaders/solid_integrate.wgsl": "1b01db6551fec9fe29bbc2aeae06a81545ad23fdfb27f8b2ec7cfe848020b641",
+  "ordinary_rgba_bitwise_unchanged": true
+}

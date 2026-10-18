@@ -45,8 +45,36 @@ fn solid_plane_distance(ray:Ray,tri:Triangle)->SolidPlaneDistance {
  }
  return SolidPlaneDistance(numerator,denominator);
 }
+fn solid_scaled_triangle(source:Triangle,divisor:f32)->Triangle {
+ var tri=source;
+ for(var i=0u;i<3u;i++) {tri.positions[i]=vec4<f32>(tri.positions[i].xyz/divisor,tri.positions[i].w);}
+ return tri;
+}
+fn solid_crossing_distance(ray:Ray,tri:Triangle)->SolidPlaneDistance {
+ let e1=tri.positions[1].xyz-tri.positions[0].xyz;let e2=tri.positions[2].xyz-tri.positions[0].xyz;
+ if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {
+  let extent=max(max_abs3(tri.positions[0].xyz),max(max_abs3(tri.positions[1].xyz),max_abs3(tri.positions[2].xyz)));
+  let divisor=geometry_scale(max(extent,max(max_abs3(ray.origin),max_abs3(ray.direction))));
+  var local=ray;local.origin=ray.origin/divisor;local.direction=ray.direction/divisor;
+  return solid_plane_distance(local,solid_scaled_triangle(tri,divisor));
+ }
+ return solid_plane_distance(ray,tri);
+}
 fn solid_triangle_hit(ray:Ray,index:u32,maximum:f32,double_sided:u32,allow_zero:bool)->vec3<f32> {
- let tri=triangles[index];let normal=cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
+ let tri=triangles[index];
+ let e1=tri.positions[1].xyz-tri.positions[0].xyz;let e2=tri.positions[2].xyz-tri.positions[0].xyz;
+ if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {
+  // q arithmetic extends precision, not exponent range. A common exact power
+  // of two keeps its signs/shared-edge/allow_zero rules and the original t.
+  let extent=max(max_abs3(tri.positions[0].xyz),max(max_abs3(tri.positions[1].xyz),max_abs3(tri.positions[2].xyz)));
+  let divisor=geometry_scale(max(extent,max(max_abs3(ray.origin),max_abs3(ray.direction))));
+  var local=ray;local.origin=ray.origin/divisor;local.direction=ray.direction/divisor;
+  return solid_triangle_hit_scaled(local,solid_scaled_triangle(tri,divisor),maximum,double_sided,allow_zero,divisor);
+ }
+ return solid_triangle_hit_scaled(ray,tri,maximum,double_sided,allow_zero,1.0);
+}
+fn solid_triangle_hit_scaled(ray:Ray,tri:Triangle,maximum:f32,double_sided:u32,allow_zero:bool,coordinate_scale:f32)->vec3<f32> {
+ let normal=cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
  if double_sided==0u && dot(normal,ray.direction)>=0.0 {return vec3<f32>(-1.0);}
  let ad=abs(ray.direction);var kz=0u;if ad.y>ad.x {kz=1u;}if ad.z>ad[kz] {kz=2u;}
  if ray.direction[kz]==0.0 {return vec3<f32>(-1.0);}
@@ -73,7 +101,7 @@ fn solid_triangle_hit(ray:Ray,index:u32,maximum:f32,double_sided:u32,allow_zero:
   let edge=select(select(2u,1u,s1==0),0u,s0==0);
   let tags=vec3<f32>(tri.positions[1].w,tri.positions[2].w,tri.normals[1].w);
   if tags[edge]>0.0 {
-   let adjacent=triangles[u32(tags[edge])-1u];
+   let adjacent=solid_scaled_triangle(triangles[u32(tags[edge])-1u],coordinate_scale);
    let adjacent_normal=cross(adjacent.positions[1].xyz-adjacent.positions[0].xyz,adjacent.positions[2].xyz-adjacent.positions[0].xyz);
    let side=solid_qsign(solid_plane_distance(ray,tri).denominator);let other=solid_qsign(solid_plane_distance(ray,adjacent).denominator);
    if (side<0 && other>=0) || (side>0 && other<=0) {return vec3<f32>(-1.0);}
@@ -191,8 +219,8 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
   if medium_count>0u {current_index=indices[medium_count-1u];current_sigma=sigma[medium_count-1u];}
   if glass {
    if !allow_g {break;}
-   let tri=triangles[hit.triangle];let outward=safe_normalize(vector(instance.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
-   entering=solid_qsign(solid_plane_distance(local_ray(ray,instance),tri).denominator)<0;
+   let tri=triangles[hit.triangle];let outward=geometric_normal(instance,tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
+   entering=solid_qsign(solid_crossing_distance(local_ray(ray,instance),tri).denominator)<0;
    if entering {
     target_index=material.specular_color.w;target_sigma=material.coat_tint.xyz;
     for(var j=0u;j<medium_count;j++) {if owners[j]==hit.instance {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}}

@@ -812,3 +812,6 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 
 内部累计、展示和读回记录现为 [Pixel96](pathtrace-accumulation-precision.md)，原前 80 字节
 字段偏移保留，新增补偿量不属于历史 raw 字段。所有真实复制与资源预算按 96 字节计算。
+
+局部极小几何的求交、法线与发光采样尺度合同及当前验证范围见
+[尺度稳健性修复](../../docs/development/path-tracing-scale-fix-2026-10-18.md)。

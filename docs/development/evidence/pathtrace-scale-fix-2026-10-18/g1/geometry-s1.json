@@ -1,0 +1,20 @@
+{
+  "label": "geometry-s1",
+  "command": [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--example",
+    "pathtrace_scaled_geometry"
+  ],
+  "exit_code": 0,
+  "seconds": 14.317643880844116,
+  "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/geometry-s1.log",
+  "sha256": "441a23eacdc4f7168dd69acfff3590f8356d68cc5fafbb40e2a132800cd4aa9d",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -1,6 +1,8 @@
 //! UI author layout tree projection for the shared hierarchy Widget.
 use cell_icons::IconRef;
 use eui::{TreeNode, TreeNodeIcon};
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{UiNodeId, layout_document::LayoutDocument};
 
 pub fn roots(document: &LayoutDocument) -> Vec<TreeNode> {
@@ -50,7 +52,7 @@ mod tests {
                 document.root,
                 0,
                 UiLayoutNode::new("Button"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -60,7 +62,7 @@ mod tests {
                 document.root,
                 1,
                 UiLayoutNode::new("Label"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )

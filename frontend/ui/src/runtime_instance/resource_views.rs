@@ -1,6 +1,8 @@
 //! Caller-owned builtin partitions share one state, input generation and VM owner.
 use super::*;
 use crate::resource_proxy::{UiResourceProxy, UiResourceProxyView};
+#[allow(unused_imports)]
+use ui_editor::layout_document::EuiSlotExt;
 use ui_editor::{
     UiPublicSlotId,
     layout_document::{ChildLink, EuiSlot, StoredDockRegion},

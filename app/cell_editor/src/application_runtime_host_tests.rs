@@ -15,6 +15,7 @@ use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
 use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, VirtualPath};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use ui_editor::layout_document::IntoStoredSlot;
 
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 /// Install two references to one current UI resource through the production Composite
@@ -205,7 +206,7 @@ fn shared_children_fixture_with_output(
                     cross_align: eui::Align::Stretch,
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 Default::default(),
             )

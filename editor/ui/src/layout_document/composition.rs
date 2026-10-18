@@ -1,5 +1,7 @@
 use super::*;
 use crate::behavior::{UiBehaviorResource, UiBehaviorTarget};
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use blueprint_definition::{BehaviorAttachment, BehaviorSource, DefinitionLimits};
 use db::AssetKind;
 
@@ -573,7 +575,7 @@ mod tests {
             doc.root,
             0,
             node,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -635,7 +637,7 @@ mod tests {
             doc.root,
             0,
             n,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -683,7 +685,7 @@ mod tests {
                 node: frame,
                 content: default,
             },
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -760,7 +762,7 @@ mod tests {
             doc.root,
             0,
             n,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )

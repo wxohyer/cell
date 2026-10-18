@@ -1,6 +1,8 @@
 //! Bounded derived parse cache for a single-field edit; bytes remain the Project authority.
 //! Immutable binary pages copy only the edited Label and its O(log N) index path.
 use super::*;
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 use std::{
     collections::VecDeque,
@@ -399,7 +401,7 @@ mod tests {
                 .push(ChildLink {
                     public_slot: None,
                     child: node.id,
-                    slot: eui::OverlaySlot::default().into(),
+                    slot: eui::OverlaySlot::default().into_stored(),
                 });
             doc.nodes.insert(node.id, node);
         }

@@ -1,4 +1,6 @@
 //! Public author property contracts from the same registered EUI allowlists as validation.
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::bypass_attribute;
 use eui::WidgetFactoryRegistry;
 use serde_json::{Value, json};
@@ -140,6 +142,7 @@ mod tests {
 
 #[cfg(test)]
 mod author_tests {
+    use crate::layout_document::IntoStoredSlot;
     use crate::{
         UiProjectAdapter,
         layout_document::{LayoutDocument, UiLayoutNode},
@@ -217,7 +220,7 @@ mod author_tests {
                 root,
                 document.nodes[&root].children.len(),
                 instance,
-                eui::OverlaySlot::default().into(),
+                eui::OverlaySlot::default().into_stored(),
                 &registry,
                 crate::layout_document::LayoutBudget::default(),
             )

@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 use blueprint_definition::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -16,7 +18,7 @@ fn fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNodeId) {
             document.root,
             0,
             node,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &WidgetFactoryRegistry::default(),
             Default::default(),
         )
@@ -335,7 +337,7 @@ fn sparse_font_candidate_preserves_public_slots_and_typed_resource_instances() {
             document.root,
             1,
             resource,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &WidgetFactoryRegistry::default(),
             Default::default(),
         )
@@ -551,7 +553,7 @@ fn sparse_font_and_batch_properties_preserve_entire_behavior_image() {
     };
     let layout = crate::author_commands::UiAuthorCommandPlan::layout_set(
         Some(asset),
-        vec![(label, slot.into())],
+        vec![(label, slot.into_stored())],
     )
     .unwrap();
     let layout_request = self::request(
@@ -1270,7 +1272,7 @@ fn formal_local_reference_rejects_foreign_and_resource_private_anchor() {
             document.root,
             1,
             resource,
-            eui::layout::OverlaySlot::default().into(),
+            eui::layout::OverlaySlot::default().into_stored(),
             &WidgetFactoryRegistry::default(),
             LayoutBudget::default(),
         )

@@ -12,6 +12,7 @@ use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRef, SemanticV
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{Button, Label, Select, SelectOption, TextInput, UiAction};
 use std::collections::{BTreeMap, BTreeSet};
+use ui_editor::layout_document::EuiSlotExt;
 use ui_editor::layout_document::{
     StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout, StoredSlot,
 };

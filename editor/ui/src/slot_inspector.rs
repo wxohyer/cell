@@ -1,5 +1,7 @@
 //! Stable, UI-neutral field descriptions for the selected parent's stored Slot.
 //! A root has no incoming Slot; callers only project a real child edge.
+#[allow(unused_imports)]
+use crate::layout_document::EuiSlotExt;
 use crate::layout_document::{
     StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
     StoredLength, StoredSlot,
@@ -528,7 +530,7 @@ mod tests {
     #[test]
     fn aggregate_margin_accepts_one_or_four_finite_values_atomically() {
         use super::*;
-        let original = StoredSlot::from(eui::layout::OverlaySlot::default());
+        let original = StoredSlot::from_eui(eui::layout::OverlaySlot::default());
         let uniform = parse_slot_field(original, "item.margin", "8").unwrap();
         assert_eq!(uniform.item().unwrap().margin, [8.; 4]);
         assert_eq!(
@@ -574,8 +576,8 @@ mod tests {
     fn slot_keys_are_unique_and_center_dock_omits_nonexistent_size() {
         for slot in [
             StoredSlot::Content {},
-            StoredSlot::from(eui::layout::AnchorSlot::default()),
-            StoredSlot::from(eui::layout::AnchorSlot {
+            StoredSlot::from_eui(eui::layout::AnchorSlot::default()),
+            StoredSlot::from_eui(eui::layout::AnchorSlot {
                 x: eui::layout::AnchorAxis::Stretch {
                     min: 0.,
                     max: 1.,
@@ -584,8 +586,8 @@ mod tests {
                 },
                 ..Default::default()
             }),
-            StoredSlot::from(eui::layout::OverlaySlot::default()),
-            StoredSlot::from(eui::layout::LinearSlot::default()),
+            StoredSlot::from_eui(eui::layout::OverlaySlot::default()),
+            StoredSlot::from_eui(eui::layout::LinearSlot::default()),
             StoredSlot::grid(1, 2),
             StoredSlot::dock(StoredDockRegion::Center),
             StoredSlot::dock(StoredDockRegion::Left),
@@ -624,7 +626,7 @@ mod tests {
             )
             .is_none()
         );
-        let overlay = slot_field_specs(StoredSlot::from(eui::layout::OverlaySlot::default()));
+        let overlay = slot_field_specs(StoredSlot::from_eui(eui::layout::OverlaySlot::default()));
         assert!(overlay.iter().any(|field| {
             field.key == "overlay.horizontal" && field.editor == SlotFieldEditorKind::Alignment
         }));

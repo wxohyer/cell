@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 
 fn fixture(tag: &str) -> (LayoutDocument, UiNodeId) {
     let registry = WidgetFactoryRegistry::new();
@@ -262,7 +264,7 @@ fn clone_reorder_and_reset_preserve_internal_slots_and_allocate_unused_positions
         doc.reparent(first, doc.root, 0, ReparentLayout::Reset, &registry, budget)
             .unwrap();
         assert_eq!(doc.layout(first), Some(&original));
-        let nested_slot: StoredSlot = AnchorSlot::default().into();
+        let nested_slot: StoredSlot = AnchorSlot::default().into_stored();
         let nested = doc
             .add_node(
                 target,

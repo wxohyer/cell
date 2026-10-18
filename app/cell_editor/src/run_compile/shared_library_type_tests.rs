@@ -1,6 +1,7 @@
 //! Actual saved Library/Shared endpoint readers, not a signature equality stand-in.
 use super::*;
 use blueprint_editor::function_library::*;
+use ui_editor::layout_document::IntoStoredSlot;
 
 struct Fixture {
     input: FrozenRunInput,
@@ -509,7 +510,7 @@ fn actual_composite_host_applies_forwarded_public_constructor_to_its_child_insta
                     cross_align: eui::Align::Stretch,
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 Default::default(),
             )

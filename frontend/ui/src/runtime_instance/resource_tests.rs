@@ -1,6 +1,8 @@
 use super::*;
 use crate::resource_proxy::{UiResourceProxy, UiResourceProxyLease, UiResourceProxyView};
 use eui::{OverlayPanel, OverlaySlot};
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::layout_document::{ChildLink, LayoutDocument, UiLayoutNode};
 use ui_editor::resource_instance::{
     UiPublicSlot, UiResourceInstance, UiSlotCardinality, UiSlotLayout,
@@ -25,7 +27,7 @@ fn caller() -> (RuntimeUiInstance, UiNodeId, UiNodeId) {
     let field_id = field.id;
     anchor.children.push(ChildLink {
         child: field_id,
-        slot: eui::LinearSlot::default().into(),
+        slot: eui::LinearSlot::default().into_stored(),
         public_slot: Some(ids.generate()),
     });
     doc.nodes.insert(field_id, field);
@@ -36,7 +38,7 @@ fn caller() -> (RuntimeUiInstance, UiNodeId, UiNodeId) {
         .children
         .push(ChildLink {
             child: anchor_id,
-            slot: OverlaySlot::default().into(),
+            slot: OverlaySlot::default().into_stored(),
             public_slot: None,
         });
     let prepared = PreparedUiDocument::from_layout(&doc, 0, &registry, Default::default()).unwrap();

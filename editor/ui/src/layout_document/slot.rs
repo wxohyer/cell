@@ -1,104 +1,74 @@
-//! Current UI baseline Slot serde DTOs. All numeric validation remains owned by EUI.
-
+//! EUI adapter for the neutral cell_ui Slot values. EUI owns numeric/layout semantics.
+use cell_ui::{
+    StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
+    StoredLength, StoredSlot,
+};
 use eui::layout::{
     Align, AnchorAxis, AnchorSlot, DockSize, Insets, ItemLayout, LayoutError, LayoutLength,
     LayoutSize, LinearSlot, OverlaySlot, SizeLimits,
 };
 use math::Vec2;
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "unit",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum StoredLength {
-    #[default]
-    Auto,
-    Pixels(f32),
-    Percent(f32),
+pub trait EuiLayoutConvert<T> {
+    fn into_layout_value(self) -> T;
 }
-impl From<StoredLength> for LayoutLength {
-    fn from(value: StoredLength) -> Self {
+impl EuiLayoutConvert<LayoutLength> for StoredLength {
+    fn into_layout_value(self) -> LayoutLength {
+        let value = self;
         match value {
-            StoredLength::Auto => Self::Auto,
-            StoredLength::Pixels(v) => Self::Pixels(v),
-            StoredLength::Percent(v) => Self::Percent(v),
+            StoredLength::Auto => LayoutLength::Auto,
+            StoredLength::Pixels(v) => LayoutLength::Pixels(v),
+            StoredLength::Percent(v) => LayoutLength::Percent(v),
         }
     }
 }
-impl From<LayoutLength> for StoredLength {
-    fn from(value: LayoutLength) -> Self {
+
+impl EuiLayoutConvert<StoredLength> for LayoutLength {
+    fn into_layout_value(self) -> StoredLength {
+        let value = self;
         match value {
-            LayoutLength::Auto => Self::Auto,
-            LayoutLength::Pixels(v) => Self::Pixels(v),
-            LayoutLength::Percent(v) => Self::Percent(v),
+            LayoutLength::Auto => StoredLength::Auto,
+            LayoutLength::Pixels(v) => StoredLength::Pixels(v),
+            LayoutLength::Percent(v) => StoredLength::Percent(v),
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoredAlign {
-    #[default]
-    Start,
-    Center,
-    End,
-    Stretch,
-}
-impl From<StoredAlign> for Align {
-    fn from(value: StoredAlign) -> Self {
+
+impl EuiLayoutConvert<Align> for StoredAlign {
+    fn into_layout_value(self) -> Align {
+        let value = self;
         match value {
-            StoredAlign::Start => Self::Start,
-            StoredAlign::Center => Self::Center,
-            StoredAlign::End => Self::End,
-            StoredAlign::Stretch => Self::Stretch,
+            StoredAlign::Start => Align::Start,
+            StoredAlign::Center => Align::Center,
+            StoredAlign::End => Align::End,
+            StoredAlign::Stretch => Align::Stretch,
         }
     }
 }
-impl From<Align> for StoredAlign {
-    fn from(value: Align) -> Self {
+
+impl EuiLayoutConvert<StoredAlign> for Align {
+    fn into_layout_value(self) -> StoredAlign {
+        let value = self;
         match value {
-            Align::Start => Self::Start,
-            Align::Center => Self::Center,
-            Align::End => Self::End,
-            Align::Stretch => Self::Stretch,
+            Align::Start => StoredAlign::Start,
+            Align::Center => StoredAlign::Center,
+            Align::End => StoredAlign::End,
+            Align::Stretch => StoredAlign::Stretch,
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StoredAnchorAxis {
-    Point {
-        at: f32,
-        offset: f32,
-    },
-    Stretch {
-        min: f32,
-        max: f32,
-        start_inset: f32,
-        end_inset: f32,
-    },
-}
-impl Default for StoredAnchorAxis {
-    fn default() -> Self {
-        Self::Point {
-            at: 0.0,
-            offset: 0.0,
-        }
-    }
-}
-impl From<StoredAnchorAxis> for AnchorAxis {
-    fn from(value: StoredAnchorAxis) -> Self {
+
+impl EuiLayoutConvert<AnchorAxis> for StoredAnchorAxis {
+    fn into_layout_value(self) -> AnchorAxis {
+        let value = self;
         match value {
-            StoredAnchorAxis::Point { at, offset } => Self::Point { at, offset },
+            StoredAnchorAxis::Point { at, offset } => AnchorAxis::Point { at, offset },
             StoredAnchorAxis::Stretch {
                 min,
                 max,
                 start_inset,
                 end_inset,
-            } => Self::Stretch {
+            } => AnchorAxis::Stretch {
                 min,
                 max,
                 start_inset,
@@ -107,16 +77,18 @@ impl From<StoredAnchorAxis> for AnchorAxis {
         }
     }
 }
-impl From<AnchorAxis> for StoredAnchorAxis {
-    fn from(value: AnchorAxis) -> Self {
+
+impl EuiLayoutConvert<StoredAnchorAxis> for AnchorAxis {
+    fn into_layout_value(self) -> StoredAnchorAxis {
+        let value = self;
         match value {
-            AnchorAxis::Point { at, offset } => Self::Point { at, offset },
+            AnchorAxis::Point { at, offset } => StoredAnchorAxis::Point { at, offset },
             AnchorAxis::Stretch {
                 min,
                 max,
                 start_inset,
                 end_inset,
-            } => Self::Stretch {
+            } => StoredAnchorAxis::Stretch {
                 min,
                 max,
                 start_inset,
@@ -125,22 +97,14 @@ impl From<AnchorAxis> for StoredAnchorAxis {
         }
     }
 }
-/// Margin uses [left, top, right, bottom]. Missing maxima use None, never infinity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StoredItemLayout {
-    pub width: StoredLength,
-    pub height: StoredLength,
-    pub min: [f32; 2],
-    pub max: [Option<f32>; 2],
-    pub margin: [f32; 4],
-}
-impl From<StoredItemLayout> for ItemLayout {
-    fn from(value: StoredItemLayout) -> Self {
-        Self {
+
+impl EuiLayoutConvert<ItemLayout> for StoredItemLayout {
+    fn into_layout_value(self) -> ItemLayout {
+        let value = self;
+        ItemLayout {
             size: LayoutSize {
-                width: value.width.into(),
-                height: value.height.into(),
+                width: value.width.into_layout_value(),
+                height: value.height.into_layout_value(),
             },
             limits: SizeLimits {
                 min: Vec2::from(value.min),
@@ -155,11 +119,13 @@ impl From<StoredItemLayout> for ItemLayout {
         }
     }
 }
-impl From<ItemLayout> for StoredItemLayout {
-    fn from(value: ItemLayout) -> Self {
-        Self {
-            width: value.size.width.into(),
-            height: value.size.height.into(),
+
+impl EuiLayoutConvert<StoredItemLayout> for ItemLayout {
+    fn into_layout_value(self) -> StoredItemLayout {
+        let value = self;
+        StoredItemLayout {
+            width: value.size.width.into_layout_value(),
+            height: value.size.height.into_layout_value(),
             min: value.limits.min.into(),
             max: value.limits.max,
             margin: [
@@ -171,88 +137,49 @@ impl From<ItemLayout> for StoredItemLayout {
         }
     }
 }
-/// Structural Dock region; each parent may own at most one child per region.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StoredDockRegion {
-    Top,
-    Bottom,
-    Left,
-    Right,
-    Center,
-}
-impl StoredDockRegion {
-    pub fn tag(self) -> &'static str {
-        match self {
-            Self::Top => "Top",
-            Self::Bottom => "Bottom",
-            Self::Left => "Left",
-            Self::Right => "Right",
-            Self::Center => "Center",
-        }
-    }
-}
-/// Fraction retains Dock's sequential remaining-region semantics, not linear Grow.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "unit",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum StoredDockSize {
-    Pixels(f32),
-    Fraction(f32),
-}
-impl From<StoredDockSize> for DockSize {
-    fn from(value: StoredDockSize) -> Self {
+
+impl EuiLayoutConvert<DockSize> for StoredDockSize {
+    fn into_layout_value(self) -> DockSize {
+        let value = self;
         match value {
-            StoredDockSize::Pixels(v) => Self::Pixels(v),
-            StoredDockSize::Fraction(v) => Self::Fraction(v),
+            StoredDockSize::Pixels(v) => DockSize::Pixels(v),
+            StoredDockSize::Fraction(v) => DockSize::Fraction(v),
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StoredSlot {
-    Grid {
-        row: u16,
-        column: u16,
-        item: StoredItemLayout,
-        horizontal: StoredAlign,
-        vertical: StoredAlign,
-    },
-    Wrap {
-        item: StoredItemLayout,
-    },
-    Dock {
-        region: StoredDockRegion,
-        size: StoredDockSize,
-        min_size: f32,
-        max_size: Option<f32>,
-        resizable: bool,
-        item: StoredItemLayout,
-        horizontal: StoredAlign,
-        vertical: StoredAlign,
-    },
-    /// A single content edge with no external placement or size fields.
-    Content {},
-    Anchor {
-        item: StoredItemLayout,
-        x: StoredAnchorAxis,
-        y: StoredAnchorAxis,
-        pivot: [f32; 2],
-    },
-    Overlay {
-        item: StoredItemLayout,
-        horizontal: StoredAlign,
-        vertical: StoredAlign,
-    },
-    Linear {
-        item: StoredItemLayout,
-        grow: f32,
-        cross_align: StoredAlign,
-    },
+
+impl EuiLayoutConvert<StoredSlot> for AnchorSlot {
+    fn into_layout_value(self) -> StoredSlot {
+        let value = self;
+        StoredSlot::Anchor {
+            item: value.item.into_layout_value(),
+            x: value.x.into_layout_value(),
+            y: value.y.into_layout_value(),
+            pivot: value.pivot.into(),
+        }
+    }
+}
+
+impl EuiLayoutConvert<StoredSlot> for OverlaySlot {
+    fn into_layout_value(self) -> StoredSlot {
+        let value = self;
+        StoredSlot::Overlay {
+            item: value.item.into_layout_value(),
+            horizontal: value.horizontal.into_layout_value(),
+            vertical: value.vertical.into_layout_value(),
+        }
+    }
+}
+
+impl EuiLayoutConvert<StoredSlot> for LinearSlot {
+    fn into_layout_value(self) -> StoredSlot {
+        let value = self;
+        StoredSlot::Linear {
+            item: value.item.into_layout_value(),
+            grow: value.grow,
+            cross_align: value.cross_align.into_layout_value(),
+        }
+    }
 }
 /// Runtime value conversion only; no geometry or persistent state is stored here.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -276,19 +203,39 @@ pub enum EuiSlot {
     Overlay(OverlaySlot),
     Linear(LinearSlot),
 }
-impl StoredSlot {
-    pub fn item(self) -> Option<StoredItemLayout> {
-        match self {
-            Self::Content {} => None,
-            Self::Anchor { item, .. }
-            | Self::Overlay { item, .. }
-            | Self::Linear { item, .. }
-            | Self::Grid { item, .. }
-            | Self::Wrap { item }
-            | Self::Dock { item, .. } => Some(item),
-        }
+
+/// Conversion adapter; importing it never changes the stored representation.
+pub trait EuiSlotExt {
+    fn to_eui(self) -> Result<EuiSlot, LayoutError>;
+    fn validate(self) -> Result<(), LayoutError>;
+    fn to_attributes(self) -> std::collections::BTreeMap<String, String>;
+    fn dock_region_attributes(self) -> std::collections::BTreeMap<String, String>;
+    fn from_eui(value: impl IntoStoredSlot) -> StoredSlot {
+        value.into_stored()
     }
-    pub fn to_eui(self) -> Result<EuiSlot, LayoutError> {
+}
+/// Explicit EUI-to-document conversion, replacing cross-crate orphan From impls.
+pub trait IntoStoredSlot {
+    fn into_stored(self) -> StoredSlot;
+}
+impl IntoStoredSlot for AnchorSlot {
+    fn into_stored(self) -> StoredSlot {
+        self.into_layout_value()
+    }
+}
+impl IntoStoredSlot for OverlaySlot {
+    fn into_stored(self) -> StoredSlot {
+        self.into_layout_value()
+    }
+}
+impl IntoStoredSlot for LinearSlot {
+    fn into_stored(self) -> StoredSlot {
+        self.into_layout_value()
+    }
+}
+
+impl EuiSlotExt for StoredSlot {
+    fn to_eui(self) -> Result<EuiSlot, LayoutError> {
         let slot = match self {
             Self::Grid {
                 row,
@@ -300,12 +247,12 @@ impl StoredSlot {
                 row,
                 column,
                 slot: OverlaySlot {
-                    item: item.into(),
-                    horizontal: horizontal.into(),
-                    vertical: vertical.into(),
+                    item: item.into_layout_value(),
+                    horizontal: horizontal.into_layout_value(),
+                    vertical: vertical.into_layout_value(),
                 },
             },
-            Self::Wrap { item } => EuiSlot::Wrap(item.into()),
+            Self::Wrap { item } => EuiSlot::Wrap(item.into_layout_value()),
             Self::Dock {
                 region,
                 size,
@@ -340,22 +287,22 @@ impl StoredSlot {
                 }
                 EuiSlot::Dock {
                     region,
-                    size: size.into(),
+                    size: size.into_layout_value(),
                     min_size,
                     max_size,
                     resizable,
                     slot: OverlaySlot {
-                        item: item.into(),
-                        horizontal: horizontal.into(),
-                        vertical: vertical.into(),
+                        item: item.into_layout_value(),
+                        horizontal: horizontal.into_layout_value(),
+                        vertical: vertical.into_layout_value(),
                     },
                 }
             }
             Self::Content {} => EuiSlot::Content,
             Self::Anchor { item, x, y, pivot } => EuiSlot::Anchor(AnchorSlot {
-                item: item.into(),
-                x: x.into(),
-                y: y.into(),
+                item: item.into_layout_value(),
+                x: x.into_layout_value(),
+                y: y.into_layout_value(),
                 pivot: Vec2::from(pivot),
             }),
             Self::Overlay {
@@ -363,18 +310,18 @@ impl StoredSlot {
                 horizontal,
                 vertical,
             } => EuiSlot::Overlay(OverlaySlot {
-                item: item.into(),
-                horizontal: horizontal.into(),
-                vertical: vertical.into(),
+                item: item.into_layout_value(),
+                horizontal: horizontal.into_layout_value(),
+                vertical: vertical.into_layout_value(),
             }),
             Self::Linear {
                 item,
                 grow,
                 cross_align,
             } => EuiSlot::Linear(LinearSlot {
-                item: item.into(),
+                item: item.into_layout_value(),
                 grow,
-                cross_align: cross_align.into(),
+                cross_align: cross_align.into_layout_value(),
             }),
         };
         match slot {
@@ -387,67 +334,11 @@ impl StoredSlot {
         }
         Ok(slot)
     }
-    pub fn validate(self) -> Result<(), LayoutError> {
+    fn validate(self) -> Result<(), LayoutError> {
         self.to_eui().map(|_| ())
     }
-}
-impl From<AnchorSlot> for StoredSlot {
-    fn from(value: AnchorSlot) -> Self {
-        Self::Anchor {
-            item: value.item.into(),
-            x: value.x.into(),
-            y: value.y.into(),
-            pivot: value.pivot.into(),
-        }
-    }
-}
-impl From<OverlaySlot> for StoredSlot {
-    fn from(value: OverlaySlot) -> Self {
-        Self::Overlay {
-            item: value.item.into(),
-            horizontal: value.horizontal.into(),
-            vertical: value.vertical.into(),
-        }
-    }
-}
-impl From<LinearSlot> for StoredSlot {
-    fn from(value: LinearSlot) -> Self {
-        Self::Linear {
-            item: value.item.into(),
-            grow: value.grow,
-            cross_align: value.cross_align.into(),
-        }
-    }
-}
-
-impl StoredSlot {
-    pub fn grid(row: u16, column: u16) -> Self {
-        Self::Grid {
-            row,
-            column,
-            item: StoredItemLayout::default(),
-            horizontal: StoredAlign::Start,
-            vertical: StoredAlign::Start,
-        }
-    }
-    pub fn dock(region: StoredDockRegion) -> Self {
-        Self::Dock {
-            region,
-            size: StoredDockSize::Pixels(if region == StoredDockRegion::Center {
-                0.0
-            } else {
-                120.0
-            }),
-            min_size: 0.0,
-            max_size: None,
-            resizable: false,
-            item: StoredItemLayout::default(),
-            horizontal: StoredAlign::Stretch,
-            vertical: StoredAlign::Stretch,
-        }
-    }
     /// Structural attributes are lowered onto the generated region, never the real widget.
-    pub fn dock_region_attributes(self) -> std::collections::BTreeMap<String, String> {
+    fn dock_region_attributes(self) -> std::collections::BTreeMap<String, String> {
         let mut attributes = std::collections::BTreeMap::new();
         if let Self::Dock {
             region,
@@ -473,7 +364,7 @@ impl StoredSlot {
         attributes
     }
     /// Field lowering without integer rounding. Validate before building this IR.
-    pub fn to_attributes(self) -> std::collections::BTreeMap<String, String> {
+    fn to_attributes(self) -> std::collections::BTreeMap<String, String> {
         let mut attributes = std::collections::BTreeMap::new();
         let Some(item) = self.item() else {
             return attributes;

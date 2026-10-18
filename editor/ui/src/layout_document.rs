@@ -8,11 +8,12 @@ mod fragment;
 #[cfg(test)]
 mod remaining_tests;
 mod slot;
-pub use fragment::LayoutFragment;
-pub use slot::{
-    EuiSlot, StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
+pub use cell_ui::{
+    StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
     StoredLength, StoredSlot,
 };
+pub use fragment::LayoutFragment;
+pub use slot::{EuiLayoutConvert, EuiSlot, EuiSlotExt, IntoStoredSlot};
 
 use crate::resource_instance::*;
 use crate::{UiNodeId, UiPublicSlotId};
@@ -28,65 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 pub const UI_SCHEMA_ID: &str = "cell.ui";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayoutBudget {
-    pub max_bytes: usize,
-    pub max_nodes: usize,
-    pub max_depth: usize,
-    pub max_text_bytes: usize,
-    pub max_attributes_per_node: usize,
-}
-impl Default for LayoutBudget {
-    fn default() -> Self {
-        Self {
-            max_bytes: 8 * 1024 * 1024,
-            max_nodes: 10_000,
-            max_depth: 128,
-            max_text_bytes: 4 * 1024 * 1024,
-            max_attributes_per_node: 128,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChildLink {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_slot: Option<UiPublicSlotId>,
-    pub child: UiNodeId,
-    pub slot: StoredSlot,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UiLayoutNode {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resource_instance: Option<UiResourceInstance>,
-    pub id: UiNodeId,
-    pub tag: String,
-    pub name: String,
-    pub text: String,
-    pub visible: bool,
-    #[serde(deserialize_with = "unique_attributes")]
-    pub attributes: BTreeMap<String, String>,
-    pub children: Vec<ChildLink>,
-}
-impl UiLayoutNode {
-    pub fn new(tag: impl Into<String>) -> Self {
-        let id = SystemIdGenerator.generate();
-        let tag = tag.into();
-        Self {
-            id,
-            resource_instance: None,
-            name: format!("{}-{id}", tag.to_ascii_lowercase()),
-            tag,
-            text: String::new(),
-            visible: true,
-            attributes: BTreeMap::new(),
-            children: Vec::new(),
-        }
-    }
-}
+pub use cell_ui::{ChildLink, LayoutBudget};
+pub type UiLayoutNode = cell_ui::UiLayoutNode<cell_project::ProjectDomainAssetReference>;
 
 /// A Single-content container and the fresh empty panel inserted atomically with it.
 #[derive(Clone, Debug)]
@@ -233,53 +177,17 @@ impl LayoutDocument {
             return Err(error("format", "unsupported UI schema identity or version"));
         }
         self.validate_composition(registry)?;
-        if self.nodes.is_empty() || self.nodes.len() > budget.max_nodes {
-            return Err(error("nodes", "node budget exceeded or empty graph"));
-        }
-        if !self.nodes.contains_key(&self.root) {
-            return Err(error("root", "root does not exist"));
-        }
-        let mut text_bytes = self
-            .title
-            .len()
-            .checked_add(self.stylesheet.len())
-            .ok_or_else(|| error("text", "text budget overflow"))?;
-        if text_bytes > budget.max_text_bytes {
-            return Err(error("text", "text budget exceeded"));
-        }
+        cell_ui::runtime::validate_structure(
+            self.root,
+            &self.nodes,
+            &self.title,
+            &self.stylesheet,
+            budget,
+        )
+        .map_err(|e| error(e.field, e.reason))?;
         let styles =
             StyleSheet::parse(&self.stylesheet).map_err(|e| error("stylesheet", e.to_string()))?;
-        let mut parents = BTreeMap::new();
-        let mut names = BTreeSet::new();
-        let mut edge_count = 0usize;
         for (id, node) in &self.nodes {
-            if *id != node.id {
-                return Err(error("node.id", "map key differs from node identity"));
-            }
-            if node.name.is_empty() || !names.insert(node.name.as_str()) {
-                return Err(error(
-                    "node.name",
-                    "author names must be nonempty and unique",
-                ));
-            }
-            if node.attributes.len() > budget.max_attributes_per_node {
-                return Err(error("attributes", "attribute budget exceeded"));
-            }
-            for length in [node.tag.len(), node.name.len(), node.text.len()]
-                .into_iter()
-                .chain(
-                    node.attributes
-                        .iter()
-                        .flat_map(|(key, value)| [key.len(), value.len()]),
-                )
-            {
-                text_bytes = text_bytes
-                    .checked_add(length)
-                    .ok_or_else(|| error("text", "text budget overflow"))?;
-                if text_bytes > budget.max_text_bytes {
-                    return Err(error("text", "text budget exceeded"));
-                }
-            }
             for key in node.attributes.keys() {
                 if bypass_attribute(key) {
                     return Err(error(
@@ -353,12 +261,6 @@ impl LayoutDocument {
                     "effective external layout must be stored on the parent link",
                 ));
             }
-            edge_count = edge_count
-                .checked_add(node.children.len())
-                .ok_or_else(|| error("children", "edge budget overflow"))?;
-            if edge_count >= self.nodes.len() {
-                return Err(error("children", "too many edges for a single rooted tree"));
-            }
             let mut regions = BTreeSet::new();
             let mut cells = BTreeSet::new();
             if node.tag == "UniformGridPanel"
@@ -385,15 +287,6 @@ impl LayoutDocument {
                     }
                     _ => {}
                 }
-                if link.child == self.root {
-                    return Err(error("root", "root cannot have an incoming slot"));
-                }
-                if !self.nodes.contains_key(&link.child) {
-                    return Err(error("children", "child identity does not exist"));
-                }
-                if parents.insert(link.child, *id).is_some() {
-                    return Err(error("children", "child has multiple incoming edges"));
-                }
                 if node.resource_instance.is_some() {
                     link.slot.validate()?;
                 } else {
@@ -406,25 +299,6 @@ impl LayoutDocument {
                     self.validate_slot_parent(*id, link.child, link.slot, registry)?;
                 }
             }
-        }
-        if edge_count != self.nodes.len() - 1 {
-            return Err(error("children", "orphan nodes are not allowed"));
-        }
-        let mut visited = BTreeSet::new();
-        let mut pending = vec![(self.root, 0usize)];
-        while let Some((id, depth)) = pending.pop() {
-            if depth > budget.max_depth {
-                return Err(error("children", "tree depth budget exceeded"));
-            }
-            if !visited.insert(id) {
-                return Err(error("children", "cycle detected"));
-            }
-            for link in self.nodes[&id].children.iter().rev() {
-                pending.push((link.child, depth + 1));
-            }
-        }
-        if visited.len() != self.nodes.len() {
-            return Err(error("children", "unreachable cycle or orphan"));
         }
         let lowered = self.lower_unchecked();
         let report = eui::validate_layout_document(
@@ -1265,10 +1139,10 @@ pub fn default_slot(
             item: StoredItemLayout::default(),
         }),
         SlotParentKind::Dock => Ok(StoredSlot::dock(StoredDockRegion::Center)),
-        SlotParentKind::Anchor => Ok(AnchorSlot::default().into()),
-        SlotParentKind::Overlay => Ok(OverlaySlot::default().into()),
+        SlotParentKind::Anchor => Ok(AnchorSlot::default().into_stored()),
+        SlotParentKind::Overlay => Ok(OverlaySlot::default().into_stored()),
         SlotParentKind::HorizontalLinear | SlotParentKind::VerticalLinear => {
-            Ok(LinearSlot::default().into())
+            Ok(LinearSlot::default().into_stored())
         }
         SlotParentKind::None
             if matches!(
@@ -1418,7 +1292,7 @@ mod tests {
             },
             ..Default::default()
         }
-        .into();
+        .into_stored();
         let group = document
             .add_node(
                 document.root,
@@ -1434,7 +1308,7 @@ mod tests {
                 group,
                 0,
                 UiLayoutNode::new("Button"),
-                LinearSlot::default().into(),
+                LinearSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -1575,7 +1449,7 @@ mod tests {
             .push(ChildLink {
                 public_slot: None,
                 child: leaf,
-                slot: LinearSlot::default().into(),
+                slot: LinearSlot::default().into_stored(),
             });
 
         let error = document.build_index().unwrap_err();
@@ -1645,7 +1519,7 @@ mod tests {
             document
                 .set_layout(
                     leaf,
-                    AnchorSlot::default().into(),
+                    AnchorSlot::default().into_stored(),
                     &registry,
                     LayoutBudget::default()
                 )
@@ -1675,7 +1549,7 @@ mod tests {
             document
                 .set_layout(
                     document.root,
-                    AnchorSlot::default().into(),
+                    AnchorSlot::default().into_stored(),
                     &registry,
                     LayoutBudget::default()
                 )
@@ -1691,7 +1565,7 @@ mod tests {
                 group,
                 1,
                 UiLayoutNode::new("Label"),
-                LinearSlot::default().into(),
+                LinearSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -1779,7 +1653,7 @@ mod tests {
                     document.root,
                     document.nodes[&document.root].children.len(),
                     node,
-                    AnchorSlot::default().into(),
+                    AnchorSlot::default().into_stored(),
                     &registry,
                     LayoutBudget::default(),
                 )
@@ -1837,7 +1711,7 @@ mod tests {
             .push(ChildLink {
                 public_slot: None,
                 child: leaf,
-                slot: AnchorSlot::default().into(),
+                slot: AnchorSlot::default().into_stored(),
             });
         assert!(
             duplicate
@@ -1859,7 +1733,7 @@ mod tests {
             .push(ChildLink {
                 public_slot: None,
                 child: group,
-                slot: LinearSlot::default().into(),
+                slot: LinearSlot::default().into_stored(),
             });
         assert!(
             cycle
@@ -1961,12 +1835,12 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!(StoredSlot::from(stretched).validate().is_err());
+        assert!(StoredSlot::from_eui(stretched).validate().is_err());
         let bad = AnchorSlot {
             pivot: Vec2::new(f32::NAN, 0.0),
             ..Default::default()
         };
-        assert!(StoredSlot::from(bad).validate().is_err());
+        assert!(StoredSlot::from_eui(bad).validate().is_err());
         let grow = LinearSlot {
             grow: 1.0,
             item: ItemLayout {
@@ -1978,8 +1852,8 @@ mod tests {
             },
             ..Default::default()
         };
-        assert!(validate_slot_parent(&registry, "HBox", "Button", grow.into()).is_err());
-        assert!(validate_slot_parent(&registry, "VBox", "Button", grow.into()).is_ok());
+        assert!(validate_slot_parent(&registry, "HBox", "Button", grow.into_stored()).is_err());
+        assert!(validate_slot_parent(&registry, "VBox", "Button", grow.into_stored()).is_ok());
     }
     #[test]
     fn ir_preserves_author_names_and_fractional_layout_with_separate_sources() {

@@ -1,5 +1,7 @@
 //! Retained UI Inspector rows mounted in the Workbench's one UiScene.
 use std::collections::{BTreeMap, BTreeSet};
+#[allow(unused_imports)]
+use ui_editor::layout_document::EuiSlotExt;
 
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{ParsedTemplate, field_rows::FieldRowKey};
@@ -1417,9 +1419,9 @@ fn matches_field_value(spec: &UiInspectorFieldSpec, candidate: &str) -> bool {
     if let Some(key) = spec.key.strip_prefix("slot.") {
         use ui_editor::layout_document::{StoredDockRegion, StoredSlot};
         let bases = [
-            StoredSlot::from(eui::layout::OverlaySlot::default()),
-            StoredSlot::from(eui::layout::AnchorSlot::default()),
-            StoredSlot::from(eui::layout::LinearSlot::default()),
+            StoredSlot::from_eui(eui::layout::OverlaySlot::default()),
+            StoredSlot::from_eui(eui::layout::AnchorSlot::default()),
+            StoredSlot::from_eui(eui::layout::LinearSlot::default()),
             StoredSlot::grid(0, 0),
             StoredSlot::Wrap {
                 item: Default::default(),
@@ -1546,7 +1548,7 @@ mod tests {
         let node = button.id;
         document.nodes.insert(node, button);
         let slot = match parent_tag {
-            "AnchorPanel" => StoredSlot::from(eui::layout::AnchorSlot::default()),
+            "AnchorPanel" => StoredSlot::from_eui(eui::layout::AnchorSlot::default()),
             _ => StoredSlot::Overlay {
                 item: StoredItemLayout::default(),
                 horizontal: StoredAlign::Start,

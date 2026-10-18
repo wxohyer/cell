@@ -4,6 +4,7 @@ use crate::{
     run_compile::RunEntryKind,
     run_input::{FrozenRunInput, RunReadPolicy},
 };
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::layout_document::{LayoutDocument, UiLayoutNode};
 use ui_editor::resource_instance::UiResourceInstance;
 fn fixture() -> (
@@ -118,7 +119,7 @@ fn fixture_setup(
                     },
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 Default::default(),
             )
@@ -151,7 +152,7 @@ fn fixture_setup(
                     cross_align: eui::Align::Stretch,
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
             });
             parent.nodes.insert(content.id, content);
         }
@@ -167,7 +168,7 @@ fn fixture_setup(
                         cross_align: eui::Align::Stretch,
                         ..Default::default()
                     }
-                    .into(),
+                    .into_stored(),
                 },
             );
             continue;
@@ -192,14 +193,14 @@ fn fixture_setup(
                         },
                         ..Default::default()
                     }
-                    .into()
+                    .into_stored()
                 } else {
                     eui::LinearSlot {
                         grow: 1.,
                         cross_align: eui::Align::Stretch,
                         ..Default::default()
                     }
-                    .into()
+                    .into_stored()
                 },
                 &registry,
                 Default::default(),

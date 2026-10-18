@@ -221,7 +221,8 @@
       "cell_project",
       "db",
       "eui",
-      "math"
+      "math",
+      "cell_ui"
     ],
     "scene_editor": [
       "blueprint_definition",
@@ -269,6 +270,10 @@
       "blueprint",
       "blueprint_definition",
       "cell_blueprint_function"
+    ],
+    "cell_ui": [
+      "cell_id",
+      "blueprint_definition"
     ]
   },
   "exceptions": [
@@ -375,7 +380,8 @@
     "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.",
     "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring.",
     "blueprint_compiler -> blueprint": "Pure author-to-program conversion uses the single VM program contract without Project, Widget or live host reads.",
-    "blueprint_editor -> blueprint_compiler": "Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation."
+    "blueprint_editor -> blueprint_compiler": "Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation.",
+    "ui_editor -> cell_ui": "Project author adapter and EUI conversion reuse neutral UI identity, node, slot and resource-composition DTOs."
   },
   "feature_edges": [
     {

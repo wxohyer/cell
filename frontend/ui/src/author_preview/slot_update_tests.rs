@@ -5,6 +5,8 @@ use eui::layout::{
 use ui_editor::layout_document::{
     ChildLink, StoredAnchorAxis, StoredItemLayout, StoredLength, UiLayoutNode,
 };
+#[allow(unused_imports)]
+use ui_editor::layout_document::{EuiLayoutConvert, IntoStoredSlot};
 
 fn fixed_slot(tag: &str, width: f32) -> StoredSlot {
     let item = ItemLayout {
@@ -19,17 +21,17 @@ fn fixed_slot(tag: &str, width: f32) -> StoredSlot {
             item,
             ..Default::default()
         }
-        .into(),
+        .into_stored(),
         "OverlayPanel" => OverlaySlot {
             item,
             ..Default::default()
         }
-        .into(),
+        .into_stored(),
         "HBox" | "VBox" => LinearSlot {
             item,
             ..Default::default()
         }
-        .into(),
+        .into_stored(),
         "GridPanel" | "UniformGridPanel" => {
             let StoredSlot::Grid {
                 row,
@@ -44,12 +46,14 @@ fn fixed_slot(tag: &str, width: f32) -> StoredSlot {
             StoredSlot::Grid {
                 row,
                 column,
-                item: item.into(),
+                item: item.into_layout_value(),
                 horizontal,
                 vertical,
             }
         }
-        "WrapBox" => StoredSlot::Wrap { item: item.into() },
+        "WrapBox" => StoredSlot::Wrap {
+            item: item.into_layout_value(),
+        },
         "DockPanel" => {
             let StoredSlot::Dock {
                 region,
@@ -69,7 +73,7 @@ fn fixed_slot(tag: &str, width: f32) -> StoredSlot {
                 min_size,
                 max_size,
                 resizable,
-                item: item.into(),
+                item: item.into_layout_value(),
                 horizontal,
                 vertical,
             }
@@ -219,7 +223,7 @@ fn invalid_batch_preserves_slots_and_bounds_and_expires_old_geometry() {
             },
             ..Default::default()
         }
-        .into(),
+        .into_stored(),
     ] {
         let lease = preview.geometry().unwrap().generation;
         assert!(
@@ -394,7 +398,7 @@ fn two_scroll_document() -> (LayoutDocument, UiNodeId, UiNodeId, UiNodeId) {
             },
             ..Default::default()
         }
-        .into()
+        .into_stored()
     }
     let mut doc = LayoutDocument::new("Nested scrolling", node("ScrollView"));
     let outer = doc.root;

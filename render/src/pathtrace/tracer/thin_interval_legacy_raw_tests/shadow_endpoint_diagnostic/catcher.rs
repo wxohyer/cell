@@ -826,3 +826,431 @@ fn actual_corrected_mesh_catcher_all_original_seeds_and_abis_keep_zero_blocked_a
         );
     }
 }
+
+// A common rotation Rz30*Ry20*Rx15, scale(2,3,.5), explicitly stored as
+// representable f32 author coefficients. Preparation computes its own inverse.
+const ROTATED_WORLD: [[f32; 4]; 3] = [
+    [
+        1.62759530544281,
+        -1.2189035415649414,
+        0.20775747299194336,
+        0.,
+    ],
+    [
+        0.9396926164627075,
+        2.6423308849334717,
+        -0.029480410739779472,
+        0.,
+    ],
+    [
+        -0.6840403079986572,
+        0.7296310663223267,
+        0.45383667945861816,
+        0.,
+    ],
+];
+const ROTATED_ORIGIN: [f32; 3] = [-0.8085931539535522, 1.0567618608474731, 0.9896622896194458];
+fn rotated_shared_edge_scene() -> TraceScene {
+    let mut world = IDENTITY;
+    for row in 0..3 {
+        for column in 0..4 {
+            world[column][row] = f64::from(ROTATED_WORLD[row][column]);
+        }
+    }
+    let primitive = |positions, indices| DecodedPrimitive {
+        positions,
+        indices,
+        normals: None,
+        tangents: None,
+        texcoords: vec![],
+        colors: None,
+        joints: None,
+        weights: None,
+    };
+    let mut emitting = black_mirror([1.; 3]);
+    emitting.double_sided = true;
+    TraceScene {
+        name: "ordinary rotated nonuniform shared-edge qualification".into(),
+        meshes: vec![
+            TraceMesh {
+                name: "selected A=[0,Y,X], sibling B=[0,Y,-X]".into(),
+                geometry: primitive(
+                    vec![[0., 0., 0.], [0., 1., 0.], [1., 0., 0.], [-1., 0., 0.]],
+                    vec![0, 1, 2, 0, 1, 3],
+                ),
+            },
+            TraceMesh {
+                name: "nonemitting symmetric origin bounds".into(),
+                geometry: primitive(
+                    vec![
+                        [-10., -10., -10.],
+                        [10., -10., -10.],
+                        [10., 10., -10.],
+                        [-10., 10., -10.],
+                        [-10., -10., 10.],
+                        [10., -10., 10.],
+                        [10., 10., 10.],
+                        [-10., 10., 10.],
+                    ],
+                    vec![
+                        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 0,
+                        1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+                    ],
+                ),
+            },
+        ],
+        instances: vec![
+            TraceInstance {
+                mesh: 0,
+                material: 0,
+                world,
+            },
+            TraceInstance {
+                mesh: 1,
+                material: 1,
+                world: IDENTITY,
+            },
+        ],
+        materials: vec![emitting, black_mirror([0.; 3])],
+        environment: black_environment(),
+        default_camera: TraceCamera {
+            position: [0., 0., 5.],
+            target: [0.; 3],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+struct RotationQualification {
+    instance: u32,
+    selected: u32,
+    sibling: u32,
+    light: u32,
+    cdf: f32,
+    endpoint: [f32; 3],
+    text: String,
+}
+fn rotation_qualification(scene: &PreparedScene) -> RotationQualification {
+    assert_eq!(
+        scene.origin(),
+        [0.; 3],
+        "symmetric outer bounds must preserve this prepared coordinate system"
+    );
+    let instance_index = scene.instances.iter().position(|i| i.meta[3] == 0).unwrap();
+    let instance = &scene.instances[instance_index];
+    assert_eq!(instance.world, ROTATED_WORLD);
+    let selected = scene
+        .triangles
+        .iter()
+        .position(|t| t.normals[0][3] == 0. && t.positions[1][1] == 1. && t.positions[2][0] == 1.)
+        .unwrap() as u32;
+    let sibling = scene
+        .triangles
+        .iter()
+        .position(|t| t.normals[0][3] == 1. && t.positions[1][1] == 1. && t.positions[2][0] == -1.)
+        .unwrap() as u32;
+    let light_index = scene
+        .lights
+        .iter()
+        .position(|l| l.meta[0] == 4 && l.meta[1] == instance_index as u32 && l.meta[2] == selected)
+        .unwrap();
+    let light = &scene.lights[light_index];
+    let endpoint = std::array::from_fn(|i| light.p1[i] * 0.5);
+    assert_eq!([light.p0[0], light.p0[1], light.p0[2]], [0.; 3]);
+    let cdf_before = if light_index == 0 {
+        0.
+    } else {
+        f32::from_bits(scene.lights[light_index - 1].meta[3])
+    };
+    let cdf = (cdf_before + f32::from_bits(light.meta[3])) * 0.5;
+    let apply = |rows: [[f32; 4]; 3], point: [f32; 3]| -> D3 {
+        std::array::from_fn(|r| {
+            f64::from(rows[r][0]) * f64::from(point[0])
+                + f64::from(rows[r][1]) * f64::from(point[1])
+                + f64::from(rows[r][2]) * f64::from(point[2])
+                + f64::from(rows[r][3])
+        })
+    };
+    let origin = ROTATED_ORIGIN.map(f64::from);
+    let world_endpoint = endpoint.map(f64::from);
+    let local_origin = apply(instance.inverse, ROTATED_ORIGIN);
+    let local_endpoint = apply(instance.inverse, endpoint);
+    let local_b = scene.triangles[sibling as usize]
+        .positions
+        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
+    let local_crossing = segment_triangle(local_origin, local_endpoint, local_b);
+    assert!(
+        local_crossing.is_some(),
+        "actual prepared inverse must qualify the numerical candidate, not a guessed inverse"
+    );
+    let mut text = format!(
+        "Selected actual prepared instance={instance_index} triangleA={selected} triangleB={sibling} light={light_index} selectedCDF={cdf:?}\nworld={:?}\ninverse={:?}\nworld-origin={ROTATED_ORIGIN:?}\nstored-world-endpoint={endpoint:?}\nlocal-origin-f64={local_origin:?}\nlocal-endpoint-f64={local_endpoint:?}\nindependent-local-crossing={local_crossing:?}\n",
+        instance.world, instance.inverse
+    );
+    writeln!(
+        &mut text,
+        "actual light={light:?}\nactual selected triangle={:?}\nactual sibling triangle={:?}",
+        scene.triangles[selected as usize], scene.triangles[sibling as usize]
+    )
+    .unwrap();
+    let world_a = scene.triangles[selected as usize]
+        .positions
+        .map(|p| apply(instance.world, [p[0], p[1], p[2]]));
+    assert_eq!(world_endpoint, std::array::from_fn(|i| world_a[1][i] * 0.5));
+    // The endpoint is exactly half of the shared edge vector, constructed by a
+    // power of two from its stored world vertex. This is a geometric endpoint,
+    // independent of any inverse representation or normalized direction.
+    for (i, inst) in scene.instances.iter().enumerate() {
+        let mut stack = vec![inst.meta[0] as usize];
+        while let Some(index) = stack.pop() {
+            let node = &scene.nodes[index];
+            if node.links[3] == 0 {
+                stack.push(node.links[0] as usize);
+                stack.push(node.links[1] as usize);
+                continue;
+            }
+            for t in node.links[2]..node.links[2] + node.links[3] {
+                let world = scene.triangles[t as usize]
+                    .positions
+                    .map(|p| apply(inst.world, [p[0], p[1], p[2]]));
+                let hit = segment_triangle(origin, world_endpoint, world);
+                writeln!(&mut text,"independent-f64-world instance={i} triangle={t} world={world:?} open-segment-hit={hit:?}").unwrap();
+                assert_eq!(
+                    hit, None,
+                    "actual world open segment has a real occluder; candidate is not qualified"
+                );
+            }
+        }
+    }
+    RotationQualification {
+        instance: instance_index as u32,
+        selected,
+        sibling,
+        light: light_index as u32,
+        cdf,
+        endpoint,
+        text,
+    }
+}
+fn rotation_probe_source(abi: TraceAbi, q: &RotationQualification) -> String {
+    let source = current_source(abi);
+    let marker = "fn trace_main(@builtin(global_invocation_id) id:vec3<u32>)";
+    assert_eq!(source.matches(marker).count(), 1);
+    let original = source.replace(
+        marker,
+        "fn rotation_unused_original_trace_main(@builtin(global_invocation_id) id:vec3<u32>)",
+    );
+    format!(
+        r#"{original}
+@compute @workgroup_size(1)
+fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {{
+ if id.x!=0u {{return;}}
+ solid_lane_index=0u;shadow_query_fault=0u;
+ let origin=vec3<f32>({ox:?},{oy:?},{oz:?});
+ let direct=sample_light(origin,vec4<f32>(0.5,{cdf:?},0.25,0.0));
+ let connection=shadow_connection(origin,direct,137u);
+ let blocked=shadow_scene(connection.ray,connection.maximum);
+ let hit=trace_scene(connection.ray,connection.maximum,true);
+ let light=load_light(direct.endpoint_light);let local=local_ray(connection.ray,load_instance({instance}u));
+ let plane=solid_crossing_distance(local,triangles[{sibling}u]);let tau=solid_qdiv(plane.numerator,plane.denominator);
+ let primitive=triangle_hit(local,{sibling}u,connection.maximum,1u);
+ var a:Pixel;var b:Pixel;var c:Pixel;
+ a.sum=vec4<f32>(origin,connection.maximum);a.count=vec4<u32>(u32(blocked),hit.kind,hit.instance,hit.triangle);
+ a.catcher=vec4<f32>(direct.endpoint,direct.pdf);a.albedo=vec4<f32>(direct.direction,direct.distance);
+ a.normal=vec4<f32>(tau,primitive.x,f32(u32(connection.valid)));
+ a.compensation=vec4<f32>(local.shadow_endpoint_q[0],local.shadow_endpoint_q[1]);
+ b.sum=vec4<f32>(local.shadow_endpoint_q[2],local.shadow_origin_q[2]);
+ b.count=vec4<u32>(direct.endpoint_light,light.header.x,light.header.y,light.header.z);
+ b.catcher=vec4<f32>(local.shadow_origin_q[0],local.shadow_origin_q[1]);
+ b.albedo=vec4<f32>(primitive,hit.distance);b.normal=vec4<f32>(hit.bary,local.shadow_world_distance,0.0);
+ c.sum=light.p0;c.count=vec4<u32>(hit.light,shadow_query_fault,{sibling}u,local.shadow_endpoint_light);
+ c.catcher=light.p1;c.albedo=light.p2;c.normal=light.emission;
+ pixels[0]=a;pixels[1]=b;pixels[2]=c;
+}}
+"#,
+        ox = ROTATED_ORIGIN[0],
+        oy = ROTATED_ORIGIN[1],
+        oz = ROTATED_ORIGIN[2],
+        cdf = q.cdf,
+        instance = q.instance,
+        sibling = q.sibling
+    )
+}
+#[test]
+fn ordinary_rotated_shared_endpoint_actual_preparation_and_probe_validate_without_gpu() {
+    let scene = prepare(&rotated_shared_edge_scene()).unwrap();
+    let q = rotation_qualification(&scene);
+    println!("{}", q.text);
+    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+        let source = rotation_probe_source(abi, &q);
+        let module = wgpu::naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+}
+fn rotated_actual_job(
+    domain: Arc<DeviceResources>,
+    abi: TraceAbi,
+) -> Result<(crate::pathtrace::job::RenderJob, Vec<TraceUniform>), String> {
+    let scene = Arc::new(prepare(&rotated_shared_edge_scene())?);
+    let mut job = crate::pathtrace::job::RenderJob::new_with_abi(
+        domain.clone(),
+        scene.clone(),
+        scene.default_camera(),
+        16,
+        16,
+        2,
+        abi,
+    )?;
+    job.tile_pixels = 256;
+    job.presentation_enabled = false;
+    job.settings = TraceSettings {
+        seed: 137,
+        max_bounces: 1,
+        diffuse_bounces: 1,
+        glossy_bounces: 1,
+        roulette_start: 32,
+        ..Default::default()
+    };
+    job.qualify_static_recipe_profile_with_no_wake_frames(upload_budget().limits())?;
+    let capture = Capture::begin();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !job.is_complete() {
+        if std::time::Instant::now() > deadline {
+            return Err("rotated actual Job timeout".into());
+        }
+        wait(domain.device())?;
+        job.retire_completed()?;
+        if !job.needs_encode() {
+            continue;
+        }
+        let mut encoder = domain.device().create_command_encoder(&Default::default());
+        let mut pins = domain.new_frame().map_err(|e| e.to_string())?;
+        let mut budget = job.new_static_recipe_frame()?;
+        if let Some(batch) = job.encode_next(&mut encoder, &mut pins, &mut budget)? {
+            domain
+                .submit_tracked(encoder.finish(), pins)
+                .map_err(|e| e.to_string())?;
+            drop(budget.take_readback_signals());
+            domain
+                .queue()
+                .on_submitted_work_done(batch.into_completion());
+        }
+    }
+    let uniforms = capture.finish();
+    if uniforms.len() != 2 {
+        return Err("rotated actual Job uniform count is not2".into());
+    }
+    Ok((job, uniforms))
+}
+#[test]
+#[ignore = "artifact GPU qualification of ordinary transformed shared endpoint; fresh CELL_ROTATED_ENDPOINT_DIAGNOSTIC_OUTPUT; preserves correct clear expectation"]
+fn actual_ordinary_rotated_shared_endpoint_must_be_clear_for_both_abis() {
+    let path = PathBuf::from(
+        std::env::var_os("CELL_ROTATED_ENDPOINT_DIAGNOSTIC_OUTPUT")
+            .expect("fresh output directory"),
+    );
+    assert!(path.starts_with("/Volumes/App/codex"));
+    std::fs::create_dir(&path).unwrap();
+    let mut correct = true;
+    let mut receipt = String::new();
+    for (abi, slots) in [(TraceAbi::Compact4, 4), (TraceAbi::Extended8, 8)] {
+        let domain = domain(slots, &path);
+        let validation = domain
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let oom = domain
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = domain
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Internal);
+        let (job, uniforms) = rotated_actual_job(domain.clone(), abi).unwrap();
+        let tracer = &job.tracer;
+        let q = rotation_qualification(&tracer.scene);
+        write(&path, &format!("{abi:?}-actual-prepared-f64.txt"), &q.text);
+        write(
+            &path,
+            &format!("{abi:?}-uniforms2.bin"),
+            bytemuck::cast_slice(&uniforms),
+        );
+        write(
+            &path,
+            &format!("{abi:?}-actual-instances.bin"),
+            bytemuck::cast_slice(&tracer.scene.instances),
+        );
+        write(
+            &path,
+            &format!("{abi:?}-actual-triangles.bin"),
+            bytemuck::cast_slice(&tracer.scene.triangles),
+        );
+        write(
+            &path,
+            &format!("{abi:?}-actual-lights.bin"),
+            bytemuck::cast_slice(&tracer.scene.lights),
+        );
+        for slot in 0..scene_minimum_bytes(abi).len() {
+            write(
+                &path,
+                &format!("{abi:?}-scene-{slot}.bin"),
+                tracer.scene.gpu_scene_bytes(abi, slot),
+            );
+        }
+        let source = rotation_probe_source(abi, &q);
+        write(&path, &format!("{abi:?}-probe.wgsl"), &source);
+        write(
+            &path,
+            &format!("{abi:?}-probe.sha256"),
+            hash(source.as_bytes()),
+        );
+        let bytes = replay(
+            tracer,
+            &uniforms[..1],
+            &source,
+            false,
+            &path,
+            &format!("{abi:?}-probe"),
+        )
+        .unwrap();
+        let u = |offset| -> [u32; 4] { bytemuck::pod_read_unaligned(&bytes[offset..offset + 16]) };
+        let f = |offset| -> [f32; 4] { bytemuck::pod_read_unaligned(&bytes[offset..offset + 16]) };
+        let result = u(16);
+        let chosen = u(96 + 16);
+        let aux = u(192 + 16);
+        assert_eq!(
+            chosen,
+            [q.light, 4, q.instance, q.selected],
+            "sample must select actual prepared triangleA"
+        );
+        assert_eq!(
+            &f(32)[..3],
+            q.endpoint.as_slice(),
+            "stored world endpoint must exactly match the qualified shared edge"
+        );
+        assert_eq!(aux[1], 0, "query numerical fault");
+        let clear = result[0] == 0;
+        correct &= clear;
+        writeln!(&mut receipt,"{abi:?} independent_world_open_segment_clear=true actual_gpu_clear={clear} blocked/kind/instance/triangle={result:?} chosen_index/type/instance/triangle={chosen:?} hitLight/fault/sibling/localTag={aux:?}\nworld_origin/max={:?} endpoint/pdf={:?} physical_dir/distance={:?} tau_hi/lo/sibling_t/valid={:?} local_endpoint_xhi/xlo/yhi/ylo={:?} local_endpoint_zhi/zlo/origin_zhi/zlo={:?} local_origin_xhi/xlo/yhi/ylo={:?} sibling_primitive_t/bary/nearest_t={:?}\n",f(0),f(32),f(48),f(64),f(80),f(96),f(96+32),f(96+48)).unwrap();
+        write(&path, "receipt.txt", &receipt);
+        let scopes = pollster::block_on(async {
+            (
+                internal.pop().await,
+                oom.pop().await,
+                validation.pop().await,
+            )
+        });
+        assert!(
+            scopes.0.is_none() && scopes.1.is_none() && scopes.2.is_none(),
+            "{scopes:?}"
+        );
+    }
+    assert!(
+        correct,
+        "actual stored world shared endpoint is clear, but the packed-inverse finite query reports a blocker; see preserved actual inputs/probe/receipt"
+    );
+}

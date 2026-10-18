@@ -18,13 +18,15 @@ struct Ray {
     origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32,
     origin_x:vec3<f32>, origin_y:vec3<f32>, direction_x:vec3<f32>, direction_y:vec3<f32>, primary:bool,
     shadow_endpoint_light:u32,
-    shadow_origin_q:ShadowQPoint, shadow_endpoint_q:ShadowQPoint, shadow_world_distance:f32
+    shadow_origin_q:ShadowQPoint, shadow_endpoint_q:ShadowQPoint, shadow_world_distance:f32,
+    shadow_forward_rows:array<vec4<f32>,3>, shadow_mirrored:u32
 }
 var<private> shadow_query_fault:u32;
 struct TextureFootprint { dx:vec2<f32>, dy:vec2<f32>, primary:bool, conservative:bool }
 fn point_ray(origin:vec3<f32>,direction:vec3<f32>,seed:u32)->Ray {
     let q=ShadowQPoint(vec2<f32>(origin.x,0.0),vec2<f32>(origin.y,0.0),vec2<f32>(origin.z,0.0));
-    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false,NONE,q,q,0.0);
+    let forward=array<vec4<f32>,3>(vec4<f32>(1.0,0.0,0.0,0.0),vec4<f32>(0.0,1.0,0.0,0.0),vec4<f32>(0.0,0.0,1.0,0.0));
+    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false,NONE,q,q,0.0,forward,0u);
 }
 fn shadow_transform_point(rows:array<vec4<f32>,3>,value:ShadowQPoint)->ShadowQPoint {
     var result:ShadowQPoint;
@@ -41,9 +43,14 @@ fn local_ray(ray:Ray,inst:Instance)->Ray {
     var local=point_ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
     local.shadow_endpoint_light=ray.shadow_endpoint_light;
     if ray.shadow_endpoint_light!=NONE {
-        local.shadow_origin_q=shadow_transform_point(inst.inverse,ray.shadow_origin_q);
-        local.shadow_endpoint_q=shadow_transform_point(inst.inverse,ray.shadow_endpoint_q);
+        // Packed forward/inverse are not exact mutual inverses. Keep the two
+        // visibility endpoints in world coordinates; transform geometry with
+        // the same packed forward authority for every queried instance.
+        local.shadow_origin_q=ray.shadow_origin_q;
+        local.shadow_endpoint_q=ray.shadow_endpoint_q;
         local.shadow_world_distance=ray.shadow_world_distance;
+        for(var axis=0u;axis<3u;axis++) {local.shadow_forward_rows[axis]=inst.world[axis];}
+        local.shadow_mirrored=inst.header.z;
     }
     if ray.primary {
         local.origin_x=point(inst.inverse,ray.origin_x);local.origin_y=point(inst.inverse,ray.origin_y);

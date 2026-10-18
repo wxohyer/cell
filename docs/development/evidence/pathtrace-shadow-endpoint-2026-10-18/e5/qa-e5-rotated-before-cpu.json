@@ -1,0 +1,23 @@
+{
+  "label": "qa-e5-rotated-before-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "catcher::ordinary_rotated_shared_endpoint_actual_preparation_and_probe_validate_without_gpu",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 11.344937086105347,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e5-rotated-before-cpu.log",
+  "sha256": "72225847778cc4a3f9f05d63c26f32ca690a0400010edb120afc11790fdfb1c2",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

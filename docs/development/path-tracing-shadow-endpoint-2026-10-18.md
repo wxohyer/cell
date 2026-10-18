@@ -13,7 +13,8 @@
 | E1 | 独立积分与有效修前场景，保存无遮挡/近端真实挡板/后端挡板 | 已复现，两ABI一致 |
 | E2 | 显式采样端点、有限阴影重连接、精确primitive排除及共享运输入口 | 实现及独立6项通过 |
 | E3 | 数值与历史门、其他光源/运输、Native及独立测试 | 首轮完成，追加定位catcher严格端点缺陷 |
-| E4 | 严格q有限段、1ULP近端挡板、catcher与最终复验 | 核心真实GPU/原radiometry通过，其余复验中 |
+| E4 | 严格q有限段、1ULP近端挡板、catcher与复验 | 核心及32个SSS通过，追加发现普通变换表示失配 |
+| E5 | 同一world-forward几何、旋转反例及最终源码验收 | 核心四门与246项CPU通过，最终验收进行中 |
 
 独立测试由GPT-6.1 Sol轻度代理执行，发现问题转生产/测试负责人处理；主代理负责整合、
 原件复核与提交。默认ignored不算GPU通过，实际执行和编译分别报告。
@@ -114,6 +115,8 @@ feature-off和共享wasm32编译通过；本轮没有重建或运行Web应用，
 
 ## E4 严格有限段修复
 
+本节记录E4阶段实现；其中finite q端点的local inverse变换在E5被world-forward一致表示替代。
+
 首次artifact探针只检查seed81，没有复现原循环中稍后的失败，按资格断言退出101；
 原件保留。修正探针为原seed81–88顺序，并复用每ABI同一个真实Job/set_view循环后，
 两个ABI均在seed88、pixel119、sample134复现`.0028084957`，其它前七seed精确0。
@@ -128,14 +131,16 @@ t约`.9999999712497287`。因此此处是归一化方向/range重构不保持严
 已补有限段的严格端点判据，并以1f32 ULP前的真实挡板保护近端遮挡。
 
 追加实现采用内部q端点表示：保存偏移起点与实际采样终点，local_ray经packed inverse
-做保留low part的q仿射变换。有限primitive、rectangle及AABB都以两端点之差定义方向，
-使用严格的端点参数`0<τ<1`；返回距离仍映射为世界`t=τ*worldDistance`，以供Thin/SSS
+做保留low part的q仿射变换。有限primitive、rectangle及AABB都以两端点之差定义方向；
+AABB为inclusive broadphase，primitive执行严格`0<τ<1`。返回距离仍映射为世界
+`t=τ*worldDistance`，以供Thin/SSS
 原有的距离吸收、nearest和边界重连使用。closed路径保留其零距离/邻接合同。
 单位方向继续用于原BRDF/phase等评估，不再用它乘range重新定义有限几何终点。
 NONE、primary、continuation及无限光保持原路；采样点表达式和原direct数据不改。
 
-此方案让有限可见性使用q线段求交，成本高于E2的局部近边回退。没有引入更短range、
-nextdown或epsilon排除带，也没有扩大primitive身份排除。本轮优先封闭真实近端挡板与
+此方案让有限可见性使用q线段求交，成本高于E2的局部近边回退。没有对primitive的
+maximum或endpoint引入更短range、nextdown或epsilon排除带；AABB向下包络仅用于
+遍历排序，也没有扩大primitive身份排除。本轮优先封闭真实近端挡板与
 严格端点合同；尚未做同冷缓存或固定吞吐性能对照，不宣称性能改善。
 
 首次实际Metal编译发现匿名array与named `ShadowQPoint`被生成为不同MSL包装类型，
@@ -160,7 +165,53 @@ epoch正确、invalid/fault0、全黑beauty、完整receiver coverage；每seed�
 [E3首轮验收与缺陷诊断](evidence/pathtrace-shadow-endpoint-2026-10-18/e3/archive-manifest.json)、
 [E4核心修复收据与本机原件摘要](evidence/pathtrace-shadow-endpoint-2026-10-18/e4/archive-manifest.json)。
 
+### 最终包与复验进度
+
+严格有限段生产阶段已提交`7e7d795c`。最终Native包从该干净提交构建成功（28.93s），
+位置为任务根`native-final/Cell Wide Emitter Final.app`，bundle ID为
+`dev.cell.pathtrace.shadow.endpoint.final`。签名后binary SHA和5份完整生产WGSL literal
+已对提交逐字核对，均一致；旧阶段包保留在`native/`。
+[源码/应用身份收据](evidence/pathtrace-shadow-endpoint-2026-10-18/e4/e4-native-production-identity.json)、
+[最终独立CPU报告](evidence/pathtrace-shadow-endpoint-2026-10-18/e4/independent-cpu-audit.md)。
+
+该版本32个SSS真实作业最终通过，运行903.18s，原门保持、两ABI图像逐字一致。
+此包通过Native同一项目重开与Clean/64²64SPP参数确认，尚未执行两次Trace时发现E5反例，
+因此暂停此包Trace，待E5源码另行重建。为避免Native工具按未注册bundle
+查找路径长等待，先通过`open -a`启动实际包，再按bundle ID连接CUA。
+
+## E5 普通旋转与缩放的表示一致性
+
+并行审查在普通`Rz30°*Ry20°*Rx15°`、scale`(2,3,.5)`找到反例；真实PreparedScene
+和实际GPU确认两个ABI均误挡同实例sibling。原点在世界开放线段内没有其它交点，
+sample endpoint恰为packed world第二列的`.5`倍，位于共享边；packed inverse并不与
+packed world完全互逆，把该点的local z映为约`-4.259867e-9`。
+原q查询精确执行该不一致矩阵，得到`τ=[1,-4.2598676e-9]`，因此错挡triangle1，
+selected为triangle0。资格使用实际packed矩阵、light/triangle身份，独立f64与Fraction
+数据核对；不是把离线预测当GPU结论，也没有据scene origin重定位的空场景下结论。
+
+实现只改内部有限查询：q起点/终点保持world，进入BLAS时携带实例packed forward，
+source local triangles与BLAS bounds用同一forward进入world。bounds按系数正负选端点，
+逐乘加有向外包；TLAS和rectangle使用identity。world叉积的mirror符号通过原header
+对N/D及邻接crossing一起修正，保持原local culling/entering及inverse-transpose法线约定。
+float local ray仍服务原footprint/普通路径；NONE、原direct、采样点表达式、PDF/MIS、
+world t与SSS重连合同不变，无storage ABI或作者格式迁移。
+
+冻结源码已通过独立246项CPU/Naga（20忽略不计GPU）、feature-off、wasm编译；
+实际旋转反例两ABI正确clear，fault0。完整shadow target为4CPU+3实际GPU全过，
+原radiometry3项和corrected catcher双ABI8seed16Job全过，1ULP前真实挡板仍命中。
+source freeze后需绑定新提交、新Native包及最终历史/共享运输收据。
+
+本例修后实际q参数为`[1,+4.736952e-15]`，严格在端点外而miss；不能称q算得数学精确τ1。
+本轮证明这组反例及物理门通过，paired-f32仍有有限精度。rounded proposal endpoint与
+精确采样几何重建、任意plane的零符号完备证明均未在本轮建立；未追加shadow采样坐标
+接口，也未使用更小epsilon掩盖不确定性。后续若有新反例，需独立几何资格及实际GPU门。
+
+[E5核心验收、独立CPU报告和实际变换原件摘要](evidence/pathtrace-shadow-endpoint-2026-10-18/e5/archive-manifest.json)。
+
 ## E3 可见性更正与历史零ULP合同的设计冲突
+
+本节的原门失败与20事件诊断实测绑定E3生产提交`536a59eb`。E4生产`7e7d795c`
+上的原门和事件复验结果另行记录，不将下面的E3收据外推为E4已通过。
 
 原四场景×两ABI、2SPP历史完整Pixel80零ULP门实际执行失败，原fixture、冻结producer、
 reference和断言均保留。case0/1/2每个ABI分别有5/3/2个像素的RGB增加；case3完全相同。

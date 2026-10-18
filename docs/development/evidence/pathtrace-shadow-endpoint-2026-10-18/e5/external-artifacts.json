@@ -1,0 +1,2365 @@
+{
+  "scope": "E5 actual rotated baseline and world-forward core gates",
+  "artifacts": [
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-actual-instances.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-actual-lights.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-actual-prepared-f64.txt",
+      "bytes": 4016,
+      "sha256": "b08a918b1970b5cabcbc5ba9da06572c70bc7bd71fa68f9913bd957d55d489b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-actual-triangles.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-probe-storage96.bin",
+      "bytes": 24576,
+      "sha256": "bcabd7b1b1a7e97d4ecf90333aa6985862bf83889e4dd28b930cea30f3c59706"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-probe.sha256",
+      "bytes": 64,
+      "sha256": "d04be176e18adf37c641da75e28a33336c322bf876bc75445ad8353f6c0edbd3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-probe.wgsl",
+      "bytes": 290436,
+      "sha256": "e2719ea9b61bfde7351e35c4e0a398e0181a6befa06d86520450b4a13ef320dc"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-scene-0.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-scene-1.bin",
+      "bytes": 2032,
+      "sha256": "3ae99523c3269deab65be346bf2809eb0237bcb74e565e177c545d7005203ae9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-scene-2.bin",
+      "bytes": 266272,
+      "sha256": "61d379b4ef3e75fbdfa20f2f2533e5da89c048039b9be62073498c07bb44d317"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Compact4-uniforms2.bin",
+      "bytes": 512,
+      "sha256": "0ff1075ddee8d71655dddf43d66b55b2d8cc2c4260fa21b3a02621130c3c59dd"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-actual-instances.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-actual-lights.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-actual-prepared-f64.txt",
+      "bytes": 4016,
+      "sha256": "b08a918b1970b5cabcbc5ba9da06572c70bc7bd71fa68f9913bd957d55d489b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-actual-triangles.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-probe-storage96.bin",
+      "bytes": 24576,
+      "sha256": "bcabd7b1b1a7e97d4ecf90333aa6985862bf83889e4dd28b930cea30f3c59706"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-probe.sha256",
+      "bytes": 64,
+      "sha256": "fe4928b55902bff09b683d1f727a3c0f475d8b83d28de4218a4996d892ea56ae"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-probe.wgsl",
+      "bytes": 288141,
+      "sha256": "476bc0201b4ead65f3e7b9cbede59a6ce8fec8a62a7c4699a8935f45daa27aa1"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-0.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-1.bin",
+      "bytes": 528,
+      "sha256": "e968d7d68a6c11b0ad86139548936ed2b5de0b9a462475c078685221a7b3cf49"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-2.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-3.bin",
+      "bytes": 1024,
+      "sha256": "a39ecd8df26eeb5f2c42ba0f21f5537344271ac70a1c219a4f7c7caded81d552"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-4.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-5.bin",
+      "bytes": 16,
+      "sha256": "7ab8f6c26e4f9862c95a18c8e5c50403eeb64d8869fbbf9a7a6397d9a63b7b0e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-scene-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/Extended8-uniforms2.bin",
+      "bytes": 512,
+      "sha256": "75a2a7c2f5c55e4a541605090f15bd4f41427e087387bea4aa8f10ba4e883f23"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/adapter-4.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/adapter-8.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-before/receipt.txt",
+      "bytes": 1579,
+      "sha256": "b545a5192bc385d308683a839f3eeb3a6fbe97e238ee34eadbda23aeff3f74f8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-actual-instances.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-actual-lights.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-actual-prepared-f64.txt",
+      "bytes": 4016,
+      "sha256": "b08a918b1970b5cabcbc5ba9da06572c70bc7bd71fa68f9913bd957d55d489b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-actual-triangles.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-probe-storage96.bin",
+      "bytes": 24576,
+      "sha256": "3129b7204e733773921aefde71fe0e1a82624e5d9b90f047e1462e229703a18f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-probe.sha256",
+      "bytes": 64,
+      "sha256": "aed3bd7d6943834758db729ed5905ea8441521531fea3b27adc6e563de0c1e68"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-probe.wgsl",
+      "bytes": 293468,
+      "sha256": "d240921fc8038d93de02ef2cfc5079ed2a63ad7940cb68914ac6dade40db7220"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-scene-0.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-scene-1.bin",
+      "bytes": 2032,
+      "sha256": "3ae99523c3269deab65be346bf2809eb0237bcb74e565e177c545d7005203ae9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-scene-2.bin",
+      "bytes": 266272,
+      "sha256": "61d379b4ef3e75fbdfa20f2f2533e5da89c048039b9be62073498c07bb44d317"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Compact4-uniforms2.bin",
+      "bytes": 512,
+      "sha256": "0ff1075ddee8d71655dddf43d66b55b2d8cc2c4260fa21b3a02621130c3c59dd"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-actual-instances.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-actual-lights.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-actual-prepared-f64.txt",
+      "bytes": 4016,
+      "sha256": "b08a918b1970b5cabcbc5ba9da06572c70bc7bd71fa68f9913bd957d55d489b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-actual-triangles.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-probe-storage96.bin",
+      "bytes": 24576,
+      "sha256": "3129b7204e733773921aefde71fe0e1a82624e5d9b90f047e1462e229703a18f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-probe.sha256",
+      "bytes": 64,
+      "sha256": "cd740fe54f53965e751174c1b34842dc2a9f17195c93a4838d789e971ca8ecd0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-probe.wgsl",
+      "bytes": 291173,
+      "sha256": "ebe21f7b5804624cb714afdd713866a8a90d400174890dcae83a6b4475c2ccaf"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-0.bin",
+      "bytes": 4032,
+      "sha256": "d993709341f896f24877c27ab4cedb17e6aba7651737ea695817108eac0c5cf2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-1.bin",
+      "bytes": 528,
+      "sha256": "e968d7d68a6c11b0ad86139548936ed2b5de0b9a462475c078685221a7b3cf49"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-2.bin",
+      "bytes": 320,
+      "sha256": "c0e6e7b7ae2ca7c7142a2f9814509972a8a7fc8535af9abd67e1e414a2ef56f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-3.bin",
+      "bytes": 1024,
+      "sha256": "a39ecd8df26eeb5f2c42ba0f21f5537344271ac70a1c219a4f7c7caded81d552"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-4.bin",
+      "bytes": 160,
+      "sha256": "e1477bf0279fa2a6bc9674fed3cd6ac859ce960a9e1aba8841decd29d3fb63da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-5.bin",
+      "bytes": 16,
+      "sha256": "7ab8f6c26e4f9862c95a18c8e5c50403eeb64d8869fbbf9a7a6397d9a63b7b0e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-scene-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/Extended8-uniforms2.bin",
+      "bytes": 512,
+      "sha256": "75a2a7c2f5c55e4a541605090f15bd4f41427e087387bea4aa8f10ba4e883f23"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/adapter-4.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/adapter-8.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-rotated-world-final/receipt.txt",
+      "bytes": 1485,
+      "sha256": "9ab75ef620294c7eecee3c3faabd11dfb68a864ca67231929678ba4bd6a2e305"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-production.sha256",
+      "bytes": 64,
+      "sha256": "2814926903669f2964f601cdf47a4cd21817d33a26f1ac0833ebb9c72e9fbcda"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-production.wgsl",
+      "bytes": 291779,
+      "sha256": "f6242659940f54b734113bd1ea569b8ec3151b5f53f95192ef09dbbc695bb787"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-scene-0.bin",
+      "bytes": 1152,
+      "sha256": "e08e0296fd2a6784394fbfcb4a8d253d0492003659ab3993d0cfb1ad527b0706"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-scene-1.bin",
+      "bytes": 1648,
+      "sha256": "df6d05759d84599e8c95d07b8c75b8d2177f1dd9eba1da5f73b4cbdd5294cedd"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-scene-2.bin",
+      "bytes": 266272,
+      "sha256": "61d379b4ef3e75fbdfa20f2f2533e5da89c048039b9be62073498c07bb44d317"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "9c7899dc9e60d1b8de90ea99c96763a45fe003fb62d6346276ab9c25f4781ff2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "9c5073c85bc8ffdeb00d61f24ba320f16229b7473a1230151ffea1dd7183d84a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "1c10ae8f6feecabbf456c6a1d1f27fec52bc56f5cce8994a3e7eacb5f0c72f77"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-configuration.txt",
+      "bytes": 624,
+      "sha256": "6a27e19861830e8d4a5ec53c300f3ceaff932ca42f25b32910f58ee7cdb7c842"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed81-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "9c7899dc9e60d1b8de90ea99c96763a45fe003fb62d6346276ab9c25f4781ff2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "464c696cf91aa69cf5311158305782e4caae221a09a29d2137700cd5b69b818f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "69a7de13f27483776df080216304d46c62eb8d3560d0ee2381c753e7e466a196"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "d42fb23e00bd44d411769e34ae47d74e8f408bf2c130c02125d98b043da1159e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-configuration.txt",
+      "bytes": 624,
+      "sha256": "d5072495c65a5bdf2791978fdca55bec79988923eb9d5c3f635df8e570790e67"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed82-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "464c696cf91aa69cf5311158305782e4caae221a09a29d2137700cd5b69b818f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "ec8bf8be892a205f5a70c3d602507029e8e3a7380c65583ee89742a419b12491"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "ecf1eca983b37dbf2bbe7a265348621921203a4b304656977a15137311679c0b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "246c7f403161fa3d3f8040e2b3a36f3989915abf85d21127c4f86f2ced70472c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-configuration.txt",
+      "bytes": 624,
+      "sha256": "c12059d77f599e3a5a731fa04ab320851ced062567feaa9dd858bb9548f556ed"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed83-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "ec8bf8be892a205f5a70c3d602507029e8e3a7380c65583ee89742a419b12491"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "0461fc9a025480df267a540c9c005cae6397402e49734b693d2c5a37b408e448"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "d36ec7792f9df807aa5bb0087d5e59dca6896bbed14b3cf7e6ed104e36d6f2b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "0907e8ffadaf58136331188ab7396c2d7fd75c27ecd82debd53cea91a65f26d3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-configuration.txt",
+      "bytes": 624,
+      "sha256": "cd4ddd5f7dd06dd0ccd8bb6a68602199e35388c6a079ec1b670177d40fd32b60"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed84-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "0461fc9a025480df267a540c9c005cae6397402e49734b693d2c5a37b408e448"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "92fb2fe568ed377499b1fa963f2164c07ca64eadf563d4490ac67e09a0af6ab3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "f3db83c2da6c18b3c5f83c4eac5c8727984ca4fb6b19b41042fc0c8d4e239b95"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "44420d37563cd89cf29d2035b203a9feccb76c74e14f9a69860cc5be791ce1fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-configuration.txt",
+      "bytes": 624,
+      "sha256": "0c298752df86b50faf5100ea943aaf6a3ad1d0efe307c8656d97d9d6c05a56fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed85-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "92fb2fe568ed377499b1fa963f2164c07ca64eadf563d4490ac67e09a0af6ab3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "40cd092bfa68d51080f4f2c133be817d8c97dab18d1d1ebf76e55149d5ca3b7e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "16af362e8949076a712b4c0546a3adac5bd349b172df1ce4884af814d9d54ce4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "fceaa0414e5ece8bca923e00758a86d8d1fa4de440365848beefac19be09ed85"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-configuration.txt",
+      "bytes": 624,
+      "sha256": "46bbab4a5cb407397605ebe982b49ebc06ab830b0af7a76e4d1ba209b1004799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed86-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "40cd092bfa68d51080f4f2c133be817d8c97dab18d1d1ebf76e55149d5ca3b7e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "4fd86df0ea10255cc693e62beea8e77b9484403adc05b3655952690981030c2a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "53a66823d38ba14b212ca570f89cc71f69ec07066186550d5f21a5e081ee010d"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "74b958c1663f879d46ebefe4ef2c83f618c8aacb0092f66b084f94a43fcb10e1"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-configuration.txt",
+      "bytes": 624,
+      "sha256": "a305b3b03bd6eafd5e42bb350e268d9a44f34ecd5ffd5c2f4cf952c5b0a93401"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed87-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "4fd86df0ea10255cc693e62beea8e77b9484403adc05b3655952690981030c2a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "386bc7590d552e5846993ef40af4e3bf8c6f775d30b5745273f3107a7b48a79c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "520a12b62e64b68e4a8b934bc9efb64ba6589092809cb0f67a6c434e892b7821"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "f62d23c2e13dbfc758061f17aec9e69cbd4a68cced74e046dc8235b4abec6568"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-configuration.txt",
+      "bytes": 624,
+      "sha256": "783daf795b71be38519d14c202d71425ad16aee4ea77d765f51c9e6d87ac6ac7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Compact4-seed88-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "386bc7590d552e5846993ef40af4e3bf8c6f775d30b5745273f3107a7b48a79c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-production.sha256",
+      "bytes": 64,
+      "sha256": "889ba0751d60d2187d67df789e4dbaba7cb891b52bd1364ecb46390790e53931"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-production.wgsl",
+      "bytes": 289484,
+      "sha256": "669dc020d1f809b9732b9ffc7694c37efc10bdc56663954f04539f956ff5c50a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-0.bin",
+      "bytes": 1152,
+      "sha256": "e08e0296fd2a6784394fbfcb4a8d253d0492003659ab3993d0cfb1ad527b0706"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-1.bin",
+      "bytes": 144,
+      "sha256": "ae55cfe23752bdef03ef6dd822bb95b5cfe83d17de50f398fd5acc959dc99e64"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-2.bin",
+      "bytes": 320,
+      "sha256": "e4af894c01cf1dcc04d57d771d48693cd02ef02c5ce831b5403a764d7f2b6a5f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-3.bin",
+      "bytes": 1024,
+      "sha256": "eb572a021443617baa686e51d1612a0bb9e50d0661a140324f40a74529b13860"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-4.bin",
+      "bytes": 160,
+      "sha256": "c37788bf32460d9062fd06e74f46dcae2d9c69df958211132e841499c8d8f9b7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-5.bin",
+      "bytes": 16,
+      "sha256": "7ab8f6c26e4f9862c95a18c8e5c50403eeb64d8869fbbf9a7a6397d9a63b7b0e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-scene-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "9c7899dc9e60d1b8de90ea99c96763a45fe003fb62d6346276ab9c25f4781ff2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "9c5073c85bc8ffdeb00d61f24ba320f16229b7473a1230151ffea1dd7183d84a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "44214eb3e8a253f024b4966f91d32ea6466f59c8cfcef8c47fe36764f9bca908"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-configuration.txt",
+      "bytes": 625,
+      "sha256": "f1cf1dd149cb0f64bdc5dfe2a18c2aa338f2a86176165cc2ee2c42a8efc38e48"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed81-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "9c7899dc9e60d1b8de90ea99c96763a45fe003fb62d6346276ab9c25f4781ff2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "464c696cf91aa69cf5311158305782e4caae221a09a29d2137700cd5b69b818f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "69a7de13f27483776df080216304d46c62eb8d3560d0ee2381c753e7e466a196"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "6a1f78c3862323774834ba7f91d091a4c19933a27e319496db26bce715a4ef56"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-configuration.txt",
+      "bytes": 625,
+      "sha256": "98f4986d003fbc20726fe192ca337000988dab3af3f589dbda2892b517642a49"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed82-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "464c696cf91aa69cf5311158305782e4caae221a09a29d2137700cd5b69b818f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "ec8bf8be892a205f5a70c3d602507029e8e3a7380c65583ee89742a419b12491"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "ecf1eca983b37dbf2bbe7a265348621921203a4b304656977a15137311679c0b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "7628d2e83964a48534aa4706984b2d8be78b3093e997e917261dfb52b10c79fc"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-configuration.txt",
+      "bytes": 625,
+      "sha256": "a0f35f1506ac1f9b892010947094feec413c70228cceea2f150749e0311b0fc9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed83-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "ec8bf8be892a205f5a70c3d602507029e8e3a7380c65583ee89742a419b12491"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "0461fc9a025480df267a540c9c005cae6397402e49734b693d2c5a37b408e448"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "d36ec7792f9df807aa5bb0087d5e59dca6896bbed14b3cf7e6ed104e36d6f2b3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "2afa057d3200d171162efc76b2a0e3270da3fc17fc1b201e3f373f267d1eb2de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-configuration.txt",
+      "bytes": 625,
+      "sha256": "e0d41d4fb27ceb6a4d22a119e3ee04d6a79aadc8f5758605ae87f69dc04eec08"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed84-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "0461fc9a025480df267a540c9c005cae6397402e49734b693d2c5a37b408e448"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "92fb2fe568ed377499b1fa963f2164c07ca64eadf563d4490ac67e09a0af6ab3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "f3db83c2da6c18b3c5f83c4eac5c8727984ca4fb6b19b41042fc0c8d4e239b95"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "c188884be3ee334ef518c60d3744fbabf46eb36217db6abfc96e1eb76e15ed35"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-configuration.txt",
+      "bytes": 625,
+      "sha256": "12d00580af7841296d02582ffb4dc56de8eb7727f7ccfc5954b2f8f78bd20f97"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed85-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "92fb2fe568ed377499b1fa963f2164c07ca64eadf563d4490ac67e09a0af6ab3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "40cd092bfa68d51080f4f2c133be817d8c97dab18d1d1ebf76e55149d5ca3b7e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "16af362e8949076a712b4c0546a3adac5bd349b172df1ce4884af814d9d54ce4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "8b1475225617b429f42f8c6ae00fffc7d51c25f3ffec360f32d48083fce1ddd1"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-configuration.txt",
+      "bytes": 625,
+      "sha256": "5ae57a2df5f90437f02c915d1552f4fb8abaf09aaeaf7663e98c8c3b345f51f5"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed86-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "40cd092bfa68d51080f4f2c133be817d8c97dab18d1d1ebf76e55149d5ca3b7e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "4fd86df0ea10255cc693e62beea8e77b9484403adc05b3655952690981030c2a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "53a66823d38ba14b212ca570f89cc71f69ec07066186550d5f21a5e081ee010d"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "e94859b6f0c70ad2a687a799169f2fadca2009a5ce391eff152545ac3d6c059d"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-configuration.txt",
+      "bytes": 625,
+      "sha256": "fca03c066c244cf18e2fd726369039d6ec1ba48414eb0e73c14440b6356299d3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed87-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "4fd86df0ea10255cc693e62beea8e77b9484403adc05b3655952690981030c2a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-actual-current-compensation16.bin",
+      "bytes": 4096,
+      "sha256": "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-actual-current-map.txt",
+      "bytes": 34,
+      "sha256": "8fca5c878e5dde882466e2db5594e9c6be7025822fcd452a594e56e37428ace8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-actual-current-storage96.bin",
+      "bytes": 24576,
+      "sha256": "386bc7590d552e5846993ef40af4e3bf8c6f775d30b5745273f3107a7b48a79c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-actual-current.bin",
+      "bytes": 20480,
+      "sha256": "520a12b62e64b68e4a8b934bc9efb64ba6589092809cb0f67a6c434e892b7821"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-actual-uniforms256.bin",
+      "bytes": 65536,
+      "sha256": "50f8421b99679d851add9be27098044d27e3f7ddde0056454be2ef1d67f9eade"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-configuration.txt",
+      "bytes": 625,
+      "sha256": "5e3b41fb87355158e618d49cb4c9f9ea160eb8ba16206fe2bc53129323f3646e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/Extended8-seed88-plain-storage96.bin",
+      "bytes": 24576,
+      "sha256": "386bc7590d552e5846993ef40af4e3bf8c6f775d30b5745273f3107a7b48a79c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/adapter-4.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/adapter-8.txt",
+      "bytes": 2497,
+      "sha256": "3df9bfe0dcef423a879a6b539789dc0f1032a9c8aae5d417c299d53313132333"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-corrected-catcher/receipt.txt",
+      "bytes": 4177,
+      "sha256": "d3ff77605f0f29cff4ae5a23b4d60e10a78dc0895efd6f9f8b345d377934356c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth1.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth2.png",
+      "bytes": 2128,
+      "sha256": "1d45bda40e0badee30e5fca97faf58461b52208d4722835632aa6ab749d75265"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "4273ec178e469832f09d60c956a0f4edd6122b3f88d447fe286068e613bf21d2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker0-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth2.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker1-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth1.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth2.png",
+      "bytes": 2128,
+      "sha256": "1d45bda40e0badee30e5fca97faf58461b52208d4722835632aa6ab749d75265"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "4273ec178e469832f09d60c956a0f4edd6122b3f88d447fe286068e613bf21d2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Compact4-blocker2-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth1.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth2.png",
+      "bytes": 2128,
+      "sha256": "1d45bda40e0badee30e5fca97faf58461b52208d4722835632aa6ab749d75265"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "4273ec178e469832f09d60c956a0f4edd6122b3f88d447fe286068e613bf21d2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker0-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth2.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker1-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth1.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth1.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth2.png",
+      "bytes": 2128,
+      "sha256": "1d45bda40e0badee30e5fca97faf58461b52208d4722835632aa6ab749d75265"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth2.rgba32f",
+      "bytes": 16384,
+      "sha256": "4273ec178e469832f09d60c956a0f4edd6122b3f88d447fe286068e613bf21d2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/Extended8-blocker2-depth2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/core/capture.txt",
+      "bytes": 1568,
+      "sha256": "3d75de2ab2be320a9596bc14a3d5f937c6f066edef19846968c457821f221ba4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/endpoint-probe/Compact4-probe.wgsl",
+      "bytes": 42308,
+      "sha256": "8bea557754a557e59cffc482c4f780176c75ef9e751ffa629cc921526022cc3f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/endpoint-probe/Extended8-probe.wgsl",
+      "bytes": 42308,
+      "sha256": "8bea557754a557e59cffc482c4f780176c75ef9e751ffa629cc921526022cc3f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/endpoint-probe/capture.txt",
+      "bytes": 2403,
+      "sha256": "0bee80b00b264c82334e2d36bf30dedc6f148663532c87fb466d0b62766d3118"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "cda1dac3008b2f6dbbfb132a544a7f4dadfc3f2d260250ed7d481adb3237f274"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker1.png",
+      "bytes": 279,
+      "sha256": "508ab3a7878f80bfc12fe29ec16c9bff9fb06153e1397e06d01aac1d71cd33aa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "ce6d3616bec857c56919d44f1e40f0e04b63094a126990eb52e0f92663542ad4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-directional-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker0.png",
+      "bytes": 2795,
+      "sha256": "5793dc811b09c96ad60334cfdfff649abb07d5aeac8fead3fb35ff2d4094f18f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "bee0fae642b3baffde763fe17b2c3d0baf6747afe1c3a5a11cafbe5e56dac1f0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker1.png",
+      "bytes": 3595,
+      "sha256": "c7012d8f4b3f93e513e0bded7c3511d458ca99dde93d9a1c3ad30d964ae52891"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "651e5478296845a85d74e9d616e4e6ff596ce83f963140d838e4dfddc9c631e3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-environment-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker0.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker2.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-back-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker0.png",
+      "bytes": 2858,
+      "sha256": "66db025f5db32a4859e41547a1fab452501d2b1d1d2bc000aa6aa30548abc2a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "ebba16d0353ebdb9fc3581120b1f77475b714efad1e86b9d501e6c69103ae18b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker2.png",
+      "bytes": 2858,
+      "sha256": "66db025f5db32a4859e41547a1fab452501d2b1d1d2bc000aa6aa30548abc2a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "ebba16d0353ebdb9fc3581120b1f77475b714efad1e86b9d501e6c69103ae18b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-double-back-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker0.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker2.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-mesh-front-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker2.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-point-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker0.png",
+      "bytes": 2783,
+      "sha256": "ecb4e67b705e5febd64a562b8e61cbbfe82ad1fa5c53711128a023b45c6c0678"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "14977629e9d516c55a80395f870571fbe67a772023eabc751dff4086c9c88759"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker2.png",
+      "bytes": 2783,
+      "sha256": "ecb4e67b705e5febd64a562b8e61cbbfe82ad1fa5c53711128a023b45c6c0678"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "14977629e9d516c55a80395f870571fbe67a772023eabc751dff4086c9c88759"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-rectangle-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker2.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Compact4-spot-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "cda1dac3008b2f6dbbfb132a544a7f4dadfc3f2d260250ed7d481adb3237f274"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker1.png",
+      "bytes": 279,
+      "sha256": "508ab3a7878f80bfc12fe29ec16c9bff9fb06153e1397e06d01aac1d71cd33aa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "ce6d3616bec857c56919d44f1e40f0e04b63094a126990eb52e0f92663542ad4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-directional-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker0.png",
+      "bytes": 2795,
+      "sha256": "5793dc811b09c96ad60334cfdfff649abb07d5aeac8fead3fb35ff2d4094f18f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "bee0fae642b3baffde763fe17b2c3d0baf6747afe1c3a5a11cafbe5e56dac1f0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker1.png",
+      "bytes": 3595,
+      "sha256": "c7012d8f4b3f93e513e0bded7c3511d458ca99dde93d9a1c3ad30d964ae52891"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "651e5478296845a85d74e9d616e4e6ff596ce83f963140d838e4dfddc9c631e3"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-environment-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker0.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker2.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-back-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker0.png",
+      "bytes": 2858,
+      "sha256": "66db025f5db32a4859e41547a1fab452501d2b1d1d2bc000aa6aa30548abc2a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "ebba16d0353ebdb9fc3581120b1f77475b714efad1e86b9d501e6c69103ae18b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker2.png",
+      "bytes": 2858,
+      "sha256": "66db025f5db32a4859e41547a1fab452501d2b1d1d2bc000aa6aa30548abc2a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "ebba16d0353ebdb9fc3581120b1f77475b714efad1e86b9d501e6c69103ae18b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-double-back-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker0.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker2.png",
+      "bytes": 2828,
+      "sha256": "0155c9f6929d8fe1f8f7007c08f8c021da1e02e902dfa36a9b710c3f03909b15"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "76f43e8799bf887c94912ba3fb08693306cb8e463d5a7caa2a4550fe63e0814c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-mesh-front-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker2.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-point-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker0.png",
+      "bytes": 2783,
+      "sha256": "ecb4e67b705e5febd64a562b8e61cbbfe82ad1fa5c53711128a023b45c6c0678"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "14977629e9d516c55a80395f870571fbe67a772023eabc751dff4086c9c88759"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker2.png",
+      "bytes": 2783,
+      "sha256": "ecb4e67b705e5febd64a562b8e61cbbfe82ad1fa5c53711128a023b45c6c0678"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "14977629e9d516c55a80395f870571fbe67a772023eabc751dff4086c9c88759"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-rectangle-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker0.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker0.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker0.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker0.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker0.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker1.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker1.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker1.png",
+      "bytes": 218,
+      "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker1.rgba32f",
+      "bytes": 16384,
+      "sha256": "e5bf995cc280b66da39df16da65ca5a74b8d0be4a04cb924c60710f2b36b08fa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker1.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker2.albedo-rgb32f",
+      "bytes": 12288,
+      "sha256": "6d3a478e152e9ba6fb2daf14152dcb9101dde17580af3bfc4088daa81129ceca"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker2.normal-rgb32f",
+      "bytes": 12288,
+      "sha256": "5a667fea03a89463ea27a2e92d078cb7b1aaebe80cd7e739fe71cac1b208d647"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker2.png",
+      "bytes": 222,
+      "sha256": "b4ab553db046f00e0cd7073a56308ad644ffca96ad314efd46f143179b02578b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker2.rgba32f",
+      "bytes": 16384,
+      "sha256": "f7cdb27116ecfa2c53749b151b08cfb1af70fa734ec0eaa4571145fa7794b86f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/Extended8-spot-blocker2.samples-u32",
+      "bytes": 4096,
+      "sha256": "9bb5610332926e948f0c2ce2ef2f975799cb1d4089004900a9dbda1c6f0d4d4a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/gpu/e5-world-shadow/light-types/capture.txt",
+      "bytes": 5252,
+      "sha256": "c827410ba6c5c6366c3d0d1dcb78bc01cb81bb9bd879fe03c7aaad191048a505"
+    }
+  ]
+}

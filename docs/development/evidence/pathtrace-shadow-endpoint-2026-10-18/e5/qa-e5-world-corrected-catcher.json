@@ -1,0 +1,24 @@
+{
+  "label": "qa-e5-world-corrected-catcher",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "catcher::actual_corrected_mesh_catcher_all_original_seeds_and_abis_keep_zero_blocked_and_integral",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 14.771671056747437,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e5-world-corrected-catcher.log",
+  "sha256": "83b4814951162c6d0fc56fb0e9a481b61f13eadf8dee4224254a1988c876d711",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

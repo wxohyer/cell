@@ -1,0 +1,20 @@
+{
+  "label": "e4-native-build",
+  "command": [
+    "python3",
+    "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa/build_native_trace.py",
+    "--target-dir",
+    "/Volumes/App/codex/cell/build-cache",
+    "--output",
+    "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/native-final",
+    "--bundle-id",
+    "dev.cell.pathtrace.shadow.endpoint.final",
+    "--name",
+    "Cell Wide Emitter Final"
+  ],
+  "exit_code": 0,
+  "seconds": 28.92632508277893,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e4-native-build.log",
+  "sha256": "c72bc80219e58e8aa1c1e40b94d5f3ad7252f022c1e1de27f1144a40d643b3b6",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

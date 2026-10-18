@@ -1,0 +1,24 @@
+{
+  "label": "qa-e5-world-rotated-gpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "catcher::actual_ordinary_rotated_shared_endpoint_must_be_clear_for_both_abis",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 26.421643018722534,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e5-world-rotated-gpu.log",
+  "sha256": "3172ad7d003d9e4636f35c59d6781414e974ed12ea1065937810b11dca3c6f8b",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

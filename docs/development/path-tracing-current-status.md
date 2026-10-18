@@ -1,6 +1,7 @@
 # RT0–RT9 当前总进度与剩余任务
 
-核对日期：2026-10-13。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。
+RT0–RT9原条款盘点日期：2026-10-13。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。
+近期缺陷与用户实施顺序补充核对：2026-10-18；下表不替代后文各RT条款的原版本证据。
 状态：**整份RT0–RT9计划尚未完成；已批准的C0–C5有限基础版已完成收尾**。
 
 2026-10-12整体审查及建议发布范围见[收尾计划](path-tracing-closeout-plan-2026-10-12.md)。
@@ -13,6 +14,26 @@ C0已在`e2fb532c`提交并收束V06a2.1，UI/能力说明与错误反馈由`5ba
 [历史实施记录](path-tracing-implementation-progress-2026-10-05.md)保留各日期事实。
 [机器条款清单](path-tracing-completion-items.json)给出唯一编号、正式 owner、缺口、依赖与可复用证据。
 “已有实现”不表示已完成整阶段验收，条款数量不换算为完成百分比；条件项仍按原计划条件执行。
+
+## 2026-10-18 用户实施顺序与当前所在位置
+
+当前仍在第一项缺陷修复的收尾。原五项已在main `9649448f`之上的
+`codex/pathtrace-audit-fixes`修复并提交，随后按追加授权修复极小几何及阴影端点；
+尚未把后续正式产品入口计为本轮新增完成。
+
+| 顺序 | 范围 | 本次核对状态 |
+| --- | --- | --- |
+| 1 | 五项缺陷，先守住高级材质动态更新与编辑恢复 | 原五项完成；Aniso/闭介质危险更新明确要求重新prepare，普通Opaque保留；Native/Web输入恢复、Undo/Redo和保存重开通过。极小几何修复已验收；阴影端点E5核心门通过，最终包与共享回归收尾中。 |
+| 2 | 正式GUI出图、CPU OIDN及Recipe控件 | 正式单Recipe CLI的Job/PNG/EXR/OIDN/取消与收据已有；GUI仍Off预览，无完整文件输出。seed/display/background/filter/denoise控件待接入。 |
+| 3 | 真实glTF扩展、组合/贴图与二次过滤 | IOR/specular/emissive strength等有限映射已有；transmission/clearcoat/volume/anisotropy正式映射、高级maps/组合与secondary/shadow/emitter footprint待补。 |
+| 4 | Model/Material/Scene Trace与同镜头Compare | 正式Trace仅Recipe；三类视口、Compare及旧图身份、Draft、拾取/Gizmo、交互失效链待接入。 |
+| 5 | Trace缩略图及批量生产 | 光栅缩略调度/缓存和单Recipe CLI已有；Trace producer、source×recipe批量、结果清单/隔离及100图门待补。 |
+| 6 | 独立Bake | Project事务/资源基础可复用；UV表面、AO/辐照度、结果资源、原子绑定、光栅消费与保存重开专用链未实施。 |
+
+近期事实分别见[五项修复](path-tracing-audit-fixes-2026-10-18.md)、
+[极小几何修复](path-tracing-scale-fix-2026-10-18.md)、
+[阴影端点修复与当前验收](path-tracing-shadow-endpoint-2026-10-18.md)。
+当前正式入口限制同时见[Editor README](../../app/cell_editor/README.md#渲染配方作者编辑)。
 
 ## 当前阶段概况
 

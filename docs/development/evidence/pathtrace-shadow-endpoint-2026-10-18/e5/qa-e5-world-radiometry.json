@@ -1,0 +1,23 @@
+{
+  "label": "qa-e5-world-radiometry",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_radiometry",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 16.19043207168579,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e5-world-radiometry.log",
+  "sha256": "eff82f4a5bcee889ff4d017bd1cbe9a8e751497463190352de6fd1c77f883110",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

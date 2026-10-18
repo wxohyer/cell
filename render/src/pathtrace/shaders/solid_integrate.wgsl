@@ -32,6 +32,48 @@ fn shadow_triangle_points(triangle:Triangle)->ShadowQTriangle {
  for(var i=0u;i<3u;i++) {result[i]=shadow_q_point(triangle.positions[i].xyz);}
  return result;
 }
+fn shadow_forward_points(ray:Ray,source:ShadowQTriangle)->ShadowQTriangle {
+ var result:ShadowQTriangle;
+ for(var i=0u;i<3u;i++) {result[i]=shadow_transform_point(ray.shadow_forward_rows,source[i]);}
+ return result;
+}
+fn shadow_float_down(value:f32)->f32 {
+ if value==0.0 {return bitcast<f32>(0x80000001u);}
+ let bits=bitcast<u32>(value);
+ return bitcast<f32>(select(bits+1u,bits-1u,value>0.0));
+}
+fn shadow_float_up(value:f32)->f32 {
+ if value==0.0 {return bitcast<f32>(1u);}
+ let bits=bitcast<u32>(value);
+ return bitcast<f32>(select(bits-1u,bits+1u,value>0.0));
+}
+fn shadow_q_lower(value:vec2<f32>)->f32 {
+ if value.y<0.0 {return shadow_float_down(value.x);}
+ return value.x;
+}
+fn shadow_q_upper(value:vec2<f32>)->f32 {
+ if value.y>0.0 {return shadow_float_up(value.x);}
+ return value.x;
+}
+// Directed bounds of a packed forward affine box. Each product/add has two
+// f32 inputs and an observed q residual before rounding outward. This is only
+// broadphase enclosure, never a primitive/endpoint tolerance or a shorter ray.
+fn shadow_forward_bounds(ray:Ray,node:BvhNode)->array<ShadowQPoint,2> {
+ var lower:ShadowQPoint;var upper:ShadowQPoint;
+ for(var axis=0u;axis<3u;axis++) {
+  let row=ray.shadow_forward_rows[axis];var lo=row.w;var hi=row.w;
+  for(var component=0u;component<3u;component++) {
+   let a=select(node.minimum[component],node.maximum[component],row[component]<0.0);
+   let b=select(node.maximum[component],node.minimum[component],row[component]<0.0);
+   let product_lo=solid_qmul(solid_q(row[component]),solid_q(a));
+   let product_hi=solid_qmul(solid_q(row[component]),solid_q(b));
+   lo=shadow_q_lower(solid_qadd(solid_q(lo),solid_q(shadow_q_lower(product_lo))));
+   hi=shadow_q_upper(solid_qadd(solid_q(hi),solid_q(shadow_q_upper(product_hi))));
+  }
+  lower[axis]=solid_q(lo);upper[axis]=solid_q(hi);
+ }
+ return array<ShadowQPoint,2>(lower,upper);
+}
 fn shadow_segment_limit(ray:Ray,maximum:f32)->vec2<f32> {
  // Original finite query uses exactly tau=1. Do not round an endpoint through
  // normalized direction*distance, or shrink it by an ULP/epsilon band.
@@ -42,14 +84,16 @@ fn shadow_segment_box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
  if !shadow_q_point_finite(ray.shadow_origin_q) || !shadow_q_point_finite(ray.shadow_endpoint_q) {
   shadow_query_fault|=16u;return -1.0;
  }
- let magnitude=max(shadow_q_magnitude(ray.shadow_origin_q),max(shadow_q_magnitude(ray.shadow_endpoint_q),max(max_abs3(node.minimum.xyz),max_abs3(node.maximum.xyz))));
+ let bounds=shadow_forward_bounds(ray,node);
+ if !shadow_q_point_finite(bounds[0]) || !shadow_q_point_finite(bounds[1]) {shadow_query_fault|=16u;return -1.0;}
+ let magnitude=max(shadow_q_magnitude(ray.shadow_origin_q),max(shadow_q_magnitude(ray.shadow_endpoint_q),max(shadow_q_magnitude(bounds[0]),shadow_q_magnitude(bounds[1]))));
  let divisor=geometry_scale(magnitude);
  let origin=shadow_q_scaled(ray.shadow_origin_q,divisor);
  let endpoint=shadow_q_scaled(ray.shadow_endpoint_q,divisor);
  let direction=shadow_q_difference(endpoint,origin);
  var near=solid_q(0.0);var far=shadow_segment_limit(ray,maximum);
  for(var axis=0u;axis<3u;axis++) {
-  let lower=solid_q(node.minimum[axis]/divisor);let upper=solid_q(node.maximum[axis]/divisor);
+  let lower=bounds[0][axis]/divisor;let upper=bounds[1][axis]/divisor;
   let origin_lower=solid_qsign(solid_qsub(origin[axis],lower));let origin_upper=solid_qsign(solid_qsub(origin[axis],upper));
   let end_lower=solid_qsign(solid_qsub(endpoint[axis],lower));let end_upper=solid_qsign(solid_qsub(endpoint[axis],upper));
   if (origin_lower<0 && end_lower<0) || (origin_upper>0 && end_upper>0) {return -1.0;}
@@ -90,7 +134,8 @@ fn shadow_q_plane_distance(origin:ShadowQPoint,direction:ShadowQPoint,points:Sha
  }
  return SolidPlaneDistance(numerator,denominator);
 }
-fn shadow_segment_triangle_hit(ray:Ray,source:ShadowQTriangle,source_index:u32,maximum:f32,double_sided:u32,allow_zero:bool)->vec3<f32> {
+fn shadow_segment_triangle_hit(ray:Ray,local_source:ShadowQTriangle,source_index:u32,maximum:f32,double_sided:u32,allow_zero:bool)->vec3<f32> {
+ let source=shadow_forward_points(ray,local_source);
  var magnitude=max(shadow_q_magnitude(ray.shadow_origin_q),shadow_q_magnitude(ray.shadow_endpoint_q));
  for(var i=0u;i<3u;i++) {
   if !shadow_q_point_finite(source[i]) {shadow_query_fault|=16u;return vec3<f32>(-1.0);}
@@ -101,7 +146,10 @@ fn shadow_segment_triangle_hit(ray:Ray,source:ShadowQTriangle,source_index:u32,m
  let origin=shadow_q_scaled(ray.shadow_origin_q,divisor);let endpoint=shadow_q_scaled(ray.shadow_endpoint_q,divisor);
  let direction=shadow_q_difference(endpoint,origin);var points:ShadowQTriangle;
  for(var i=0u;i<3u;i++) {points[i]=shadow_q_scaled(source[i],divisor);}
- let plane=shadow_q_plane_distance(origin,direction,points);
+ var plane=shadow_q_plane_distance(origin,direction,points);
+ // Preserve authored local culling/outward orientation under a mirrored
+ // forward transform, matching the existing inverse-transpose normal policy.
+ if ray.shadow_mirrored!=0u {plane.numerator=-plane.numerator;plane.denominator=-plane.denominator;}
  if !shadow_q_finite(plane.numerator) || !shadow_q_finite(plane.denominator) {shadow_query_fault|=16u;return vec3<f32>(-1.0);}
  let crossing=solid_qsign(plane.denominator);
  if crossing==0 || (double_sided==0u && crossing>=0) {return vec3<f32>(-1.0);}
@@ -126,9 +174,10 @@ fn shadow_segment_triangle_hit(ray:Ray,source:ShadowQTriangle,source_index:u32,m
   let triangle=triangles[source_index];let edge=select(select(2u,1u,s1==0),0u,s0==0);
   let tags=vec3<f32>(triangle.positions[1].w,triangle.positions[2].w,triangle.normals[1].w);
   if tags[edge]>0.0 {
-   var adjacent=shadow_triangle_points(triangles[u32(tags[edge])-1u]);
+   var adjacent=shadow_forward_points(ray,shadow_triangle_points(triangles[u32(tags[edge])-1u]));
    for(var i=0u;i<3u;i++) {adjacent[i]=shadow_q_scaled(adjacent[i],divisor);}
-   let other=solid_qsign(shadow_q_plane_distance(origin,direction,adjacent).denominator);
+   var other=solid_qsign(shadow_q_plane_distance(origin,direction,adjacent).denominator);
+   if ray.shadow_mirrored!=0u {other=-other;}
    if (crossing<0 && other>=0) || (crossing>0 && other<=0) {return vec3<f32>(-1.0);}
   }
  }
@@ -210,13 +259,15 @@ fn solid_scaled_triangle(source:Triangle,divisor:f32)->Triangle {
 }
 fn solid_crossing_distance(ray:Ray,tri:Triangle)->SolidPlaneDistance {
  if ray.shadow_endpoint_light!=NONE {
-  var points=shadow_triangle_points(tri);
+  var points=shadow_forward_points(ray,shadow_triangle_points(tri));
   var magnitude=max(shadow_q_magnitude(ray.shadow_origin_q),shadow_q_magnitude(ray.shadow_endpoint_q));
   for(var i=0u;i<3u;i++) {magnitude=max(magnitude,shadow_q_magnitude(points[i]));}
   let divisor=geometry_scale(magnitude);
   let origin=shadow_q_scaled(ray.shadow_origin_q,divisor);let endpoint=shadow_q_scaled(ray.shadow_endpoint_q,divisor);
   for(var i=0u;i<3u;i++) {points[i]=shadow_q_scaled(points[i],divisor);}
-  return shadow_q_plane_distance(origin,shadow_q_difference(endpoint,origin),points);
+  var plane=shadow_q_plane_distance(origin,shadow_q_difference(endpoint,origin),points);
+  if ray.shadow_mirrored!=0u {plane.numerator=-plane.numerator;plane.denominator=-plane.denominator;}
+  return plane;
  }
  let e1=tri.positions[1].xyz-tri.positions[0].xyz;let e2=tri.positions[2].xyz-tri.positions[0].xyz;
  if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {

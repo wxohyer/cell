@@ -15,6 +15,6 @@ cell_runtime = { workspace = true }
 cell_id = { workspace = true }
 
 cell_ui = { workspace = true, optional = true }
-cell_ui_eui = { path = "../eui", optional = true }
+cell_ui_eui = { workspace = true, optional = true }
 eui = { path = "../eui", optional = true }
 math = { path = "../math", optional = true }

@@ -1,0 +1,124 @@
+{
+  "schema_id": "cell.model",
+  "schema_version": 1,
+  "data": {
+    "kind": "model",
+    "value": {
+      "coordinates": "right_handed_y_up_meters",
+      "blocks": [
+        {
+          "role": "geometry/0",
+          "blob": "blob:dfb92b917a1a9b76934d375ef68c2dd7d02ca45bfaa79f3b8738f5b2432be977",
+          "len": 48
+        },
+        {
+          "role": "geometry/1",
+          "blob": "blob:796f0b940d4268e7d9ccbd67f52dca773c768e372dae64d3c1b1caf59e6c8247",
+          "len": 48
+        },
+        {
+          "role": "geometry/2",
+          "blob": "blob:fe78c65211dd0b56a97024fb61111e686ef1fe054aa132ba58e2891ac496f1ee",
+          "len": 24
+        }
+      ],
+      "nodes": [
+        {
+          "id": "01a14da3-7398-7140-84a0-71407376242d",
+          "name": "ScaleTiny",
+          "parent": null,
+          "transform": {
+            "translation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "scale": [
+              999999999999999.9,
+              999999999999999.9,
+              999999999999999.9
+            ]
+          },
+          "mesh": "01a14da3-7398-7140-84a0-713e324ed201"
+        }
+      ],
+      "meshes": [
+        {
+          "id": "01a14da3-7398-7140-84a0-713e324ed201",
+          "primitives": [
+            {
+              "id": "01a14da3-7398-7140-84a0-7156b4e0b982",
+              "positions": {
+                "format": "f32x3",
+                "count": 4,
+                "stride": 12,
+                "chunks": [
+                  {
+                    "role": "geometry/0",
+                    "offset": 0,
+                    "len": 48
+                  }
+                ]
+              },
+              "normals": {
+                "format": "f32x3",
+                "count": 4,
+                "stride": 12,
+                "chunks": [
+                  {
+                    "role": "geometry/1",
+                    "offset": 0,
+                    "len": 48
+                  }
+                ]
+              },
+              "tangents": null,
+              "texcoords": [],
+              "colors": null,
+              "indices": {
+                "format": "u32",
+                "count": 6,
+                "stride": 4,
+                "chunks": [
+                  {
+                    "role": "geometry/2",
+                    "offset": 0,
+                    "len": 24
+                  }
+                ]
+              },
+              "material_slot": "01a14da3-739a-73f0-81e3-7f2c9b1d55e4",
+              "bounds": {
+                "min": [
+                  -1.0000000036274937e-15,
+                  -1.0000000036274937e-15,
+                  0.0
+                ],
+                "max": [
+                  1.0000000036274937e-15,
+                  1.0000000036274937e-15,
+                  0.0
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "material_slots": [
+        {
+          "id": "01a14da3-739a-73f0-81e3-7f2c9b1d55e4",
+          "material": {
+            "asset": "asset:71e8d6f3-ea18-5382-abb8-23bc5fbc25c7",
+            "revision": null
+          }
+        }
+      ]
+    }
+  }
+}

@@ -9,9 +9,9 @@
 
 | 阶段 | 范围 | 状态 |
 | --- | --- | --- |
-| G1 | 普通/闭介质求交、几何法线、UV微分尺度处理 | 普通真实20图及91数值案例通过；闭介质整场景在G3收尾 |
-| G2 | 发光面采样和命中PDF使用同一几何法线 | 两ABI实际NEE/MIS/PDF及原镜面门通过 |
-| G3 | 原数值门、共享Web编译、实际应用和最终证据 | 待验收 |
+| G1 | 普通/闭介质求交、几何法线、UV微分尺度处理 | 已提交 `12db4978`；闭介质整场景在G3收尾 |
+| G2 | 发光面采样和命中PDF使用同一几何法线 | 已提交 `e2f3793b` |
+| G3 | 原数值门、共享Web编译、实际应用和最终证据 | 全部所列回归、Native及独立QA通过 |
 
 本机生成物位于 `/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18`，构建复用
 `/Volumes/App/codex/cell/build-cache`。全部Cargo操作使用1.99.0工具链与锁定依赖。
@@ -85,3 +85,64 @@ cos=1/sqrt3有明确余量，独立积分同步该几何，原门未放宽。后
 NEE可见性，当前不据本轮通过宣称任意面积光源可见性正确。
 
 [G2修前/修后日志、积分与PDF收据](evidence/pathtrace-scale-fix-2026-10-18/g2/archive-manifest.json)。
+
+## G3 调用闭合与最终验收
+
+最终只读审查补齐两处外部plane-distance调用：known-owner零距离边界过滤，以及
+SSS直接连接穿越的介质栈更新，均改为`solid_crossing_distance`。源断言禁止这些位置
+回退到raw算式；普通域仍返回原q计算。全shader搜索的raw调用只剩Solid内部已同尺度
+求解及wrapper普通分支。91行实际GPU探针追加正/零/负plane t、numerator/denominator
+符号、非平行有限非零分母和UV微分，独立f64 oracle通过。UV参考用平面投影/Gram求解，
+没有镜像生产cross算法；两ABI全部输出字节相同。
+
+冻结源的库回归241通过/16忽略；新增两个target的解析/数值fixture及实际GPU通过。
+实际历史4场景×2ABI的完整前80字段零ULP通过；包含count2、finite、受光和非空guides。
+feature-off与共享wasm32编译通过，Web使用既有`Cell-raytrace-wasm-target`缓存，通用runner
+默认target字段不代表Web实际cache。本轮没有重建/运行浏览器应用，旧Web页面不代表此候选。
+
+Native沿正式helper-pinned流程打包。独立QA项目复制自上轮GUI项目；旧活跃lease随拷贝
+保留后，正常退出旧应用，经正式重开恢复，没有手动删lease或改author JSON。
+经GUI导入`ScaleTiny.glb`、绑定/Apply/Save，正常Quit并用最终源重启，再次完成16/16SPP，
+绿色发光面可见；模型正文和blob确认原局部顶点约1e-15、node scale约1e15未被烘焙。
+保存的精确asset/revision与新导入sidecar匹配。初次最终打包因测试文件在构建中变化而
+被source freeze检查拒绝，冻结后重建成功；以最后sealed构建及源SHA为准。
+
+按用户要求独立启动GPT-6.1 Sol轻度测试代理：两个新target普通CPU门共2通过/5忽略；
+5忽略不算其GPU通过。代理另用computer use真实切换光栅→光追，观察5/16到16/16及
+可见绿色面，未改作者值。结果已转发给三名实现负责人，均无需回修。
+[独立QA报告](evidence/pathtrace-scale-fix-2026-10-18/g3/qa-agent-report.md)记录其明确范围。
+
+最终源码的原SSS白炉、吸收、散射、前向/后向各向异性和混合权重共12作业通过，
+各16²/256SPP、actual samples256、invalid/diagnostic0和错误scopes空，原白炉.015及
+Beer/独立analog-walk .012门保持。12份RGBA与补SSS外部调用之前的普通场景逐字节相同。
+这证明既有普通SSS质量门保持；没有据此声称已实际拍摄tiny-local SSS专用端到端场景。
+
+随后的tiny-local闭玻璃壳五尺度×两ABI共10图通过；仅使用正式允许的Beauty。
+所有主射线normal guide为+Z、有效非空，单位白环境无吸收的输出保持单位radiance，
+invalid/diagnostic0；各表达的RGBA差0，避免将全白miss当作透射通过。更早混合场景
+的10图覆盖全场景Solid specialization下的普通tiny三角形，亦全部通过。
+
+完整SSS运行约651.5秒，后续复用同源管线的闭壳运行约15.0秒。实际曾观察到Metal
+编译服务持续工作，但没有独立阶段计时和旧版冷缓存对照，不将总时长等同纯编译耗时，
+也不宣称本轮已完成冷编译优化或性能对比。所有截图/原始读回留在本机目录并有完整SHA索引。
+
+[G3收据、独立QA、最终Native源身份及截图](evidence/pathtrace-scale-fix-2026-10-18/g3/archive-manifest.json)。
+
+## 后续数值验证里程碑
+
+| 项目 | 当前状态 | 退出条件 |
+| --- | --- | --- |
+| 宽角mesh emitter阴影端点 | 本轮出现独立候选，尚未单独修复 | 固定blocker事件复现，独立面积积分与NEE/BSDF一致性，避免法线offset自遮挡 |
+| 更广极端形状/平台 | 均匀尺度以外未授通用支持 | 大本地偏移、极端非均匀/skinny、subnormal与更多后端独立资格/诊断验证 |
+| 闭介质冷编译 | 观察到较长等待，无旧版对照 | 同设备/配置/冷缓存基准，评估单调用wrapper结构，不以未测优化失效当前正确性证据 |
+
+手动回归使用新的输出目录：
+
+```sh
+CELL_PATHTRACE_SCALE_CAPTURE_DIR=/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/new-opaque \
+cargo test --locked --offline -p render --features pathtrace --example pathtrace_scaled_geometry -- --ignored --test-threads=1
+
+CELL_PATHTRACE_SCALE_CLOSED=1 CELL_PATHTRACE_SCALE_GLASS=1 \
+CELL_PATHTRACE_SCALE_CAPTURE_DIR=/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/new-glass \
+cargo run --locked --offline -p render --features pathtrace --example pathtrace_scaled_geometry
+```

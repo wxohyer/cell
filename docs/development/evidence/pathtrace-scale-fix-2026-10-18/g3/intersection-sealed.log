@@ -1,0 +1,10 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.50s
+     Running tests/pathtrace_scaled_intersection.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_scaled_intersection-59cc520f3ba574d3)
+
+running 2 tests
+test scaled_intersection_and_geometric_normal_gpu_match_f64_and_ordinary_bits ... ok
+test scaled_intersection_probe_validates_both_abis_and_f64_fixture_contract ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+

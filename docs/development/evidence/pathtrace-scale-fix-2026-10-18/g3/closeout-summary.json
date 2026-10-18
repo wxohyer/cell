@@ -1,0 +1,11 @@
+{
+  "final_checks": "g3-close-checks.json",
+  "all_final_checks_passed": true,
+  "earlier_format_attempt": "g3-final diff exit2 was a documentation blank line at EOF; corrected and preserved, no code/test gate failed",
+  "final_production_files": [
+    "render/src/pathtrace/shaders/trace.wgsl",
+    "render/src/pathtrace/shaders/solid_integrate.wgsl",
+    "render/src/pathtrace/shaders/subsurface.wgsl"
+  ],
+  "independent_qa": "qa-agent-report.md"
+}

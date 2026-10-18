@@ -1,0 +1,9 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.96s
+     Running tests/pathtrace_subsurface_jobs.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_subsurface_jobs-f368c08c7b6bc66a)
+
+running 1 test
+test subsurface_white_furnace_absorption_and_weight_jobs_two_abis ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 647.79s
+

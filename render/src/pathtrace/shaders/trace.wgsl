@@ -303,7 +303,7 @@ fn accepted_triangle_interval(ray:Ray,triangle_index:u32,material_index:u32,visi
             }
         } else {candidate=solid_triangle_hit(ray,triangle_index,maximum,visibility.double_sided,true);}
         if candidate.x==0.0 {
-            let tri=triangles[triangle_index];let entering=solid_qsign(solid_plane_distance(ray,tri).denominator)<0;
+            let tri=triangles[triangle_index];let entering=solid_qsign(solid_crossing_distance(ray,tri).denominator)<0;
             // At a known boundary origin, only a crossing from the current
             // owner-side is an event. Positive-distance mismatches still fail.
             if entering==solid_origin_inside {return vec3<f32>(-1.0);}

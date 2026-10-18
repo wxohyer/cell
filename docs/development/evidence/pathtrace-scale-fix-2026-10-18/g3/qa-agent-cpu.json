@@ -1,0 +1,25 @@
+{
+  "label": "qa-agent-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_scaled_intersection",
+    "--test",
+    "pathtrace_scaled_emission",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 1.413809061050415,
+  "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/qa-agent-cpu.log",
+  "sha256": "a1e7fe8341280e009fecdcff6460bac1e172166799f6a138ffdd03c4fa58dbd2",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -2,7 +2,7 @@
 //! Numerical probes appended to both complete production shader sources.
 //! Input rows are test storage, not the production scene ABI. The actual Job
 //! upload/traversal regression is separate; this probe exercises production
-//! scaled_triangle_hit/geometric_normal against an independent f64 oracle.
+//! scaled_triangle_hit/geometric_normal/solid_crossing_distance and plane_bary against f64 oracles.
 use render::pathtrace::{TraceAbi, shader_sources_for_abi};
 use sha2::{Digest, Sha256};
 use wgpu::util::DeviceExt;
@@ -26,6 +26,7 @@ fn original_hit(a:vec3<f32>,b:vec3<f32>,d:vec3<f32>,v:vec3<f32>,maximum:f32,doub
 }
 @compute @workgroup_size(64)
 fn scale_probe_main(@builtin(global_invocation_id) id:vec3<u32>) {
+ solid_lane_index=id.x%64u;
  if id.x>=arrayLength(&scale_cases) {return;}
  let c=scale_cases[id.x];let both=u32(c.delta.w);
  var a=c.e1.xyz;var b=c.e2.xyz;var d=c.delta.xyz;var v=c.direction.xyz;
@@ -40,9 +41,18 @@ fn scale_probe_main(@builtin(global_invocation_id) id:vec3<u32>) {
  let normal=geometric_normal(inst,c.e1.xyz,c.e2.xyz);
  let old=original_hit(c.e1.xyz,c.e2.xyz,c.delta.xyz,c.direction.xyz,c.e1.w,both);
  let old_normal=safe_normalize(vector(inst.normal,cross(c.e1.xyz,c.e2.xyz)));
- let i=4u*id.x;
+ var tri:Triangle;
+ tri.positions[0]=vec4<f32>(0.0);tri.positions[1]=vec4<f32>(c.e1.xyz,0.0);tri.positions[2]=vec4<f32>(c.e2.xyz,0.0);
+ let crossing=solid_crossing_distance(point_ray(c.delta.xyz,c.direction.xyz,0u),tri);
+ let denominator_sign=solid_qsign(crossing.denominator);
+ var plane_t=0.0;
+ if denominator_sign!=0 {plane_t=solid_qdiv(crossing.numerator,crossing.denominator).x;}
+ let bary=plane_bary(tri,c.delta.xyz,c.direction.xyz);
+ let i=6u*id.x;
  scale_output[i]=vec4<f32>(hit,0.0);scale_output[i+1u]=vec4<f32>(normal,0.0);
  scale_output[i+2u]=vec4<f32>(old,0.0);scale_output[i+3u]=vec4<f32>(old_normal,0.0);
+ scale_output[i+4u]=vec4<f32>(plane_t,f32(denominator_sign),f32(solid_qsign(crossing.numerator)),crossing.denominator.x+crossing.denominator.y);
+ scale_output[i+5u]=vec4<f32>(bary,0.0);
 }
 "#;
 #[repr(C)]
@@ -98,6 +108,48 @@ fn oracle_normal(c: &Input) -> [f64; 3] {
     } else {
         transformed.map(|v| v / length)
     }
+}
+// Plane crossing has no sidedness, positive-t or maximum clipping: even a
+// rejected opaque hit must preserve the denominator sign at an owner boundary.
+fn oracle_crossing(c: &Input) -> (Option<f64>, f64, f64) {
+    let normal = cross(xyz(c.e1), xyz(c.e2));
+    let numerator = -dot(normal, xyz(c.delta));
+    let denominator = dot(normal, xyz(c.direction));
+    let sign = |value: f64| {
+        if value > 0. {
+            1.
+        } else if value < 0. {
+            -1.
+        } else {
+            0.
+        }
+    };
+    (
+        (denominator != 0.).then(|| numerator / denominator),
+        sign(denominator),
+        sign(numerator),
+    )
+}
+// Independent f64 plane projection followed by a Gram-matrix solve; unlike
+// triangle clipping, UV footprints remain valid outside the face and at t <= 0.
+fn oracle_plane_bary(c: &Input) -> Option<[f64; 2]> {
+    let (t, _, _) = oracle_crossing(c);
+    let t = t?;
+    let a = xyz(c.e1);
+    let b = xyz(c.e2);
+    let origin = xyz(c.delta);
+    let direction = xyz(c.direction);
+    let point = std::array::from_fn(|i| origin[i] + t * direction[i]);
+    let aa = dot(a, a);
+    let ab = dot(a, b);
+    let bb = dot(b, b);
+    let ap = dot(a, point);
+    let bp = dot(b, point);
+    let determinant = aa * bb - ab * ab;
+    Some([
+        (ap * bb - bp * ab) / determinant,
+        (bp * aa - ap * ab) / determinant,
+    ])
 }
 fn fixtures() -> Vec<Case> {
     let mut cases = Vec::new();
@@ -190,6 +242,21 @@ fn source(abi: TraceAbi) -> String {
 #[test]
 fn scaled_intersection_probe_validates_both_abis_and_f64_fixture_contract() {
     assert_eq!(std::mem::size_of::<Input>(), 112);
+    let trace = include_str!("../src/pathtrace/shaders/trace.wgsl");
+    let interval = trace
+        .split("fn accepted_triangle_interval(")
+        .nth(1)
+        .unwrap()
+        .split("fn trace_blas(")
+        .next()
+        .unwrap();
+    assert!(interval.contains("if candidate.x==0.0"));
+    assert!(interval.contains("solid_crossing_distance(ray,tri).denominator"));
+    assert!(!interval.contains("solid_plane_distance(ray,tri).denominator"));
+    assert!(!trace.contains("solid_plane_distance("));
+    let sss = include_str!("../src/pathtrace/shaders/subsurface.wgsl");
+    assert!(sss.contains("solid_crossing_distance(local_ray(ray,instance),face).denominator"));
+    assert!(!sss.contains("solid_plane_distance("));
     for c in fixtures() {
         let hit = oracle_hit(&c.input);
         if c.name.ends_with("front-single")
@@ -201,6 +268,29 @@ fn scaled_intersection_probe_validates_both_abis_and_f64_fixture_contract() {
         } else {
             assert!(hit.is_none(), "{}", c.name);
         }
+        let (plane_t, denominator_sign, _) = oracle_crossing(&c.input);
+        if c.name.ends_with("parallel") {
+            assert_eq!(plane_t, None);
+            assert_eq!(denominator_sign, 0.);
+        } else {
+            let expected_t = if c.name.ends_with("zero-t") {
+                0.
+            } else if c.name.ends_with("negative-t") {
+                -1.
+            } else {
+                1.
+            };
+            assert_eq!(plane_t, Some(expected_t), "{}", c.name);
+            assert_ne!(denominator_sign, 0.);
+        }
+        let expected_bary = if c.name.ends_with("parallel") {
+            None
+        } else if c.name.ends_with("outside") {
+            Some([1.25, 0.25])
+        } else {
+            Some([0.25, 0.25])
+        };
+        assert_eq!(oracle_plane_bary(&c.input), expected_bary, "{}", c.name);
         let n = oracle_normal(&c.input);
         assert!((dot(n, n) - 1.).abs() < 1e-14, "{}", c.name);
     }
@@ -231,17 +321,19 @@ fn scaled_intersection_and_geometric_normal_gpu_match_f64_and_ordinary_bits() {
         .iter()
         .map(|case| {
             format!(
-                "{}\t{}\t{:?}\t{:?}\n",
+                "{}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\n",
                 case.name,
                 case.ordinary,
                 oracle_hit(&case.input),
-                oracle_normal(&case.input)
+                oracle_normal(&case.input),
+                oracle_crossing(&case.input),
+                oracle_plane_bary(&case.input)
             )
         })
         .collect::<String>();
     std::fs::write(
         output.join("cases.txt"),
-        format!("name\tordinary_bits\texpected_hit(t,u,v)\texpected_normal(x,y,z)\n{expected}"),
+        format!("name\tordinary_bits\texpected_hit(t,u,v)\texpected_normal(x,y,z)\tcrossing(t,den_sign,num_sign)\tplane_bary(u,v)\n{expected}"),
     )
     .unwrap();
     pollster::block_on(async {
@@ -263,7 +355,7 @@ fn scaled_intersection_and_geometric_normal_gpu_match_f64_and_ordinary_bits() {
                 contents: bytemuck::cast_slice(&inputs),
                 usage: wgpu::BufferUsages::STORAGE,
             });
-            let size = (cases.len() * 64) as u64;
+            let size = (cases.len() * 96) as u64;
             let data = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size,
@@ -366,7 +458,7 @@ fn scaled_intersection_and_geometric_normal_gpu_match_f64_and_ordinary_bits() {
                 .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
                 .collect();
             for (i, c) in cases.iter().enumerate() {
-                let row = &values[i * 16..i * 16 + 16];
+                let row = &values[i * 24..i * 24 + 24];
                 match oracle_hit(&c.input) {
                     Some(expected) => {
                         for k in 0..3 {
@@ -385,6 +477,59 @@ fn scaled_intersection_and_geometric_normal_gpu_match_f64_and_ordinary_bits() {
                     assert!(
                         row[4 + k].is_finite() && (f64::from(row[4 + k]) - normal[k]).abs() < 2e-6,
                         "{abi:?}/{} normal {row:?}",
+                        c.name
+                    );
+                }
+                let (plane_t, denominator_sign, numerator_sign) = oracle_crossing(&c.input);
+                assert_eq!(
+                    f64::from(row[17]),
+                    denominator_sign,
+                    "{abi:?}/{} crossing denominator sign",
+                    c.name
+                );
+                assert_eq!(
+                    f64::from(row[18]),
+                    numerator_sign,
+                    "{abi:?}/{} crossing numerator sign",
+                    c.name
+                );
+                assert!(
+                    row[19].is_finite(),
+                    "{abi:?}/{} crossing denominator",
+                    c.name
+                );
+                if let Some(expected_t) = plane_t {
+                    assert!(
+                        row[19] != 0. && f64::from(row[19]).signum() == denominator_sign,
+                        "{abi:?}/{} crossing denominator lost range",
+                        c.name
+                    );
+                    assert!(
+                        row[16].is_finite() && (f64::from(row[16]) - expected_t).abs() < 2e-6,
+                        "{abi:?}/{} crossing t {} != {expected_t}",
+                        c.name,
+                        row[16]
+                    );
+                } else {
+                    assert_eq!(row[19], 0., "{abi:?}/{} parallel denominator", c.name);
+                    assert_eq!(row[16], 0., "{abi:?}/{} parallel t sentinel", c.name);
+                }
+                if let Some(expected_uv) = oracle_plane_bary(&c.input) {
+                    assert_eq!(row[22], 1., "{abi:?}/{} plane bary valid", c.name);
+                    for k in 0..2 {
+                        assert!(
+                            row[20 + k].is_finite()
+                                && (f64::from(row[20 + k]) - expected_uv[k]).abs() < 2e-6,
+                            "{abi:?}/{} plane bary {:?} != {expected_uv:?}",
+                            c.name,
+                            &row[20..23]
+                        );
+                    }
+                } else {
+                    assert_eq!(
+                        &row[20..23],
+                        &[0.; 3],
+                        "{abi:?}/{} parallel plane bary",
                         c.name
                     );
                 }

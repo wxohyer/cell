@@ -1,0 +1,139 @@
+{
+  "test": "original subsurface_white_furnace_absorption_and_weight_jobs_two_abis",
+  "spp": 256,
+  "gates": "unchanged white .015, Beer/walk reference absolute .012",
+  "results": {
+    "Compact4": {
+      "scopes": "(None, None, None); uncaptured=[]",
+      "cases": {
+        "absorb": {
+          "rgb_mean": [
+            0.13521942106308416,
+            0.3675644702743739,
+            0.6060113452840596
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "abfec7e9160d2c0eb12859b399b9673ff46b42527c9250d0c2f3fa55fd50f170"
+        },
+        "backward": {
+          "rgb_mean": [
+            0.8126507324632257,
+            0.5657181211281568,
+            0.3377057446632534
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "21fae9ecd896169ffed8c5b92dc55321a6b6555acdafe6d33ef1b07b5ff8fdd5"
+        },
+        "forward": {
+          "rgb_mean": [
+            0.8129067628178746,
+            0.540687815984711,
+            0.2972104811342433
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "b1482cedf7c4cc2095970a6a11258d0dc49a38a4d5e9b1dcb72f49c8660efc96"
+        },
+        "mixed": {
+          "rgb_mean": [
+            0.8561752131208777,
+            0.6247384038288146,
+            0.3564778931904584
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "26dc7484346794107cf7aa025a0e40b34422318664d4e352fbcc02dfa41bc8a8"
+        },
+        "scatter": {
+          "rgb_mean": [
+            0.8117972530890256,
+            0.5496084950864315,
+            0.31292325514368713
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "6224f24b390e0eb993e76737bc1e4e774765e56d519e4938b48c991fac1e8e93"
+        },
+        "white": {
+          "rgb_mean": [
+            0.9997474544215947,
+            0.9997474544215947,
+            0.9997474544215947
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "d347eb3c7a9fb435b8f6dc48cc4559c1153adff46ab1227b4a25eb28706217a9"
+        }
+      }
+    },
+    "Extended8": {
+      "scopes": "(None, None, None); uncaptured=[]",
+      "cases": {
+        "absorb": {
+          "rgb_mean": [
+            0.13521942106308416,
+            0.3675644702743739,
+            0.6060113452840596
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "abfec7e9160d2c0eb12859b399b9673ff46b42527c9250d0c2f3fa55fd50f170"
+        },
+        "backward": {
+          "rgb_mean": [
+            0.8126507324632257,
+            0.5657181211281568,
+            0.3377057446632534
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "21fae9ecd896169ffed8c5b92dc55321a6b6555acdafe6d33ef1b07b5ff8fdd5"
+        },
+        "forward": {
+          "rgb_mean": [
+            0.8129067628178746,
+            0.540687815984711,
+            0.2972104811342433
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "b1482cedf7c4cc2095970a6a11258d0dc49a38a4d5e9b1dcb72f49c8660efc96"
+        },
+        "mixed": {
+          "rgb_mean": [
+            0.8561752131208777,
+            0.6247384038288146,
+            0.3564778931904584
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "26dc7484346794107cf7aa025a0e40b34422318664d4e352fbcc02dfa41bc8a8"
+        },
+        "scatter": {
+          "rgb_mean": [
+            0.8117972530890256,
+            0.5496084950864315,
+            0.31292325514368713
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "6224f24b390e0eb993e76737bc1e4e774765e56d519e4938b48c991fac1e8e93"
+        },
+        "white": {
+          "rgb_mean": [
+            0.9997474544215947,
+            0.9997474544215947,
+            0.9997474544215947
+          ],
+          "diagnostics": "invalid=0 completed_spp=256 sample_min=Some(256) sample_max=Some(256) max_bounces=32 diffuse_bounces=32 glossy_bounces=32 roulette_start=32\n",
+          "raw_sha256": "d347eb3c7a9fb435b8f6dc48cc4559c1153adff46ab1227b4a25eb28706217a9"
+        }
+      }
+    }
+  },
+  "ordinary_matches_before_last_sss_call": {
+    "Compact4/absorb": true,
+    "Compact4/backward": true,
+    "Compact4/forward": true,
+    "Compact4/mixed": true,
+    "Compact4/scatter": true,
+    "Compact4/white": true,
+    "Extended8/absorb": true,
+    "Extended8/backward": true,
+    "Extended8/forward": true,
+    "Extended8/mixed": true,
+    "Extended8/scatter": true,
+    "Extended8/white": true
+  }
+}

@@ -65,7 +65,7 @@ fn subsurface_connection(position:vec3<f32>,direction:vec3<f32>,distance:f32,end
   let instance=load_instance(hit.instance);let material=load_material(instance.header.y);
   if material.flags.z==0u {return SubsurfaceConnection(vec3<f32>(0.0),0u);}
   let face=triangles[hit.triangle];
-  let entering=solid_qsign(solid_plane_distance(local_ray(ray,instance),face).denominator)<0;
+  let entering=solid_qsign(solid_crossing_distance(local_ray(ray,instance),face).denominator)<0;
   var current_index=1.0;var target_index=1.0;
   if medium_count>0u {current_index=indices[medium_count-1u];}
   if entering {target_index=material.specular_color.w;}

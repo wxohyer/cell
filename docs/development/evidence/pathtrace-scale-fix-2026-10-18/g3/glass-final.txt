@@ -1,0 +1,27 @@
+64x64; SPP=8; seed=137; orthographic half-height=1.25; raw files use native little-endian floats/u32 on this host
+reference: local_scale=1e0; origin=[0.0, 0.0, 0.0]; bounds=[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]; triangles=12; instances=1; diagnostics=["Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.", "Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0."]
+binary-tiny: local_scale=8.881784e-16; origin=[0.0, 0.0, 0.0]; bounds=[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]; triangles=12; instances=1; diagnostics=["Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.", "Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0."]
+decimal-tiny: local_scale=1e-15; origin=[0.0, 0.0, 0.0]; bounds=[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]; triangles=12; instances=1; diagnostics=["Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.", "Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0."]
+binary-tinier: local_scale=8.271806e-25; origin=[0.0, 0.0, 0.0]; bounds=[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]; triangles=12; instances=1; diagnostics=["Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.", "Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0."]
+binary-large: local_scale=6.5536e4; origin=[0.0, 0.0, 0.0]; bounds=[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]; triangles=12; instances=1; diagnostics=["Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.", "Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0."]
+Compact4; exact_slots=4; adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+Compact4-beauty-reference: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Compact4-beauty-binary-tiny: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Compact4-beauty-binary-tiny: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Compact4-beauty-decimal-tiny: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Compact4-beauty-decimal-tiny: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Compact4-beauty-binary-tinier: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Compact4-beauty-binary-tinier: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Compact4-beauty-binary-large: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Compact4-beauty-binary-large: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Extended8; exact_slots=8; adapter=AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+Extended8-beauty-reference: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Extended8-beauty-binary-tiny: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Extended8-beauty-binary-tiny: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Extended8-beauty-decimal-tiny: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Extended8-beauty-decimal-tiny: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Extended8-beauty-binary-tinier: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Extended8-beauty-binary-tinier: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+Extended8-beauty-binary-large: covered=4096; interior_coverage=1; rgb_sum=12287.998477458954; finite=true; invalid=0; diagnostics=0x0
+Extended8-beauty-binary-large: comparison max_rgba_delta=0e0; pixels_over_1e-4=0
+failures=[]

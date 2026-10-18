@@ -1,0 +1,44 @@
+{
+  "source_head": "e2f3793be64fd53ce673a69e89576afe2232bb36",
+  "source_dirty": true,
+  "source_snapshot": {
+    "head": "e2f3793be64fd53ce673a69e89576afe2232bb36",
+    "status": " M render/src/pathtrace/shaders/subsurface.wgsl\n M render/src/pathtrace/shaders/trace.wgsl\n M render/tests/pathtrace_scaled_intersection.rs\n?? docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/\n",
+    "diff_sha256": "e17199a30aa53e2f82f655cd62667c2e85c4e89e554c73d5247b6bf6b0e8c0f5"
+  },
+  "profile": "debug",
+  "features": [
+    "pathtrace"
+  ],
+  "build_command": [
+    "cargo",
+    "build",
+    "--locked",
+    "-p",
+    "cell_editor",
+    "--features",
+    "pathtrace",
+    "--bin",
+    "cell_editor_desktop",
+    "--offline"
+  ],
+  "startup_environment": {
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/ScaleAudit.cell",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_USER_DATA_PATH": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/qa/native-user-data"
+  },
+  "built_at_utc": "2026-10-18T06:20:58.215280+00:00",
+  "native_function_helper": {
+    "policy": 1,
+    "relative_path": "../Helpers/cell-function-runner",
+    "sha256": "5802c5b31b0724d14ed5605b2067ecdeeca6af96cd866f4b77b047812aa9cf55"
+  },
+  "schema_version": 1,
+  "managed_by": "cell.package_macos_app",
+  "source_path": "/Volumes/App/worktrees/da29/Cell",
+  "bundle_id": "dev.cell.pathtrace.scale.fix",
+  "executable": "cell_editor_desktop",
+  "source_binary_sha256": "8124719df37773e646e8d629acba5eef4fcbadc4e2cdc9d34e059434c5253d2c",
+  "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+  "signing": "ad-hoc"
+}

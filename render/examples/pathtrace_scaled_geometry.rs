@@ -374,7 +374,10 @@ mod gpu_repro {
         ];
         let scenes: Vec<_> = variants.iter().map(|(_, scale)| scene(*scale)).collect();
         let mut report = format!(
-            "64x64; SPP={SPP}; seed={SEED}; orthographic half-height=1.25; raw files use native little-endian floats/u32 on this host\n"
+            "64x64; SPP={SPP}; seed={SEED}; camera={:?}; closed={}; glass={}; raw files use native little-endian floats/u32 on this host\n",
+            scenes[0].default_camera(),
+            std::env::var_os("CELL_PATHTRACE_SCALE_CLOSED").is_some(),
+            std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some()
         );
         for ((label, scale), prepared) in variants.iter().zip(&scenes) {
             writeln!(report, "{label}: local_scale={scale:e}; origin={:?}; bounds={:?}; triangles={}; instances={}; diagnostics={:?}",

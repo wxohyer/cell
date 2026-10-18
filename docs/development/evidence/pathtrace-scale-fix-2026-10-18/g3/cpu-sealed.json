@@ -1,0 +1,22 @@
+{
+  "label": "cpu-sealed",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::",
+    "--",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 38.14863681793213,
+  "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/cpu-sealed.log",
+  "sha256": "a1214afa32c1410f558c2fa6d21f2dd2a5be7dd33ec20718861e46305116d4da",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

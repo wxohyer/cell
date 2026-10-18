@@ -1,0 +1,19 @@
+{
+  "label": "s3-feature-off",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "asset_preview",
+    "--no-default-features",
+    "--lib",
+    "render_recipe_inspector::tests"
+  ],
+  "exit_code": 0,
+  "seconds": 27.63743805885315,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s3-feature-off.log",
+  "sha256": "5ddfbe127a7f4db12019006bd9ee8422a741de8a34170d2b555481a69716ab67",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

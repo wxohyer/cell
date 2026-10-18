@@ -1,0 +1,117 @@
+{
+  "note": "Build proof UI statuses are build-time snapshots. Final actual UI status is s3-runtime.json. CPU before log is original condition failing rr-width; s3-first-fixed is excluded.",
+  "files": {
+    "native-reopened-trace.png": {
+      "sha256": "8242f99708caeac299d6042c3e254a8f1efd65c1db26ebd39429716bf0c88bfb",
+      "bytes": 366761
+    },
+    "native-reopened.png": {
+      "sha256": "028f71680ef39637e3c681c9070833d50dc8ed90a56f2d7dbc6ac47aced7e01f",
+      "bytes": 366242
+    },
+    "native-saved-recipe.json": {
+      "sha256": "8c78e89fb483e80bb7f49e7408f5abe3727fe2570f1db97af3ebaa0e03408d4b",
+      "bytes": 1597
+    },
+    "native-trace-complete.png": {
+      "sha256": "fefc8a44b4adab2687c2215c14f6e476af291e0d5cb588bd2423b640b4f358ac",
+      "bytes": 365784
+    },
+    "native-width-restored.png": {
+      "sha256": "b1c92391809859deb5496899baf31b57dd9af8f3b9caf9897407c13025e1588c",
+      "bytes": 410361
+    },
+    "s3-before.json": {
+      "sha256": "e8242805fdd98de1591730afc52196649ca78d5ce37ce73d96e2578640b44ea6",
+      "bytes": 615
+    },
+    "s3-before.log": {
+      "sha256": "2a220302f559ebf4bdd70071ab4ee8cfd7c527b9cd86b097714b557ac59fefe6",
+      "bytes": 10793
+    },
+    "s3-build-proof.json": {
+      "sha256": "0d6f39cc45ce2ddf1e599ff0b5467d5864d08b630186748e1d523c1dec292e91",
+      "bytes": 4626
+    },
+    "s3-checks.json": {
+      "sha256": "c31fdae45d1c2d69a321f909c09735cddf517d17580187752a10845988b8e689",
+      "bytes": 1150
+    },
+    "s3-cpu.json": {
+      "sha256": "59e3a2a0a9539ccf5dcc85dc6c543e7fd39c2eaa4b12d0f130e00cd9d0e8f4c8",
+      "bytes": 503
+    },
+    "s3-cpu.log": {
+      "sha256": "054da7aa5660920c40d07b9c80438e71621206a95f6ecf0072f7c9eb2dd74fbb",
+      "bytes": 12334
+    },
+    "s3-deps.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "s3-diff.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "s3-docs.log": {
+      "sha256": "f15cece02531d732233a06c366ecfb00d34951246fda167f277367d0cde8b1ca",
+      "bytes": 50
+    },
+    "s3-feature-off.json": {
+      "sha256": "65c9001f0b8a1f37f06fb7f87ddb824ccefbda254635edc0da47e3675367a2b2",
+      "bytes": 483
+    },
+    "s3-feature-off.log": {
+      "sha256": "5ddfbe127a7f4db12019006bd9ee8422a741de8a34170d2b555481a69716ab67",
+      "bytes": 12665
+    },
+    "s3-fmt.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "s3-native-build.json": {
+      "sha256": "6e680d5b0279d77bdccaee77c142c96eec363b24d9fa2ae92cf63555f290e422",
+      "bytes": 566
+    },
+    "s3-native-build.log": {
+      "sha256": "ec3b26baf657fb8e85ffa988587cc86bcdfe8794fcde1910fcecc19706a8fc90",
+      "bytes": 15175
+    },
+    "s3-runtime.json": {
+      "sha256": "e1a1fc763a3abc105e95b0d7504f840a4af55606fc2c11e61f102bbcbf165356",
+      "bytes": 2821
+    },
+    "s3-source-proof.json": {
+      "sha256": "df9196816d163c6f91dcb5a8817968563075f421d6b52f704beba2768967f2c3",
+      "bytes": 1045
+    },
+    "s3-web-build.json": {
+      "sha256": "9f855f580ca2c45512cfc37f538691705a756f9fc677101b3d5ac903de5792a5",
+      "bytes": 405
+    },
+    "s3-web-build.log": {
+      "sha256": "517cf3ef794c60c0cce05acc33b28359a6d356ae8e4f9b613afd4bcb75a00b26",
+      "bytes": 21249
+    },
+    "web-camera-reopened.jpg": {
+      "sha256": "bd94b3443d091c83c34df49c30213751dfb7473605189492fa70fb638bd17153",
+      "bytes": 68488
+    },
+    "web-reopened-trace.jpg": {
+      "sha256": "288a295f3b1c97ae5fdee61288c3095d6c7c50504e917ae83a71bc13812cdd65",
+      "bytes": 68800
+    },
+    "web-reopened.jpg": {
+      "sha256": "3ca4b8d200a1b2fd4d17104c96d3c3823a71b0a49621b998be600f75ad3eb211",
+      "bytes": 71199
+    },
+    "web-trace-complete.jpg": {
+      "sha256": "782d9815eef40819218c276e2686bfba9126774e4b4bf6b64564e5f2426400a7",
+      "bytes": 73858
+    },
+    "web-width-restored.jpg": {
+      "sha256": "5fe159a6081e524b2c1e555e21bd3a7987f6780ae33c53210b9b8a4a559db103",
+      "bytes": 76898
+    }
+  }
+}

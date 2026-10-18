@@ -1,0 +1,16 @@
+{
+  "label": "s3-native-build",
+  "command": [
+    "python3",
+    "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/qa-prep/build_native_trace.py",
+    "--target-dir",
+    "/Volumes/App/codex/cell/build-cache",
+    "--output",
+    "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s3-native"
+  ],
+  "exit_code": 0,
+  "seconds": 169.7402229309082,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s3-native-build.log",
+  "sha256": "ec3b26baf657fb8e85ffa988587cc86bcdfe8794fcde1910fcecc19706a8fc90",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -753,7 +753,7 @@ fn quality_whole_draft_one_real_reducer_preserves_every_other_field() {
     );
     assert_eq!(f.author, authority);
 }
-fn widget_quality_submit(f: &mut Fixture, key: &str, text: &str) -> Vec<UiAction> {
+fn widget_number_submit(f: &mut Fixture, key: &str, text: &str) -> Vec<UiAction> {
     let id = f.id(key);
     let actions =
         f.ui.runtime_mut()
@@ -801,7 +801,7 @@ fn quality_actual_widget_fraction_and_overflow_end_segment_restore_and_allow_app
                 .position(|(k, _)| key == format!("rr-{k}"))
                 .unwrap(),
         );
-        let actions = widget_quality_submit(&mut f, key, text);
+        let actions = widget_number_submit(&mut f, key, text);
         assert!(actions.iter().any(|a| a.kind == UiActionKind::ValueChanged
             && a.value == UiActionValue::Number(text.parse().unwrap())));
         assert!(
@@ -824,10 +824,93 @@ fn quality_actual_widget_fraction_and_overflow_end_segment_restore_and_allow_app
             old
         );
         assert_eq!(f.author, authority);
-        widget_quality_submit(&mut f, key, "2");
+        widget_number_submit(&mut f, key, "2");
         assert!(f.view.segment.is_none());
         let request = f.apply();
         assert_eq!(request.definition.settings.output.exposure_ev, 1.25);
+        assert_eq!(f.author, authority);
+    }
+}
+#[test]
+fn recipe_actual_widget_invalid_numeric_confirm_restores_draft_and_allows_next_field_apply() {
+    for (key, text) in [
+        ("rr-width", "1.5"),
+        ("rr-spp", "1.5"),
+        ("rr-fov", "180"),
+        ("rr-near", "-1"),
+    ] {
+        let mut f = Fixture::new();
+        let authority = f.author.clone();
+        f.select("rr-source", "asset-0");
+        f.select("rr-environment", "asset-0");
+        f.change("rr-exposure", 1.25);
+        f.change("rr-origin-y", 0.12345678901234567);
+        let accepted = Arc::clone(&f.view.accepted.as_ref().unwrap().1);
+        let before = f.view.preview_candidate().unwrap().definition.clone();
+        let generation = f.view.preview_candidate().unwrap().generation;
+        let control = f.id(key);
+        let index = NUMBERS
+            .iter()
+            .position(|(k, _)| key == format!("rr-{k}"))
+            .unwrap();
+        let actions = widget_number_submit(&mut f, key, text);
+        assert!(actions.iter().any(|a| a.kind == UiActionKind::EditStarted));
+        for kind in [UiActionKind::ValueChanged, UiActionKind::EditConfirmed] {
+            assert!(
+                actions
+                    .iter()
+                    .any(|a| a.kind == kind
+                        && a.value == UiActionValue::Number(text.parse().unwrap()))
+            );
+        }
+        assert!(f.view.segment.is_none(), "{key}");
+        assert_eq!(f.view.preview_candidate().unwrap().definition, &before);
+        assert_ne!(f.view.preview_candidate().unwrap().generation, generation);
+        assert!(f.view.status_text().contains("数值无效"));
+        f.sync(true, false);
+        assert_eq!(f.id(key), control);
+        assert!(Arc::ptr_eq(&accepted, &f.view.accepted.as_ref().unwrap().1));
+        assert_eq!(
+            f.ui.runtime()
+                .scene()
+                .with_widget(control, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value())
+                .unwrap(),
+            number(&before, index)
+        );
+        assert_eq!(f.author, authority);
+
+        let next = widget_number_submit(&mut f, "rr-max-bounces", "12");
+        assert!(next.iter().any(|a| a.kind == UiActionKind::EditStarted));
+        assert!(next.iter().any(
+            |a| a.kind == UiActionKind::EditConfirmed && a.value == UiActionValue::Number(12.)
+        ));
+        assert!(f.view.segment.is_none());
+        let mut expected = before;
+        expected.settings.trace.max_bounces = 12;
+        assert_eq!(f.view.preview_candidate().unwrap().definition, &expected);
+        let request = f.apply();
+        assert_eq!(request.definition, expected);
+        let action = request
+            .semantic_request(SequenceIdGenerator::new(9392).generate())
+            .unwrap();
+        let result = RenderRecipeProjectAdapter::new()
+            .apply_action(
+                f.author.asset,
+                &f.author.document.bytes,
+                f.author.document.revision,
+                &action,
+            )
+            .unwrap();
+        assert_eq!(
+            RenderRecipeAsset::decode(&result.bytes)
+                .unwrap()
+                .definition(),
+            expected
+        );
         assert_eq!(f.author, authority);
     }
 }
@@ -882,7 +965,7 @@ fn quality_actual_widget_legal_zero_and_maximum_are_one_full_definition_apply() 
         ("rr-roulette-start", "0"),
         ("rr-batch-pixels", "1048576"),
     ] {
-        let actions = widget_quality_submit(&mut f, key, text);
+        let actions = widget_number_submit(&mut f, key, text);
         assert!(actions.iter().any(|a| a.kind == UiActionKind::EditConfirmed
             && a.value == UiActionValue::Number(text.parse().unwrap())));
         assert!(f.view.segment.is_none());

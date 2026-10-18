@@ -1,0 +1,12 @@
+{
+  "label": "s3-web-build",
+  "command": [
+    "zsh",
+    "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/qa-prep/build_web_trace.sh"
+  ],
+  "exit_code": 0,
+  "seconds": 742.724424123764,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s3-web-build.log",
+  "sha256": "517cf3ef794c60c0cce05acc33b28359a6d356ae8e4f9b613afd4bcb75a00b26",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -728,9 +728,9 @@ impl RenderRecipeInspector {
                         let mut d = self.draft.clone().unwrap_or(base);
                         if set_number(&mut d, index, v).is_err() || d.validate().is_err() {
                             // The widget has ended its edit on Confirm. Retire
-                            // only this quality segment; retain every prior
+                            // only this numeric segment; retain every prior
                             // legal Draft field and restore its visible value.
-                            if index >= 23 && action.kind == UiActionKind::EditConfirmed {
+                            if action.kind == UiActionKind::EditConfirmed {
                                 self.segment = None;
                                 self.generation = self.generation.wrapping_add(1);
                             }

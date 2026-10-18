@@ -84,8 +84,10 @@ validator合同，不修改schema或把原0改成1。整数显示、step=1，但
 
 新增五控件不设置会先clamp输入的Widget min/max；Inspector 的设备无关数值意图先检查finite、fract和
 字段范围，非法值明确拒绝；确认仍经正式领域reducer校验。非法ValueChanged保留最后合法Draft；Widget已结束的非法
-EditConfirmed只结束这五项对应segment并恢复最后合法显示，保留先前合法完整Draft，
-不让后续Apply因过期segment永久卡住。原23项交互行为不变。
+EditConfirmed对全部28个数值字段结束对应segment并恢复最后合法显示，保留先前合法完整Draft，
+不让后续Apply或其它字段因过期segment卡住。尺寸/SPP小数、相机范围和五项质量参数共享
+这一恢复合同；非法ValueChanged仍保持本次编辑租约。真实Widget、正式reducer及双端实际
+操作见[审查修复记录](../../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
 
 所有质量参数沿同一完整DefinitionDraft与一次definition_set确认。不自动联动反弹数或轮盘
 深度，不代用户提高参数，不改相机/source/environment或未展开设置。feature-off仍允许

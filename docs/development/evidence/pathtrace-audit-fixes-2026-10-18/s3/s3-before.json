@@ -1,0 +1,23 @@
+{
+  "label": "s3-before",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "asset_preview",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "render_recipe_inspector::tests::recipe_actual_widget_invalid_numeric_confirm_restores_draft_and_allows_next_field_apply",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 13.281016111373901,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s3-before.log",
+  "sha256": "2a220302f559ebf4bdd70071ab4ee8cfd7c527b9cd86b097714b557ac59fefe6",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

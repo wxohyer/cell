@@ -1,0 +1,78 @@
+{
+  "schema_id": "cell.render_recipe",
+  "schema_version": 1,
+  "source": {
+    "kind": "model",
+    "model": {
+      "asset": "asset:95d46ff7-715d-5f76-82bc-756e6029b012",
+      "revision": "revision:827e033d-cbb4-5385-b611-7dc32d4d920f"
+    }
+  },
+  "environment": {
+    "kind": "none"
+  },
+  "settings": {
+    "camera": {
+      "origin_f64_bits": [
+        "0000000000000000",
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        1.0,
+        4.0
+      ],
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "fov_y_degrees": 45.0,
+      "aspect_ratio": null,
+      "near": 0.01,
+      "far": null
+    },
+    "trace": {
+      "mask_filter": "mip-threshold-v1",
+      "normal_filter": "renormalize-v1",
+      "sampling": "counter-hash-v1",
+      "shadow_catcher": null,
+      "grounded_background": null,
+      "seed": 0,
+      "max_bounces": 6,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "roulette_start": 3,
+      "environment_rotation_radians": 0.0,
+      "environment_intensity": 1.0,
+      "diagnostic": "beauty",
+      "background": "environment"
+    },
+    "output": {
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "size": [
+        64,
+        64
+      ],
+      "samples_per_pixel": 16,
+      "batch_pixels": 4096,
+      "exposure_ev": 0.25,
+      "denoise": "off"
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "lighting": {
+      "kind": "source"
+    }
+  }
+}

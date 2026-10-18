@@ -1,0 +1,43 @@
+# 光追审查缺陷修复与运行记录
+
+基线：`main`／`9649448fbc84302b27eb46522d8642b95018fe01`，修复分支
+`codex/pathtrace-audit-fixes`。本批处理2026-10-14审查中的五项缺陷，并真实复现极小三角形候选。
+原审查是静态检查与局部CPU复核；本页只按本轮实际测试和运行结果登记。
+
+## 阶段与退出条件
+
+| 阶段 | 修复范围 | 退出条件 | 当前状态 |
+| --- | --- | --- | --- |
+| S1 输入与相机 | 超大有限法线/灯光方向不归零；prepare与共享相机投影、裁剪校验一致 | 修前失败、修后完整prepare回归；普通输入浮点位保持；实际两ABI光照/相机图像检查；文档后提交 | 实现及CPU/GPU通过 |
+| S2 动态高级材质 | 活动Aniso MR patch要求重新prepare；Solid/SSS变换不绕过闭介质资格 | 拒绝原子性、精确no-op及普通Opaque更新/refit保留；实际Job/两ABI回归；文档后提交 | 待实施 |
+| S3 配方输入恢复 | 全部数值字段非法Confirm结束segment并保留最后合法完整Draft | 真实Widget与正式reducer回归；Native/Web非法输入后继续编辑、确认、保存重开；文档后提交 | 待实施 |
+| S4 极小三角形 | 同一世界几何的普通表达、精确二进制缩小和原1e-15表达 | 两ABI生产closest/Beauty复现；确认后修复或明确记录未复现范围；固定输入复验与图像检查；文档后提交 | 待复现 |
+
+每阶段只提交对应边界，已通过的检查不无故扩大重跑。核心动态API的保护不新增作者字段或
+Project写入路径；正式Recipe仍使用原冻结输入和同设备作业。需要重新准备时明确拒绝，
+不修改作者值或静默换材质。原镜面、历史累计与SSS质量门按具体生产组件变化判断是否需要复验。
+
+## 本机输出与验证口径
+
+本机日志、截图、渲染、QA项目、验收应用及临时文件统一位于
+`/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18`。构建使用现有Cell专用缓存
+`/Volumes/App/codex/cell/build-cache`、锁定工具链及`--locked`；不升级依赖。
+实际GPU、Native窗口和Web运行分别记录，编译和默认忽略的GPU测试不作为运行通过。
+
+本批不新增GUI降噪/导出、通用视口、材质扩展、批量或Bake；这些仍按原路线单独实施。
+
+## S1 实际结果
+
+新完整prepare回归在仅加测试的原主线上得到1通过/3失败，分别证实大有限向量归零、
+合法窄FOV被拒和非法正交参数漏检。修后4项全部通过；普通归一化结果逐浮点位保持。
+`prepare`直接复用现有`camera::frame`，不添加预览裁剪策略或改变作者字段。
+
+实际Apple M4／Metal，两ABI各9个32²/8SPP非发光光照画面，共18图。大法线、
+Directional/Spot大方向、FOV .5与正交unused FOV0的候选分别与既定合法控制比较，
+本轮所有RGBA最大差与相对L1均为0；每图都有非空受光主体、finite guides、invalid=0、
+diagnostic=0。Root直接查看了两ABI输出。PNG仅为固定可视化，数值断言使用原线性RGBA。
+
+原件见[S1归档](evidence/pathtrace-audit-fixes-2026-10-18/s1/archive-manifest.json)，
+[GPU逐图收据](evidence/pathtrace-audit-fixes-2026-10-18/s1/capture.txt)与
+[修前失败](evidence/pathtrace-audit-fixes-2026-10-18/s1/s1-before.log)。这些为真实无窗口Core作业，
+不冒充Native/Web作者表单验收，后者在S3独立执行。

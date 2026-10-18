@@ -1,0 +1,22 @@
+{
+  "label": "s1-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::prepare::input_validation_tests",
+    "--",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 7.252826929092407,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s1-cpu.log",
+  "sha256": "3eae754890953a986033d621dbb3938dcf83faffb84d6035fe35a0f73ee254f1",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

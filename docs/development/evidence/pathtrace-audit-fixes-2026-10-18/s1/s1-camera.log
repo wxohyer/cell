@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-2984828c553935e9)
+
+running 5 tests
+test pathtrace::camera::tests::invalid_frozen_camera_is_rejected_without_repairing_authored_planes ... ok
+test pathtrace::camera::tests::authored_aspect_and_orthographic_extents_are_retained ... ok
+test pathtrace::camera::tests::invalid_projection_and_clipping_are_rejected ... ok
+test pathtrace::camera::tests::frozen_unbounded_preview_derives_planes_explicitly_for_both_renderers ... ok
+test pathtrace::camera::tests::frozen_projection_matches_trace_rays_aspect_and_both_clip_planes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 0.01s
+

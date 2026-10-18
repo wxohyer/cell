@@ -1,0 +1,26 @@
+{
+  "label": "s1-gpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_input_validation",
+    "finite_vectors_and_projection_domains_render_in_both_abis",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 16.225701093673706,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s1-gpu.log",
+  "sha256": "f40eef039c72d07fa95b6068076cc3b0f6e01f92fb4f2e928932e59d70fde1c5",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -1,0 +1,20 @@
+{
+  "label": "s1-camera",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::camera::tests"
+  ],
+  "exit_code": 0,
+  "seconds": 0.17796683311462402,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s1-camera.log",
+  "sha256": "813b4e853a3d11f61993850cf00e7d882c1314cc1b89c0095bef14d00a6ec73b",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

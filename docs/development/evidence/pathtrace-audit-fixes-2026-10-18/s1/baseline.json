@@ -1,0 +1,8 @@
+{
+  "branch": "codex/pathtrace-audit-fixes",
+  "base_main": "9649448fbc84302b27eb46522d8642b95018fe01",
+  "origin_main": "784ed876f6c5e070d392db8b4aa99b336e68ed7c",
+  "local_main_ahead_only_documentation_commit": true,
+  "workspace": "/Volumes/App/worktrees/da29/Cell",
+  "scope": "Fix 5 findings and reproduce/resolve tiny triangle GPU candidate, phase validation/docs/commits"
+}

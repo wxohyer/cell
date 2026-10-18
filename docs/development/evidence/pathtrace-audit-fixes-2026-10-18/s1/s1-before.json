@@ -1,0 +1,22 @@
+{
+  "label": "s1-before",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::prepare::input_validation_tests",
+    "--",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 162.73959183692932,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s1-before.log",
+  "sha256": "71c05235d8bbabed39d8565fc1003c0a34ed1f3af5f154bf1f976c23ac12a142",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

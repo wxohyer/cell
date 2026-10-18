@@ -49,6 +49,8 @@ mod lights;
 pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
 mod input_digest;
+#[cfg(test)]
+mod input_validation_tests;
 mod memory;
 mod observation;
 use observation::emit;
@@ -530,18 +532,11 @@ fn prepare_inner(
         return Err("analytic light count exceeds 256 (separate from emissive mesh lights)".into());
     }
     let camera = scene.default_camera;
-    if !camera
-        .position
-        .iter()
-        .chain(camera.target.iter())
-        .chain(camera.up.iter())
-        .all(|x| x.is_finite())
-        || !(1. ..179.).contains(&camera.fov_y)
-        || len(sub(camera.position, camera.target)) < 1e-7
-        || len(cross(sub(camera.target, camera.position), camera.up)) < 1e-7
-    {
-        return Err("invalid camera frame or field of view".into());
-    }
+    // Validate the same projection/pose/clip domain that encoding consumes.
+    // A unit target only supplies a neutral aspect when the camera has none;
+    // preparation does not choose or change the Host's actual output size.
+    super::camera::frame(camera, 1, 1)
+        .map_err(|reason| format!("invalid camera frame or field of view: {reason}"))?;
     let mut out = PreparedScene {
         name: scene.name.clone(),
         bvh_statistics: BvhBuildStatistics::default(),
@@ -1458,6 +1453,13 @@ pub(crate) fn len(v: [f32; 3]) -> f32 {
 }
 pub(crate) fn unit(v: [f32; 3]) -> [f32; 3] {
     let n = len(v);
+    if n.is_infinite() && v.iter().all(|x| x.is_finite()) {
+        // Finite f32 components can overflow their squared f32 length. Keep
+        // the original arithmetic for ordinary inputs (and their exact bits),
+        // using f64 only for this otherwise valid finite overflow case.
+        let length = v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+        return v.map(|x| (f64::from(x) / length) as f32);
+    }
     v.map(|x| x / n)
 }
 fn geometric_normal(p: [[f32; 3]; 3]) -> Option<[f32; 3]> {

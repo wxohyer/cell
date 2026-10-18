@@ -1,5 +1,7 @@
 # 项目函数包与本次执行授权
 
+第一次使用请先看[蓝图函数库快速上手](blueprint-function-library-quickstart.md)，从内置函数的连线与试跑开始。
+
 函数节点共用 Blueprint 的作者 Command、参数 Draft、编译器和运行时 continuation。
 内置 Function 在正式 Rust 目录中注册；外部 `.cellfn` 的 scalar/buffer/typed 函数作为 Task 运行，
 提供 `exec` 和 `completed` 执行引脚。`cell.sync-number.v1` 则是单Number输入/结果的同步Function，
@@ -82,9 +84,9 @@ code、message、field。没有具体字段时 field 为空字符串。成功只
 
 无窗口入口为 `blueprint.library_error_mode`，目标使用当前完整节点 SemanticRef，
 参数 `blueprint.error_mode` 为 `propagate` 或 `capture_business`。GUI/Agent/CLI 共用
-同一 Command，仍需当前 Revision 和作者权限。本轮只开放 compute Task 捕获；同步
-Function 的捕获随 M6 后续执行能力接入，阶段状态见
-[M6 实施方案](../../../docs/development/blueprint-function-library-m6-plan.md)。
+同一 Command，仍需当前 Revision 和作者权限。compute Task 的捕获沿上述成功／失败分支使用；
+当前支持声明错误的同步 Number Function 也已接入显式捕获，会增加同步 `exec/then/failed`
+执行口，仍不创建 Task 或等待异步完成，见[同步 Number 显式错误捕获](sync-number-business-errors.md)。
 
 ## 缺失来源与显式恢复
 

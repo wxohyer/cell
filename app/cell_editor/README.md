@@ -5,6 +5,8 @@ Linux提供“在文件管理器中显示”。支持资源、目录与项目根
 Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。
 语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
 
+第一次使用蓝图函数库，请先读[快速上手](docs/blueprint-function-library-quickstart.md)：
+从内置字符串拼接、连线、试跑开始，再接入外部函数包。
 项目外部函数包的导入、Task 使用、来源恢复、升级和本次执行授权见
 [项目函数库](docs/function-libraries.md)。
 Native 三 profile 外部 Task 使用专用子进程，可信 helper 构建/发行、失败关闭与验收配方见

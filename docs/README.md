@@ -5,6 +5,7 @@
 
 ## 产品
 
+- [蓝图函数库快速上手](../app/cell_editor/docs/blueprint-function-library-quickstart.md)
 - [愿景与目标](product/vision.md)
 - [术语表](product/terminology.md)
 - [CellEditor 总 PRD V0.1.0](product/cell-editor-prd-v0.1.0.md)

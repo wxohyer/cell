@@ -1107,7 +1107,7 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
     }
     Ok(())
 }
-impl ApplicationHost for RuntimeUiHost {
+impl ApplicationHost<crate::run_input::FrozenRunAsset> for RuntimeUiHost {
     fn prepare_binding_asset(
         &mut self,
         owner: OwnerHandle,

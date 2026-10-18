@@ -1390,7 +1390,7 @@ impl RuntimeSceneHost {
         Ok(true)
     }
 }
-impl ApplicationHost for RuntimeSceneHost {
+impl ApplicationHost<crate::run_input::FrozenRunAsset> for RuntimeSceneHost {
     fn prepare_asset(
         &mut self,
         owner: OwnerHandle,

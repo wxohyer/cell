@@ -57,6 +57,7 @@ crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
+cell_player = { workspace = true }
 cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
 cell_3d = { workspace = true }

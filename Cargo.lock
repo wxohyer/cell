@@ -753,6 +753,7 @@ dependencies = [
 name = "cell_editor"
 version = "0.1.0"
 dependencies = [
+ "cell_player",
  "anyhow",
  "asset_preview",
  "blueprint",
@@ -6553,4 +6554,14 @@ dependencies = [
  "cell_storage",
  "db",
  "pollster",
+]
+
+[[package]]
+name = "cell_player"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_definition",
+ "cell_id",
+ "cell_runtime",
 ]

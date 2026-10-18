@@ -60,7 +60,7 @@ impl HostDispatcher for TestHost {
         self.retired.push(owner);
     }
 }
-impl ApplicationHost for TestHost {
+impl ApplicationHost<crate::run_input::FrozenRunAsset> for TestHost {
     fn prepare_asset(
         &mut self,
         _: OwnerHandle,

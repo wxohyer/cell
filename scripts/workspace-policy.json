@@ -280,6 +280,12 @@
       "cell_3d",
       "cell_storage",
       "db"
+    ],
+    "cell_player": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_runtime",
+      "cell_id"
     ]
   },
   "exceptions": [
@@ -388,7 +394,11 @@
     "blueprint_compiler -> blueprint": "Pure author-to-program conversion uses the single VM program contract without Project, Widget or live host reads.",
     "blueprint_editor -> blueprint_compiler": "Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation.",
     "ui_editor -> cell_ui": "Project author adapter and EUI conversion reuse neutral UI identity, node, slot and resource-composition DTOs.",
-    "editor_resources -> cell_resources": "Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation."
+    "editor_resources -> cell_resources": "Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation.",
+    "cell_player -> cell_runtime": "Shared application lifecycle delegates scheduling, owners, tasks and budgets to the existing device-neutral runtime.",
+    "cell_player -> cell_blueprint_function": "Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.",
+    "cell_player -> cell_blueprint_function_wasm": "Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.",
+    "ui_editor_frontend -> cell_player": "Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters."
   },
   "feature_edges": [
     {

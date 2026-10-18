@@ -573,7 +573,7 @@ fn constructor_overrides(
     }
     Ok(overrides)
 }
-impl ApplicationHost for ApplicationRuntimeHost {
+impl ApplicationHost<crate::run_input::FrozenRunAsset> for ApplicationRuntimeHost {
     fn prepare_asset(
         &mut self,
         owner: OwnerHandle,

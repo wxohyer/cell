@@ -1,0 +1,11 @@
+[package]
+name = "cell_player"
+version = "0.1.0"
+edition = "2024"
+description = "Shared application lifecycle and immutable runtime descriptors"
+
+[dependencies]
+blueprint = { workspace = true }
+blueprint_definition = { workspace = true }
+cell_runtime = { workspace = true }
+cell_id = { workspace = true }

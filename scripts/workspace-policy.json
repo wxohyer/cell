@@ -141,7 +141,8 @@
       "ui_editor",
       "cell_project",
       "cell_semantics",
-      "db"
+      "db",
+      "cell_player"
     ],
     "scene_editor_frontend": [
       "editor_ui_shared",
@@ -222,7 +223,8 @@
       "db",
       "eui",
       "math",
-      "cell_ui"
+      "cell_ui",
+      "cell_ui_eui"
     ],
     "scene_editor": [
       "blueprint_definition",
@@ -285,7 +287,16 @@
       "blueprint",
       "blueprint_definition",
       "cell_runtime",
-      "cell_id"
+      "cell_id",
+      "cell_ui",
+      "cell_ui_eui",
+      "eui",
+      "math"
+    ],
+    "cell_ui_eui": [
+      "cell_ui",
+      "eui",
+      "math"
     ]
   },
   "exceptions": [
@@ -398,7 +409,8 @@
     "cell_player -> cell_runtime": "Shared application lifecycle delegates scheduling, owners, tasks and budgets to the existing device-neutral runtime.",
     "cell_player -> cell_blueprint_function": "Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.",
     "cell_player -> cell_blueprint_function_wasm": "Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.",
-    "ui_editor_frontend -> cell_player": "Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters."
+    "ui_editor_frontend -> cell_player": "Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters.",
+    "cell_ui_eui -> eui": "One shared slot/lowering adapter preserves EUI as the sole widget and layout semantics owner while the UI definition crate remains device-neutral."
   },
   "feature_edges": [
     {

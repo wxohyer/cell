@@ -260,3 +260,14 @@ Dropdown 的真实 Activated(Text) 点击动作使用冻结命令上下文，选
 Logic 表面保留当前 UI Hierarchy；拖入蓝图和“添加到蓝图／获取值／获取文本”菜单由 App
 转换为所属资源的正式 Command。UI frontend 不依赖 Blueprint frontend，不展开资源实例的私有
 控件，也不新增作者文档或历史。新入口与旧宿主表单三操作完成等价验证后，旧 UI 表单已移除。
+
+## 共享 Player UI
+
+独立 UI 驱动、状态、输入 lease、IME/剪贴板退休、资源 Proxy 和实际场景物化已经迁至
+`cell_player::ui`。本包的 `runtime_instance` 与运行 Proxy 只重导出同一份实现。
+`prepared_scene::PreparedUiDocument` 是作者准备 wrapper：保留完整作者 codec、行为 Slot
+身份与布局验证，再将中立节点和共享 lowering 结果交给 Player。发布端可以直接使用
+`cell_ui` / `cell_ui_eui`，不依赖本作者 wrapper。
+
+作者预览的只读资源占位 Widget 留在本包，通过 factory 注入共享物化器；运行模式创建真实
+Proxy，不携带作者占位器、Project 写入、历史或编辑选区。

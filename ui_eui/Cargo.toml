@@ -1,0 +1,10 @@
+[package]
+name = "cell_ui_eui"
+version = "0.1.0"
+edition = "2024"
+description = "Shared EUI adapter for neutral Cell UI values"
+
+[dependencies]
+cell_ui = { workspace = true }
+eui = { path = "../eui" }
+math = { path = "../math" }

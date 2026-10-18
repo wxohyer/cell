@@ -2,6 +2,8 @@
 //! commands, compiler, platform event loop, GPU device, or author history.
 mod application;
 mod descriptor;
+#[cfg(feature = "ui")]
+pub mod ui;
 
 pub use application::{
     ApplicationHost, ApplicationRun, prepare_runtime_instance,

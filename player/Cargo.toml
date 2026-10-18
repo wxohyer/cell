@@ -4,8 +4,17 @@ version = "0.1.0"
 edition = "2024"
 description = "Shared application lifecycle and immutable runtime descriptors"
 
+[features]
+default = []
+ui = ["dep:cell_ui", "dep:cell_ui_eui", "dep:eui", "dep:math"]
+
 [dependencies]
 blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_runtime = { workspace = true }
 cell_id = { workspace = true }
+
+cell_ui = { workspace = true, optional = true }
+cell_ui_eui = { path = "../eui", optional = true }
+eui = { path = "../eui", optional = true }
+math = { path = "../math", optional = true }

@@ -1,14 +1,9 @@
 //! Caller-owned builtin partitions share one state, input generation and VM owner.
+use super::super::resource_proxy::{UiResourceProxy, UiResourceProxyView};
 use super::*;
-use crate::resource_proxy::{UiResourceProxy, UiResourceProxyView};
-#[allow(unused_imports)]
-use ui_editor::layout_document::EuiSlotExt;
-use ui_editor::{
-    UiPublicSlotId,
-    layout_document::{ChildLink, EuiSlot, StoredDockRegion},
-    resource_instance::UiSlotCardinality,
-};
-impl RuntimeUiInstance {
+use cell_ui::{ChildLink, StoredDockRegion, UiPublicSlotId, UiSlotCardinality};
+use cell_ui_eui::{EuiSlot, EuiSlotExt};
+impl<R: Clone> RuntimeUiInstance<R> {
     /// Paint identity belongs to one physical scene; another caller partition
     /// repainting must not feed back through this view's mounted proxies.
     pub fn view_paint_revision(&self, root: UiNodeId) -> u64 {

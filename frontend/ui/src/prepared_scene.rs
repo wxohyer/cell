@@ -1,40 +1,22 @@
-//! Shared, read-only materialization for author previews and independent UI instances.
-//! No Project writer or history is held here. Sources remain stable author node IDs.
-use eui::declarative::SourceElementKey;
+//! Author preparation adapter. The running instance and materializer live in Player.
+pub use cell_player::ui::prepared_scene::PreparedUiNode;
 use eui::layout::LayoutError;
-use eui::{
-    BuildOutput, SharedFontAtlas, SharedImageAtlas, StyleSheet, Theme, UiDocument, UiElement,
-    UiScene, WidgetFactoryRegistry, WidgetId,
-};
-use std::collections::BTreeMap;
-use ui_editor::{
-    UiNodeId,
-    layout_document::{LayoutBudget, LayoutDocument, StoredSlot},
-};
-
+use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry};
+use ui_editor::layout_document::{LayoutBudget, LayoutDocument};
+type RuntimePrepared =
+    cell_player::ui::prepared_scene::PreparedUiDocument<cell_project::ProjectDomainAssetReference>;
 #[derive(Clone)]
-pub struct PreparedUiNode {
-    pub node: UiNodeId,
-    pub tag: String,
-    pub name: String,
-    pub visible: bool,
+pub struct PreparedUiDocument(pub RuntimePrepared);
+impl std::ops::Deref for PreparedUiDocument {
+    type Target = RuntimePrepared;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
-#[derive(Clone)]
-pub struct PreparedUiDocument {
-    pub revision: u64,
-    pub binding_slot: Option<cell_id::CellId>,
-    pub schema_version: u32,
-    pub root: UiNodeId,
-    pub(crate) ir: UiDocument,
-    pub(crate) stylesheet: String,
-    pub(crate) sources: BTreeMap<SourceElementKey, UiNodeId>,
-    pub(crate) nodes: BTreeMap<UiNodeId, PreparedUiNode>,
-    pub(crate) parents: BTreeMap<UiNodeId, UiNodeId>,
-    pub(crate) slots: BTreeMap<UiNodeId, StoredSlot>,
-    pub resource_mounts: Vec<ui_editor::resource_instance::UiResourceMountPlan>,
-    pub(crate) parts: Vec<PreparedUiDocument>,
-    pub public_slots:
-        BTreeMap<ui_editor::UiPublicSlotId, ui_editor::resource_instance::UiPublicSlot>,
+impl std::ops::DerefMut for PreparedUiDocument {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 impl PreparedUiDocument {
     pub fn from_layout(
@@ -43,105 +25,18 @@ impl PreparedUiDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
-        let lowered_parts = document.builtin_ir_parts(registry, budget)?;
-        let mut parts = Vec::new();
-        for lowered in lowered_parts {
-            let sources: BTreeMap<_, _> = lowered.sources.into_iter().collect();
-            let ids: std::collections::BTreeSet<_> = sources.values().copied().collect();
-            let root_key = lowered.document.root.source_key;
-            // Visibility wrappers have no source; find the one authored root
-            // without reallocating keys or copying any referenced resource tree.
-            fn root_source(
-                element: &UiElement,
-                sources: &BTreeMap<SourceElementKey, UiNodeId>,
-            ) -> Option<UiNodeId> {
-                element
-                    .source_key
-                    .and_then(|key| sources.get(&key).copied())
-                    .or_else(|| {
-                        element
-                            .children
-                            .iter()
-                            .find_map(|e| root_source(e, sources))
-                    })
-            }
-            let root = root_key
-                .and_then(|key| sources.get(&key).copied())
-                .or_else(|| root_source(&lowered.document.root, &sources))
-                .ok_or_else(|| {
-                    LayoutError::new("runtime.source", "builtin part has no author root")
-                })?;
-            parts.push(Self {
-                revision,
-                binding_slot: document
-                    .attachment
-                    .as_ref()
-                    .map(|attachment| attachment.slot_id.into_raw()),
-                schema_version: document.schema_version,
-                root,
-                ir: lowered.document,
-                stylesheet: document.stylesheet.clone(),
-                sources,
-                nodes: document
-                    .nodes
-                    .iter()
-                    .filter(|(id, _)| ids.contains(id))
-                    .map(|(id, node)| {
-                        (
-                            *id,
-                            PreparedUiNode {
-                                node: *id,
-                                tag: node.tag.clone(),
-                                name: node.name.clone(),
-                                visible: node.visible,
-                            },
-                        )
-                    })
-                    .collect(),
-                parents: document
-                    .nodes
-                    .values()
-                    .flat_map(|parent| {
-                        parent
-                            .children
-                            .iter()
-                            .filter(|link| ids.contains(&parent.id) && ids.contains(&link.child))
-                            .map(|link| (link.child, parent.id))
-                    })
-                    .collect(),
-                slots: document
-                    .nodes
-                    .values()
-                    .flat_map(|parent| {
-                        parent
-                            .children
-                            .iter()
-                            .filter(|link| ids.contains(&parent.id) && ids.contains(&link.child))
-                            .map(|link| (link.child, link.slot))
-                    })
-                    .collect(),
-                resource_mounts: lowered.resource_mounts,
-                public_slots: document.public_slots.clone(),
-                parts: Vec::new(),
-            });
-        }
-        if parts.is_empty() || parts[0].root != document.root {
-            return Err(LayoutError::new(
-                "runtime.source",
-                "builtin root ordering differs",
-            ));
-        }
-        let mut main = parts.remove(0);
-        // Static plans include resource anchors in caller-owned partitions too.
-        main.resource_mounts.extend(
-            parts
-                .iter()
-                .flat_map(|part| part.resource_mounts.iter().cloned()),
-        );
-        main.parts = parts;
-        Ok(main)
+        let parts = document.builtin_ir_parts(registry, budget)?;
+        RuntimePrepared::from_lowered_parts(
+            document.root,
+            &document.nodes,
+            &document.stylesheet,
+            &document.public_slots,
+            revision,
+            document.attachment.as_ref().map(|a| a.slot_id.into_raw()),
+            parts,
+        )
+        .map(Self)
     }
-    /// Decode only the complete current author format, without publication.
     pub fn decode(
         _asset: db::AssetId,
         bytes: &[u8],
@@ -151,189 +46,38 @@ impl PreparedUiDocument {
     ) -> Result<Self, LayoutError> {
         let document = ui_editor::UiProjectAdapter::new()
             .decode_layout(bytes)
-            .map_err(|error| LayoutError::new("runtime.document", error.to_string()))?;
+            .map_err(|e| LayoutError::new("runtime.document", e.to_string()))?;
         Self::from_layout(&document, revision, registry, budget)
     }
-    pub fn node_ids(&self) -> Vec<UiNodeId> {
-        self.nodes
-            .keys()
-            .copied()
-            .chain(
-                self.parts
-                    .iter()
-                    .flat_map(|part| part.nodes.keys().copied()),
-            )
-            .collect()
-    }
-    pub fn nodes(&self) -> impl Iterator<Item = &PreparedUiNode> {
-        self.nodes.values()
-    }
 }
-
-pub(crate) struct PreparedUiScene {
-    pub scene: UiScene,
-    pub output: BuildOutput,
-    pub stylesheet: StyleSheet,
-    pub widgets: BTreeMap<UiNodeId, WidgetId>,
-    pub parents: BTreeMap<UiNodeId, UiNodeId>,
-    pub slots: BTreeMap<UiNodeId, StoredSlot>,
-    pub slot_widgets: BTreeMap<UiNodeId, WidgetId>,
-    pub visibility: BTreeMap<UiNodeId, WidgetId>,
-    pub resource_views: BTreeMap<UiNodeId, crate::resource_proxy::UiResourceProxyView>,
-}
+/// Constructor namespace which injects the author-only placeholder into the
+/// shared materializer. It returns Player's scene rather than a second scene type.
+pub(crate) struct PreparedUiScene;
 impl PreparedUiScene {
     pub fn build(
-        prepared: &PreparedUiDocument,
+        prepared: &RuntimePrepared,
         registry: &WidgetFactoryRegistry,
         font: SharedFontAtlas,
         images: SharedImageAtlas,
         theme: Theme,
         runtime: bool,
-    ) -> Result<Self, LayoutError> {
-        let stylesheet = StyleSheet::parse(&prepared.stylesheet)
-            .map_err(|error| LayoutError::new("stylesheet", error.to_string()))?;
-        let mut ir = prepared.ir.clone();
-        if runtime {
-            // Strip only the lowering-generated author visibility wrappers. The
-            // runtime wrapper is installed after CSS and real source registration.
-            fn remove_generated(
-                element: &mut UiElement,
-                sources: &BTreeMap<SourceElementKey, UiNodeId>,
-            ) {
-                for child in &mut element.children {
-                    remove_generated(child, sources);
-                }
-                if element.tag == "Visibility"
-                    && !element
-                        .source_key
-                        .is_some_and(|key| sources.contains_key(&key))
-                    && element.children.len() == 1
-                {
-                    let incoming = element
-                        .attributes
-                        .iter()
-                        .filter(|(key, _)| key.starts_with("slot-"))
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect::<BTreeMap<_, _>>();
-                    *element = element.children.remove(0);
-                    element.attributes.extend(incoming);
-                }
-            }
-            remove_generated(&mut ir.root, &prepared.sources);
-        }
-        let mut visibility = BTreeMap::new();
-        let mut resource_views = BTreeMap::new();
-        let mut transform = |element: &UiElement,
-                             mut widget: eui::WidgetRef|
-         -> Result<eui::WidgetRef, eui::DeclarativeError> {
-            let Some(node) = element
-                .source_key
-                .and_then(|key| prepared.sources.get(&key))
-            else {
-                return Ok(widget);
-            };
-            if let Some(plan) = prepared
-                .resource_mounts
-                .iter()
-                .find(|plan| plan.node == *node)
-            {
-                let panel = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::OverlayPanel>()
-                    .ok_or_else(|| eui::DeclarativeError::Build {
-                        tag: "ResourceInstance".into(),
-                        message: "expected OverlayPanel carrier".into(),
-                    })?;
-                let child = if runtime {
-                    let view = crate::resource_proxy::UiResourceProxyView::default();
-                    resource_views.insert(*node, view.clone());
-                    crate::resource_proxy::UiResourceProxy::new_widget(view)
-                } else {
+    ) -> Result<cell_player::ui::prepared_scene::PreparedUiScene, LayoutError> {
+        cell_player::ui::prepared_scene::PreparedUiScene::build(
+            prepared,
+            registry,
+            font,
+            images,
+            theme,
+            runtime,
+            Some(
+                &|node, reference: &cell_project::ProjectDomainAssetReference| {
                     crate::resource_proxy::UiResourcePlaceholder::new_widget(
-                        &prepared.nodes[node].name,
-                        plan.resource.asset,
-                        plan.resource.pinned_revision,
+                        &node.name,
+                        reference.asset,
+                        reference.pinned_revision,
                     )
-                };
-                panel
-                    .add_child(
-                        child,
-                        eui::OverlaySlot {
-                            horizontal: eui::Align::Stretch,
-                            vertical: eui::Align::Stretch,
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(|error| eui::DeclarativeError::Build {
-                        tag: "ResourceInstance".into(),
-                        message: error.to_string(),
-                    })?;
-            }
-            if !runtime {
-                return Ok(widget);
-            }
-            let mut wrapper = eui::Visibility::new(if prepared.nodes[node].visible {
-                eui::WidgetVisibility::Visible
-            } else {
-                eui::WidgetVisibility::Hidden
-            });
-            visibility.insert(*node, eui::Widget::id(&wrapper));
-            wrapper.set_child(widget);
-            Ok(Box::new(wrapper))
-        };
-        let mut output = ir
-            .build_with_theme_and_widget_transform(&stylesheet, registry, &theme, &mut transform)
-            .map_err(|error| LayoutError::new("runtime.build", error.to_string()))?;
-        let widgets = prepared
-            .sources
-            .iter()
-            .map(|(key, node)| {
-                output
-                    .source_widget(*key)
-                    .map(|widget| (*node, widget))
-                    .ok_or_else(|| {
-                        LayoutError::new("runtime.source", "author widget source missing")
-                    })
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
-        scene
-            .set_theme(theme)
-            .map_err(|error| LayoutError::new("theme", error.to_string()))?;
-        scene.set_root_slot_layout(true);
-        let mut runtime_parents = BTreeMap::new();
-        fn collect(widget: &dyn eui::Widget, parents: &mut BTreeMap<WidgetId, WidgetId>) {
-            widget.visit_all_children(&mut |child| {
-                parents.insert(child.id(), widget.id());
-                collect(child, parents)
-            });
-        }
-        collect(scene.root(), &mut runtime_parents);
-        let mut slot_widgets = BTreeMap::new();
-        for (node, parent) in &prepared.parents {
-            let mut child = widgets[node];
-            let parent = widgets[parent];
-            loop {
-                let owner = runtime_parents.get(&child).ok_or_else(|| {
-                    LayoutError::new("runtime.slot", "source is not descended from parent")
-                })?;
-                if *owner == parent {
-                    slot_widgets.insert(*node, child);
-                    break;
-                }
-                child = *owner;
-            }
-        }
-        Ok(Self {
-            scene,
-            output,
-            stylesheet,
-            widgets,
-            parents: prepared.parents.clone(),
-            slots: prepared.slots.clone(),
-            slot_widgets,
-            visibility,
-            resource_views,
-        })
+                },
+            ),
+        )
     }
 }

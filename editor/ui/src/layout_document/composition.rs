@@ -367,110 +367,28 @@ impl LayoutDocument {
                 ));
             }
         }
-        let mut names = BTreeSet::new();
-        let mut targets = BTreeSet::new();
-        for (id, slot) in &self.public_slots {
-            if *id != slot.id
-                || slot.name.trim().is_empty()
-                || slot.name.len() > 1024
-                || !names.insert(&slot.name)
-                || !targets.insert(slot.target)
+        cell_ui_eui::lowering::validate_public_slots(&self.nodes, &self.public_slots, registry)?;
+        for slot in self
+            .public_slots
+            .values()
+            .filter(|s| s.cardinality == UiSlotCardinality::Single)
+        {
+            let target = &self.nodes[&slot.target];
+            let child = &self.nodes[&target.children[0].child];
+            let bound = |targets: &BTreeMap<blueprint_definition::BindingId, UiBehaviorTarget>| {
+                targets
+                    .values()
+                    .any(|t| matches!(t,UiBehaviorTarget::Widget{node} if *node==child.id))
+            };
+            if self
+                .attachment
+                .as_ref()
+                .is_some_and(|a| bound(&a.slot.targets))
             {
                 return Err(error(
                     "public_slots",
-                    "slot identity, name and target must be unique",
+                    "replaceable default content cannot be a private behavior target",
                 ));
-            }
-            let target = self
-                .nodes
-                .get(&slot.target)
-                .ok_or_else(|| error("public_slots", "target node missing"))?;
-            if target.resource_instance.is_some() {
-                return Err(error(
-                    "public_slots",
-                    "a public slot must target a local builtin container",
-                ));
-            }
-            let desc = registry
-                .descriptor(&target.tag)
-                .ok_or_else(|| error("public_slots", "unknown slot container"))?;
-            let layout = registry
-                .layout_descriptor(&target.tag)
-                .ok_or_else(|| error("public_slots", "missing slot layout"))?;
-            let expected = match layout.child_slot {
-                SlotParentKind::Anchor => UiSlotLayout::Anchor,
-                SlotParentKind::Overlay => UiSlotLayout::Overlay,
-                SlotParentKind::HorizontalLinear | SlotParentKind::VerticalLinear => {
-                    UiSlotLayout::Linear
-                }
-                SlotParentKind::Grid => UiSlotLayout::Grid,
-                SlotParentKind::Dock => UiSlotLayout::Dock,
-                SlotParentKind::Wrap => UiSlotLayout::Wrap,
-                SlotParentKind::None => UiSlotLayout::Content,
-                SlotParentKind::Unsupported => {
-                    return Err(error("public_slots", "unsupported container layout"));
-                }
-            };
-            if slot.layout != expected {
-                return Err(error(
-                    "public_slots",
-                    "declared slot layout differs from actual container contract",
-                ));
-            }
-            match slot.cardinality {
-                UiSlotCardinality::Single => {
-                    if desc.child_policy != WidgetChildPolicy::Single
-                        || target.children.len() != 1
-                        || slot.layout != UiSlotLayout::Content
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "single slot requires a real single-content container with its default child",
-                        ));
-                    }
-                    let child = self
-                        .nodes
-                        .get(&target.children[0].child)
-                        .ok_or_else(|| error("public_slots", "default content node missing"))?;
-                    if child.resource_instance.is_some()
-                        || !matches!(child.tag.as_str(), "AnchorPanel" | "OverlayPanel")
-                        || !child.children.is_empty()
-                        || !child.text.is_empty()
-                        || !child.attributes.is_empty()
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "single-slot default content must be an empty panel",
-                        ));
-                    }
-                    let bound =
-                        |targets: &BTreeMap<blueprint_definition::BindingId, UiBehaviorTarget>| {
-                            targets.values().any(
-                                |t| matches!(t,UiBehaviorTarget::Widget{node} if *node==child.id),
-                            )
-                        };
-                    if self
-                        .attachment
-                        .as_ref()
-                        .is_some_and(|a| bound(&a.slot.targets))
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "replaceable default content cannot be a private behavior target",
-                        ));
-                    }
-                }
-                UiSlotCardinality::Multiple => {
-                    if !matches!(
-                        desc.child_policy,
-                        WidgetChildPolicy::Multiple | WidgetChildPolicy::KeyedMultiple
-                    ) {
-                        return Err(error(
-                            "public_slots",
-                            "multiple slot requires a real multi-child container",
-                        ));
-                    }
-                }
             }
         }
         if let Some(a) = &self.attachment {

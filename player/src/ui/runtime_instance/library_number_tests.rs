@@ -1,10 +1,11 @@
 //! Numeric library reads borrow the authoritative model before inspecting values.
 use super::*;
-use ui_editor::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
+use cell_ui::{LayoutBudget, UiLayoutNode};
+type RuntimeUiInstance = super::RuntimeUiInstance<()>;
 
 fn instance(tag: &str) -> (RuntimeUiInstance, UiNodeId) {
     let registry = WidgetFactoryRegistry::new();
-    let mut node = UiLayoutNode::new(tag);
+    let mut node: UiLayoutNode<()> = UiLayoutNode::new(tag);
     if tag == "Slider" {
         node.attributes.insert("min".into(), "0".into());
         node.attributes.insert("max".into(), "10".into());
@@ -14,9 +15,20 @@ fn instance(tag: &str) -> (RuntimeUiInstance, UiNodeId) {
         node.text = "private seed".into();
     }
     let id = node.id;
-    let document = LayoutDocument::new("Library number", node);
-    let prepared =
-        PreparedUiDocument::from_layout(&document, 7, &registry, LayoutBudget::default()).unwrap();
+    let document = cell_ui::runtime::UiRuntimeData {
+        root: id,
+        nodes: BTreeMap::from([(id, node)]),
+        stylesheet: String::new(),
+        public_slots: BTreeMap::new(),
+    };
+    let prepared = PreparedUiDocument::from_runtime_data(
+        &document,
+        7,
+        None,
+        &registry,
+        LayoutBudget::default(),
+    )
+    .unwrap();
     let instance = RuntimeUiInstance::build(
         &prepared,
         &registry,
@@ -119,4 +131,40 @@ fn number_getter_preserves_original_capacity_and_live_instance_guards() {
     ui.close().unwrap();
     assert_eq!(ui.get_number(node).unwrap_err().field, "runtime.closed");
     assert_eq!(ui.get_number(foreign).unwrap_err().field, "runtime.closed");
+}
+
+#[test]
+fn render_refresh_keeps_private_empty_preedit_receipt_until_text_commit() {
+    let (mut driver, node) = instance("TextInput");
+    driver.set_input_gate(RuntimeInputGate::Running).unwrap();
+    driver.arrange(Vec2::new(200., 40.)).unwrap();
+    driver.focus(node).unwrap();
+    driver.set_host_focus(true).unwrap();
+    for preedit in ["拼音", ""] {
+        driver
+            .update_event(
+                Vec2::new(200., 40.),
+                UiInput::default(),
+                UiEventKind::Ime(eui::UiImeEvent {
+                    preedit: preedit.into(),
+                    cursor: None,
+                }),
+            )
+            .unwrap();
+    }
+    let receipt = driver.pending_ime_commit;
+    assert!(receipt.is_some());
+    driver.refresh_view(node, None).unwrap();
+    assert_eq!(driver.pending_ime_commit, receipt);
+    let frame = driver
+        .update_event(
+            Vec2::new(200., 40.),
+            UiInput::default(),
+            UiEventKind::Text(eui::UiTextEvent {
+                text: "中文".into(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(frame.events.len(), 1);
+    assert!(driver.get_text(node).unwrap().contains("中文"));
 }

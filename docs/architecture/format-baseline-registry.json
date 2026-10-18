@@ -1236,7 +1236,7 @@
       "reason": "Non-serialized in-memory parsed declarative EUI template grammar"
     },
     {
-      "owner": "frontend/ui/src/prepared_scene.rs",
+      "owner": "player/src/ui/prepared_scene.rs",
       "type": "PreparedUiDocument",
       "reason": "Non-serialized prepared view derived from current UI authority"
     },

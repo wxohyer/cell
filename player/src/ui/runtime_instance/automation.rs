@@ -161,7 +161,7 @@ fn hash_node(node: &RuntimeUiAutomationNode, h: &mut impl Hasher) {
     node.label.hash(h);
     format!("{:?}", node.value).hash(h);
 }
-impl RuntimeUiInstance {
+impl<R: Clone> RuntimeUiInstance<R> {
     /// Actual retained proxy geometry, including ancestor scrolling/translation.
     /// This is an Input adapter query, independent of private runtime state.
     pub fn proxy_geometry(

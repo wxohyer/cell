@@ -22,6 +22,7 @@ members = [
     "player",
     "resources",
     "ui",
+    "ui_eui",
     "editor/blueprint_compiler",
     "editor/blueprint",
     "editor/ui",
@@ -77,6 +78,7 @@ cell_runtime = { path = "runtime" }
 cell_player = { path = "player" }
 cell_resources = { path = "resources" }
 cell_ui = { path = "ui" }
+cell_ui_eui = { path = "ui_eui" }
 blueprint_compiler = { path = "editor/blueprint_compiler" }
 blueprint_definition = { path = "blueprint_definition" }
 cell_blueprint_function = { path = "blueprint_function" }

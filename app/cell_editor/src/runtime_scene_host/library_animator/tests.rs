@@ -2,6 +2,11 @@
 //! The small offline snapshot bypasses Project IO/provenance loading, which Root's
 //! integration gates cover. All phase writes/sampling use the production driver.
 use super::*;
+use cell_3d::projection::ResourceVersion;
+use cell_player::runtime_scene_host::test_support::SceneHostFault;
+use cell_player::scene::runtime_overrides::RuntimeAnimatorSeekError;
+use cell_runtime::LibraryObjectContext;
+
 use blueprint_editor::function_library::*;
 use blueprint_editor::{BindingId, PortId};
 use cell_3d::{
@@ -190,32 +195,37 @@ fn animator_source_fixture(
     let projection =
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     let mut result = scene_editor::SceneResourceSnapshot {
-        project,
         project_revision: cell_project::ProjectRevision::new(1),
-        scene_asset: asset,
         author_revision: 0,
         author_dirty: true,
         provenance: None,
-        scene,
-        resources,
-        effects: Default::default(),
-        effect_models: Default::default(),
-        materials: Default::default(),
-        textures: Default::default(),
-        animations: BTreeMap::from([(clip_version, Arc::new(AnimationAsset { clip }))]),
-        gaussians: Default::default(),
-        audios: Default::default(),
-        blocks,
-        current_versions: BTreeMap::from([
-            (model_version.asset, model_version),
-            (clip_version.asset, clip_version),
-        ]),
-        projection,
         stats: Default::default(),
-        demand: cell_3d::display::ResourceDemand::FULL,
-        prepared: Default::default(),
-        residency_generation: 0,
-        readiness: Default::default(),
+        runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+            project,
+            scene_asset: asset,
+            scene,
+            resources,
+            effects: Default::default(),
+            effect_models: Default::default(),
+            materials: Default::default(),
+            textures: Default::default(),
+            animations: BTreeMap::from([(clip_version, Arc::new(AnimationAsset { clip }))]),
+            gaussians: Default::default(),
+            audios: Default::default(),
+            blocks,
+            current_versions: BTreeMap::from([
+                (model_version.asset, model_version),
+                (clip_version.asset, clip_version),
+            ]),
+            projection,
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+            residency_generation: 0,
+            readiness: Default::default(),
+            root_kind: editor_resources::scene::SceneRootKind::Scene,
+            source_identity: None,
+            effect_version_aliases: Default::default(),
+        }),
     };
     let mut primitives = BTreeMap::new();
     for model in result.resources.models.values() {
@@ -245,7 +255,7 @@ fn animator_source_fixture(
     (result, animators[1], animators[0])
 }
 struct ProbeHost {
-    scene: RuntimeSceneHost,
+    scene: cell_player::runtime_scene_host::RuntimeSceneHost,
     allowed: Vec<Arc<CompiledLibraryCall>>,
     value: Option<f64>,
     errors: Vec<LibraryCallError>,
@@ -277,7 +287,7 @@ impl HostDispatcher for ProbeHost {
         if self.allowed.iter().any(|call| call.as_ref() == binding) {
             Ok(())
         } else {
-            Err(failure(
+            Err(LibraryCallError::new(
                 LibraryCallErrorKind::Permission,
                 "test.exact",
                 "unknown test call",
@@ -609,26 +619,44 @@ fn fixture_with_clip(with_clip: bool) -> Fixture {
         variable_bindings: Default::default(),
         imports: Default::default(),
     };
-    let prepared = Arc::new(PreparedSceneRuntimeInput {
+    let prepared = Arc::new(crate::frozen_scene_input::PreparedSceneRuntimeInput {
         key,
         source: Arc::new(source),
         versions: Default::default(),
     });
     let input = Arc::new(PreparedRunInput {
-        frozen,
-        entry: crate::run_compile::RunEntryKind::Scene,
-        programs: BTreeMap::from([(key, program.clone())]),
-        binding_plans: BTreeMap::from([(key, plan.clone())]),
-        library_catalog: Arc::new(vec![]),
+        compiled: cell_publish::compile::CompiledRunInput {
+            frozen,
+            entry: crate::run_compile::RunEntryKind::Scene,
+            programs: BTreeMap::from([(key, program.clone())]),
+            binding_plans: BTreeMap::from([(key, plan.clone())]),
+            library_catalog: Arc::new(vec![]),
+            resources: vec![endpoint],
+            compiler_fingerprint: fingerprint,
+        },
         function_libraries: Arc::default(),
         sync_functions: Default::default(),
-        resources: vec![endpoint],
-        compiler_fingerprint: fingerprint,
         scenes: BTreeMap::from([(key, prepared.clone())]),
         trial_graph: None,
     });
+    // This offline fixture exercises the shared Host and real VM directly;
+    // formal author provenance rejection remains covered by Root integration tests.
+    let mut shared_input = crate::player_input::prepare_metadata(&input).unwrap();
+    let mut runtime = prepared.source.runtime.as_ref().clone();
+    runtime.source_identity = Some(editor_resources::scene::SceneSourceIdentity {
+        root: None,
+        content_hash: fingerprint,
+        source_stamp: fingerprint,
+    });
+    let prepared = Arc::new(cell_player::prepared::PreparedSceneRuntimeInput {
+        key,
+        source: Arc::new(runtime),
+        versions: prepared.versions.clone(),
+    });
+    shared_input.scenes.insert(key, prepared.clone());
+    let frozen_asset = shared_input.frozen.assets[&key].clone();
     let mut host = ProbeHost {
-        scene: RuntimeSceneHost::new(input),
+        scene: cell_player::runtime_scene_host::RuntimeSceneHost::new(Arc::new(shared_input)),
         allowed: vec![read, write],
         value: None,
         errors: vec![],
@@ -636,7 +664,9 @@ fn fixture_with_clip(with_clip: bool) -> Fixture {
     };
     // This layer exercises the actual sampled driver and Host installation. The
     // authorized Project/frozen-reader source loader is tested by Root separately.
-    host.scene.prepared.insert(key, prepared);
+    host.scene
+        .supply_snapshot(prepared.as_ref().clone())
+        .unwrap();
     let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
     session.freeze_resources(vec![endpoint]).unwrap();
     let owner = session.create_owner(OwnerKind::Scene, None).unwrap();
@@ -689,7 +719,7 @@ impl Fixture {
     fn seconds(&self, id: ProjectedComponentId) -> f64 {
         self.host
             .scene
-            .state(self.instance.owner)
+            .test_state(self.instance.owner)
             .unwrap()
             .animator(id)
             .unwrap()
@@ -725,7 +755,12 @@ fn real_vm_bound_animator_rejects_bad_seconds_without_phase_or_epoch_changes() {
     for value in [-1., 2.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut f = fixture();
         f.host.scene.advance(&f.session, 0.25).unwrap();
-        let before = f.host.scene.state(f.instance.owner).unwrap().sample_epoch();
+        let before = f
+            .host
+            .scene
+            .test_state(f.instance.owner)
+            .unwrap()
+            .sample_epoch();
         f.host.value = Some(value);
         f.run(f.write);
         assert_eq!(
@@ -739,7 +774,11 @@ fn real_vm_bound_animator_rejects_bad_seconds_without_phase_or_epoch_changes() {
         assert_eq!(f.seconds(f.target), 0.25);
         assert_eq!(f.seconds(f.other), 0.25);
         assert_eq!(
-            f.host.scene.state(f.instance.owner).unwrap().sample_epoch(),
+            f.host
+                .scene
+                .test_state(f.instance.owner)
+                .unwrap()
+                .sample_epoch(),
             before
         );
     }
@@ -756,75 +795,25 @@ fn real_vm_bound_animator_rechecks_record_kind_source_model_owner_and_object_gen
     for mode in 0..9 {
         let mut f = fixture();
         let owner = f.instance.owner;
-        match mode {
-            0 => {
-                f.host
-                    .scene
-                    .records
-                    .get_mut(&owner)
-                    .unwrap()
-                    .instance
-                    .as_mut()
-                    .unwrap()
-                    .generation += 1
-            }
-            1 => {
-                f.host
-                    .scene
-                    .records
-                    .get_mut(&owner)
-                    .unwrap()
-                    .source
-                    .resource = SystemIdGenerator.next_raw()
-            }
-            2 => {
-                f.host
-                    .scene
-                    .records
-                    .get_mut(&owner)
-                    .unwrap()
-                    .model_owner
-                    .generation += 1
-            }
-            3 => f.host.scene.owners.get_mut(&owner).unwrap().kind = OwnerKind::Prefab,
-            4 => {
-                for (object, _) in f
-                    .host
-                    .scene
-                    .records
-                    .get_mut(&owner)
-                    .unwrap()
-                    .objects
-                    .values_mut()
-                {
-                    object.generation += 1;
-                }
-            }
-            5 => f.host.scene.records.get_mut(&owner).unwrap().mounted = false,
+        let fault = match mode {
+            0 => Some(SceneHostFault::InstanceGeneration),
+            1 => Some(SceneHostFault::SourceResource(SystemIdGenerator.next_raw())),
+            2 => Some(SceneHostFault::ModelOwnerGeneration),
+            3 => Some(SceneHostFault::OwnerKind(OwnerKind::Prefab)),
+            4 => Some(SceneHostFault::ObjectGenerations),
+            5 => Some(SceneHostFault::Unmounted),
             6 => {
                 HostDispatcher::retire_owner(&mut f.host.scene, owner);
+                None
             }
-            7 => {
-                for (_, target) in f
-                    .host
-                    .scene
-                    .records
-                    .get_mut(&owner)
-                    .unwrap()
-                    .objects
-                    .values_mut()
-                {
-                    if *target == Target::Animator(f.target) {
-                        *target = Target::Animator(f.other);
-                    }
-                }
-            }
-            _ => {
-                let record = f.host.scene.records.get_mut(&owner).unwrap();
-                let mut source = record.state.as_ref().unwrap().source().as_ref().clone();
-                source.author_revision += 1;
-                record.state = Some(RuntimeSceneState::new(Arc::new(source)).unwrap());
-            }
+            7 => Some(SceneHostFault::ObjectTarget {
+                from: Target::Animator(f.target),
+                to: Target::Animator(f.other),
+            }),
+            _ => Some(SceneHostFault::StateSourceStamp),
+        };
+        if let Some(fault) = fault {
+            f.host.scene.test_inject(owner, fault).unwrap();
         }
         f.run(f.write);
         assert_eq!(f.host.errors.len(), 1, "mode {mode}");
@@ -896,24 +885,27 @@ fn real_vm_bound_animator_paused_closing_and_actual_debug_scope_are_distinct() {
     assert!(f.host.errors.is_empty());
     assert_eq!(f.seconds(f.target), 0.5);
     assert_eq!(f.seconds(f.other), 0.);
-    assert!(f.host.scene.debug_scope.is_none());
+    assert!(f.host.scene.test_debug_scope().is_none());
 }
 #[test]
 fn typed_scene_errors_classify_budget_without_parsing_display_or_echoing_values() {
     assert_eq!(
-        seek_error(RuntimeAnimatorSeekError::Asset(
-            cell_3d::asset::AssetError::Budget
-        ))
+        cell_player::runtime_scene_host::test_support::seek_error_for_test(
+            RuntimeAnimatorSeekError::Asset(cell_3d::asset::AssetError::Budget)
+        )
         .kind,
         LibraryCallErrorKind::Budget
     );
     assert_eq!(
-        seek_error(RuntimeAnimatorSeekError::SampleEpoch).kind,
+        cell_player::runtime_scene_host::test_support::seek_error_for_test(
+            RuntimeAnimatorSeekError::SampleEpoch
+        )
+        .kind,
         LibraryCallErrorKind::Budget
     );
-    let error = seek_error(RuntimeAnimatorSeekError::Sampling(
-        "PRIVATE cell.library.animator.budget".into(),
-    ));
+    let error = cell_player::runtime_scene_host::test_support::seek_error_for_test(
+        RuntimeAnimatorSeekError::Sampling("PRIVATE cell.library.animator.budget".into()),
+    );
     assert_eq!(error.kind, LibraryCallErrorKind::Protocol);
     assert!(!error.message.contains("PRIVATE"));
 }
@@ -933,34 +925,34 @@ fn typed_candidate_budget_rejection_keeps_real_animator_model_and_projection() {
     let before = f
         .host
         .scene
-        .state(owner)
+        .test_state(owner)
         .unwrap()
         .animator(f.target)
         .unwrap()
         .sample();
-    let epoch = f.host.scene.state(owner).unwrap().sample_epoch();
-    let projection = f.host.scene.state(owner).unwrap().projection().clone();
-    let result = f.host.scene.mutate_state_with_error(
-        owner,
-        |state| {
-            state
-                .animator_seek_checked(f.target, 0.5)
-                .map_err(seek_error)?;
-            Err::<bool, _>(host_error(RuntimeSceneHostError::Budget))
-        },
-        host_error,
-    );
+    let epoch = f.host.scene.test_state(owner).unwrap().sample_epoch();
+    let projection = f.host.scene.test_state(owner).unwrap().projection().clone();
+    let result = f
+        .host
+        .scene
+        .test_animator_seek_then_reject(owner, f.target, 0.5);
     assert_eq!(result.unwrap_err().kind, LibraryCallErrorKind::Budget);
     assert_eq!(
         f.host
             .scene
-            .state(owner)
+            .test_state(owner)
             .unwrap()
             .animator(f.target)
             .unwrap()
             .sample(),
         before
     );
-    assert_eq!(f.host.scene.state(owner).unwrap().sample_epoch(), epoch);
-    assert_eq!(f.host.scene.state(owner).unwrap().projection(), &projection);
+    assert_eq!(
+        f.host.scene.test_state(owner).unwrap().sample_epoch(),
+        epoch
+    );
+    assert_eq!(
+        f.host.scene.test_state(owner).unwrap().projection(),
+        &projection
+    );
 }

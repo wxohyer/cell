@@ -1743,6 +1743,32 @@ fn p5_current_format_public_pin_captions_and_cached_watch_are_read_only() {
         assert_eq!(documents(&app, &ids), before);
         assert_eq!(app.project_controller.history_state_for_test(), history);
 
+        // The low-level watch intents above deliberately exercise the readonly
+        // model without rendering. Their changed choices retire the old GUI
+        // projection; a queued action from those Widgets must remain rejected.
+        assert!(app.debugger_ui.inspection.retire_widgets);
+        let button = match kind {
+            FixtureKind::Function => "debug-over",
+            FixtureKind::Task => "debug-continue",
+            FixtureKind::NestedFunction => unreachable!(),
+        };
+        let retired = app
+            .debugger_ui
+            .template_output_mut()
+            .unwrap()
+            .id(button)
+            .unwrap();
+        assert!(
+            !app.handle_debugger_action(&eui::UiAction::new(retired, eui::UiActionKind::Activated))
+        );
+        assert_eq!(p5_caption_runtime_proof(&app), runtime_before);
+        // Present the official retained projection before sending a new GUI
+        // action. Synchronization may rebuild Widgets, but cannot advance code.
+        app.sync_runtime_debugger();
+        assert!(!app.debugger_ui.inspection.retire_widgets);
+        assert_eq!(p5_caption_runtime_proof(&app), runtime_before);
+        assert_eq!(documents(&app, &ids), before);
+        assert_eq!(app.project_controller.history_state_for_test(), history);
         match kind {
             FixtureKind::Function => advance(&mut app, DebugCommand::StepOver),
             FixtureKind::Task => {

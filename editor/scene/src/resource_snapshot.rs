@@ -21,9 +21,8 @@ mod projection_task;
 #[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "scalar_author_image_tests.rs"]
 mod scalar_author_image_tests;
-pub use load_plan::{
-    SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
-};
+pub use editor_resources::scene::{SceneResourceReadiness, SceneRootKind, SceneRuntimeSnapshot};
+pub use load_plan::{SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget};
 
 const OP: &str = "load 3D resource snapshot";
 fn error(code: Code, message: impl Into<String>) -> Error {
@@ -85,35 +84,133 @@ pub struct SceneSnapshotStats {
 }
 #[derive(Clone, Debug)]
 pub struct SceneResourceSnapshot {
-    pub project: ProjectId,
+    /// The runtime data has one owner; editor metadata never enters the player input.
+    pub runtime: Arc<editor_resources::scene::SceneRuntimeSnapshot>,
     pub project_revision: ProjectRevision,
-    pub scene_asset: AssetId,
     pub author_revision: u64,
     pub author_dirty: bool,
-    /// None is an explicitly unproven pure projection fixture; run input must retain Some.
     pub provenance: Option<crate::SceneSnapshotProvenance>,
-    pub scene: SceneDocument,
-    pub resources: SceneProjectionResources,
-    pub effects: BTreeMap<ResourceVersion, Arc<cell_3d::effects::EffectAsset>>,
-    /// Exact Model versions for FX proxies; these must never shadow a renderer's current Model.
-    pub effect_models: BTreeMap<ResourceVersion, Arc<ModelAsset>>,
-    pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
-    pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
-    pub animations: BTreeMap<ResourceVersion, Arc<cell_3d::animation::AnimationAsset>>,
-    pub gaussians: BTreeMap<ResourceVersion, Arc<cell_3d::gaussian::GaussianCloud>>,
-    /// Authorized raw audio, keyed by the exact frozen resource version.
-    pub audios: BTreeMap<ResourceVersion, Arc<[u8]>>,
-    pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
-    pub current_versions: BTreeMap<AssetId, ResourceVersion>,
-    pub projection: SceneProjection,
     pub stats: SceneSnapshotStats,
-    pub demand: cell_3d::display::ResourceDemand,
-    pub prepared: crate::PreparedResources,
-    /// View residency only; never an author revision or animation time input.
-    pub residency_generation: u64,
-    pub readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
+}
+impl std::ops::Deref for SceneResourceSnapshot {
+    type Target = editor_resources::scene::SceneRuntimeSnapshot;
+    fn deref(&self) -> &Self::Target {
+        &self.runtime
+    }
+}
+impl std::ops::DerefMut for SceneResourceSnapshot {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let runtime = Arc::make_mut(&mut self.runtime);
+        runtime.source_identity = None;
+        runtime
+    }
 }
 impl SceneResourceSnapshot {
+    /// Shared prepared data only; this borrow carries no Project authority.
+    pub fn runtime_snapshot(&self) -> &Arc<SceneRuntimeSnapshot> {
+        &self.runtime
+    }
+
+    /// Compare complete immutable author/dependency provenance, never authority.
+    /// The outer project publication can advance for an unrelated asset. Keep
+    /// actual revisions inside author/resource proofs, but do not hash that
+    /// redundant wrapper revision as another frozen-content identity component.
+    pub(crate) fn runtime_source_identity(
+        &self,
+    ) -> Result<editor_resources::scene::SceneSourceIdentity, Error> {
+        let Some(source) = self.provenance.as_ref() else {
+            // A comparison identity for disposable preview fixtures, never a proof.
+            // freeze_runtime_source still explicitly rejects missing provenance.
+            let bytes = serde_json::to_vec(&(
+                self.project,
+                self.scene_asset,
+                self.author_revision,
+                self.author_dirty,
+                &self.scene,
+            ))
+            .map_err(invalid)?;
+            let content_hash = BlobId::for_bytes(&bytes);
+            return Ok(editor_resources::scene::SceneSourceIdentity {
+                root: None,
+                content_hash,
+                source_stamp: content_hash,
+            });
+        };
+        let revision = match &source.author {
+            SceneSourceProvenance::Published { revision, .. } => Some(*revision),
+            SceneSourceProvenance::Author {
+                dirty: false,
+                saved_revision,
+                ..
+            } => *saved_revision,
+            SceneSourceProvenance::Author { .. } => None,
+        };
+        let sources: Vec<_> = source
+            .resources
+            .iter()
+            .map(|(key, proof)| (key.asset, key.revision, proof))
+            .collect();
+        let bytes = serde_json::to_vec(&(
+            self.project,
+            self.scene_asset,
+            self.author_revision,
+            self.author_dirty,
+            &source.root_domain,
+            &source.author,
+            sources,
+        ))
+        .map_err(invalid)?;
+        Ok(editor_resources::scene::SceneSourceIdentity {
+            root: revision.map(|revision| editor_resources::read_port::ResourceSourceKey {
+                project: self.project,
+                asset: self.scene_asset,
+                revision,
+            }),
+            content_hash: source.author.content_hash(),
+            source_stamp: BlobId::for_bytes(&bytes),
+        })
+    }
+    /// Export after the caller has performed its Project/FrozenRunAsset admission
+    /// check. Only aliases proven by the existing author-version resolver survive.
+    pub fn freeze_runtime_source(&self) -> Result<Arc<SceneRuntimeSnapshot>, Error> {
+        let source = self
+            .provenance
+            .as_ref()
+            .ok_or_else(|| invalid("runtime Scene requires complete source provenance"))?;
+        let root_kind = match source.root_domain.as_str() {
+            "cell.scene" => SceneRootKind::Scene,
+            "cell.prefab" => SceneRootKind::Prefab,
+            _ => return Err(invalid("runtime Scene root domain is unsupported")),
+        };
+        let identity = self.runtime_source_identity()?;
+        let mut aliases = BTreeMap::new();
+        for pinned in self.effect_models.keys().chain(self.animations.keys()) {
+            if let Some(current) = self.current_versions.get(&pinned.asset)
+                && current != pinned
+                && self
+                    .resolve_effect_current_version(AssetRef {
+                        asset: pinned.asset,
+                        revision: Some(pinned.revision),
+                    })
+                    .ok()
+                    == Some(*current)
+            {
+                aliases.insert(*pinned, *current);
+            }
+        }
+        let mut runtime = self.runtime.clone();
+        if runtime.root_kind != root_kind
+            || runtime.source_identity != Some(identity)
+            || runtime.effect_version_aliases != aliases
+        {
+            let prepared = Arc::make_mut(&mut runtime);
+            prepared.root_kind = root_kind;
+            prepared.source_identity = Some(identity);
+            prepared.effect_version_aliases = aliases;
+        }
+        Ok(runtime)
+    }
+
     pub fn author_provenance(&self) -> Option<&SceneSourceProvenance> {
         self.provenance.as_ref().map(|source| &source.author)
     }
@@ -339,10 +436,8 @@ impl SceneResourceSnapshot {
         {
             return Err(invalid("author root kind does not match Catalog"));
         }
-        let mut snapshot = Self {
-            project,
+        let mut snapshot = SceneResourceSnapshot {
             project_revision: revision,
-            scene_asset,
             author_revision: author.document.revision,
             author_dirty: author.document.dirty,
             provenance: Some(crate::SceneSnapshotProvenance {
@@ -350,23 +445,30 @@ impl SceneResourceSnapshot {
                 author: author_source.provenance.clone(),
                 resources: BTreeMap::new(),
             }),
-            scene,
-            resources: SceneProjectionResources::default(),
-            effects: BTreeMap::new(),
-            effect_models: BTreeMap::new(),
-            materials: BTreeMap::new(),
-            textures: BTreeMap::new(),
-            animations: BTreeMap::new(),
-            gaussians: BTreeMap::new(),
-            audios: BTreeMap::new(),
-            blocks: BTreeMap::new(),
-            current_versions: BTreeMap::new(),
-            projection: SceneProjection::default(),
             stats: SceneSnapshotStats::default(),
-            demand,
-            prepared: Default::default(),
-            residency_generation: 0,
-            readiness: BTreeMap::new(),
+            runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+                project,
+                scene_asset,
+                scene,
+                resources: SceneProjectionResources::default(),
+                effects: BTreeMap::new(),
+                effect_models: BTreeMap::new(),
+                materials: BTreeMap::new(),
+                textures: BTreeMap::new(),
+                animations: BTreeMap::new(),
+                gaussians: BTreeMap::new(),
+                audios: BTreeMap::new(),
+                blocks: BTreeMap::new(),
+                current_versions: BTreeMap::new(),
+                projection: SceneProjection::default(),
+                demand,
+                prepared: Default::default(),
+                residency_generation: 0,
+                readiness: BTreeMap::new(),
+                root_kind: editor_resources::scene::SceneRootKind::Scene,
+                source_identity: None,
+                effect_version_aliases: Default::default(),
+            }),
         };
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
@@ -545,48 +647,53 @@ impl SceneResourceSnapshot {
             )
             .map_err(invalid)?;
         }
-        if let Some(cache) = cache.as_ref() {
-            for document in std::iter::once(&snapshot.scene).chain(
-                snapshot
-                    .resources
-                    .prefabs
-                    .values()
-                    .map(|prefab| &prefab.document.scene),
-            ) {
-                for component in document.components.values() {
-                    loader.check()?;
-                    if let Some(fingerprint) =
-                        cell_3d::parametric::component_fingerprint(&component.kind)
-                            .map_err(invalid)?
-                        && let Some((generator_version, mesh)) = cache.generated_mesh(fingerprint)
-                        && generator_version == cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION
-                    {
-                        snapshot.resources.generated.insert(
-                            GeneratedGeometryKey {
-                                generator_version,
-                                fingerprint,
-                            },
-                            Arc::new(cell_3d::parametric::GeneratedCurve::Tube(mesh)),
-                        );
+        {
+            let runtime = Arc::make_mut(&mut snapshot.runtime);
+            if let Some(cache) = cache.as_ref() {
+                for document in std::iter::once(&runtime.scene).chain(
+                    runtime
+                        .resources
+                        .prefabs
+                        .values()
+                        .map(|prefab| &prefab.document.scene),
+                ) {
+                    for component in document.components.values() {
+                        loader.check()?;
+                        if let Some(fingerprint) =
+                            cell_3d::parametric::component_fingerprint(&component.kind)
+                                .map_err(invalid)?
+                            && let Some((generator_version, mesh)) =
+                                cache.generated_mesh(fingerprint)
+                            && generator_version
+                                == cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION
+                        {
+                            runtime.resources.generated.insert(
+                                GeneratedGeometryKey {
+                                    generator_version,
+                                    fingerprint,
+                                },
+                                Arc::new(cell_3d::parametric::GeneratedCurve::Tube(mesh)),
+                            );
+                        }
                     }
                 }
             }
+            runtime.projection = projection_task::prepare(
+                &runtime.scene,
+                &runtime.resources,
+                limits.projection,
+                &loader.context,
+            )
+            .await?;
+            runtime.resources.generated = runtime.projection.generated.clone();
+            runtime.prepared.cache = cache.clone();
+            runtime
+                .prepared
+                .prepare_generated_cached(&runtime.projection, &context)
+                .await
+                .map_err(editor_resources::into_project_error)?;
+            extend_gaussian_bounds(&mut runtime.projection, &runtime.gaussians)?;
         }
-        snapshot.projection = projection_task::prepare(
-            &snapshot.scene,
-            &snapshot.resources,
-            limits.projection,
-            &loader.context,
-        )
-        .await?;
-        snapshot.resources.generated = snapshot.projection.generated.clone();
-        snapshot.prepared.cache = cache.clone();
-        snapshot
-            .prepared
-            .prepare_generated_cached(&snapshot.projection, &context)
-            .await
-            .map_err(editor_resources::into_project_error)?;
-        extend_gaussian_bounds(&mut snapshot.projection, &snapshot.gaussians)?;
         let active_materials: std::collections::BTreeSet<_> = snapshot
             .projection
             .draws
@@ -633,23 +740,6 @@ impl SceneResourceSnapshot {
             cache,
         )
     }
-    pub fn material_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
-        let version = self.resolve_version(reference)?;
-        self.materials.contains_key(&version).then_some(version)
-    }
-    pub fn texture_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
-        let version = self.resolve_version(reference)?;
-        self.textures.contains_key(&version).then_some(version)
-    }
-    fn resolve_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
-        match reference.revision {
-            Some(revision) => Some(ResourceVersion {
-                asset: reference.asset,
-                revision,
-            }),
-            None => self.current_versions.get(&reference.asset).copied(),
-        }
-    }
 }
 fn check_scene_size(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<(), Error> {
     if scene.entities.len() > limits.max_document_entities
@@ -678,39 +768,8 @@ fn extend_gaussian_bounds(
     projection: &mut SceneProjection,
     clouds: &BTreeMap<ResourceVersion, Arc<cell_3d::gaussian::GaussianCloud>>,
 ) -> Result<(), Error> {
-    for instance in &projection.gaussians {
-        let bounds = clouds
-            .get(&instance.source)
-            .ok_or_else(|| invalid("projected Gaussian source is absent"))?
-            .bounds;
-        for mask in 0..8 {
-            let point = instance.world.transform_point(std::array::from_fn(|axis| {
-                if mask & (1 << axis) == 0 {
-                    bounds.min[axis]
-                } else {
-                    bounds.max[axis]
-                }
-            }));
-            if !point.iter().all(|value| value.is_finite()) {
-                return Err(invalid("Gaussian world bounds overflow"));
-            }
-            match &mut projection.bounds {
-                Some(output) => {
-                    for (axis, coordinate) in point.iter().enumerate() {
-                        output.min[axis] = output.min[axis].min(*coordinate);
-                        output.max[axis] = output.max[axis].max(*coordinate);
-                    }
-                }
-                None => {
-                    projection.bounds = Some(WorldBounds {
-                        min: point,
-                        max: point,
-                    });
-                }
-            }
-        }
-    }
-    Ok(())
+    editor_resources::scene::extend_gaussian_bounds(projection, clouds)
+        .map_err(editor_resources::into_project_error)
 }
 pub(crate) struct Pending<'a> {
     catalog: &'a SceneProjectionCatalog,
@@ -1388,4 +1447,376 @@ pub(crate) fn demanded_textures<'a>(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod runtime_source_tests {
+    use super::*;
+    fn fixture() -> SceneResourceSnapshot {
+        let project = ProjectId::from_bytes([1; 16]).unwrap();
+        let scene_asset = AssetId::from_bytes([2; 16]).unwrap();
+        let revision = db::AssetRevisionId::from_bytes([3; 16]).unwrap();
+        let scene = SceneDocument::new("Frozen");
+        let digest = BlobId::for_bytes(&serde_json::to_vec(&scene).unwrap());
+        SceneResourceSnapshot {
+            runtime: Arc::new(
+                SceneRuntimeSnapshot::from_scene_document(
+                    project,
+                    scene_asset,
+                    SceneRootKind::Scene,
+                    scene,
+                )
+                .unwrap(),
+            ),
+            project_revision: ProjectRevision::new(1),
+            author_revision: 0,
+            author_dirty: false,
+            provenance: Some(crate::SceneSnapshotProvenance {
+                root_domain: "cell.scene".into(),
+                author: SceneSourceProvenance::Published {
+                    revision,
+                    content_hash: digest,
+                },
+                resources: BTreeMap::new(),
+            }),
+            stats: Default::default(),
+        }
+    }
+    fn authored_proof() -> SceneSourceProvenance {
+        SceneSourceProvenance::Author {
+            project_revision: ProjectRevision::new(1),
+            document_revision: 0,
+            fingerprint: fixture().provenance.unwrap().author.content_hash(),
+            dirty: false,
+            saved_revision: Some(db::AssetRevisionId::from_bytes([3; 16]).unwrap()),
+            author_cursor: Some(cell_project::ProjectEditCursor {
+                session: cell_project::ProjectEditSessionId::from_bytes([4; 16]).unwrap(),
+                seq: 7,
+            }),
+        }
+    }
+    #[test]
+    fn preview_identity_ignores_outer_publication_but_keeps_author_root_and_body_references() {
+        let mut source = fixture();
+        source.provenance = None;
+        let mut ids = cell_id::SystemIdGenerator;
+        let entity = source
+            .scene
+            .create_entity(&mut ids, None, "Audio reference")
+            .unwrap();
+        let component = source
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::AudioSource(cell_3d::audio::AudioSource {
+                    clip: Some(AssetRef {
+                        asset: AssetId::from_bytes([5; 16]).unwrap(),
+                        revision: Some(db::AssetRevisionId::from_bytes([6; 16]).unwrap()),
+                    }),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let identity = source.runtime_source_identity().unwrap();
+        let mut unrelated = source.clone();
+        unrelated.project_revision = ProjectRevision::new(2);
+        assert_eq!(identity, unrelated.runtime_source_identity().unwrap());
+        assert_eq!(
+            unrelated.freeze_runtime_source().unwrap_err().code(),
+            Code::InvalidRequest
+        );
+        let mut author = source.clone();
+        author.author_revision += 1;
+        assert_ne!(identity, author.runtime_source_identity().unwrap());
+        let mut dirty = source.clone();
+        dirty.author_dirty = true;
+        assert_ne!(identity, dirty.runtime_source_identity().unwrap());
+        let mut project = source.clone();
+        project.project = ProjectId::from_bytes([7; 16]).unwrap();
+        assert_ne!(identity, project.runtime_source_identity().unwrap());
+        let mut root = source.clone();
+        root.scene_asset = AssetId::from_bytes([8; 16]).unwrap();
+        assert_ne!(identity, root.runtime_source_identity().unwrap());
+        let mut dependency = source.clone();
+        if let SceneComponentKind::AudioSource(audio) = &mut dependency
+            .scene
+            .components
+            .get_mut(&component)
+            .unwrap()
+            .kind
+        {
+            audio.clip.as_mut().unwrap().revision =
+                Some(db::AssetRevisionId::from_bytes([9; 16]).unwrap());
+        } else {
+            panic!("fixture has a real AudioSource reference");
+        }
+        assert_ne!(identity, dependency.runtime_source_identity().unwrap());
+    }
+    #[test]
+    fn proven_identity_reuses_only_unrelated_outer_publication_for_both_proof_kinds() {
+        let published = fixture().provenance.unwrap().author;
+        for proof in [published, authored_proof()] {
+            let mut source = fixture();
+            source.provenance.as_mut().unwrap().author = proof;
+            let identity = source.runtime_source_identity().unwrap();
+            let mut unrelated = source.clone();
+            unrelated.project_revision = ProjectRevision::new(2);
+            assert_eq!(identity, unrelated.runtime_source_identity().unwrap());
+            assert_eq!(
+                source.freeze_runtime_source().unwrap().source_identity,
+                unrelated.freeze_runtime_source().unwrap().source_identity
+            );
+            let mut author = source.clone();
+            author.author_revision += 1;
+            assert_ne!(identity, author.runtime_source_identity().unwrap());
+            let mut dirty = source.clone();
+            dirty.author_dirty = true;
+            assert_ne!(identity, dirty.runtime_source_identity().unwrap());
+            let mut root = source.clone();
+            root.scene_asset = AssetId::from_bytes([10; 16]).unwrap();
+            assert_ne!(identity, root.runtime_source_identity().unwrap());
+            let mut project = source.clone();
+            project.project = ProjectId::from_bytes([11; 16]).unwrap();
+            assert_ne!(identity, project.runtime_source_identity().unwrap());
+            let mut domain = source.clone();
+            domain.provenance.as_mut().unwrap().root_domain = "cell.prefab".into();
+            assert_ne!(identity, domain.runtime_source_identity().unwrap());
+        }
+    }
+    #[test]
+    fn proof_revisions_cursors_and_exact_dependency_identities_remain_in_the_stamp() {
+        type Change = fn(&mut SceneSourceProvenance);
+        let changes: [Change; 6] = [
+            |proof| {
+                if let SceneSourceProvenance::Author {
+                    project_revision, ..
+                } = proof
+                {
+                    *project_revision = ProjectRevision::new(2);
+                }
+            },
+            |proof| {
+                if let SceneSourceProvenance::Author {
+                    document_revision, ..
+                } = proof
+                {
+                    *document_revision += 1;
+                }
+            },
+            |proof| {
+                if let SceneSourceProvenance::Author { fingerprint, .. } = proof {
+                    *fingerprint = BlobId::for_bytes(b"different content");
+                }
+            },
+            |proof| {
+                if let SceneSourceProvenance::Author { dirty, .. } = proof {
+                    *dirty = true;
+                }
+            },
+            |proof| {
+                if let SceneSourceProvenance::Author { saved_revision, .. } = proof {
+                    *saved_revision = None;
+                }
+            },
+            |proof| {
+                if let SceneSourceProvenance::Author { author_cursor, .. } = proof {
+                    author_cursor.as_mut().unwrap().seq += 1;
+                }
+            },
+        ];
+        let mut source = fixture();
+        source.provenance.as_mut().unwrap().author = authored_proof();
+        let version = ResourceVersion {
+            asset: AssetId::from_bytes([12; 16]).unwrap(),
+            revision: db::AssetRevisionId::from_bytes([13; 16]).unwrap(),
+        };
+        source
+            .provenance
+            .as_mut()
+            .unwrap()
+            .resources
+            .insert(version, authored_proof());
+        let identity = source.runtime_source_identity().unwrap();
+        for change in changes {
+            let mut author = source.clone();
+            change(&mut author.provenance.as_mut().unwrap().author);
+            assert_ne!(
+                identity,
+                author.runtime_source_identity().unwrap(),
+                "actual root author proof must stay exact"
+            );
+            let mut dependency = source.clone();
+            change(
+                dependency
+                    .provenance
+                    .as_mut()
+                    .unwrap()
+                    .resources
+                    .get_mut(&version)
+                    .unwrap(),
+            );
+            assert_ne!(
+                identity,
+                dependency.runtime_source_identity().unwrap(),
+                "actual dependency proof must stay exact"
+            );
+        }
+        for replacement in [
+            ResourceVersion {
+                asset: AssetId::from_bytes([14; 16]).unwrap(),
+                ..version
+            },
+            ResourceVersion {
+                revision: db::AssetRevisionId::from_bytes([15; 16]).unwrap(),
+                ..version
+            },
+        ] {
+            let mut dependency = source.clone();
+            let proof = dependency
+                .provenance
+                .as_mut()
+                .unwrap()
+                .resources
+                .remove(&version)
+                .unwrap();
+            dependency
+                .provenance
+                .as_mut()
+                .unwrap()
+                .resources
+                .insert(replacement, proof);
+            assert_ne!(identity, dependency.runtime_source_identity().unwrap());
+        }
+        let mut published = fixture();
+        let identity = published.runtime_source_identity().unwrap();
+        if let SceneSourceProvenance::Published { revision, .. } =
+            &mut published.provenance.as_mut().unwrap().author
+        {
+            *revision = db::AssetRevisionId::from_bytes([16; 16]).unwrap();
+        }
+        assert_ne!(identity, published.runtime_source_identity().unwrap());
+        let mut published = fixture();
+        if let SceneSourceProvenance::Published { content_hash, .. } =
+            &mut published.provenance.as_mut().unwrap().author
+        {
+            *content_hash = BlobId::for_bytes(b"different Published body");
+        }
+        assert_ne!(identity, published.runtime_source_identity().unwrap());
+    }
+    #[test]
+    fn outer_publication_is_not_a_shortcut_for_pinned_effect_alias_authorization() {
+        let mut source = fixture();
+        let asset = AssetId::from_bytes([20; 16]).unwrap();
+        let pinned = ResourceVersion {
+            asset,
+            revision: db::AssetRevisionId::from_bytes([22; 16]).unwrap(),
+        };
+        let current = ResourceVersion {
+            asset,
+            revision: db::AssetRevisionId::from_bytes([23; 16]).unwrap(),
+        };
+        let bytes = include_bytes!("../../../three_d/tests/fixtures/model-v1.json");
+        let digest = BlobId::for_bytes(bytes);
+        let AssetData::Model(model) = AssetDocument::decode(bytes).unwrap().data else {
+            panic!("canonical Model fixture");
+        };
+        let model = Arc::new(model);
+        source.effect_models.insert(pinned, model.clone());
+        source.effect_models.insert(current, model);
+        source.current_versions.insert(asset, current);
+        let project_revision = source.project_revision;
+        let proofs = &mut source.provenance.as_mut().unwrap().resources;
+        proofs.insert(
+            pinned,
+            SceneSourceProvenance::Published {
+                revision: pinned.revision,
+                content_hash: digest,
+            },
+        );
+        proofs.insert(
+            current,
+            SceneSourceProvenance::Author {
+                project_revision,
+                document_revision: 0,
+                fingerprint: digest,
+                dirty: false,
+                saved_revision: Some(pinned.revision),
+                author_cursor: None,
+            },
+        );
+        let reference = AssetRef {
+            asset,
+            revision: Some(pinned.revision),
+        };
+        assert_eq!(
+            source.resolve_effect_current_version(reference).unwrap(),
+            current
+        );
+        assert_eq!(
+            source
+                .freeze_runtime_source()
+                .unwrap()
+                .effect_version_aliases
+                .get(&pinned),
+            Some(&current)
+        );
+        let identity = source.runtime_source_identity().unwrap();
+        let mut unrelated = source.clone();
+        unrelated.project_revision = ProjectRevision::new(2);
+        assert_eq!(identity, unrelated.runtime_source_identity().unwrap());
+        assert!(
+            unrelated.resolve_effect_current_version(reference).is_err(),
+            "content identity cannot replace the resolver's exact publication proof"
+        );
+        assert!(
+            unrelated
+                .freeze_runtime_source()
+                .unwrap()
+                .effect_version_aliases
+                .is_empty()
+        );
+    }
+    #[test]
+    fn author_view_changes_do_not_modify_frozen_runtime_input() {
+        let mut source = fixture();
+        let payload: Arc<[u8]> = Arc::from([1, 2, 3]);
+        let blob = BlobId::for_bytes(&payload);
+        source.blocks.insert(blob, payload.clone());
+        let frozen = source.freeze_runtime_source().unwrap();
+        source.scene.name = "Later author view".into();
+        assert_eq!(frozen.scene.name, "Frozen");
+        assert!(source.source_identity.is_none());
+        assert!(Arc::ptr_eq(
+            frozen.blocks.get(&blob).unwrap(),
+            source.blocks.get(&blob).unwrap()
+        ));
+    }
+    #[test]
+    fn unproven_projection_fixture_is_not_a_frozen_runtime_source() {
+        let mut source = fixture();
+        source.provenance = None;
+        assert_eq!(
+            source.freeze_runtime_source().unwrap_err().code(),
+            Code::InvalidRequest
+        );
+    }
+}
+
+impl editor_resources::scene::IntoSceneRuntimeSource for SceneResourceSnapshot {
+    fn into_runtime_source(
+        self: Arc<Self>,
+    ) -> Result<Arc<SceneRuntimeSnapshot>, editor_resources::ResourceError> {
+        if self.provenance.is_some() {
+            self.freeze_runtime_source()
+                .map_err(editor_resources::from_project_error)
+        } else {
+            let mut runtime = self.runtime.clone();
+            Arc::make_mut(&mut runtime).source_identity = Some(
+                self.runtime_source_identity()
+                    .map_err(editor_resources::from_project_error)?,
+            );
+            Ok(runtime)
+        }
+    }
 }

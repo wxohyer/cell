@@ -14,7 +14,6 @@ members = [
     "graphics",
     "render",
     "blueprint",
-    "release",
     "blueprint_codec",
     "blueprint_definition",
     "blueprint_function",
@@ -23,6 +22,8 @@ members = [
     "runtime",
     "player",
     "resources",
+    "release",
+    "publish",
     "ui",
     "ui_eui",
     "editor/blueprint_compiler",
@@ -69,7 +70,6 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
-db = { path = "db" }
 cell_audio = { path = "audio" }
 kira = { version = "=0.12.5", default-features = false, features = ["cpal", "wav", "pcm", "mp3", "ogg", "vorbis"] }
 cpal = { version = "=0.18.2", default-features = false }
@@ -77,13 +77,14 @@ symphonia = { version = "=0.6.0", default-features = false, features = ["wav", "
 wasm-bindgen-futures = "0.4"
 libloading = "=0.8.9"
 blueprint = { path = "blueprint" }
-cell_runtime = { path = "runtime" }
-cell_release = { path = "release" }
 blueprint_program_codec = { path = "blueprint_codec" }
+cell_runtime = { path = "runtime" }
 cell_player = { path = "player" }
 cell_resources = { path = "resources" }
 cell_ui = { path = "ui" }
 cell_ui_eui = { path = "ui_eui" }
+cell_release = { path = "release" }
+cell_publish = { path = "publish" }
 blueprint_compiler = { path = "editor/blueprint_compiler" }
 blueprint_definition = { path = "blueprint_definition" }
 cell_blueprint_function = { path = "blueprint_function" }
@@ -113,6 +114,7 @@ cell_semantics = { path = "semantics" }
 cell_project = { path = "project" }
 cell_permission = { path = "permission" }
 cell_storage = { path = "storage" }
+db = { path = "db" }
 cell_core = { path = "core" }
 cell_console = { path = "console" }
 eui_control = { path = "eui_control" }

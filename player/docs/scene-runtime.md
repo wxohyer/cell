@@ -1,0 +1,36 @@
+# 共享 Scene 运行与呈现
+
+本目录拥有唯一的 Scene/Prefab 运行状态、相机导航、Animator/Effect 采样和只读光栅呈现。
+`frontend/scene_view` 与 `frontend/scene` 的原入口仅重导出这些实现，作者 Gizmo、Inspector、
+Project 加载和连续编辑 Draft 留在各自编辑模块。
+
+- `runtime_overrides.rs`：`RuntimeSceneState`，唯一推进运行 TRS、Active、Animator、相机与模拟时间。
+- `scene_effects.rs`：在同一采样时刻准备机械投影、挂点与 Effect；冻结帧保留同一资源所有者。
+- `runtime_camera_controller.rs`：相机控制的原子候选、失败回滚与导航状态。
+- `camera_input.rs`（`hosts` feature）：唯一的 canonical 输入到 `NavigationIntent` 适配；
+  Editor 原模块仅重导出，Native 复用相同手势。UI 遮挡、焦点、捕获与 AX 顺序由共享
+  `RuntimeUiHost::update_input_frame_in_regions` 全局批次仲裁，App 负责运行身份和相机来源退休。
+- `execution.rs`：`SceneRenderSnapshot` / `SceneRenderSource`，仅读取已提交采样，不推进时间。
+- `execution_view.rs`：`SceneExecutionView`，使用既有 Renderer 处理 GPU 帧、缓存、预算与退休。
+- `render_source.rs`：共享 sealed CPU 资源到渲染接口的只读适配。
+- `camera.rs`：主相机解析、冻结一次性的视角输入及投影数学；不拥有编辑偏好或窗口循环。
+- `effect_render.rs`：Effect 的唯一 CPU 资源与范围准备，原 `effect_render_shared` 转调此处。
+
+输入是 `cell_resources::scene::SceneRuntimeSnapshot`。作者包装器通过资源层的中立读取/转换
+trait 接入，作者来源与固定历史版本别名校验仍由 Editor Adapter 执行，运行层不查询 Project。
+正式输入由上层核验来源、Program/BindingPlan 和能力政策；来源戳用于完整内容身份比较，
+不能作为执行权限。运行采样和作者修改分别持有冻结 Arc；后续作者投影更新不会写入运行输入。
+
+Native 文件播放器和编辑器使用同一个 Host 与只读帧合同。pathtrace 本版仅 Unsupported
+占位，未迁入专用执行、OIDN 或相关发行依赖。窗口、事件循环、包选择和外部授权策略由 App
+组合根与窄平台适配负责。
+
+`test_support` 仅在测试或显式 `test-support` feature 中编译，提供共用的小型真实模型/动画/
+Effect 夹具。私有 RuntimeState、相机与运行 GPU 缓存回归随唯一实现迁移；作者集成回归保留原前端路径。
+构建、自动测试与实际 Native/Web/声音/视觉验收分别记录，代码迁移不代表实际运行验收已完成。
+
+来源累计准入统一使用 `cell_resources::scene_budget::SceneSourceBudget`；Host 只保留错误映射，
+仍对 input、已准备和已挂载来源的并集进行真实 Arc 去重，包含原始音频数据。
+独立发行加载在同一统计中额外计自有共享 CPU cache 的 settled 高水位；编辑器的全局 cache
+不随单个 Run 计入。此来源/缓存限制与加载 admission credit、Reader 租约分别成立，
+不代表整个进程或 GPU 的 RSS 上界。

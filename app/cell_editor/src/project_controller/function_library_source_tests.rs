@@ -130,7 +130,10 @@ fn prepared_two_sources() -> (tempfile::TempDir, Arc<crate::run_compile::Prepare
                 destination: ProjectEntryRef::Project { id: project },
                 revision,
                 name: name.into(),
-                bytes: include_bytes!("../../fixtures/function-library-probe.cellfn").to_vec(),
+                bytes: include_bytes!(
+                    "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+                )
+                .to_vec(),
             },
         );
         assert!(outcome.error_code.is_none(), "{outcome:?}");

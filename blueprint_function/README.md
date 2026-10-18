@@ -323,3 +323,9 @@ Number→Number Function；它不是任意 Rust 转译器或原 Task profile 的
 消费实际 LibrarySpec/function_id；错误 code ASCII 排序零基，消息取该目录 description，
 field=None。原 sync_number 源码及旧 profile 保持原规则；本切片尚未由中心运行验收，
 完整 API、真实 WASM 与验证入口见[错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。
+
+## 共享只读函数目录
+
+`LibraryCatalogEntry` 由 SDK 唯一声明，包含完整 `LibrarySpec`、`ExactCallableRef` 与可选精确
+`LibraryPackageSource`；compiler、发布构建与 Player 共享该类型，运行器无需依赖作者编译器。
+`validate` 只核验结构与来源自洽，不授予执行权限；组合根仍需核验实际实现、摘要、目标平台和能力。

@@ -9,7 +9,7 @@
   `DefinitionSourceKey`、抽象绑定类别、已解析公开接口、宿主签名与可信函数库目录，输出
   `blueprint::CompiledProgram`。不接收具体 Owner 对象或 Slot 实例初值。
 - `typed_compiler` 负责精确来源限定的类型表、作者值与公开接口 literal 转换。
-- `function_library` 拥有只读 `LibraryCatalogEntry`、精确合同/发布来源校验及函数调用编译；
+- `function_library` 重导出 SDK 的只读 `LibraryCatalogEntry`，拥有精确合同/发布来源校验及函数调用编译；
   目录必须由组合根从可信实现构造，作者快照不会授予执行权限。
 - `node_lowering` 直接将普通 `NodeData` 转成运行节点；不临时创建 `BlueprintEditor`。
 - `trial_definition` 仅构造一次试跑入口的临时依赖闭包，不改写作者文档。

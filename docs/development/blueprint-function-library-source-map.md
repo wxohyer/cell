@@ -2,6 +2,7 @@
 
 > 核对日期：2026-10-11；源码基线 `5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 本文是实施前的源码映射，不表示 LibraryCall、SDK、Bytes 或 WASM 后端已经实现。
+> 2026-10-18 路径维护：已迁移的函数 bridge 链接指向 Player 唯一实现；历史基线与范围说明保持原记录。
 > 这是基线接入审计；M0 新增静态契约的实现与验证见[阶段进展](blueprint-function-library-progress.md)。
 
 设计权威见[统一设计](../architecture/blueprint-function-library-design.md)，阶段与产品验收见
@@ -26,7 +27,7 @@
 | 应用准备 | `FrozenRunInput` / `resolve_asset`，[run_input.rs](../../app/cell_editor/src/run_input.rs)；`prepare_run`，[run_compile.rs](../../app/cell_editor/src/run_compile.rs)；[shared.rs](../../app/cell_editor/src/run_compile/shared.rs) | 内置发布清单与精确外部包描述组成冻结目录；[frozen_function_input.rs](../../app/cell_editor/src/frozen_function_input.rs) 核验授权、blob、archive 和模块闭包 |
 | 外部导入 | `ProjectSessionPort` 的 begin/stage/seal/prepare，[session_port.rs](../../project/src/session_port.rs)；`prepare_import_graph`，[import_prepare.rs](../../project/src/import_prepare.rs) | [FunctionPackageProjectAdapter](../../editor/blueprint/src/function_package_adapter.rs) 消费 sealed import；Project 提供领域无关聚合校验，不识别引擎或执行 guest |
 | 目录与执行权限 | [function_library_catalog.rs](../../app/cell_editor/src/function_library_catalog.rs)、[function_package_execution.rs](../../app/cell_editor/src/function_package_execution.rs)、[function_library_integration.rs](../../app/cell_editor/src/ui/function_library_integration.rs) | 授权 Query 形成静态目录；精确来源 proof 在原 Session/generation/cursor 的 Host 安全点应用，权限不进作品 |
-| 异步执行 bridge | [function_tasks.rs](../../app/cell_editor/src/application_runtime_host/function_tasks.rs)、[function-tasks.js](../../app/cell_editor/web/function-tasks.js) | 真实 Native/Web guest、scope/ticket、完整结果、暂停 FIFO、取消与预算；只交付原 Runtime，不推进第二份 VM |
+| 异步执行 bridge | [function_tasks.rs](../../player/src/application_runtime_host/function_tasks.rs)、[function-tasks.js](../../player/web/function-tasks.js) | 真实 Native/Web guest、scope/ticket、完整结果、暂停 FIFO、取消与预算；只交付原 Runtime，不推进第二份 VM |
 
 所有作者写入仍由 owning Domain Adapter 经 Project Command 接受；保留完整图目标、Revision、Principal、
 取消和迟到回执合同。内置注册表不等于作品锁，前端目录也不成为第二份可编辑签名。

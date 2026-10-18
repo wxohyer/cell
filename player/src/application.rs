@@ -171,12 +171,30 @@ pub fn prepare_runtime_instance_with_overrides<I: RuntimeInput>(
 }
 
 pub struct ApplicationRun<I: RuntimeInput = crate::RuntimeDescriptor> {
-    input: Arc<I>,
     session: RunSession,
+    input: Arc<I>,
     application: OwnerHandle,
     root_owner: OwnerHandle,
     root_instance: Option<InstanceHandle>,
     normal_tick_started: bool,
+}
+// Covers every early preparation return after claiming a one-run installation.
+struct RunAdmission<I: RuntimeInput> {
+    input: Arc<I>,
+    run: blueprint::RunId,
+    armed: bool,
+}
+impl<I: RuntimeInput> Drop for RunAdmission<I> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.input.retire_run(self.run);
+        }
+    }
+}
+impl<I: RuntimeInput> Drop for ApplicationRun<I> {
+    fn drop(&mut self) {
+        self.input.retire_run(self.session.run_id());
+    }
 }
 impl<I: RuntimeInput> ApplicationRun<I> {
     /// Preparation is transactional for runtime objects: failure stops and retires
@@ -208,6 +226,12 @@ impl<I: RuntimeInput> ApplicationRun<I> {
         capture: blueprint::DebugCapturePolicy,
     ) -> Result<Self, String> {
         let mut session = RunSession::new(limits, Default::default()).map_err(|e| e.to_string())?;
+        input.admit_run(session.run_id())?;
+        let mut admission = RunAdmission {
+            input: input.clone(),
+            run: session.run_id(),
+            armed: true,
+        };
         session
             .freeze_resources(input.resources().to_vec())
             .map_err(|e| e.to_string())?;
@@ -265,14 +289,17 @@ impl<I: RuntimeInput> ApplicationRun<I> {
             Ok((root_owner, root_instance))
         })();
         match result {
-            Ok((root_owner, root_instance)) => Ok(Self {
-                input,
-                session,
-                application,
-                root_owner,
-                root_instance,
-                normal_tick_started: false,
-            }),
+            Ok((root_owner, root_instance)) => {
+                admission.armed = false;
+                Ok(Self {
+                    input,
+                    session,
+                    application,
+                    root_owner,
+                    root_instance,
+                    normal_tick_started: false,
+                })
+            }
             Err(error) => {
                 // No candidate has been published to the application surface.
                 // Retire queued startup work silently; cleanup handlers belong
@@ -306,6 +333,10 @@ impl<I: RuntimeInput> ApplicationRun<I> {
         host_generation: u64,
         host: &mut impl ApplicationHost<I::Asset>,
     ) -> Result<Option<cell_runtime::DebugTaskLease>, String> {
+        if let Err(error) = self.input.validate_run(self.session.run_id()) {
+            self.stop(host);
+            return Err(error);
+        }
         if self.normal_tick_started {
             return Err("启动调试必须在首次运行时间片之前请求".into());
         }
@@ -360,8 +391,57 @@ impl<I: RuntimeInput> ApplicationRun<I> {
         delta: Duration,
         host: &mut impl ApplicationHost<I::Asset>,
     ) -> Result<TickReport, String> {
+        if let Err(error) = self.input.validate_run(self.session.run_id()) {
+            self.stop(host);
+            return Err(error);
+        }
         self.normal_tick_started = true;
-        self.session.tick(delta, host).map_err(|e| e.to_string())
+        let result = self.session.tick(delta, host).map_err(|e| e.to_string());
+        if matches!(
+            self.session.observe().state,
+            cell_runtime::RunState::Stopped | cell_runtime::RunState::Faulted
+        ) {
+            self.input.retire_run(self.session.run_id());
+        }
+        result
+    }
+    /// Advance the shared domain/VM driver once. Editor and standalone players
+    /// use the same drain, installation, Scene sampling and tick sequence.
+    #[cfg(feature = "hosts")]
+    pub fn drive_frame(
+        &mut self,
+        host: &mut crate::application_runtime_host::ApplicationRuntimeHost,
+        delta: Duration,
+        options: crate::driver::AdvanceOptions,
+        epoch: Option<crate::functions::diagnostics::LibraryAdvanceEpoch>,
+    ) -> Result<crate::driver::AdvanceReport, crate::driver::AdvanceError> {
+        if let Err(message) = self.input.validate_run(self.session.run_id()) {
+            // This method is generic over editor/runtime asset views, whereas
+            // the supplied shared Host always dispatches neutral domain assets.
+            self.session.stop(host);
+            self.input.retire_run(self.session.run_id());
+            return Err(crate::driver::AdvanceError {
+                stage: crate::driver::AdvanceStage::Admission,
+                message,
+                tick_attempted: false,
+                partial_tick: None,
+            });
+        }
+        let outcome =
+            crate::driver::advance_session(&mut self.session, host, delta, options, epoch);
+        if match &outcome {
+            Ok(report) => report.tick.is_some(),
+            Err(error) => error.tick_attempted,
+        } {
+            self.normal_tick_started = true;
+        }
+        if matches!(
+            self.session.observe().state,
+            cell_runtime::RunState::Stopped | cell_runtime::RunState::Faulted
+        ) {
+            self.input.retire_run(self.session.run_id());
+        }
+        outcome
     }
     pub fn pause(&mut self) -> Result<(), String> {
         self.session.pause().map_err(|e| e.to_string())
@@ -374,5 +454,6 @@ impl<I: RuntimeInput> ApplicationRun<I> {
     }
     pub fn stop(&mut self, host: &mut impl ApplicationHost<I::Asset>) {
         self.session.stop(host);
+        self.input.retire_run(self.session.run_id());
     }
 }

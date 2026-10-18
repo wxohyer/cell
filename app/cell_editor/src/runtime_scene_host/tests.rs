@@ -9,7 +9,16 @@ use crate::{
 };
 use cell_id::{IdGenerator, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+use cell_player::runtime_scene_host::test_support::statically_writes_camera_for_test as statically_writes_camera;
+use cell_player::runtime_scene_host::test_support::{
+    SourceAllocationProbe as SourceAllocationBudget, VolumeUsage as VolumeFrameUsage,
+    allocate_effect_identity_for_test as allocate_effect_identity,
+    append_prefab_projection_for_test as append_prefab_projection,
+    check_effect_totals_for_test as check_effect_totals,
+};
+use cell_player::scene::execution::SceneRenderSource;
 use cell_project::*;
+use cell_runtime::{CancelDisposition, HostTaskLifetime};
 use cell_storage::MemoryStorage;
 use db::{AssetId, AssetKind, BlobId, ResourceCatalog};
 
@@ -349,11 +358,12 @@ async fn fixture_with_audio(trial: bool, unbound_audio: bool) -> Fixture {
         principal: &principal,
         manifest: db::ProjectManifest::new(project, "Runtime Scene proof"),
     };
-    for key in prepared.frozen.assets.keys() {
-        let input = prepare_scene(&prepared.frozen, &port, *key, OperationContext::default())
+    let scene_keys: Vec<_> = prepared.frozen.assets.keys().copied().collect();
+    for key in scene_keys {
+        let input = prepare_scene(&prepared.frozen, &port, key, OperationContext::default())
             .await
             .unwrap();
-        prepared.scenes.insert(*key, Arc::new(input));
+        prepared.scenes.insert(key, Arc::new(input));
     }
     Fixture {
         session,
@@ -381,7 +391,10 @@ fn audio_transport_host_registers_operations_and_rejects_wrong_or_retired_handle
         let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
         let root = run.root_owner();
         let caller = scope(&host.scene_host, root);
-        let entity = host.scene_host.records[&root]
+        let entity = host
+            .scene_host
+            .test_record(root)
+            .unwrap()
             .targets
             .values()
             .find(|target| matches!(target, Target::Entity(_)))
@@ -406,14 +419,7 @@ fn audio_transport_host_registers_operations_and_rejects_wrong_or_retired_handle
                 );
             }
         }
-        assert!(
-            host.scene_host
-                .audio
-                .device
-                .borrow_mut()
-                .existing()
-                .is_none()
-        );
+        assert!(host.scene_host.observe_audio()["device"].is_null());
         run.session_mut().close_owner(root, &mut host).unwrap();
         assert!(
             host.scene_host
@@ -479,14 +485,7 @@ fn audio_position_query_for_unbound_component_is_invalid_without_creating_device
                 )
                 .is_err()
         );
-        assert!(
-            host.scene_host
-                .audio
-                .device
-                .borrow_mut()
-                .existing()
-                .is_none()
-        );
+        assert!(host.scene_host.observe_audio()["device"].is_null());
         // A real AudioSource handle cannot cross the private Owner boundary or
         // remain usable after its owner retires, even when it has no clip.
         let other_owner = child_owners(&host.scene_host, root)[0];
@@ -543,18 +542,26 @@ fn audio_position_query_for_unbound_component_is_invalid_without_creating_device
         assert_eq!(f.session.state(), &before);
     });
 }
-fn scope(host: &RuntimeSceneHost, owner: OwnerHandle) -> InvocationScope {
+fn scope(
+    host: &cell_player::runtime_scene_host::RuntimeSceneHost,
+    owner: OwnerHandle,
+) -> InvocationScope {
     InvocationScope {
         run: owner.run,
         owner,
-        instance: host.records[&owner].instance.unwrap(),
+        instance: host.test_record(owner).unwrap().instance.unwrap(),
         invocation: SystemIdGenerator.generate(),
         task: SystemIdGenerator.generate(),
     }
 }
-fn handle(host: &RuntimeSceneHost, owner: OwnerHandle, target: Target) -> Value {
+fn handle(
+    host: &cell_player::runtime_scene_host::RuntimeSceneHost,
+    owner: OwnerHandle,
+    target: Target,
+) -> Value {
     Value::Handle(RuntimeHandle::Object(
-        host.records[&owner]
+        host.test_record(owner)
+            .unwrap()
             .objects
             .values()
             .find(|(_, actual)| *actual == target)
@@ -571,15 +578,16 @@ fn call() -> EffectCallId {
     }
 }
 
-fn child_owners(host: &RuntimeSceneHost, parent: OwnerHandle) -> Vec<OwnerHandle> {
-    host.records
-        .keys()
+fn child_owners(
+    host: &cell_player::runtime_scene_host::RuntimeSceneHost,
+    parent: OwnerHandle,
+) -> Vec<OwnerHandle> {
+    host.test_record_owners()
+        .into_iter()
         .filter(|owner| {
-            host.owners
-                .get(owner)
+            host.test_owner(*owner)
                 .is_some_and(|meta| meta.parent == Some(parent))
         })
-        .copied()
         .collect()
 }
 
@@ -596,8 +604,8 @@ fn static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace()
         let children = child_owners(&host.scene_host, parent);
         let a = children[0];
         let b = children[1];
-        let prefix = host.scene_host.records[&a].prefix.unwrap();
-        let remaining = host.scene_host.records[&b].prefix.unwrap();
+        let prefix = host.scene_host.test_record(a).unwrap().prefix.unwrap();
+        let remaining = host.scene_host.test_record(b).unwrap().prefix.unwrap();
         let caller = scope(&host.scene_host, parent);
         let args = BTreeMap::from([("target".into(), Value::Handle(RuntimeHandle::Owner(a)))]);
         for _ in 0..2 {
@@ -610,7 +618,7 @@ fn static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace()
                 )
                 .unwrap();
         }
-        assert!(host.scene_host.records.contains_key(&a));
+        assert!(host.scene_host.test_has_record(a));
         let plans = host.scene_host.take_prefab_close_plans(run.session());
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].target, a);
@@ -621,7 +629,7 @@ fn static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace()
                 .validate_handle(RuntimeHandle::Owner(a))
                 .is_err()
         );
-        assert!(host.scene_host.records.contains_key(&b));
+        assert!(host.scene_host.test_has_record(b));
         let render = host.scene_host.render_source(parent).unwrap();
         let projection = render.render_snapshot().unwrap().projection;
         assert!(!projection.entities.iter().any(|entity| matches!(entity.id, ProjectedEntityId::Prefab { instance, .. } if instance == prefix)));
@@ -667,8 +675,8 @@ fn source_allocation_budget_charges_distinct_ram_and_keeps_shared_pins() {
             .allocation(value.as_ptr() as usize, value.len() as u64)
             .unwrap();
     }
-    assert_eq!(budget.bytes, 32);
-    assert_eq!(budget.allocations.len(), 2);
+    assert_eq!(budget.retained_bytes(), 32);
+    assert_eq!(budget.allocation_count(), 2);
     // Admission uses declared actual allocation lengths; the test need not
     // allocate half a gigabyte to exercise the run-wide overflow boundary.
     assert!(
@@ -683,12 +691,12 @@ fn source_allocation_budget_charges_distinct_ram_and_keeps_shared_pins() {
 fn frozen_source_pool_bounds_distinct_snapshots_and_counts_shared_source_once() {
     pollster::block_on(async {
         let f = fixture().await;
-        let source = &f.prepared.scenes[&f.prepared.frozen.root].source;
+        let source = &f.prepared.scenes[&f.prepared.frozen.root].source.runtime;
         let mut budget = SourceAllocationBudget::default();
         budget.source(source).unwrap();
-        let before = budget.bytes;
+        let before = budget.retained_bytes();
         budget.source(&source.clone()).unwrap();
-        assert_eq!(budget.bytes, before);
+        assert_eq!(budget.retained_bytes(), before);
         let distinct: Vec<_> = (0..SourceAllocationBudget::MAX_SOURCES)
             .map(|_| Arc::new(source.as_ref().clone()))
             .collect();
@@ -698,9 +706,9 @@ fn frozen_source_pool_bounds_distinct_snapshots_and_counts_shared_source_once() 
         {
             budget.source(snapshot).unwrap();
         }
-        assert_eq!(budget.sources.len(), SourceAllocationBudget::MAX_SOURCES);
+        assert_eq!(budget.source_count(), SourceAllocationBudget::MAX_SOURCES);
         assert!(budget.source(distinct.last().unwrap()).is_err());
-        assert!(budget.bytes > before);
+        assert!(budget.retained_bytes() > before);
     });
 }
 
@@ -723,7 +731,8 @@ fn navigation_work_belongs_to_application_and_detach_does_not_cancel_preparation
                 .task_lifetime(&caller, HostOperation::SceneInstantiatePrefab),
             HostTaskLifetime::Invocation
         );
-        host.scene_host.prepared.remove(&f.prepared.frozen.root);
+        host.scene_host
+            .defer_snapshot_for_test(f.prepared.frozen.root);
         let ticket = host
             .scene_host
             .begin_task(
@@ -744,13 +753,17 @@ fn navigation_work_belongs_to_application_and_detach_does_not_cancel_preparation
         );
         run.session_mut().close_owner(root, &mut host).unwrap();
         assert_eq!(host.scene_host.pending_len(), 1);
-        assert_eq!(host.scene_host.pending[0].service_owner, app);
+        assert_eq!(host.scene_host.test_pending()[0].service_owner, app);
         assert!(!request.context.cancellation.is_cancelled());
         assert!(
             host.scene_host
                 .deliver_preparation(
                     request.sequence,
-                    Ok(f.prepared.scenes[&f.prepared.frozen.root].as_ref().clone())
+                    Ok(crate::player_input::prepare_scene(
+                        &f.prepared,
+                        f.prepared.scenes[&f.prepared.frozen.root].as_ref().clone()
+                    )
+                    .unwrap())
                 )
                 .unwrap()
         );
@@ -785,8 +798,8 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
         let children = child_owners(&host.scene_host, root);
         assert_eq!(children.len(), 2);
         let (a, b) = (children[0], children[1]);
-        let prefix_a = host.scene_host.records[&a].prefix.unwrap();
-        let prefix_b = host.scene_host.records[&b].prefix.unwrap();
+        let prefix_a = host.scene_host.test_record(a).unwrap().prefix.unwrap();
+        let prefix_b = host.scene_host.test_record(b).unwrap().prefix.unwrap();
         let target_a = Target::Entity(ProjectedEntityId::Prefab {
             instance: prefix_a,
             entity: f.entity,
@@ -809,7 +822,7 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
             .unwrap();
         assert_eq!(
             host.scene_host
-                .state(root)
+                .test_state(root)
                 .unwrap()
                 .get_transform(match target_a {
                     Target::Entity(id) => id,
@@ -821,7 +834,7 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
         );
         assert_eq!(
             host.scene_host
-                .state(root)
+                .test_state(root)
                 .unwrap()
                 .get_transform(target_b)
                 .unwrap()
@@ -840,7 +853,7 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
         .unwrap();
         assert!(
             host.scene_host
-                .state(root)
+                .test_state(root)
                 .unwrap()
                 .get_active(target_b)
                 .unwrap()
@@ -858,7 +871,7 @@ fn real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_
             .is_err()
         );
         run.stop(&mut host);
-        assert!(host.scene_host.records.is_empty());
+        assert!(host.scene_host.test_record_count() == 0);
         assert!(host.scene_host.active_scene().is_none());
         assert_eq!(f.session.state().working_copies, before);
         assert_eq!(f.session.history_state(), history);
@@ -876,7 +889,7 @@ fn live_transform_read_modify_set_preserves_other_components_and_author_state() 
         let root = run.root_owner();
         let owner = child_owners(&host.scene_host, root)[0];
         let entity = ProjectedEntityId::Prefab {
-            instance: host.scene_host.records[&owner].prefix.unwrap(),
+            instance: host.scene_host.test_record(owner).unwrap().prefix.unwrap(),
             entity: f.entity,
         };
         let target = handle(&host.scene_host, owner, Target::Entity(entity));
@@ -903,7 +916,7 @@ fn live_transform_read_modify_set_preserves_other_components_and_author_state() 
         ] {
             let prior = host
                 .scene_host
-                .state(root)
+                .test_state(root)
                 .unwrap()
                 .get_transform(entity)
                 .unwrap();
@@ -921,7 +934,7 @@ fn live_transform_read_modify_set_preserves_other_components_and_author_state() 
                 .unwrap();
             let next = host
                 .scene_host
-                .state(root)
+                .test_state(root)
                 .unwrap()
                 .get_transform(entity)
                 .unwrap();
@@ -947,7 +960,7 @@ fn live_transform_read_modify_set_preserves_other_components_and_author_state() 
         }
         let result = host
             .scene_host
-            .state(root)
+            .test_state(root)
             .unwrap()
             .get_transform(entity)
             .unwrap();
@@ -967,7 +980,7 @@ fn query_static_prefab_returns_only_public_owner_and_rejects_foreign_component()
         let run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
         let root = run.root_owner();
         let source = scope(&host.scene_host, root);
-        let component=host.scene_host.records[&root].targets.values().find(|target|matches!(target,Target::Component(ProjectedComponentId::Author(id)) if matches!(host.scene_host.records[&root].prepared.source.scene.components[id].kind,SceneComponentKind::PrefabInstance {..}))).copied().unwrap();
+        let component=host.scene_host.test_record(root).unwrap().targets.values().find(|target|matches!(target,Target::Component(ProjectedComponentId::Author(id)) if matches!(host.scene_host.test_record(root).unwrap().prepared_source.scene.components[id].kind,SceneComponentKind::PrefabInstance {..}))).copied().unwrap();
         let result = host
             .query(
                 &source,
@@ -979,7 +992,10 @@ fn query_static_prefab_returns_only_public_owner_and_rejects_foreign_component()
         let Value::Handle(RuntimeHandle::Owner(child)) = result["instance"] else {
             panic!()
         };
-        assert_eq!(host.scene_host.owners[&child].parent, Some(root));
+        assert_eq!(
+            host.scene_host.test_owner(child).unwrap().parent,
+            Some(root)
+        );
         let child_scope = scope(&host.scene_host, child);
         assert!(
             host.query(
@@ -1012,7 +1028,7 @@ fn malformed_provenance_block_hash_and_late_preparation_cannot_enter_runtime() {
         bad.source = Arc::new(source);
         assert!(host.supply_snapshot(bad).is_err());
         assert!(!host.deliver_preparation(42, Ok(good.clone())).unwrap());
-        assert!(host.prepared.is_empty());
+        assert!(host.test_prepared_count() == 0);
     });
 }
 
@@ -1067,7 +1083,7 @@ fn dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_enti
         host.prepare_runtime_children(run.session_mut(), owner)
             .unwrap();
         host.scene_host.commit_install(&plan, owner).unwrap();
-        let prefix = host.scene_host.records[&owner].prefix.unwrap();
+        let prefix = host.scene_host.test_record(owner).unwrap().prefix.unwrap();
         let rendered = host.scene_host.render_source(root).unwrap();
         let frame = rendered.render_snapshot().unwrap();
         assert_eq!(frame.projection.entities.len(), base + 1);
@@ -1079,7 +1095,11 @@ fn dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_enti
             }));
         assert_eq!(
             frame.source.scene,
-            host.scene_host.records[&root].prepared.source.scene
+            host.scene_host
+                .test_record(root)
+                .unwrap()
+                .prepared_source
+                .scene
         );
         drop(frame);
         drop(rendered);
@@ -1107,7 +1127,7 @@ fn failed_or_cancelled_preparation_completes_plan_without_replacing_current_scen
         let root = run.root_owner();
         let caller = scope(&host.scene_host, root);
         let resource = frozen_reference(&f.prepared.frozen, f.prefab, None).unwrap();
-        host.scene_host.prepared.remove(&FrozenAssetKey {
+        host.scene_host.defer_snapshot_for_test(FrozenAssetKey {
             asset: f.prefab,
             pinned: None,
         });
@@ -1175,7 +1195,7 @@ fn rejecting_debug_effect_cancels_only_its_exact_external_preparation() {
             asset: f.prefab,
             pinned: None,
         };
-        host.scene_host.prepared.remove(&key);
+        host.scene_host.defer_snapshot_for_test(key);
         let resource = frozen_reference(&f.prepared.frozen, f.prefab, None).unwrap();
         let mut effects = Vec::new();
         for _ in 0..2 {
@@ -1210,7 +1230,7 @@ fn rejecting_debug_effect_cancels_only_its_exact_external_preparation() {
         assert_eq!(host.scene_host.pending_len(), 1);
         assert!(host.scene_host.cancel_debug_install(&effects[0]).is_empty());
         assert_eq!(
-            host.scene_host.pending[0].ticket,
+            host.scene_host.test_pending()[0].ticket,
             effects[1].ticket.unwrap()
         );
     });
@@ -1397,17 +1417,20 @@ fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_sc
         let mut host = ApplicationRuntimeHost::new(prepared.clone(), ui).unwrap();
         let mut run = ApplicationRun::start(prepared, &mut host).unwrap();
         let root = run.root_owner();
-        assert_eq!(host.scene_host.owners[&root].kind, OwnerKind::Prefab);
         assert_eq!(
-            host.scene_host.owners[&root].parent,
+            host.scene_host.test_owner(root).unwrap().kind,
+            OwnerKind::Prefab
+        );
+        assert_eq!(
+            host.scene_host.test_owner(root).unwrap().parent,
             Some(run.application_owner())
         );
         assert_eq!(host.scene_host.active_scene(), Some(root));
         let render = host.scene_host.render_source(root).unwrap();
         let frame = render.render_snapshot().unwrap();
         assert_eq!(
-            frame.source.provenance.as_ref().unwrap().root_domain,
-            "cell.prefab"
+            frame.source.root_kind,
+            editor_resources::scene::SceneRootKind::Prefab
         );
         assert!(
             frame
@@ -1667,9 +1690,11 @@ fn camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_
         prefab.validate().unwrap();
         Arc::make_mut(&mut Arc::make_mut(input.scenes.get_mut(&prefab_key).unwrap()).source)
             .scene = prefab.scene;
-        let mut host = RuntimeSceneHost::new(Arc::new(input));
+        let mut context = Arc::new(offline_player_context(&Arc::new(input)));
+        let host = cell_player::runtime_scene_host::RuntimeSceneHost::new(context.clone());
         assert!(host.validate_camera_pose_drivers().is_ok());
-        let input = Arc::get_mut(&mut host.input).unwrap();
+        drop(host);
+        let input = Arc::get_mut(&mut context).unwrap();
         input.programs.insert(key, Arc::new(program));
         input.binding_plans.insert(key, plan);
         let snapshot =
@@ -1699,14 +1724,16 @@ fn camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_
         snapshot.scene.set_main_camera(Some(camera)).unwrap();
         snapshot.scene.validate_metadata().unwrap();
         snapshot.scene.validate().unwrap();
+        let host = cell_player::runtime_scene_host::RuntimeSceneHost::new(context.clone());
         let error = host.validate_camera_pose_drivers().unwrap_err();
         assert!(
             error.contains("相机控制器") && error.contains("蓝图 Transform"),
             "{error}"
         );
-        assert!(host.records.is_empty());
-        assert!(host.active.is_none());
-        let input = Arc::get_mut(&mut host.input).unwrap();
+        assert!(host.test_record_count() == 0);
+        assert!(host.test_active().is_none());
+        drop(host);
+        let input = Arc::get_mut(&mut context).unwrap();
         let snapshot =
             Arc::make_mut(&mut Arc::make_mut(input.scenes.get_mut(&key).unwrap()).source);
         if let SceneComponentKind::OrbitCameraController(value) =
@@ -1717,9 +1744,36 @@ fn camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_
             unreachable!()
         }
         snapshot.scene.validate_metadata().unwrap();
+        let host = cell_player::runtime_scene_host::RuntimeSceneHost::new(context.clone());
         assert!(host.validate_camera_pose_drivers().is_ok());
-        assert!(host.records.is_empty());
+        assert!(host.test_record_count() == 0);
         assert_eq!(f.session.state(), &before);
         assert_eq!(f.session.history_state(), history);
     });
+}
+
+/// Direct shared-Host fixture for pure pre-install driver validation. Formal
+/// Project provenance admission remains covered by the real fixture tests above.
+fn offline_player_context(
+    input: &Arc<PreparedRunInput>,
+) -> cell_player::prepared::PreparedPlayerInput {
+    let mut context = crate::player_input::prepare_metadata(input).unwrap();
+    for (key, source) in &input.scenes {
+        let mut runtime = source.source.runtime.as_ref().clone();
+        let fingerprint = input.frozen.assets[key].fingerprint;
+        runtime.source_identity = Some(editor_resources::scene::SceneSourceIdentity {
+            root: None,
+            content_hash: fingerprint,
+            source_stamp: fingerprint,
+        });
+        context.scenes.insert(
+            *key,
+            Arc::new(cell_player::prepared::PreparedSceneRuntimeInput {
+                key: *key,
+                source: Arc::new(runtime),
+                versions: source.versions.clone(),
+            }),
+        );
+    }
+    context
 }

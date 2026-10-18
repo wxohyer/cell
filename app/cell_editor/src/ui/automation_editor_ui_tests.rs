@@ -168,7 +168,10 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
             revision,
             destination: cell_project::ProjectEntryRef::Project { id: project },
             name: "InspectorProbe.cellfn".into(),
-            bytes: include_bytes!("../../fixtures/function-library-probe.cellfn").to_vec(),
+            bytes: include_bytes!(
+                "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            )
+            .to_vec(),
         },
     );
     settle(&mut app, Some(outcome));

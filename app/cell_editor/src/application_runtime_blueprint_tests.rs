@@ -622,7 +622,11 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
     }
     invoke(&mut run, &mut host, lab.init);
     for (owner, value) in [(a, 10.), (b, 20.)] {
-        let instance = host.blueprint_instances[&owner].instance.unwrap();
+        let instance = host
+            .blueprint_child_for_test(owner)
+            .unwrap()
+            .instance
+            .unwrap();
         assert_eq!(
             run.session().variable(instance, lab.counter).unwrap(),
             Value::Float(value)
@@ -690,7 +694,7 @@ fn blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks() {
     intact(&lab);
     run.stop(&mut host);
     assert_eq!(run.observe().owners, 0);
-    assert!(host.blueprint_instances.is_empty());
+    assert!(host.blueprint_child_count_for_test() == 0);
     assert_eq!(host.pending_len(), 0);
 }
 #[test]
@@ -732,7 +736,7 @@ fn blueprint_close_retires_grandchildren_first_keeps_other_instance_and_exact_ou
                 .validate_handle(RuntimeHandle::Owner(owner))
                 .is_err()
         );
-        assert!(!host.blueprint_instances.contains_key(&owner));
+        assert!(!host.blueprint_child_for_test(owner).is_some());
     }
     for owner in [b, gb] {
         run.session()
@@ -769,20 +773,20 @@ fn blueprint_close_retires_grandchildren_first_keeps_other_instance_and_exact_ou
     assert_eq!(run.observe().owners, 0);
     assert_eq!(run.observe().instances, 0);
     assert_eq!(host.pending_len(), 0);
-    assert!(host.blueprint_instances.is_empty());
+    assert!(host.blueprint_child_count_for_test() == 0);
 }
 #[test]
 fn blueprint_pending_create_waits_while_paused_and_stop_cancels_without_residual_instances() {
     let lab = lab(false);
     let (mut run, mut host) = running(&lab);
     run.tick(Duration::ZERO, &mut host).unwrap();
-    assert_eq!(host.blueprint_pending.len(), 2);
+    assert_eq!(host.blueprint_pending_count_for_test(), 2);
     run.pause().unwrap();
     let time = run.observe().active_time;
     host.pump(run.session_mut()).unwrap();
     run.tick(Duration::from_secs(99), &mut host).unwrap();
-    assert_eq!(host.blueprint_pending.len(), 2);
-    assert!(host.blueprint_instances.is_empty());
+    assert_eq!(host.blueprint_pending_count_for_test(), 2);
+    assert!(host.blueprint_child_count_for_test() == 0);
     assert_eq!(run.observe().owners, 1);
     assert_eq!(run.observe().active_time, time);
     run.stop(&mut host);
@@ -791,7 +795,7 @@ fn blueprint_pending_create_waits_while_paused_and_stop_cancels_without_residual
     assert_eq!(run.observe().instances, 0);
     assert_eq!(run.observe().tasks, 0);
     assert_eq!(host.pending_len(), 0);
-    assert!(host.blueprint_instances.is_empty());
+    assert!(host.blueprint_child_count_for_test() == 0);
     assert!(
         host.take_outputs().is_empty(),
         "Preparing candidates never receive closed handlers"
@@ -810,14 +814,14 @@ fn blueprint_paused_start_is_deferred_but_accepted_close_drains_without_advancin
     run.pause().unwrap();
     let time = run.observe().active_time;
     host.pump(run.session_mut()).unwrap();
-    assert_eq!(host.blueprint_pending.len(), 1);
-    assert!(!host.blueprint_instances[&a].started);
+    assert_eq!(host.blueprint_pending_count_for_test(), 1);
+    assert!(!host.blueprint_child_for_test(a).unwrap().started);
     assert_eq!(run.observe().active_time, time);
     run.resume().unwrap();
     host.pump(run.session_mut()).unwrap();
     drain(&mut run, &mut host);
-    assert!(host.blueprint_instances[&a].started);
-    assert!(!host.blueprint_instances[&b].started);
+    assert!(host.blueprint_child_for_test(a).unwrap().started);
+    assert!(!host.blueprint_child_for_test(b).unwrap().started);
     let scope = command_scope(&run);
     lifecycle(&mut host, scope, HostOperation::BlueprintClose, a).unwrap();
     run.pause().unwrap();
@@ -878,7 +882,7 @@ fn blueprint_create_rejects_foreign_frozen_resource_and_ancestor_or_stale_lifecy
     let mut stale = a;
     stale.generation += 1;
     assert!(lifecycle(&mut host, scope, HostOperation::BlueprintClose, stale).is_err());
-    let child_instance = host.blueprint_instances[&a].instance.unwrap();
+    let child_instance = host.blueprint_child_for_test(a).unwrap().instance.unwrap();
     let child_scope = InvocationScope {
         owner: a,
         instance: child_instance,
@@ -925,11 +929,14 @@ fn blueprint_exact_debug_install_creates_one_candidate_and_keeps_other_invocatio
     let permit = selected.expect("newly stepped create must issue an exact install permit");
     let identity = permit.identity().clone();
     assert_eq!(
-        host.blueprint_pending.len(),
+        host.blueprint_pending_count_for_test(),
         1,
         "the other startup invocation has not executed"
     );
-    assert_eq!(host.blueprint_pending[0].identity, identity);
+    assert_eq!(
+        *host.blueprint_pending_identity_for_test(0).unwrap(),
+        identity
+    );
     assert!(host.debug_install_ready(run.session(), &identity).unwrap());
     let before = lab.handles.map(|id| {
         run.session()
@@ -946,9 +953,9 @@ fn blueprint_exact_debug_install_creates_one_candidate_and_keeps_other_invocatio
         .unwrap();
     assert_eq!(run.observe().state, RuntimeRunState::Paused);
     assert_eq!(run.observe().active_time, time);
-    assert_eq!(host.blueprint_instances.len(), 1);
-    assert!(host.blueprint_pending.is_empty());
-    assert!(host.blueprint_instances.values().all(|r| !r.started));
+    assert_eq!(host.blueprint_child_count_for_test(), 1);
+    assert!(host.blueprint_pending_count_for_test() == 0);
+    assert!(host.blueprint_children_unstarted_for_test());
     host.pump(run.session_mut()).unwrap();
     for id in lab.handles {
         assert_eq!(
@@ -960,7 +967,7 @@ fn blueprint_exact_debug_install_creates_one_candidate_and_keeps_other_invocatio
         );
     }
     assert_eq!(
-        host.blueprint_instances.len(),
+        host.blueprint_child_count_for_test(),
         1,
         "ordinary paused pumping cannot execute the other startup invocation"
     );
@@ -972,7 +979,7 @@ fn blueprint_exact_debug_install_creates_one_candidate_and_keeps_other_invocatio
     assert_eq!(run.observe().owners, 0);
     assert_eq!(run.observe().instances, 0);
     assert_eq!(run.observe().tasks, 0);
-    assert!(host.blueprint_instances.is_empty());
+    assert!(host.blueprint_child_count_for_test() == 0);
     assert_eq!(host.pending_len(), 0);
     assert!(host.take_outputs().is_empty());
 }

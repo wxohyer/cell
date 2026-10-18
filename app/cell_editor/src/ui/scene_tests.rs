@@ -49,7 +49,7 @@ impl Fixture {
             PlatformKind::Windows,
         ));
         app.project_controller
-            .set_user_state_root_for_test(temporary.path().join("user-state"));
+            .set_isolated_user_state_provider_for_test(temporary.path().join("user-state"));
         let opened = app
             .project_controller
             .create_project(ProjectSelection::NativePath(
@@ -306,10 +306,13 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
                 Err(error) => panic!("Scene fixture Session probe failed: {error:?}"),
             }
         }
-        // Background polling also includes unsaved authority and policy backlog.
-        // Only a Core-proven saved fixture can use it as a drain condition; a
-        // legitimate retained root is never required to disappear.
-        let background_pending = fully_published && app.project_controller.needs_background_poll();
+        // Browser thumbnails may await a GPU presentation which this author
+        // boundary does not supply. Keep every other reason and all actual
+        // thumbnail/source reads and queued writes in the existing drain gate.
+        let background = app
+            .project_controller
+            .background_poll_observation_for_test();
+        let background_pending = fully_published && background.blocks_author_boundary();
         let recovery_pending = app.recovery_prompt_needs_frame();
         if !pending(app) && !session_busy && !background_pending && !recovery_pending {
             // A demand upgrade can install a complete cached plan without emitting
@@ -319,9 +322,13 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "Scene fixture did not settle: author={}, publication={}, session_busy={session_busy}, background={background_pending}, recovery={recovery_pending}",
+            "Scene fixture did not settle: author={}, publication={}, session_busy={session_busy}, background={background_pending}, recovery={recovery_pending}; {}; scene_status={}; active_status={}; residency={}",
             app.project_controller.has_pending_author_operation(),
             app.project_controller.has_pending_publication(),
+            app.project_controller.source_busy_observation_for_test(),
+            app.project_controller.scene_status(),
+            app.project_controller.active_editor_status(),
+            app.project_controller.scene_residency_loading(),
         );
         std::thread::yield_now();
     }

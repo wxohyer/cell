@@ -175,6 +175,7 @@ impl ProjectSessionQueryPort for SceneScalarReadProbe {
         fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
         fn read_author_document(&self, request: ProjectAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectAuthorDocument>;
         fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
+        fn saved_publication_snapshot(&self, project: db::ProjectId, expected: ProjectRevision) -> ProjectSessionFuture<'_, cell_project::ProjectSavedPublicationSnapshot>;
         fn read_asset_metadata(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision) -> ProjectSessionFuture<'_, AuthorizedAssetEntry>;
         fn query_assets(&self, request: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage>;
         fn query_domain(&self, request: ProjectDomainQuery) -> ProjectSessionFuture<'_, ProjectDomainView>;
@@ -186,6 +187,23 @@ impl ProjectSessionQueryPort for SceneScalarReadProbe {
         fn current_browser_snapshot(&self, location: Option<&ProjectEntryRef>) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
         fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
         fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError>;
+    }
+
+    fn read_saved_publication_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        // Preserve the same attempt/success accounting as ordinary exact reads.
+        let payload = self.state.record_request(&request);
+        let read = self.inner.read_saved_publication_blob(request, context);
+        Box::pin(async move {
+            let result = read.await;
+            if let Ok(blob) = &result {
+                self.state.record_success(payload, blob.bytes.len() as u64);
+            }
+            result
+        })
     }
 
     fn read_resource_blob(

@@ -284,6 +284,7 @@ async fn freeze_texture(
                 depth: 1,
                 references: 1,
                 document_bytes: remaining,
+                opaque_bytes: remaining,
                 total_bytes: remaining,
             },
             ctx.clone(),

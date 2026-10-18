@@ -20,6 +20,16 @@ pub trait RuntimeInput {
     type Key: Copy;
     type Asset;
 
+    /// Trusted local installation lifetime, separate from package declarations.
+    /// Editor session inputs retain their existing independent approval policy.
+    fn admit_run(&self, _run: blueprint::RunId) -> Result<(), String> {
+        Ok(())
+    }
+    fn validate_run(&self, _run: blueprint::RunId) -> Result<(), String> {
+        Ok(())
+    }
+    fn retire_run(&self, _run: blueprint::RunId) {}
+
     fn project(&self) -> CellId;
     fn entry(&self) -> RunEntryKind;
     fn root_key(&self) -> Self::Key;

@@ -395,6 +395,12 @@ pub struct BlueprintSemanticAdapter<'a> {
 }
 
 impl<'a> BlueprintSemanticAdapter<'a> {
+    /// Canonical read-only value projection used by complete semantic diffs.
+    /// This maps a typed property only; it grants no author lease or edit authority.
+    pub fn property_semantic_value(property: &NodeProperty) -> SemanticValue {
+        node_property_value(property)
+    }
+
     pub fn new_for_graph(
         document: CellId,
         graph: crate::GraphTarget,

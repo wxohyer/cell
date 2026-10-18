@@ -45,7 +45,7 @@ impl ApplicationHost<RuntimeAsset> for Host {
     }
 }
 
-fn fixture() -> (RuntimeDescriptor, blueprint_definition::VariableId) {
+pub(crate) fn fixture() -> (RuntimeDescriptor, blueprint_definition::VariableId) {
     let mut ids = SequenceIdGenerator::new(97_000_000);
     let project = ids.next_raw();
     let asset = ids.next_raw();

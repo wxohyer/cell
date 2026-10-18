@@ -281,6 +281,30 @@ impl ProjectSessionQueryPort for Port {
             Ok(document)
         })
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            let authority = self.authority.checkout();
+            authority
+                .saved_publication_snapshot(&self.principal, project, expected)
+                .await
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            let authority = self.authority.checkout();
+            authority
+                .read_saved_publication_blob(&self.principal, &request, &context)
+                .await
+        })
+    }
     fn read_resource_blob(
         &self,
         request: ProjectResourceBlobRequest,

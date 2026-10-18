@@ -942,7 +942,18 @@ impl CellEditor {
         }
     }
     pub(super) fn service_application_runtime_progress(&mut self) {
+        // A genuine Host notification is an independent driver turn when no UI
+        // frame is open. Retire its epoch afterwards; otherwise every future
+        // notification would reuse the first turn's expired soft deadline.
+        // Service re-entry inside a UI frame still shares that frame's quota.
+        let standalone = !self.application_run_ui.library_advance.in_frame();
+        if standalone {
+            self.application_run_ui.library_advance.begin_frame();
+        }
         self.advance_application_runtime(0., false);
+        if standalone {
+            self.application_run_ui.library_advance.end_frame();
+        }
         self.sync_application_output();
         self.run_output.collect();
     }
@@ -975,8 +986,7 @@ impl CellEditor {
                 Ok((run, sequence, result)) => {
                     if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
                         && live.run.observe().run == run
-                        && let Err(error) =
-                            live.host.scene_host.deliver_preparation(sequence, result)
+                        && let Err(error) = live.host.deliver_scene_preparation(sequence, result)
                     {
                         retain_application_failure(
                             &mut self.run_output,
@@ -1001,8 +1011,7 @@ impl CellEditor {
                         );
                         let _ = live
                             .host
-                            .scene_host
-                            .deliver_preparation(sequence, Err(error.to_string()));
+                            .deliver_scene_preparation(sequence, Err(error.to_string()));
                     }
                 }
             }
@@ -1129,155 +1138,66 @@ impl CellEditor {
                 live.platform = Default::default();
                 live.flush_input = false;
             }
-            // Unrelated project authorization must not consume the algorithm's
-            // soft time allowance. Both completion drains still share this one
-            // budget, including trusted factory setup and subsequent slices.
-            if live.authorized
-                && ((may_advance && live.run.observe().state == RunState::Running)
-                    || (matches!(
-                        live.run.observe().state,
-                        RunState::Running | RunState::Paused
-                    ) && live.host.builtin_work_ready()))
-            {
-                if let Some(epoch) = self.application_run_ui.library_advance.work_epoch() {
-                    live.host.begin_library_advance_for_epoch(epoch);
-                } else {
-                    retain_application_failure(
-                        &mut self.run_output,
-                        &mut visible_diagnostic,
-                        Some(live.run.observe().run),
-                        "运行驱动预算已耗尽",
-                        "运行驱动预算代次耗尽",
-                    );
-                    live.run.stop(&mut live.host);
-                }
+            // Source admission stays in the editor; the shared driver owns the
+            // same budget, completion, domain sampling and VM advance sequence.
+            let state = live.run.observe().state;
+            let needs_epoch = live.authorized
+                && ((may_advance && state == RunState::Running)
+                    || (matches!(state, RunState::Running | RunState::Paused)
+                        && live.host.builtin_work_ready()));
+            let epoch = if needs_epoch {
+                self.application_run_ui.library_advance.work_epoch()
+            } else {
+                None
+            };
+            if presentation && may_advance && live.authorized && state == RunState::Running {
+                live.host
+                    .scene_host
+                    .set_audio_listener_fallback(live.scene_presentation.audio_listener_pose());
             }
-            if live.authorized
-                && matches!(
-                    live.run.observe().state,
-                    RunState::Running | RunState::Paused
-                )
-                && let Err(error) = live.host.drain_library_completions(live.run.session_mut())
-            {
-                retain_application_failure(
-                    &mut self.run_output,
-                    &mut visible_diagnostic,
-                    Some(live.run.observe().run),
-                    "外部函数结果接纳失败",
-                    error,
-                );
-                live.run.stop(&mut live.host);
-            }
-            if may_advance && live.authorized && live.run.observe().state == RunState::Running {
-                if presentation {
-                    live.host
-                        .scene_host
-                        .set_audio_listener_fallback(live.scene_presentation.audio_listener_pose());
-                }
-                if let Err(error) = live.host.pump(live.run.session_mut()) {
-                    retain_application_failure(
-                        &mut self.run_output,
-                        &mut visible_diagnostic,
-                        Some(live.run.observe().run),
-                        "运行对象安装失败",
-                        error,
-                    );
-                    live.run.stop(&mut live.host);
-                }
-                if presentation && live.run.observe().state == RunState::Running {
-                    match live
-                        .host
-                        .scene_host
-                        .advance(live.run.session(), f64::from(delta.max(0.)))
-                    {
-                        Ok(true) => {
-                            // Real Scene sampling committed a new model. Invalidate
-                            // pending HostEpoch demands before the next VM slice.
-                            if let Err(error) =
-                                live.run.session_mut().notify_library_query_changed()
-                            {
-                                retain_application_failure(
-                                    &mut self.run_output,
-                                    &mut visible_diagnostic,
-                                    Some(live.run.observe().run),
-                                    "场景查询缓存失效失败，运行已终止",
-                                    error.to_string(),
-                                );
-                                live.run.stop(&mut live.host);
-                            }
-                        }
-                        Ok(false) => {}
-                        Err(error) => {
-                            retain_application_failure(
-                                &mut self.run_output,
-                                &mut visible_diagnostic,
-                                Some(live.run.observe().run),
-                                "场景采样失败，运行已终止",
-                                error,
-                            );
-                            live.run.stop(&mut live.host);
-                        }
-                    }
-                }
-                let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
-                if live.run.observe().state == RunState::Running {
-                    let tick = live.run.tick(dt, &mut live.host);
-                    if let Ok(report) = &tick
+            let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
+            match live.run.drive_frame(
+                &mut live.host.core,
+                dt,
+                cell_player::driver::AdvanceOptions {
+                    authorized: live.authorized,
+                    may_advance,
+                    presentation,
+                },
+                epoch,
+            ) {
+                Ok(report) => {
+                    if let Some(tick) = report.tick
                         && self.application_run_ui.event_once_started.is_some()
                     {
                         self.application_run_ui.event_once_steps = self
                             .application_run_ui
                             .event_once_steps
-                            .saturating_add(report.steps);
+                            .saturating_add(tick.steps);
                     }
-                    if let Err(error) = tick {
-                        retain_application_failure(
-                            &mut self.run_output,
-                            &mut visible_diagnostic,
-                            Some(live.run.observe().run),
-                            "运行时间片失败",
-                            error,
-                        );
-                        live.run.stop(&mut live.host);
+                    if report.request_progress {
+                        self.application_run_ui.request_runtime_progress();
                     }
                 }
-                if live.run.observe().state == RunState::Running
-                    && let Err(error) = live.host.pump(live.run.session_mut())
-                {
+                Err(error) => {
+                    if let Some(tick) = error.partial_tick
+                        && self.application_run_ui.event_once_started.is_some()
+                    {
+                        self.application_run_ui.event_once_steps = self
+                            .application_run_ui
+                            .event_once_steps
+                            .saturating_add(tick.steps);
+                    }
                     retain_application_failure(
                         &mut self.run_output,
                         &mut visible_diagnostic,
                         Some(live.run.observe().run),
-                        "运行对象安装失败",
-                        error,
+                        error.stage.label(),
+                        error.message,
                     );
-                    live.run.stop(&mut live.host);
-                }
-            }
-            if !presentation && live.authorized && live.run.observe().state == RunState::Running {
-                // A slice may have freed FIFO capacity. Retry the same frozen
-                // candidate once; a completed worker will not notify again.
-                if let Err(error) = live.host.drain_library_completions(live.run.session_mut()) {
-                    retain_application_failure(
-                        &mut self.run_output,
-                        &mut visible_diagnostic,
-                        Some(live.run.observe().run),
-                        "外部函数结果接纳失败",
-                        error,
-                    );
-                    live.run.stop(&mut live.host);
                 }
             }
             let observation = live.run.observe();
-            if may_advance
-                && live.authorized
-                && observation.state == RunState::Running
-                && ((!presentation
-                    && (observation.ready_items > 0 || observation.queued_events > 0))
-                    || live.host.builtin_work_ready())
-            {
-                self.application_run_ui.request_runtime_progress();
-            }
             let display_enabled = live.host.diagnostic_enabled()
                 && matches!(observation.state, RunState::Running | RunState::Paused);
             let stamp = (
@@ -1465,10 +1385,7 @@ impl CellEditor {
                         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
                             && live.run.observe().run == run
                         {
-                            let _ = live
-                                .host
-                                .scene_host
-                                .deliver_preparation(sequence, Err(error));
+                            let _ = live.host.deliver_scene_preparation(sequence, Err(error));
                         }
                     }
                 }

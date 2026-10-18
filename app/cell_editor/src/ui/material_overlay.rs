@@ -141,7 +141,42 @@ impl CellEditor {
             self.project_controller.clear_material_draft_preview();
             return;
         };
-        if self.sync_full_material_overlay(asset, lease) {
+        // The facade's existing same_nonbase check reports the full kind only
+        // when the scalar projection preserves every other accepted field.
+        // Reuse its sealed Author closure for those base-only updates; mixed
+        // candidates still require the complete asynchronous Draft pipeline.
+        let scalar = self.material_inspector.preview_candidate();
+        let full = self.material_inspector.definition_preview_candidate();
+        let scalar_reuse = scalar.as_ref().zip(full.as_ref()).is_some_and(|(s, f)| {
+            matches!(
+                s.kind,
+                MaterialPreviewSourceKind::Draft | MaterialPreviewSourceKind::Submitted
+            ) && s.kind == f.kind
+                && s.version == f.baseline.version
+                && s.generation == f.generation
+        });
+        if scalar_reuse {
+            if let Err(reason) =
+                self.retain_full_material_draft_begin(asset, full.as_ref().unwrap(), lease)
+            {
+                self.editor_documents.set_material_source(
+                    &mut self.declarative,
+                    asset,
+                    lease,
+                    Err(reason.clone()),
+                );
+                self.editor_documents.set_material_overlay(
+                    &mut self.declarative,
+                    asset,
+                    lease,
+                    Err(reason),
+                );
+                return;
+            }
+            // This cancels only disposable preview reads, never a submitted
+            // Project command or its Unknown outcome ticket.
+            self.project_controller.clear_material_draft_preview();
+        } else if self.sync_full_material_overlay(asset, lease) {
             return;
         }
         self.project_controller

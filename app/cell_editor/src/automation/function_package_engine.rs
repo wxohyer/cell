@@ -389,7 +389,9 @@ mod tests {
         let path = temp.path().join("Probe.cellfn");
         std::fs::write(
             &path,
-            include_bytes!("../../fixtures/function-library-probe.cellfn"),
+            include_bytes!(
+                "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            ),
         )
         .unwrap();
         let path = path.canonicalize().unwrap().to_str().unwrap().to_owned();

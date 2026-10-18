@@ -264,17 +264,19 @@ fn fixture_setup(
         .map(|key| frozen_reference(&frozen, key.asset, key.pinned).unwrap())
         .collect::<Vec<_>>();
     let input = Arc::new(PreparedRunInput {
+        compiled: cell_publish::compile::CompiledRunInput {
+            library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
+            frozen,
+            entry: RunEntryKind::Ui,
+            programs: Default::default(),
+            resources: resources.clone(),
+            compiler_fingerprint: fingerprint,
+            binding_plans: Default::default(),
+        },
         function_libraries: Arc::default(),
         sync_functions: Default::default(),
-        library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
         trial_graph: None,
-        frozen,
-        entry: RunEntryKind::Ui,
-        programs: Default::default(),
-        resources: resources.clone(),
-        compiler_fingerprint: fingerprint,
         scenes: Default::default(),
-        binding_plans: Default::default(),
     });
     let mut host = RuntimeUiHost::new(
         input,
@@ -288,13 +290,9 @@ fn fixture_setup(
     let app = session.create_owner(OwnerKind::Application, None).unwrap();
     session.prepare_owner(app, &mut host).unwrap();
     session.mount_owner(app, &mut host).unwrap();
+    let resource = frozen_reference(&host.input.frozen, asset, None).unwrap();
     let root = host
-        .prepare_instance(
-            &mut session,
-            app,
-            frozen_reference(&host.input.frozen, asset, None).unwrap(),
-            Default::default(),
-        )
+        .prepare_instance(&mut session, app, resource, Default::default())
         .unwrap();
     host.set_region_size("main", Vec2::new(600., 300.)).unwrap();
     host.mount_prepared(&mut session, root, "main").unwrap();
@@ -337,18 +335,8 @@ fn pointer(
     down: bool,
 ) {
     let lease = host.input_lease(root).unwrap();
-    let before_capture = host.internal_capture.clone();
-    let views = host
-        .content_mounts
-        .values()
-        .map(|m| {
-            (
-                m.root,
-                m.view.geometry().bounds,
-                host.driver(m.caller).unwrap().view_size(m.root),
-            )
-        })
-        .collect::<Vec<_>>();
+    let before_capture = host.input_captures();
+    let views = host.mounted_content_geometry();
     host.update_with_lease(
         session,
         Vec2::new(600., 300.),
@@ -364,7 +352,7 @@ fn pointer(
         },
         None,
         lease,
-    ).unwrap_or_else(|error| panic!("pointer down={down} point={point:?}: {error:?}; before={before_capture:?} views={views:?}; capture={:?} retired={:?} current={:?}",host.internal_capture,host.invalidated_captures,host.input_lease(root)));
+    ).unwrap_or_else(|error| panic!("pointer down={down} point={point:?}: {error:?}; before={before_capture:?} views={views:?}; capture={:?} retired={:?} current={:?}",host.input_captures(),host.invalidated_capture_owners(),host.input_lease(root)));
 }
 #[test]
 fn two_resource_instances_keep_private_state_and_real_input_separate() {
@@ -449,7 +437,7 @@ fn two_resource_instances_keep_private_state_and_real_input_separate() {
 #[test]
 fn composition_cycle_and_aggregate_node_budget_reject_before_mount() {
     let (mut host, mut session, root, plans, _) = fixture();
-    host.limits.nodes = 3;
+    host.set_node_budget(3);
     let child = session.create_owner(OwnerKind::Ui, Some(root)).unwrap();
     host.stage_static_child(child, root, &plans[0]).unwrap();
     session.prepare_owner(child, &mut host).unwrap();
@@ -459,9 +447,9 @@ fn composition_cycle_and_aggregate_node_budget_reject_before_mount() {
             .unwrap_err()
             .contains("Budget")
     );
-    assert_eq!(host.ui.len(), 1);
+    assert_eq!(host.instance_count(), 1);
     let mut cycle = plans[0].clone();
-    cycle.key = host.record(root).unwrap().key;
+    cycle.key = host.owner_asset(root).unwrap();
     let other = session.create_owner(OwnerKind::Ui, Some(root)).unwrap();
     assert!(host.stage_static_child(other, root, &cycle).is_err());
 }
@@ -581,7 +569,7 @@ fn public_slot_contents_keep_caller_model_owner_and_switch_one_real_focus() {
 fn fresh_virtual_ax_routes_once_to_exact_child_and_retired_target_cannot_hit_sibling() {
     let (mut host, mut session, root, plans, field) = fixture();
     let child = children(&mut host, &mut session, root, &plans);
-    host.focused_leaf.insert(root, root);
+    host.focus_composed_root(root).unwrap();
     host.driver_mut(root).unwrap().set_host_focus(true).unwrap();
     fn fields(node: &eui::SemanticsNode, output: &mut Vec<eui::WidgetId>) {
         if node.semantics.role == eui::SemanticsRole::TextInput {
@@ -669,9 +657,9 @@ fn mounted_resource_views_settle_without_cross_view_repaint_feedback() {
             "a static resource projection must not invalidate itself through another caller partition"
         );
     }
-    for mount in host.content_mounts.values() {
-        assert!(mount.view.geometry().bounds.width() > 0.);
-        assert!(mount.view.geometry().bounds.height() > 0.);
+    for geometry in host.mounted_content_geometry() {
+        assert!(geometry.bounds.width() > 0.);
+        assert!(geometry.bounds.height() > 0.);
     }
 }
 
@@ -853,5 +841,75 @@ fn keyboard_navigation_skips_disabled_controls_and_focuses_protected_without_rea
             .nodes
             .iter()
             .all(|node| node.value.is_none())
+    );
+}
+
+#[test]
+fn native_accessibility_projects_real_nested_ui_and_rejects_resized_source_actions() {
+    let (mut host, mut session, root, plans, field) = fixture();
+    let children = children(&mut host, &mut session, root, &plans);
+    let bounds = math::Rect::from_min_max(Vec2::new(50., 100.), Vec2::new(650., 400.));
+    let tree = host.semantics_tree_in_regions(&[(root, bounds)]).unwrap();
+    fn fields(node: &eui::SemanticsNode, out: &mut Vec<eui::WidgetId>) {
+        if node.semantics.role == eui::SemanticsRole::TextInput {
+            out.push(node.id);
+        }
+        for child in &node.children {
+            fields(child, out);
+        }
+    }
+    let mut targets = Vec::new();
+    fields(&tree, &mut targets);
+    assert_eq!(targets.len(), 2);
+    assert_ne!(targets[0], targets[1]);
+    host.queue_accessibility_action_after_input(
+        eui::SemanticsActionRequest {
+            target: targets[0],
+            action: eui::SemanticsAction::SetValue("真实子UI".into()),
+        },
+        0,
+    )
+    .unwrap();
+    let mut collector = input::UiInputCollector::default();
+    let frame = collector.next_frame_with_delta(None, 0.);
+    host.update_input_frame_in_region(&mut session, root, bounds, &frame, true)
+        .unwrap();
+    assert_eq!(
+        children
+            .iter()
+            .filter(|owner| host.driver(**owner).unwrap().get_text(field).unwrap() == "真实子UI")
+            .count(),
+        1
+    );
+    let before = children
+        .iter()
+        .map(|owner| host.driver(*owner).unwrap().get_text(field).unwrap())
+        .collect::<Vec<_>>();
+    let current = host.semantics_tree_in_regions(&[(root, bounds)]).unwrap();
+    let mut targets = Vec::new();
+    fields(&current, &mut targets);
+    host.queue_accessibility_action_after_input(
+        eui::SemanticsActionRequest {
+            target: targets[0],
+            action: eui::SemanticsAction::SetValue("过期动作".into()),
+        },
+        0,
+    )
+    .unwrap();
+    host.set_region_size("main", Vec2::new(700., 300.)).unwrap();
+    host.update_input_frame_in_region(
+        &mut session,
+        root,
+        math::Rect::from_min_max(bounds.min, bounds.min + Vec2::new(700., 300.)),
+        &collector.next_frame_with_delta(None, 0.),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        children
+            .iter()
+            .map(|owner| host.driver(*owner).unwrap().get_text(field).unwrap())
+            .collect::<Vec<_>>(),
+        before
     );
 }

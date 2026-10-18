@@ -4,3 +4,6 @@ pub mod resource_proxy;
 pub mod runtime_instance;
 pub use prepared_scene::{PreparedUiDocument, PreparedUiNode};
 pub use runtime_instance::*;
+
+#[cfg(feature = "hosts")]
+pub mod host;

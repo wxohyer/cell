@@ -1,9 +1,30 @@
 //! Shared execution composition. This crate owns no Project session, authoring
 //! commands, compiler, platform event loop, GPU device, or author history.
 mod application;
+#[cfg(feature = "hosts")]
+pub mod application_runtime_host;
+#[cfg(feature = "scene")]
+pub mod audio_device;
 mod descriptor;
+#[cfg(feature = "hosts")]
+pub mod driver;
+#[cfg(feature = "hosts")]
+pub mod frozen_library_types;
+#[cfg(feature = "functions")]
+pub mod functions;
+#[cfg(feature = "hosts")]
+mod host_bridge;
+pub mod platform;
+#[cfg(feature = "hosts")]
+pub mod prepared;
+#[cfg(feature = "hosts")]
+pub mod runtime_scene_host;
+#[cfg(feature = "scene")]
+pub mod scene;
 #[cfg(feature = "ui")]
 pub mod ui;
+#[cfg(feature = "hosts")]
+pub use ui::host as runtime_ui_host;
 
 pub use application::{
     ApplicationHost, ApplicationRun, prepare_runtime_instance,

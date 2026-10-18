@@ -1,8 +1,6 @@
 //! Frozen library catalog validation and executable call lowering.
 pub use blueprint_definition::function_library::*;
-use blueprint_definition::{
-    AuthorValue, BlueprintDefinition, LibraryImport, LibraryPackageSource, NodeData, NodeProperty,
-};
+use blueprint_definition::{BlueprintDefinition, LibraryImport, NodeData, NodeProperty};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

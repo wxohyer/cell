@@ -10,7 +10,7 @@ use cell_storage::OperationContext;
 use db::{AssetId, AssetRevisionId, BlobId, ProjectId, ResourceCatalog};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum SceneSourceProvenance {
     Published {
         revision: AssetRevisionId,

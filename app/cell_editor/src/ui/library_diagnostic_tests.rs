@@ -307,7 +307,16 @@ fn runtime_state(app: &CellEditor) -> String {
                 snapshot.rows.iter().map(|r|(&r.scope,&r.call,r.completed,r.total,r.phase)).collect::<Vec<_>>())
         })
     };
-    format!("runtime={runtime:?}; {}", preparation_state(app))
+    let credit = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .map(|live| live.host.library_advance_snapshot_for_test());
+    format!(
+        "runtime={runtime:?}; library_credit={credit:?}; {}",
+        preparation_state(app)
+    )
 }
 fn host_turn(app: &mut CellEditor, recv: &mpsc::Receiver<()>) {
     recv.recv_timeout(Duration::from_secs(5))
@@ -326,7 +335,8 @@ fn reach_progress(app: &mut CellEditor, recv: &mpsc::Receiver<()>) {
     while !progress(app).rows.iter().any(|r| r.completed > 0) {
         assert!(
             Instant::now() < deadline,
-            "builtin did not make actual finite-fold progress"
+            "builtin did not make actual finite-fold progress; {}",
+            runtime_state(app)
         );
         host_turn(app, recv);
     }
@@ -366,7 +376,8 @@ fn finish(app: &mut CellEditor, recv: &mpsc::Receiver<()>, rounds: usize) {
         }
         assert!(
             Instant::now() < deadline && turns < 8192,
-            "builtin failed to terminate through bounded Host work"
+            "builtin failed to terminate through bounded Host work; {}",
+            runtime_state(app)
         );
         turns += 1;
         host_turn(app, recv);

@@ -5,6 +5,8 @@ use cell_3d::animation::{
 };
 use cell_3d::{asset::*, document::*, effects::*, projection::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use editor_resources::{scene::IntoSceneRuntimeSource, scene_effects::SceneSnapshotView};
+use scene_editor::SceneResourceSnapshot;
 use scene_view::runtime_overrides::{RuntimeSceneState, same_frozen_scene_source};
 use serde_json::json;
 use std::{
@@ -298,28 +300,33 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     let snapshot = SceneResourceSnapshot {
         provenance: None,
-        residency_generation: 0,
-        readiness: Default::default(),
-        project: ids.generate(),
         project_revision: cell_project::ProjectRevision::new(7),
-        scene_asset,
         author_revision: 3,
         author_dirty: false,
-        scene,
-        resources,
-        effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
-        effect_models: Default::default(),
-        materials: Default::default(),
-        textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
-        animations,
-        gaussians: Default::default(),
-        audios: Default::default(),
-        blocks,
-        current_versions,
-        projection,
         stats: Default::default(),
-        demand: cell_3d::display::ResourceDemand::FULL,
-        prepared: Default::default(),
+        runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+            residency_generation: 0,
+            readiness: Default::default(),
+            project: ids.generate(),
+            scene_asset,
+            scene,
+            resources,
+            effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
+            effect_models: Default::default(),
+            materials: Default::default(),
+            textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
+            animations,
+            gaussians: Default::default(),
+            audios: Default::default(),
+            blocks,
+            current_versions,
+            projection,
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+            root_kind: editor_resources::scene::SceneRootKind::Scene,
+            source_identity: None,
+            effect_version_aliases: Default::default(),
+        }),
     };
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {
@@ -355,7 +362,10 @@ fn confirmed_dirty_source_is_frozen_and_pause_preserves_mechanical_and_effect_fr
     let source = Arc::new(f.snapshot);
     let mut runtime =
         RuntimeSceneState::new_with_options(source.clone(), BTreeMap::new(), true).unwrap();
-    assert!(Arc::ptr_eq(runtime.source(), &source));
+    assert_eq!(
+        runtime.source().source_identity,
+        source.scene_source_identity()
+    );
     runtime.advance(0.011).unwrap();
     runtime.advance(2.).unwrap();
     runtime.pause();
@@ -622,7 +632,8 @@ fn paused_progressive_resources_reveal_current_fx_without_advancing_or_replacing
         .collect();
     ready_source.residency_generation = 2;
     let complete = Arc::new(ready_source);
-    let mut partial = (*complete).clone();
+    let complete_runtime = complete.clone().into_runtime_source().unwrap();
+    let mut partial = (*complete_runtime).clone();
     partial.residency_generation = 0;
     partial
         .readiness
@@ -647,21 +658,22 @@ fn paused_progressive_resources_reveal_current_fx_without_advancing_or_replacing
         "logical pose exists even before geometry arrives"
     );
     let mut reference =
-        RuntimeSceneState::new_with_options(complete.clone(), BTreeMap::new(), true).unwrap();
+        RuntimeSceneState::new_with_options(complete_runtime.clone(), BTreeMap::new(), true)
+            .unwrap();
     reference.advance(0.5).unwrap();
     let expected = reference.effect_inputs()[0].frame.clone();
-    assert!(runtime.update_resources(complete.clone()).unwrap());
+    assert!(runtime.update_resources(complete_runtime.clone()).unwrap());
     assert!(!runtime.is_playing());
     assert_eq!(runtime.sample(), time);
     assert_eq!(runtime.projection(), &pose);
     assert_eq!(observer, camera);
     assert_eq!(runtime.effect_inputs()[0].frame, &expected);
-    assert!(Arc::ptr_eq(runtime.source(), &complete));
+    assert!(Arc::ptr_eq(runtime.source(), &complete_runtime));
     assert!(
         !runtime.update_resources(partial).unwrap(),
         "late generation cannot regress the ready view"
     );
-    assert!(!runtime.update_resources(complete.clone()).unwrap());
+    assert!(!runtime.update_resources(complete_runtime.clone()).unwrap());
     assert_eq!(runtime.sample(), time);
     assert!(complete.author_dirty);
 }
@@ -696,7 +708,10 @@ fn progressive_foreign_baseline_or_residency_loss_preserves_live_runtime() {
     dropped.residency_generation += 1;
     dropped.blocks.clear();
     assert!(runtime.update_resources(Arc::new(dropped)).is_err());
-    assert!(Arc::ptr_eq(runtime.source(), &source));
+    assert_eq!(
+        runtime.source().source_identity,
+        source.scene_source_identity()
+    );
     assert_eq!(runtime.sample(), time);
     assert_eq!(runtime.effect_inputs()[0].frame, &old_frame);
     assert!(!runtime.is_playing());

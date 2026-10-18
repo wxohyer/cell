@@ -3738,11 +3738,18 @@ impl ProjectController {
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn set_user_state_root_for_test(&mut self, root: std::path::PathBuf) {
+        self.set_isolated_user_state_provider_for_test(root);
+        self.recent_projects.enabled_for_test = true;
+        self.refresh_recent_projects(None);
+    }
+
+    /// Isolate provider state without scheduling unrelated Recent reads.
+    /// Fixtures testing Recent navigation use set_user_state_root_for_test instead.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_isolated_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
         self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
             root,
         )));
-        self.recent_projects.enabled_for_test = true;
-        self.refresh_recent_projects(None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

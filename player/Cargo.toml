@@ -6,15 +6,54 @@ description = "Shared application lifecycle and immutable runtime descriptors"
 
 [features]
 default = []
+test-support = ["dep:serde_json"]
+functions = ["dep:cell_blueprint_function", "dep:cell_blueprint_function_wasm", "dep:sha2", "dep:web-time"]
 ui = ["dep:cell_ui", "dep:cell_ui_eui", "dep:eui", "dep:math"]
+hosts = ["ui", "functions", "scene", "dep:input", "dep:cell_resources", "dep:db", "dep:cell_3d", "dep:cell_storage", "dep:uuid", "dep:serde", "dep:serde_json", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+scene = ["ui", "dep:cell_resources", "dep:cell_3d", "dep:cell_storage", "dep:db", "dep:cell_graphics", "dep:cell_audio", "dep:render", "dep:eui_winit", "dep:wgpu", "dep:web-sys"]
 
 [dependencies]
 blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_runtime = { workspace = true }
 cell_id = { workspace = true }
-
+cell_blueprint_function = { workspace = true, default-features = false, features = ["macros"], optional = true }
+sha2 = { workspace = true, optional = true }
+web-time = { workspace = true, optional = true }
 cell_ui = { workspace = true, optional = true }
 cell_ui_eui = { workspace = true, optional = true }
 eui = { path = "../eui", optional = true }
 math = { path = "../math", optional = true }
+cell_resources = { workspace = true, optional = true }
+db = { workspace = true, optional = true }
+cell_3d = { workspace = true, optional = true }
+cell_storage = { workspace = true, optional = true }
+uuid = { workspace = true, features = ["v4", "js"], optional = true }
+serde_json = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+input = { path = "../input", default-features = false, optional = true }
+cell_graphics = { workspace = true, optional = true }
+cell_audio = { workspace = true, optional = true }
+render = { path = "../render", optional = true }
+eui_winit = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, optional = true, features = ["native-process-profiles"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, optional = true, features = ["web-backend"] }
+js-sys = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["EventTarget", "Event", "Document", "Window"] }
+
+[dev-dependencies]
+blueprint_compiler = { workspace = true }
+pollster = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+wasm-encoder = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

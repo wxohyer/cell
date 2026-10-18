@@ -319,9 +319,9 @@ impl UiProjectAdapter {
         let built = ir
             .build(&root.styles, &eui::WidgetFactoryRegistry::default())
             .map_err(adapter_error)?;
-        if !built.style_diagnostics().is_empty() || !built.binding_diagnostics().is_empty() {
-            return Err(invalid("invalid Label style"));
-        }
+        built
+            .validate_diagnostics(&node.tag)
+            .map_err(|_| invalid("invalid Label style"))?;
         let before_value = super::layout_adapter::json_semantic(
             serde_json::to_value(&before.attributes).map_err(adapter_error)?,
         )?;

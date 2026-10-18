@@ -1,21 +1,28 @@
 # 工程容器格式
 
-> 状态：第一阶段已实现。`db::ProjectWorkspace` 可以创建和打开 `.cell/` 目录工程；
-> `.cellarchive` 与 `.cellpack` 目前只有格式身份和边界定义，尚未实现归档、签名或挂载。
+> 状态：`.cell/` 目录工程与 `.cellpack` 作者资源交换已实现；`.cellarchive` 归档待实现。
+> 新增 `.cellapp` 用于发布运行，实施与验收进度见[共享运行层实施记录](../development/cell-player-implementation-progress.md)。
 
 Cell 将“正在编辑的工程”“用于交换的归档”“发布运行包”和“可随时删除的调试导出”
 分开管理，避免把源数据、历史数据和临时检查文件混在一起。
 
-## 三种工程容器
+## 工程与分发容器
 
 | 后缀 | 角色 | 可编辑 | 当前状态 |
 | --- | --- | --- | --- |
 | `.cell/` | 日常工作的目录工程 | 是 | 已实现目录创建、清单读写与结构校验 |
 | `.cellarchive` | `.cell/` 的可恢复压缩快照，用于备份和交换 | 解包后编辑 | 格式待实现 |
-| `.cellpack` | 发布给运行时的只读包 | 否 | 格式待实现 |
+| `.cellpack` | 作者资源及依赖的可移植交换包 | 经统一 Project 导入后编辑 | `cell_project::resource_package` 已实现 |
+| `.cellapp` | 剔除作者辅助信息的发布运行包 | 否 | 容器/制作/Native 实施中，见实施记录 |
 
-`.cellarchive` 不是日常工作目录，编辑器不在压缩文件内部直接修改内容；`.cellpack` 只包含
-运行时需要的数据，未来可以加入随机访问索引、压缩、校验和与签名。
+`.cellarchive` 不是日常工作目录，编辑器不在压缩文件内部直接修改内容。`.cellpack` 保留作者资源
+语义及精确依赖，通过 Project 的受控导入接入工程；不能交给 Cell 当运行包执行。其实现见
+[resource_package](../../project/src/resource_package.rs)。
+
+`.cellapp` 使用独立的 Header、清单、精确来源索引和分块压缩/完整性校验，由制作端沿保存基线生成。
+运行包保留执行程序、实例绑定、UI 运行树、Scene 和必要资源，剔除 Undo/恢复、编辑历史及蓝图布局。
+格式和平台变体合同见[共享运行与发布格式](cell-player-and-release-design.md)，实现见
+[cell_release](../../release/README.md) 与 [cell_publish](../../publish/README.md)。摘要校验不等于执行授权。
 
 ## `.cell/` 布局
 
@@ -93,7 +100,7 @@ Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案�
 | 命名空间 | 建议内容 | 是否属于权威工程数据 |
 | --- | --- | --- |
 | `project://` | `.cell/` 内的目录、对象、引用和恢复数据 | 是 |
-| `package://` | 已挂载 `.cellpack` 的只读内容 | 是，但不可编辑 |
+| `package://` | 由宿主挂载的包内只读字节 | 取决于所属包；挂载本身不授予项目写入或函数执行权 |
 | `user://` | 用户偏好、最近工程和本机配置 | 否 |
 | `cache://` | 缩略图、编译结果和可重建缓存 | 否 |
 | `temp://` | 单次会话临时文件 | 否 |

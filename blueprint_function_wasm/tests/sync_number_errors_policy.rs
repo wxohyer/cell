@@ -2,6 +2,7 @@
 //! Actual signal execution and pool retirement belong to Native/Web centre gates.
 use cell_blueprint_function::{sync_number_errors::SyncNumberFallibleProgram, *};
 use cell_blueprint_function_wasm::{
+    ModuleSection,
     pack::pack_library,
     package::{PackageFile, ValidatedPackage},
     section::{SECTION_NAME, SYNC_NUMBER_ERRORS_PROFILE, SYNC_NUMBER_PROFILE},

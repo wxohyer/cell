@@ -1442,28 +1442,33 @@ mod tests {
         (
             SceneResourceSnapshot {
                 provenance: None,
-                residency_generation: 0,
-                readiness: Default::default(),
-                effects: Default::default(),
-                effect_models: Default::default(),
-                project: ids.generate(),
                 project_revision: cell_project::ProjectRevision::INITIAL,
-                scene_asset: ids.generate(),
                 author_revision: 0,
                 author_dirty: false,
-                scene,
-                resources: Default::default(),
-                materials: Default::default(),
-                textures: Default::default(),
-                animations: Default::default(),
-                gaussians: Default::default(),
-                audios: Default::default(),
-                blocks: Default::default(),
-                current_versions: Default::default(),
-                projection,
                 stats: Default::default(),
-                demand: cell_3d::display::ResourceDemand::FULL,
-                prepared: Default::default(),
+                runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+                    residency_generation: 0,
+                    readiness: Default::default(),
+                    effects: Default::default(),
+                    effect_models: Default::default(),
+                    project: ids.generate(),
+                    scene_asset: ids.generate(),
+                    scene,
+                    resources: Default::default(),
+                    materials: Default::default(),
+                    textures: Default::default(),
+                    animations: Default::default(),
+                    gaussians: Default::default(),
+                    audios: Default::default(),
+                    blocks: Default::default(),
+                    current_versions: Default::default(),
+                    projection,
+                    demand: cell_3d::display::ResourceDemand::FULL,
+                    prepared: Default::default(),
+                    root_kind: editor_resources::scene::SceneRootKind::Scene,
+                    source_identity: None,
+                    effect_version_aliases: Default::default(),
+                }),
             },
             child,
         )
@@ -1783,10 +1788,12 @@ mod tests {
             projection::Versioned,
         };
         let draw = &snapshot.projection.draws[draw];
+        let model = draw.geometry.model().unwrap().model;
+        let node = draw.id.node.clone();
         snapshot.resources.models.insert(
-            draw.geometry.model().unwrap().model.asset,
+            model.asset,
             Arc::new(Versioned {
-                version: draw.geometry.model().unwrap().model,
+                version: model,
                 document: ModelAsset {
                     lighting: None,
                     skinning: None,
@@ -1795,7 +1802,7 @@ mod tests {
                     meshes: vec![],
                     material_slots: vec![],
                     nodes: vec![ModelNode {
-                        id: draw.id.node.clone(),
+                        id: node,
                         name: String::new(),
                         parent: None,
                         mesh: None,

@@ -1,7 +1,9 @@
 # Cell Player
 
+Scene 状态、相机、效果与光栅运行呈现的边界见 [Scene 运行模块](docs/scene-runtime.md)。
+
 `cell_player` 提供编辑器预览、独立 Native 运行器和 WASM 运行器共用的应用运行生命周期。
-本次迁移对应 [P2 计划](../docs/development/cell-player-refactor-plan.md)。
+分阶段迁移对应 [实施计划](../docs/development/cell-player-refactor-plan.md)。
 
 ## 当前职责
 
@@ -16,13 +18,94 @@
 
 ## 依赖与过渡边界
 
-本 crate 只依赖 `blueprint`、`blueprint_definition`、`cell_runtime` 和 `cell_id`，不依赖
-编辑器、Project、frontend、编译器或 app。Host 授权继续由实际宿主决定；库类型候选不等于授权。
+基础 feature 只依赖 `blueprint`、`blueprint_definition`、`cell_runtime` 和 `cell_id`。
+`functions`、`ui`、`scene`、`hosts` 按运行能力引入 SDK、资源、UI、场景、音频与光栅依赖；
+所有生产 feature 均不依赖编辑器、ProjectSession、frontend、制作编译器、publish 或 app。
+Host 授权继续由实际宿主决定；库类型候选不等于授权。
 
 编辑器 `application_run` 仅保留作者检查访问器和薄适配器，所有入口委托本 crate，不保留第二份
-循环或状态。目前 UI/Scene/函数 Host 仍由 app 注入；其运行实现和平台服务在 P3 迁移，发布容器、
-读取预算、加载/切换异步状态机由后续阶段完成。这里的 RuntimeDescriptor 是内存中的已准备输入，
+循环或状态。`hosts` 中的共享应用、UI、Scene 与函数执行 Host 消费中立 `PreparedPlayerInput`；
+App 薄适配保留作者证明验证、Project 授权、发行 helper 清单与输出显示。发布容器、
+读取预算、加载/切换异步状态机由相应阶段完成。这里的 RuntimeDescriptor 是内存中的已准备输入，
 不等于发布文件 codec，也不宣称已完成独立项目运行验收。
 
 测试涵盖不依赖编辑器的真实 Blueprint 启动变量写入、暂停/恢复、停止退休、固定版本冲突与域准备
 失败回滚；测试执行与 Native/Web 实机验收由总控测试代理统一报告。
+
+P3 的接口协作与逐文件迁移边界见 [Host 运行上下文迁移](docs/runtime-host-migration.md)。
+
+## 共享函数运行准备
+
+可选 `functions` 提供唯一的真实内置函数注册、精确外部模块容器、同步证书/代码准备、
+可撤销本地执行 grant、任务诊断和同一 advance 的工作预算。编辑器经兼容重导出使用它们，
+授权表与项目函数包发现/读取仍属于制作端。执行 grant 不序列化，撤销影响全部克隆；
+同步实例复用策略由 App 显式注入，播放器不读取编辑器配置。
+发行输入另外绑定不可序列化的 `FunctionInstallationLease`，核验 content id、精确来源/实现/能力，
+在共享 `ApplicationRun` 单次认领；停止、准备失败与释放后不可复用，重新打开需要新安装上下文。
+编辑器保留原会话审批方式，发行包不包含或恢复执行授权。
+
+`platform::RuntimeWaker` 是不依赖窗口库的唤醒函数。Native process 与 Web Worker 的原任务后端
+已迁入共享应用 Host；NativeHelperProvider 由可执行程序注入，保持进程级 Supervisor 和
+quarantine，不能通过重新创建 Run 重置隔离。原内置算法、公开 Number 与 Animator
+合同、类型化回执及同步来源回归一并迁移到共享模块，由统一测试代理执行。
+
+## 可选 UI 运行
+
+`ui` feature 提供唯一的 UI 驱动与场景物化，依赖 `cell_ui`、`cell_ui_eui`、EUI 和 math，
+不依赖 UI 编辑器、Project 或 Frontend。
+
+`ui::PreparedUiDocument<R>::from_runtime_data` 接收中立运行树，验证树、EUI 语义和公开 Slot，
+生成稳定节点/来源/布局及资源挂载分区。资源引用 `R` 由宿主选择，并由其加载器核验完整来源。
+`RuntimeUiInstance<R>` 保留原有独立模型、输入 lease、IME、剪贴板、自动化、隐藏/焦点退休、
+有界值状态与 Caller-owned 分区机制。它只暴露资源挂载计划，不自行读取 Project 或作者文件。
+
+作者 Frontend 使用薄准备适配器及重导出；两端没有第二份运行循环、输入驱动或资源 Proxy。
+
+`hosts` feature 的 `ui::host::RuntimeUiHost` 直接消费 `PreparedPlayerInput.ui_documents`，
+不解析作者 UI 正文。静态资源实例的构造值由制作侧预编译，按父资源键与 `UiInstanceId`
+读取 `constructor_overrides`，即使空覆盖也有显式条目。运行 Host 只安装并校验类型，
+不执行作者 literal 编译。动态创建、Slot、焦点、IME、输入路由和 Owner 生命周期使用同一实现。
+
+App 的旧构造入口仅负责作者准备与类型映射。准备失败的上下文会被永久标记为拒绝，
+不能进入 Owner 生命周期，也不会通过空运行输入伪造成功。
+`test-support` 只用于运行身份/对象代际的窄故障注入回归，正式 Cell 不启用。
+
+
+## 统一应用推进
+
+`PreparedPlayerInput` 只保留执行程序、实例绑定、精确资源目录、已准备 UI/Scene 数据、构造变量
+初值和本地函数实现。元数据不保存作者正文、dirty、作者 cursor 或 ProjectRevision；App 在
+转交中立 Scene snapshot 前完成原作者 provenance/内容摘要核验。内容 stamp 用于等价比较，
+不能授予权限。
+
+`ApplicationRun::drive_frame` 是编辑器和独立运行器唯一的域/VM 推进入口：共享一个 advance
+预算，接纳原函数回执，安装对象，推进场景并失效查询，再执行 VM、安装后续对象，并在 service
+turn 重试原完成候选。Paused/Busy 仍消费允许的回执而不推进 VM；service turn 强制零模拟时间。
+渲染读取运行 snapshot。输出捕获精确宿主 FrozenResourceRef 与 OwnerKind，App 另行恢复显示名。
+
+`test-support` 对全部测试专用 hold/metrics 字段、初始化与分支设编译门，普通发行不保留这些状态。
+共享 Host 的源码已迁移，阶段通过状态与 Native/Web 实际运行证据以统一测试代理及总控验收为准。
+
+Native/Web 表面可通过 `RuntimeUiHost::update_input_frame[_in_region]` 消费完整 canonical
+Input 帧；多个区域使用 `update_input_frame_in_regions` 的同一全局事件循环，空区域也可供
+Scene 输入仲裁。区域必须无正面积交叠（仅共边允许），无效几何在 AX、输入和 delta 消费前拒绝。
+每个原始索引先应用排队的 AX，再按当前 UI 的遮挡、焦点和捕获调用只读
+observer；消费的相机条目不会再送 UI。非 Running 表面通过
+`observe_inactive_window_focus` 只顺序同步 OS 焦点并退休旧输入，不派发业务输入、AX 或 delta；
+恢复运行不会伪造 OS focus gain。Native 在 Stop/Loading 期间也保留实际 OS 焦点事实，
+通过仅构造时可用的 `new_with_window_focus` 初始化新 Host；未知焦点保守使用 false，等真实
+OS gain。该构造口不能重设已有 Owner/已开始的 Host，默认 `new` 保留 Editor 原合同。
+单区域入口委托该循环，每个组成 UI 的 delta 与批末
+IME 清理各执行一次。相机接管清理 UI 捕获、输入焦点和旧指针，终末 idle 不重放相机释放。
+IME 批次在同一入口结束；剪贴板回执先进入有界队列，在已有输入之后交给原场景校验。
+`semantics_tree_in_regions` 发布实际运行树和嵌套资源 Proxy，平台动作队列在对应输入位置
+验证 Root/Owner/区域/结构 lease 后复用原场景语义路由。静态 UI 与新项目切换不能复用已退役身份。
+`synchronize_gate` 在进入 Paused/Closing 时退休尚未消费的 AX、剪贴板与捕获批次，
+复用 driver 的输入身份/IME/编辑租约退休；恢复后只接收新输入。稳定暂停不重复退休，
+逻辑焦点、已产生的剪贴板报告、已路由 VM 事件及任务/安装结果保持各自生命周期。
+
+运行权威与测试边界的收口清单见 [Host 封装](docs/host-encapsulation-checklist.md)。
+
+相机的窄输入适配器由 [`scene::camera_input::CameraInputAdapter`](src/scene/camera_input.rs)
+唯一实现：只把 canonical UI 语义转换为 `NavigationIntent`，不读取作品或改变作者历史。
+Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、来源和模式的生命周期。

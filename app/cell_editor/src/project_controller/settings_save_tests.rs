@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 fn fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
     let temp = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
-    controller.set_user_state_root_for_test(temp.path().join("user-state"));
+    // Keep storage isolated without scheduling unrelated recent-project reads
+    // across the Session activation and scoped-save receipts under test.
+    controller.set_isolated_user_state_provider_for_test(temp.path().join("user-state"));
     let initial = controller.create_project(crate::command::ProjectSelection::NativePath(
         temp.path()
             .join(format!("{name}.cell"))

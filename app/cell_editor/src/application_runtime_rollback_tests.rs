@@ -274,9 +274,7 @@ fn fixture(child: bool) -> Fixture {
         let projection =
             project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
         Arc::new(scene_editor::SceneResourceSnapshot {
-            project,
             project_revision: cell_project::ProjectRevision::new(1),
-            scene_asset: a.key.asset,
             author_revision: 1,
             author_dirty: false,
             provenance: Some(scene_editor::SceneSnapshotProvenance {
@@ -287,23 +285,30 @@ fn fixture(child: bool) -> Fixture {
                     .map(|&v| (v, provenance(&prefab_asset)))
                     .collect(),
             }),
-            scene,
-            resources,
-            effects: Default::default(),
-            effect_models: Default::default(),
-            materials: Default::default(),
-            textures: Default::default(),
-            animations: Default::default(),
-            gaussians: Default::default(),
-            audios: Default::default(),
-            blocks: Default::default(),
-            current_versions: versions.keys().map(|&v| (v.asset, v)).collect(),
-            projection,
             stats: Default::default(),
-            demand: cell_3d::display::ResourceDemand::FULL,
-            prepared: Default::default(),
-            residency_generation: 0,
-            readiness: Default::default(),
+            runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+                project,
+                scene_asset: a.key.asset,
+                scene,
+                resources,
+                effects: Default::default(),
+                effect_models: Default::default(),
+                materials: Default::default(),
+                textures: Default::default(),
+                animations: Default::default(),
+                gaussians: Default::default(),
+                audios: Default::default(),
+                blocks: Default::default(),
+                current_versions: versions.keys().map(|&v| (v.asset, v)).collect(),
+                projection,
+                demand: cell_3d::display::ResourceDemand::FULL,
+                prepared: Default::default(),
+                residency_generation: 0,
+                readiness: Default::default(),
+                root_kind: editor_resources::scene::SceneRootKind::Scene,
+                source_identity: None,
+                effect_version_aliases: Default::default(),
+            }),
         })
     };
     let old_source = snapshot(&old_asset, initial, Default::default(), &Default::default());
@@ -542,8 +547,7 @@ fn prove_debug_async_scene_install(fail_preparation: bool, another_accepted_serv
         Ok(prepared.as_ref().clone())
     };
     assert!(
-        host.scene_host
-            .deliver_preparation(request.sequence, delivered)
+        host.deliver_scene_preparation(request.sequence, delivered)
             .unwrap()
     );
     assert!(host.debug_install_ready(&session, &identity).unwrap());
@@ -560,8 +564,7 @@ fn prove_debug_async_scene_install(fail_preparation: bool, another_accepted_serv
     );
     assert!(
         !host
-            .scene_host
-            .deliver_preparation(request.sequence, Err("late duplicate".into()))
+            .deliver_scene_preparation(request.sequence, Err("late duplicate".into()))
             .unwrap()
     );
     if fail_preparation {

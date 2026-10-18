@@ -5,14 +5,6 @@ use super::*;
 use std::collections::BTreeSet;
 use std::future::Future;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SceneResourceReadiness {
-    Pending,
-    Ready,
-    NotRequested,
-    /// Only missing/corrupt payloads or canonical CPU decode failures are isolated here.
-    Failed(Error),
-}
 #[derive(Clone, Copy, Debug)]
 pub struct SceneLoadStepBudget {
     /// Sum of admitted blob lengths this step. Already accepted snapshot blobs cost zero;
@@ -486,7 +478,9 @@ impl SceneLoadPlan {
             .readiness
             .values()
             .find_map(|state| match state {
-                SceneResourceReadiness::Failed(error) => Some(error.clone()),
+                SceneResourceReadiness::Failed(error) => {
+                    Some(editor_resources::into_project_error(error.clone()))
+                }
                 _ => None,
             })
         {
@@ -680,9 +674,12 @@ impl SceneLoadPlan {
                     }
                     Err(error) if local_payload_failure(&error) => {
                         loader.stats.unique_resource_bytes = unique_before;
-                        candidate
-                            .readiness
-                            .insert(task.version, SceneResourceReadiness::Failed(error));
+                        candidate.readiness.insert(
+                            task.version,
+                            SceneResourceReadiness::Failed(editor_resources::from_project_error(
+                                error,
+                            )),
+                        );
                     }
                     Err(error) => return Err(error),
                 }
@@ -701,9 +698,12 @@ impl SceneLoadPlan {
                         if error.code() == Code::InvalidRequest
                             && error.operation() == "prepare shared CPU resources" =>
                     {
-                        candidate
-                            .readiness
-                            .insert(task.version, SceneResourceReadiness::Failed(error));
+                        candidate.readiness.insert(
+                            task.version,
+                            SceneResourceReadiness::Failed(editor_resources::from_project_error(
+                                error,
+                            )),
+                        );
                     }
                     Err(error) => return Err(error),
                 }
@@ -737,8 +737,8 @@ impl SceneLoadPlan {
                     if digest != task.content.blob {
                         candidate.readiness.insert(
                             task.version,
-                            SceneResourceReadiness::Failed(payload_invalid(
-                                "audio content disagrees with frozen Catalog",
+                            SceneResourceReadiness::Failed(editor_resources::from_project_error(
+                                payload_invalid("audio content disagrees with frozen Catalog"),
                             )),
                         );
                     } else {
@@ -749,9 +749,10 @@ impl SceneLoadPlan {
                     }
                 }
                 Err(error) if local_payload_failure(&error) => {
-                    candidate
-                        .readiness
-                        .insert(task.version, SceneResourceReadiness::Failed(error));
+                    candidate.readiness.insert(
+                        task.version,
+                        SceneResourceReadiness::Failed(editor_resources::from_project_error(error)),
+                    );
                 }
                 Err(error) => return Err(error),
             }
@@ -880,75 +881,4 @@ fn account_checkpoint(loader: &mut Loader<'_>, before: u64) -> Result<(), Error>
 fn local_payload_failure(error: &Error) -> bool {
     error.code() == Code::NotFound
         || (error.code() == Code::InvalidRequest && error.operation() == "verify 3D payload")
-}
-impl SceneResourceSnapshot {
-    /// Empty readiness is the compatibility representation for manually constructed complete
-    /// snapshots. Plans always populate entries for every payload-bearing descriptor.
-    pub fn resource_is_ready(&self, version: ResourceVersion) -> bool {
-        self.readiness
-            .get(&version)
-            .map_or(self.readiness.is_empty(), |state| {
-                matches!(state, SceneResourceReadiness::Ready)
-            })
-    }
-    pub fn effect_resources_are_ready(&self, version: ResourceVersion) -> bool {
-        let Some(effect) = self.effects.get(&version) else {
-            return false;
-        };
-        self.resource_is_ready(version)
-            && effect
-                .resources
-                .iter()
-                .all(|resource| match &resource.source {
-                    cell_3d::effects::EffectResourceSource::Asset(reference) => self
-                        .resolve_version(*reference)
-                        .is_some_and(|v| self.resource_is_ready(v)),
-                    cell_3d::effects::EffectResourceSource::Alias { .. } => true,
-                })
-    }
-    pub fn draw_resources_are_ready(&self, draw: &StaticDraw) -> bool {
-        if draw
-            .geometry
-            .model()
-            .is_some_and(|key| !self.resource_is_ready(key.model))
-        {
-            return false;
-        }
-        let Some(reference) = draw.material else {
-            return true;
-        };
-        let Some(version) = self.material_version(reference) else {
-            return false;
-        };
-        if !self.resource_is_ready(version) {
-            return false;
-        }
-        let material = &self.materials[&version];
-        material
-            .textures
-            .iter()
-            .filter(|binding| self.demand.needs_texture(material, binding.usage))
-            .all(|binding| {
-                self.texture_version(binding.texture)
-                    .is_some_and(|version| self.resource_is_ready(version))
-            })
-    }
-    /// Filter an already evaluated projection without changing its animation transforms/time.
-    pub fn retain_ready_draws(&self, projection: &mut SceneProjection) {
-        projection
-            .draws
-            .retain(|draw| self.draw_resources_are_ready(draw));
-        projection.unique_primitives = projection
-            .draws
-            .iter()
-            .map(|draw| &draw.geometry)
-            .collect::<BTreeSet<_>>()
-            .len();
-    }
-    /// View projection only: the complete author projection and Scene document remain intact.
-    pub fn ready_projection(&self) -> SceneProjection {
-        let mut projection = self.projection.clone();
-        self.retain_ready_draws(&mut projection);
-        projection
-    }
 }

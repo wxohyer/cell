@@ -13,7 +13,7 @@
 
 | 方式 | 使用体验 | 项目数据来源 |
 | --- | --- | --- |
-| 通用 Cell | 打开发布项目文件并运行，可停止后切换项目 | 本地 `.cellapp` 文件；后缀暂定 |
+| 通用 Cell | 打开发布项目文件并运行，可停止后切换项目 | 本地 `.cellapp` 文件 |
 | 项目独立应用 | 双击项目应用直接运行，不先显示项目选择界面 | 与 Cell 一起打包的固定项目 |
 | Web 播放器 | 网页嵌入 Canvas，点击后运行，也能在页面中切换作品 | HTTPS 项目 URL，或用户选择的浏览器 File |
 
@@ -27,7 +27,10 @@ Web 目标把同一 Rust 运行层编译为 WASM，外加薄 JS 接口；不把 
 已确认的本版范围补充：Cell 只实现光栅渲染，Native、项目独立应用和 Web 均不提供 pathtrace。
 光追只保留未来扩展占位，不计入本版功能、性能目标或交付门禁。
 
-## 2. 已有基础与缺口
+## 2. 实施前的基础与缺口
+
+本节保留方案评审时的源码基线及迁移理由，不表示实施后的当前落点。实际模块与验收状态见
+[实施记录](../development/cell-player-implementation-progress.md)及各模块 README。
 
 | 当前能力 | 源码落点 | 本次设计的处理 |
 | --- | --- | --- |
@@ -75,8 +78,9 @@ flowchart TD
 
 ### 3.2 建议物理边界
 
-首轮按六个新增 crate 边界组织；UI/Scene/音频/函数 Host 先是 `cell_player` 的子模块，
-不为每个文件新建 crate。路径和名称可在评审中调整，职责与依赖约束先冻结。
+核心按六个新增 crate 边界组织；UI/Scene/音频/函数 Host 先是 `cell_player` 的子模块，
+不为每个文件新建 crate。实施中另确认两个窄适配包：`cell_ui_eui` 保持 UI 数据和 EUI 依赖方向，
+`blueprint_program_codec` 避免把 SDK/Serde 加进 VM 内核；它们不新增领域权威或执行器。
 
 | 包 / 建议目录 | 职责 | 允许的主要内部依赖 | 禁止带入的职责 |
 | --- | --- | --- | --- |
@@ -86,14 +90,17 @@ flowchart TD
 | `cell_player` / `player/` | 应用生命周期、UI/Scene/Blueprint Host、函数与音频接入、运行表面 | runtime、blueprint、cell_ui、cell_3d、resources；可选 EUI/render/audio/函数后端 | compiler、ProjectSession、editor、frontend、app |
 | `cell_release` / `release/` | 容器头、清单/索引、分块读取、完整性与结构预算 | ID、storage；资源键用既有 ID，不新增身份系统 | 领域编译、VM、Widget、Project、GPU、运行授权 |
 | `cell_publish` / `publish/` | 保存基线冻结、闭包、领域转换、目标检查、组装运行包与报告 | Project、现有领域 Adapter、compiler、领域数据、release、资源处理工具 | app、GUI、Player 运行设备、另一套 Project 写入 |
+| `cell_ui_eui` / `ui_eui/` | 中立 UI 到 EUI 的唯一 Slot/布局转换与通用校验适配 | cell_ui、EUI、math | Project、editor、Player、作者命令 |
+| `blueprint_program_codec` / `blueprint_codec/` | 显式程序与实例计划 DTO、严格校验后重建同一 CompiledProgram | blueprint、blueprint_definition、函数 SDK、ID | 作者编译器（仅测试 oracle）、Project、Player、另一套 VM |
 
 `cell_publish` 首期可依赖现有 editor 领域 Adapter 进行作者校验，这是制作侧依赖；
 `cell` 的正常依赖闭包不得含这些 Adapter。之后按收益继续缩小制作工具依赖，不阻塞播放器。
 `cell_publish` 接收应用注入的只读 Host/函数合同目录，不为了查询支持能力而依赖 `cell_player`。
 合同目录由实际执行注册生成，禁止再手写一份不同的能力列表。
 
-领域数据归原领域所有：Blueprint 运行 DTO 在 `blueprint`，UI 在 `cell_ui`，Scene/Prefab/动画在
-`cell_3d`。容器把领域正文当作带 codec 身份的块。运行器组合这些数据，不新增巨型跨域正文权威。
+领域数据归原领域所有：Blueprint 运行语义在 `blueprint`，发行 DTO 由其单向 codec 适配；
+UI 在 `cell_ui`，Scene/Prefab/动画在 `cell_3d`。容器把领域正文当作带 codec 身份的块。
+运行器组合这些数据，不新增巨型跨域正文权威。
 `cell_ui` 的作者到 EUI 转换中，Widget 注册表查询通过只读描述注入；EUI 物化留在 Player UI 模块。
 不得把现有 `LayoutDocument` 连同 EUI/Project 依赖原样搬入“纯 UI 模块”。
 
@@ -123,13 +130,13 @@ Player 完成验证；必要的通用校验入口在 EUI 内抽取，而不是�
 | `builtin_function_libraries`、函数 Task/同步 Host、音频生命周期 | `cell_player::functions/audio`；复用 SDK/WASM/audio 底层；平台启动经端口注入 |
 | `ui/application_run`、`application_run_control` | 留菜单、GraphTrial/UiTest/ScenePreview 政策、作者授权与 stale 提示；调用共享 Player |
 
-编译器当前通过 `BlueprintEditor::from_graph_data` 转换普通节点，必须连同纯 `NodeData → NodeKind`
+实施前编译器通过 `BlueprintEditor::from_graph_data` 转换普通节点，必须连同纯 `NodeData → NodeKind`
 映射一起提取。迁移期可保留转发重导出，不能保留两套算法或两条正式运行循环。
 `PreparedRunInput.trial_graph`、作者游标、选区、Project 读取证明不会成为 Player 的输入字段。
 
 ## 4. 共享运行合同与装载过程
 
-以下为接口职责草图，不是本次新增 API：
+以下为设计时的接口职责草图；准确 API 以各模块源码为准：
 
 ```text
 RuntimeDescriptor

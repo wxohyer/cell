@@ -12,7 +12,9 @@ fn drain(controller: &mut ProjectController, outcome: ProjectControllerOutcome) 
 fn fixture() -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
     let temporary = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
-    controller.set_user_state_root_for_test(temporary.path().join("state"));
+    // Scope tests need isolated storage, not the recent-project reader that
+    // competes with the real Session activation probe during project creation.
+    controller.set_isolated_user_state_provider_for_test(temporary.path().join("state"));
     let result = controller.create_project(ProjectSelection::NativePath(
         temporary
             .path()

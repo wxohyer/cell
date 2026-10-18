@@ -205,7 +205,7 @@ async fn probe(project: &Path, output: &Path, log: &mut Evidence) -> Result<()> 
                     Ok(source)=>json!({"boundary":"scene.prepare.ok","frame":frame,"sequence":sequence,"draws":source.source.projection.draws.len(),"effects":source.source.effects.len(),"textures":source.source.textures.len(),"resource_bytes":source.source.stats.resource_bytes_read}),
                     Err(error)=>json!({"boundary":"scene.prepare.error","frame":frame,"sequence":sequence,"message":error}),
                 })?;
-                let delivered = host.scene_host.deliver_preparation(sequence,prepared).map_err(|error| error.to_string())?;
+                let delivered = host.deliver_scene_preparation(sequence,prepared).map_err(|error| error.to_string())?;
                 log.record(json!({"boundary":"scene.prepare.delivered","frame":frame,"sequence":sequence,"accepted":delivered}))?;
             }
             // Match the application's per-frame read-only authorization while the actual

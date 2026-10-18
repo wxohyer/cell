@@ -432,6 +432,12 @@ impl ProjectController {
     fn request_ui_publication_read(&mut self, saved: &cell_project::ProjectSessionSaveResult) {
         // Retire the old view lease, not the confirmed author edit or save receipt.
         // Existing bounded UI read admission owns all subsequent IO and identity checks.
+        let awaiting_layout = !self.ui_author.layout_projection_active
+            && self.ui_author.deferred_projection.is_some_and(|deferred| {
+                let (UiDeferredProjection::AwaitingActivation(key)
+                | UiDeferredProjection::Reading(key)) = deferred;
+                self.ui_request_key() == Some(key)
+            });
         self.invalidate_ui_snapshot();
         if let (Some(key), Some(session)) = (self.ui_request_key(), self.session.clone()) {
             self.ui_author.publication_read = Some(UiPublicationRead {
@@ -441,6 +447,15 @@ impl ProjectController {
                 command: saved.command.command_id,
                 saved_through: saved.saved_through,
             });
+            if awaiting_layout {
+                // Publication cannot turn inactive display payload into a current
+                // author body. Preserve this exact save handoff, then let Layout
+                // activation request its one authorized image through the same lane.
+                self.ui_author.deferred_projection =
+                    Some(UiDeferredProjection::AwaitingActivation(key));
+                self.ui_author.layout_projection_deferred = true;
+                self.ui_author.refresh_requested = false;
+            }
             self.ui_author.error = Some("保存已完成，UI 回显待读取".into());
         }
     }

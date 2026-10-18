@@ -223,7 +223,8 @@ cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 统一映射 `scene.audio_*` 语义 Command。数字交互先 Draft，确认一次事务；
 未绑定 clip 的 Source 可保存，绑定后依原始 Audio 资源路径授权读取，固定版本不回退。
 声音仍是 WAV/MP3/OGG 原始内容，无额外声音描述文件或 Audio Adapter。
-完整配置进入语义 Diff，Undo/Redo/保存沿用 ProjectSession；解码与设备在 App/音频模块。
+完整配置进入语义 Diff，Undo/Redo/保存沿用 ProjectSession；运行绑定与播放生命周期由
+`cell_player` 的共享 Scene Host 处理，解码/混音/设备复用 `cell_audio`，App 负责平台组合。
 
 Scene scalar 回显保留 Core image 的完整作者游标和已有资源 Arc，正文投影本身不授予会话租约。
 来源、累计统计与完整 codec 限制见 [静态场景快照](docs/static-scene-snapshot.md)。
@@ -245,11 +246,27 @@ metadata 使用；不读取 Widget、不更改作者正文。稀疏编辑冻结�
 另由 App 集成覆盖。测试新增的 SDK dev-dependency 仅复用正式契约 digest，避免在测试平行实现摘要，
 不增加生产依赖边或升级第三方版本。本分支 Cargo 与实际 Native/Web 结果待集成测试中心执行。
 
-## 共享资源边界（P1c）
+## 共享资源与运行边界
 
-CPU 缓存、预算、sealed prepared 值和 Effect 资源校验的唯一实现已迁至
-[`cell_resources`](../../resources/README.md)；本包经 `editor_resources` 的临时重导出复用。
-`ProjectSceneReadPort` 的确切版本块读取经过共享 `ResourceReadPort` 和有界身份校验，
-由 Project 适配器继续执行原 Session 授权及 generation 检查；缓存命中不授予权限。
-作者快照、Catalog、来源变更观察与渐进 `SceneLoadPlan` 仍留本包，P3b 再按实际
-作者边界迁移遍历与运行快照，不能将本阶段视为播放器已具有独立 Scene 加载能力。
+CPU 缓存、预算、sealed prepared 值、Effect/Animator 纯展开、快照拾取和 Gaussian 边界的
+唯一实现位于 [`cell_resources`](../../resources/README.md)。本包通过 `editor_resources`
+的 Project 适配与同类型重导出复用它们，不维护第二套运行算法。
+`ProjectSceneReadPort` 的确切版本块读取经过共享 `ResourceReadPort` 和有界身份校验；
+Project 适配器继续执行原 Session 授权及 generation 检查，缓存命中不授予权限。
+
+`cell_resources::scene::SceneRuntimeSnapshot` 拥有中立运行数据。本包的
+`SceneResourceSnapshot` 包装其 Arc 和作者/Project 来源、Revision、dirty、统计信息，
+保留 scalar 编辑、Catalog、渐进 `SceneLoadPlan` 与再授权入口；Deref 读取同一份数据。
+`freeze_runtime_source` 在 App 完成原冻结来源核验后导出带来源戳的中立数据；该戳仅用于
+身份比较，不能充当授权。后续作者投影通过 copy-on-write 更新，运行输入保持冻结。
+
+纯资源引用扫描由 `cell_3d::document::resource_refs` 提供；Project 授权和作者变更观察留在
+本包。独立发行描述使用 `cell_3d::runtime::scene_data`，发行来源通过
+`cell_resources::scene_release` 构建快照，不依赖本包或作者 attachment decoder。
+唯一的 Scene runtime Host、相机/动画执行和呈现适配位于
+[`cell_player`](../../player/docs/scene-runtime.md)；App 组合平台设备与窗口策略。
+
+这些源码边界和合同测试不代表完整平台验收。实际 Native/Web 运行、音频设备、真实窗口
+交互、独立分发以及性能/体积门分别记录在
+[实施记录](../../docs/development/cell-player-implementation-progress.md)，不能由编译或
+纯快照测试推导 P4 已完成。

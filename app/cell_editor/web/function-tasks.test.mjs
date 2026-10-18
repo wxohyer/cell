@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 
-const source = await fs.readFile(new URL("./function-tasks.js", import.meta.url), "utf8");
+const source = await fs.readFile(new URL("../../../player/web/function-tasks.js", import.meta.url), "utf8");
 assert.equal(source.split("import(url.href)").length, 2, "one controlled module-loading seam");
 // Evaluate the production body with only its ESM loading/platform surfaces
 // replaced. Each test gets an isolated environment; no real timers or globals.

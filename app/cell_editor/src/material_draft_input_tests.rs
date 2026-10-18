@@ -96,6 +96,38 @@ impl Port {
                 .unwrap(),
         )
     }
+    async fn read_blob(
+        &self,
+        r: ProjectResourceBlobRequest,
+        c: OperationContext,
+        saved: bool,
+    ) -> Result<ProjectResourceBlob, Error> {
+        self.io()?;
+        let result = {
+            let authority = self.checkout()?;
+            if saved {
+                authority
+                    .read_saved_publication_blob(self.bound(), &r, &c)
+                    .await?
+            } else {
+                authority.read_resource_blob(self.bound(), &r, &c).await?
+            }
+        };
+        if r.role == "content" {
+            self.headers.lock().unwrap().push((
+                r.asset,
+                Some(r.revision),
+                r.max_bytes,
+                result.bytes.len() as u64,
+            ));
+        } else {
+            self.payload_reads.fetch_add(1, Ordering::Relaxed);
+            if let Some(token) = self.cancel_payload.lock().unwrap().take() {
+                token.cancel();
+            }
+        }
+        Ok(result)
+    }
     async fn change(&self) {
         let mut c = self.checkout().unwrap();
         let request = ProjectCommandRequest {
@@ -212,32 +244,31 @@ impl ProjectSessionQueryPort for Port {
             Ok(result)
         })
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            self.io()?;
+            self.checkout()?
+                .saved_publication_snapshot(self.bound(), project, expected)
+                .await
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        r: ProjectResourceBlobRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move { self.read_blob(r, c, true).await })
+    }
     fn read_resource_blob(
         &self,
         r: ProjectResourceBlobRequest,
         c: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
-        Box::pin(async move {
-            self.io()?;
-            let result = self
-                .checkout()?
-                .read_resource_blob(self.bound(), &r, &c)
-                .await?;
-            if r.role == "content" {
-                self.headers.lock().unwrap().push((
-                    r.asset,
-                    Some(r.revision),
-                    r.max_bytes,
-                    result.bytes.len() as u64,
-                ));
-            } else {
-                self.payload_reads.fetch_add(1, Ordering::Relaxed);
-                if let Some(token) = self.cancel_payload.lock().unwrap().take() {
-                    token.cancel();
-                }
-            }
-            Ok(result)
-        })
+        Box::pin(async move { self.read_blob(r, c, false).await })
     }
 }
 fn path(p: &str) -> VirtualPath {

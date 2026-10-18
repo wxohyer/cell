@@ -177,10 +177,8 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
         &|| false,
     )
     .unwrap();
-    snapshot
-        .prepared
-        .prepare_generated(&snapshot.projection)
-        .unwrap();
+    let projection = snapshot.projection.clone();
+    snapshot.prepared.prepare_generated(&projection).unwrap();
     let snapshot = Arc::new(snapshot);
     let authored = snapshot.scene.clone();
     let mut preview = ScenePreview::default();

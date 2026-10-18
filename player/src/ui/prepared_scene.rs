@@ -32,6 +32,50 @@ pub struct PreparedUiDocument<R> {
     pub public_slots: BTreeMap<cell_ui::UiPublicSlotId, cell_ui::UiPublicSlot>,
 }
 impl<R: Clone> PreparedUiDocument<R> {
+    /// Maps exact resource identities while retaining every prepared partition,
+    /// source, constructor ABI and caller edge. The loader owns source validation.
+    pub fn try_map_resources<S, E>(
+        &self,
+        mut map: impl FnMut(&R) -> Result<S, E>,
+    ) -> Result<PreparedUiDocument<S>, E> {
+        self.map_resources_with(&mut map)
+    }
+    fn map_resources_with<S, E>(
+        &self,
+        map: &mut impl FnMut(&R) -> Result<S, E>,
+    ) -> Result<PreparedUiDocument<S>, E> {
+        Ok(PreparedUiDocument {
+            revision: self.revision,
+            binding_slot: self.binding_slot,
+            schema_version: self.schema_version,
+            root: self.root,
+            ir: self.ir.clone(),
+            stylesheet: self.stylesheet.clone(),
+            sources: self.sources.clone(),
+            nodes: self.nodes.clone(),
+            parents: self.parents.clone(),
+            slots: self.slots.clone(),
+            public_slots: self.public_slots.clone(),
+            resource_mounts: self
+                .resource_mounts
+                .iter()
+                .map(|mount| {
+                    Ok(cell_ui::UiResourceMountPlan {
+                        node: mount.node,
+                        instance: mount.instance,
+                        resource: map(&mount.resource)?,
+                        properties: mount.properties.clone(),
+                        contents: mount.contents.clone(),
+                    })
+                })
+                .collect::<Result<_, E>>()?,
+            parts: self
+                .parts
+                .iter()
+                .map(|part| part.map_resources_with(map))
+                .collect::<Result<_, E>>()?,
+        })
+    }
     pub fn from_runtime_data(
         data: &cell_ui::runtime::UiRuntimeData<R>,
         revision: u64,
@@ -39,6 +83,8 @@ impl<R: Clone> PreparedUiDocument<R> {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
+        cell_ui::validation::validate_composition_values(&data.nodes, &data.public_slots)
+            .map_err(|e| LayoutError::new(e.field, e.reason))?;
         cell_ui_eui::lowering::validate_public_slots(&data.nodes, &data.public_slots, registry)?;
         let parts = UiTree {
             root: data.root,
@@ -289,6 +335,9 @@ impl PreparedUiScene {
         let mut output = ir
             .build_with_theme_and_widget_transform(&stylesheet, registry, &theme, &mut transform)
             .map_err(|error| LayoutError::new("runtime.build", error.to_string()))?;
+        output
+            .validate_diagnostics(&ir.root.tag)
+            .map_err(|error| LayoutError::new("runtime.build", error.to_string()))?;
         let widgets = prepared
             .sources
             .iter()
@@ -340,5 +389,62 @@ impl PreparedUiScene {
             visibility,
             resource_views,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repacked_runtime_ui_refuses_style_and_binding_errors_before_ready() {
+        let mut node: UiLayoutNode<()> = UiLayoutNode::new("Label");
+        node.text = "运行描述".into();
+        let data = cell_ui::runtime::UiRuntimeData {
+            root: node.id,
+            nodes: BTreeMap::from([(node.id, node)]),
+            stylesheet: String::new(),
+            public_slots: BTreeMap::new(),
+        };
+        let registry = WidgetFactoryRegistry::default();
+        for style in [true, false] {
+            let mut tampered = data.clone();
+            if style {
+                tampered.stylesheet =
+                    "Label { unsupported-release-style: token(metric.control-height); }".into();
+            } else {
+                let attrs = &mut tampered.nodes.get_mut(&tampered.root).unwrap().attributes;
+                attrs.insert("bind".into(), "model.value".into());
+                attrs.insert("bind-property".into(), "value".into());
+            }
+            // A syntactically valid, freshly encoded UI payload must not gain
+            // weaker runtime semantics simply by bypassing the author adapter.
+            let bytes =
+                cell_ui::runtime_codec::encode_runtime(&tampered, Default::default()).unwrap();
+            let decoded =
+                cell_ui::runtime_codec::decode_runtime::<()>(&bytes, Default::default()).unwrap();
+            let prepared = PreparedUiDocument::from_runtime_data(
+                &decoded,
+                0,
+                None,
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap();
+            if style {
+                let built = prepared
+                    .ir
+                    .build(&StyleSheet::parse(&prepared.stylesheet).unwrap(), &registry)
+                    .unwrap();
+                assert!(!built.style_diagnostics().is_empty());
+            }
+            let result = super::super::runtime_instance::RuntimeUiInstance::build(
+                &prepared,
+                &registry,
+                eui::FontAtlas::default_shared(),
+                eui::UiTextureAtlas::default_shared(),
+                Theme::default(),
+            );
+            assert!(result.is_err());
+        }
     }
 }

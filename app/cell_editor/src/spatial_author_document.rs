@@ -643,7 +643,20 @@ mod local_reference_form_layout_tests {
                 return;
             };
             let mut legacy = Vec::new();
-            widget.visit_children(&mut |child| legacy.push(child.id()));
+            // Bounded indexes describe every retained slot, including the
+            // child of a collapsed SurfaceLayer. Active paint traversal is a
+            // separate ordered subset, as required by Widget's public contract.
+            widget.visit_all_children(&mut |child| legacy.push(child.id()));
+            let mut active = Vec::new();
+            widget.visit_children(&mut |child| active.push(child.id()));
+            let mut cursor = 0;
+            for id in active {
+                let offset = legacy[cursor..]
+                    .iter()
+                    .position(|retained| *retained == id)
+                    .expect("active children must preserve retained order");
+                cursor += offset + 1;
+            }
             assert_eq!(count, legacy.len());
             for (index, id) in legacy.into_iter().enumerate() {
                 assert_eq!(widget.bounded_semantics_child(index).unwrap().id(), id);

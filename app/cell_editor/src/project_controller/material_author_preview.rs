@@ -143,6 +143,46 @@ fn fail(code: ProjectSessionErrorCode, msg: impl Into<String>) -> ProjectSession
     ProjectSessionPortError::new(code, "author Material preview", msg)
 }
 impl ProjectController {
+    #[cfg(test)]
+    pub(crate) fn material_author_preview_state_for_test(&self, asset: AssetId) -> String {
+        let state = &self.author_material_previews;
+        #[cfg(feature = "memory-authoring-test")]
+        let recovery = format!(
+            "held={} source_io={} owners={:?}",
+            self.session_recovery.background_publication_held_for_test(),
+            self.session
+                .as_ref()
+                .is_some_and(|source| self.session_recovery.source_operation_in_flight(source)),
+            self.session_recovery.drain_observations_for_test()
+        );
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let recovery = "memory authoring disabled";
+        format!(
+            "wanted={:?} key={} read={} worker={} cancelled={} pending={} parameters={} full={} validating={} retries={} error={:?} active={:?} pending_op={} author_requested={} lane={} model_pending={} recipe_pending={} draft_pending={} qualify={:?} recovery={}",
+            state.wanted,
+            state.key.is_some(),
+            state.read_in_flight(),
+            state.worker_pending(),
+            state.read.is_cancelled(),
+            state.pending.is_some(),
+            state.parameters.is_some(),
+            state.input.is_some(),
+            state.awaiting_validation,
+            state.retries,
+            state.error,
+            self.active_document(),
+            self.has_pending_operation(),
+            self.material_author_read_requested(),
+            self.read_metadata_admitted(ReadLane::AuthorMaterial),
+            self.model_previews.is_pending(),
+            self.recipe_previews.is_pending(),
+            self.material_draft_previews.is_pending(),
+            self.qualify_author_material_input(asset)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            recovery
+        )
+    }
     fn author_material_preview_intent(
         &self,
         asset: AssetId,
@@ -616,6 +656,11 @@ impl ProjectController {
             self.start_author_material_preview();
             return Some(outcome("材质完整作者来源已更新"));
         }
+        // A full candidate may have arrived while its fresh permission query
+        // was Busy. Its worker completion already notified the UI in that
+        // withheld state; the later Ready/error transition needs its own
+        // read-only notification, independent of autosave or another command.
+        let was_awaiting = self.author_material_previews.awaiting_validation;
         self.refresh_author_material_preview();
         // Reused inputs still require fresh closure authorization. Busy holds
         // the same sealed candidate and lets the read scheduler drain competing
@@ -625,6 +670,14 @@ impl ProjectController {
         }
         self.retry_author_material_install();
         self.start_author_material_preview();
+        if was_awaiting
+            && !self.author_material_previews.awaiting_validation
+            && self.author_material_previews.wanted.is_some()
+            && (self.author_material_previews.input.is_some()
+                || self.author_material_previews.error.is_some())
+        {
+            return Some(outcome("材质完整作者来源资格已更新"));
+        }
         None
     }
 }

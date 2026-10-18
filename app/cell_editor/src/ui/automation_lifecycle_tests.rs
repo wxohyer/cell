@@ -58,11 +58,22 @@ fn dispatch_ready(app: &mut CellEditor, intent: ProjectIntent) -> Value {
 }
 fn finish(app: &mut CellEditor, sequence: u64) -> Result<Value, BridgeError> {
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut last_outcome = None;
     loop {
-        if app.project_controller.local_pending_operation() {
-            let outcome = app
-                .project_controller
-                .complete_pending_for_test(Default::default());
+        let outcome = if app.project_controller.local_pending_operation() {
+            Some(
+                app.project_controller
+                    .complete_pending_for_test(Default::default()),
+            )
+        } else {
+            // An accepted Open/Create can leave its original receipt waiting on
+            // recent-reader retirement and authoring activation after the root
+            // task finishes. Service that same continuation without dispatching
+            // the lifecycle request again or starting an automatic publication.
+            app.project_controller.poll_async_without_publication()
+        };
+        if let Some(outcome) = outcome {
+            last_outcome = Some((outcome.status.clone(), outcome.error_code));
             app.apply_project_outcome(outcome);
         }
         let result = app.automation_project_poll(sequence);
@@ -71,7 +82,20 @@ fn finish(app: &mut CellEditor, sequence: u64) -> Result<Value, BridgeError> {
         }
         assert!(
             Instant::now() < deadline,
-            "lifecycle completion did not arrive"
+            "lifecycle completion did not arrive: sequence={sequence}, receipt={result:?}, pending={:?}, project={:?}, generation={}, local_pending={}, root_pending={}, author_pending={}, background_poll={}, authoring={:?}, last_outcome={last_outcome:?}, session={:?}",
+            app.automation_lifecycle.pending,
+            app.project_controller.current_project_id(),
+            app.project_controller.application_session_generation(),
+            app.project_controller.local_pending_operation(),
+            app.project_controller.has_pending_operation(),
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.needs_background_poll(),
+            app.project_controller.production_authoring_mode(),
+            app.project_controller.automation_session().map(|session| (
+                session.manifest().project_id,
+                session.access_mode(),
+                session.author_cursor(),
+            )),
         );
         std::thread::yield_now();
     }

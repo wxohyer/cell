@@ -438,6 +438,20 @@ impl cell_project::ProjectSessionQueryPort for ModeGate {
     ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectSavedAuthorDocument> {
         self.inner.read_saved_author_document(r, c)
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        expected: cell_project::ProjectRevision,
+    ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectSavedPublicationSnapshot> {
+        self.inner.saved_publication_snapshot(project, expected)
+    }
+    fn read_saved_publication_blob(
+        &self,
+        r: cell_project::ProjectResourceBlobRequest,
+        c: OperationContext,
+    ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
+        self.inner.read_saved_publication_blob(r, c)
+    }
     fn read_resource_blob(
         &self,
         r: cell_project::ProjectResourceBlobRequest,

@@ -19,22 +19,16 @@ fn r(a: AssetRef, k: AssetKind) -> Ref {
     }
 }
 pub(crate) fn references(scene: &SceneDocument) -> Vec<Ref> {
-    let mut refs = vec![];
-    for c in scene.components.values() {
-        if let SceneComponentKind::Effect(fx) = &c.kind {
-            refs.push(r(fx.effect, crate::effect_asset_kind()));
-            for map in &fx.clip_phase_maps {
-                refs.push(r(map.clip, AssetKind::Animation));
-            }
-            for t in fx.targets() {
-                if let Some(n) = t.model_node() {
-                    refs.push(r(n.model, AssetKind::Model));
-                }
-            }
-        }
-    }
-    refs
+    cell_3d::document::resource_refs::scene_effect_references(scene)
+        .into_iter()
+        .map(|value| Ref {
+            asset: value.asset,
+            pinned_revision: value.pinned_revision,
+            expected_kind: value.expected_kind,
+        })
+        .collect()
 }
+
 fn component_for_target(
     asset: AssetId,
     scene: &SceneDocument,

@@ -20,6 +20,8 @@ use ui_editor::resource_instance::{UiConstructorProperty, UiPublicSlot, UiSlotLa
 use ui_editor::{UiNodeId, UiProjectAdapter};
 thread_local! { static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "ui-resource-author", 1,
 include_str!("../../ui/ui-resource-author.eui.xml"), "").expect("resource composition template"); }
+#[cfg(test)]
+thread_local! { static RESOURCE_GUARD_DIAGNOSTIC_STATE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
 #[derive(Clone, serde::Deserialize)]
 struct ExportRecord {
     reference: SemanticRef,
@@ -187,6 +189,16 @@ impl UiResourceAuthorUi {
     }
     fn id(&self, key: &str) -> Option<WidgetId> {
         self.template.as_ref()?.id(key)
+    }
+}
+fn resource_selection_unavailable(
+    qualification: Option<&Result<bool, cell_project::ProjectSessionPortError>>,
+) -> &'static str {
+    match qualification {
+        Some(Err(error)) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
+            "来源暂时忙，请稍后重试本次选择"
+        }
+        _ => "表单来源已退休，请刷新",
     }
 }
 fn key(s: &str) -> SemanticName {
@@ -391,7 +403,26 @@ impl CellEditor {
         self.refresh_ui_resource_author()
     }
     fn resource_context_current(&self, context: UiResourceAuthorContext) -> bool {
-        self.project_controller.ui_resource_author_context() == Some(context)
+        self.resource_context_qualification(context)
+            .unwrap_or(false)
+    }
+    fn resource_context_qualification(
+        &self,
+        context: UiResourceAuthorContext,
+    ) -> Result<bool, cell_project::ProjectSessionPortError> {
+        let current = self.project_controller.ui_resource_author_context_result();
+        #[cfg(test)]
+        RESOURCE_GUARD_DIAGNOSTIC_STATE.with(|previous| {
+            let state=(current != Ok(Some(context))).then(|| format!("expected={context:?} result={current:?} verified={:?} read={} submitted={} pending={} publication={} author_pending={}",
+                self.ui_resource_author.verified,self.ui_resource_author.read.is_some(),self.ui_resource_author.submitted.is_some(),
+                self.project_controller.has_pending_operation(),self.project_controller.has_pending_publication(),self.project_controller.has_pending_author_operation()));
+            let changed=previous.borrow().as_ref()!=state.as_ref();
+            if changed {
+                if let Some(state)=&state { eprintln!("UI_RESOURCE_GUARD {state}"); }
+                *previous.borrow_mut()=state;
+            }
+        });
+        current.map(|actual| actual == Some(context))
     }
 
     fn mount_ui_resource_form(&mut self) -> Result<(), String> {
@@ -1459,13 +1490,34 @@ impl CellEditor {
             if Some(action.source) == self.ui_resource_author.id(id)
                 && action.kind == UiActionKind::SelectionChanged
             {
-                if self.ui_resource_author.read.is_some()
-                    || !self
-                        .ui_resource_author
-                        .context
-                        .is_some_and(|c| self.resource_context_current(c))
-                {
-                    self.ui_resource_author.status = "表单来源已退休，请刷新".into();
+                // Keep the exact guard, including its read short-circuit. Retain
+                // the typed denial only to distinguish Busy feedback from a
+                // genuinely retired/mismatched/unauthorized source.
+                let qualification = self
+                    .ui_resource_author
+                    .read
+                    .is_none()
+                    .then(|| {
+                        self.ui_resource_author
+                            .context
+                            .map(|context| self.resource_context_qualification(context))
+                    })
+                    .flatten();
+                if !matches!(&qualification, Some(Ok(true))) {
+                    #[cfg(test)]
+                    eprintln!(
+                        "UI_RESOURCE_SELECTION_REJECT field={id} read={} context={:?} verified={:?} indices=({:?},{:?},{:?},{:?},{:?})",
+                        self.ui_resource_author.read.is_some(),
+                        self.ui_resource_author.context,
+                        self.ui_resource_author.verified,
+                        self.ui_resource_author.resource,
+                        self.ui_resource_author.parent,
+                        self.ui_resource_author.content,
+                        self.ui_resource_author.child_slot,
+                        self.ui_resource_author.local_slot
+                    );
+                    self.ui_resource_author.status =
+                        resource_selection_unavailable(qualification.as_ref()).into();
                     return true;
                 }
                 let value = selected(action, max);
@@ -1558,6 +1610,41 @@ impl CellEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn busy_selection_feedback_keeps_identity_and_permission_denials_retired() {
+        let busy = Err(cell_project::ProjectSessionPortError::new(
+            cell_project::ProjectSessionErrorCode::Busy,
+            "qualification",
+            "temporarily unavailable",
+        ));
+        assert_eq!(
+            resource_selection_unavailable(Some(&busy)),
+            "来源暂时忙，请稍后重试本次选择"
+        );
+        for code in [
+            cell_project::ProjectSessionErrorCode::PermissionDenied,
+            cell_project::ProjectSessionErrorCode::RevisionConflict,
+            cell_project::ProjectSessionErrorCode::InvalidTarget,
+        ] {
+            let rejected = Err(cell_project::ProjectSessionPortError::new(
+                code,
+                "qualification",
+                "source is not eligible",
+            ));
+            assert_eq!(
+                resource_selection_unavailable(Some(&rejected)),
+                "表单来源已退休，请刷新"
+            );
+        }
+        assert_eq!(
+            resource_selection_unavailable(Some(&Ok(false))),
+            "表单来源已退休，请刷新"
+        );
+        assert_eq!(
+            resource_selection_unavailable(None),
+            "表单来源已退休，请刷新"
+        );
+    }
     #[test]
     fn metadata_decoder_rejects_duplicate_keys_and_nonfinite_values() {
         let pair = |v| SemanticValue::List(vec![SemanticValue::Text("name".into()), v]);
@@ -1689,7 +1776,7 @@ mod actual_command_tests {
         });
         assert!(
             button.is_some_and(|(enabled, _)| enabled),
-            "button={button:?}, status={}; expected={:?}; current={:?}; snapshot={:?}; pending={}; publication={}; background_reads={}; dirty={}; draft={}; read={}; submitted={}",
+            "button={button:?}, status={}; expected={:?}; current={:?}; snapshot={:?}; pending={}; publication={}; background_reads={}; dirty={}; draft={}; read={}; submitted={}; verified={:?}; can_modify={}; author_pending={}; indices=({:?},{:?},{:?},{:?},{:?}); target={id:?}",
             app.ui_resource_author.status,
             app.ui_resource_author.context,
             app.project_controller.ui_resource_author_context_result(),
@@ -1701,7 +1788,15 @@ mod actual_command_tests {
             app.ui_resource_author
                 .has_unconfirmed_draft(app.declarative.runtime().scene()),
             app.ui_resource_author.read.is_some(),
-            app.ui_resource_author.submitted.is_some()
+            app.ui_resource_author.submitted.is_some(),
+            app.ui_resource_author.verified,
+            app.project_controller.can_modify_project(),
+            app.project_controller.has_pending_author_operation(),
+            app.ui_resource_author.resource,
+            app.ui_resource_author.parent,
+            app.ui_resource_author.content,
+            app.ui_resource_author.child_slot,
+            app.ui_resource_author.local_slot
         );
         app.declarative
             .runtime_mut()
@@ -2250,6 +2345,613 @@ mod actual_command_tests {
             author(&reopened, child).document.bytes,
             declared.document.bytes
         );
+    }
+    /// Faults are denials at the real authority transport. Every successful query,
+    /// adapter and command delegates to the original Core/Principal, and this one
+    /// wrapper identity is installed before creating or reading the UI resource.
+    mod busy_qualification_tests {
+        use super::*;
+        use cell_project::*;
+        use cell_storage::OperationContext;
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        struct ResourceGate {
+            inner: ProjectSessionHandle,
+            foreground: std::thread::ThreadId,
+            busy: AtomicBool,
+            injected: AtomicUsize,
+            commands: AtomicUsize,
+            after_reply: AtomicBool,
+            reply_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+            reply_ready: AtomicBool,
+            phase: Mutex<&'static str>,
+        }
+        impl ResourceGate {
+            fn note_call(&self, name: &str) {
+                if matches!(
+                    name,
+                    "execute_command_at_revision"
+                        | "accept_session_edit"
+                        | "prepare_session_edit"
+                        | "apply_prepared_session_edit"
+                        | "prepare_command"
+                        | "apply_prepared"
+                        | "execute_command"
+                        | "save_all_session_edits"
+                        | "save_all_session_edits_with_history"
+                        | "save_document_session_edits"
+                ) {
+                    self.commands.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            fn arm(&self, phase: &'static str) {
+                *self.phase.lock().unwrap() = phase;
+                self.busy.store(true, Ordering::Release);
+            }
+        }
+        macro_rules! forward {
+        ($(
+            $(#[$attribute:meta])*
+            fn $name:ident $(<$generic:lifetime>)? (
+                &$($borrow:lifetime)? self $(, $argument:ident: $type:ty)* $(,)?
+            ) -> $result:ty;
+        )*) => {
+            $(
+                $(#[$attribute])*
+                fn $name $(<$generic>)? (
+                    &$($borrow)? self $(, $argument: $type)*
+                ) -> $result {
+                    self.note_call(stringify!($name));
+                    self.inner.$name($($argument),*)
+                }
+            )*
+        };
+    }
+
+        impl ProjectSessionQueryPort for ResourceGate {
+            forward! {
+                fn supports_local_paths(&self) -> bool;
+                fn query_local_project_root(&self,project:db::ProjectId,revision:ProjectRevision)->ProjectSessionFuture<'_,std::path::PathBuf>;
+                fn prepared_command_outcome<'a>(&'a self,ticket:&'a ProjectPreparedOutcomeTicket)->ProjectSessionFuture<'a,ProjectPreparedCommandOutcome>;
+                fn has_unsaved_author_changes(&self)->Result<bool,ProjectSessionPortError>;
+                fn read_asset_metadata_batch(&self,project:db::ProjectId,assets:Vec<db::AssetId>,revision:ProjectRevision)->ProjectSessionFuture<'_,Vec<AuthorizedAssetEntry>>;
+                fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+                fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
+                fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
+                fn saved_publication_snapshot(&self, project: db::ProjectId, expected: ProjectRevision) -> ProjectSessionFuture<'_, cell_project::ProjectSavedPublicationSnapshot>;
+                fn read_saved_publication_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
+                fn read_resource_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
+                fn read_asset_metadata(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision) -> ProjectSessionFuture<'_, AuthorizedAssetEntry>;
+                fn query_assets(&self, request: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage>;
+                fn query_entrypoint(&self, query: ProjectEntrypointQuery) -> ProjectSessionFuture<'_, ProjectEntrypointView>;
+                fn manifest(&self) -> &db::ProjectManifest;
+                fn query_project_settings(&self, query: ProjectSettingsQuery) -> ProjectSessionFuture<'_, ProjectSettingsView>;
+                fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError>;
+                fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+                fn current_browser_snapshot(&self, location: Option<&ProjectEntryRef>) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+                fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
+                fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError>;
+            }
+
+            fn authorize_asset_views(
+                &self,
+                project: db::ProjectId,
+                assets: &[db::AssetId],
+                revision: ProjectRevision,
+            ) -> Result<(), ProjectSessionPortError> {
+                if std::thread::current().id() == self.foreground
+                    && self.busy.swap(false, Ordering::AcqRel)
+                {
+                    self.injected.fetch_add(1, Ordering::SeqCst);
+                    eprintln!(
+                        "UI_RESOURCE_BUSY_INJECT operation=authorize_asset_views phase={} project={project} assets={assets:?} revision={revision:?}",
+                        *self.phase.lock().unwrap()
+                    );
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "controlled resource qualification",
+                        "one real-authority transport query is temporarily unavailable",
+                    ));
+                }
+                self.inner.authorize_asset_views(project, assets, revision)
+            }
+            fn query_domain(
+                &self,
+                request: ProjectDomainQuery,
+            ) -> ProjectSessionFuture<'_, ProjectDomainView> {
+                let future = self.inner.query_domain(request);
+                Box::pin(async move {
+                    let reply = future.await;
+                    if reply.is_ok() && self.after_reply.swap(false, Ordering::AcqRel) {
+                        self.arm("contract reply");
+                        let release = self.reply_release.lock().unwrap().take();
+                        self.reply_ready.store(true, Ordering::Release);
+                        if let Some(release) = release {
+                            if release
+                                .recv_timeout(std::time::Duration::from_secs(30))
+                                .is_err()
+                            {
+                                return Err(ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::Cancelled,
+                                    "controlled contract delivery",
+                                    "diagnostic gate was not released",
+                                ));
+                            }
+                        }
+                    }
+                    reply
+                })
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            fn session_author_image(
+                &self,
+                project: db::ProjectId,
+                asset: db::AssetId,
+                revision: ProjectRevision,
+                cursor: ProjectEditCursor,
+                max_bytes: u64,
+            ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
+                self.inner
+                    .session_author_image(project, asset, revision, cursor, max_bytes)
+            }
+            fn read_author_document(
+                &self,
+                request: ProjectAuthorDocumentRequest,
+                context: OperationContext,
+            ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+                self.inner.read_author_document(request, context)
+            }
+        }
+
+        impl ProjectSessionAdapterPort for ResourceGate {
+            forward! {
+                fn configure_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+                fn register_entrypoint_policy(&self, policy: ProjectEntrypointPolicy) -> Result<(), ProjectSessionPortError>;
+                fn register_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+                fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+                fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError>;
+            }
+        }
+
+        impl ProjectSessionCommandPort for ResourceGate {
+            #[cfg(feature = "memory-authoring-test")]
+            fn save_document_session_edits(
+                &self,
+                id: ProjectCommandId,
+                asset: db::AssetId,
+                label: String,
+                revision: ProjectRevision,
+                cursor: ProjectEditCursor,
+            ) -> ProjectSessionFuture<'_, ProjectSessionSaveResult> {
+                self.note_call("save_document_session_edits");
+                self.inner
+                    .save_document_session_edits(id, asset, label, revision, cursor)
+            }
+            forward! {
+                #[cfg(feature="memory-authoring-test")]
+                fn prepare_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionEdit>;
+                #[cfg(feature="memory-authoring-test")]
+                fn apply_prepared_session_edit(&self,plan:ProjectPreparedSessionEdit)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
+                #[cfg(feature="memory-authoring-test")]
+                fn prepare_session_save(&self,id:ProjectCommandId,asset:Option<db::AssetId>,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
+                #[cfg(feature="memory-authoring-test")]
+                fn prepare_session_save_scoped(&self,id:ProjectCommandId,scope:ProjectSessionSaveScope,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
+                #[cfg(feature="memory-authoring-test")]
+                fn save_settings_session_edits(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+                #[cfg(feature="memory-authoring-test")]
+                fn apply_prepared_session_save(&self,plan:ProjectPreparedSessionSave)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+                #[cfg(feature="memory-authoring-test")]
+                fn save_all_session_edits_with_history(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor,history:ProjectSessionSaveHistory)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+                fn retire_import_if_not_published<'a>(&'a self,run:&'a ImportRun,context:OperationContext)->ProjectSessionFuture<'a,bool>;
+                fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn accept_prepared_session_edit(&self, plan: ProjectPreparedCommand, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn save_all_session_edits(&self, id: ProjectCommandId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64>;
+                #[cfg(feature = "memory-authoring-test")]
+                fn restore_session_recovery(&self, paths: Vec<cell_storage::VirtualPath>) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+                fn begin_import(&self, budget: ImportBudget, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ImportRun>;
+                fn stage_import_blob<'a>(&'a self, run: &'a ImportRun, bytes: &'a [u8], context: OperationContext) -> ProjectSessionFuture<'a, StagedBlob>;
+                fn seal_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, SealedImport>;
+                fn cancel_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, ()>;
+                fn prepare_import_graph(&self, seal: SealedImport, graph: ImportCandidateGraph, destination: ProjectEntryRef, label: String, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+                fn prepare_command(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+                fn apply_prepared(&self, plan: ProjectPreparedCommand) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+                fn execute_command<'a>(&'a self, command: ProjectCommand, label: String) -> ProjectSessionFuture<'a, ProjectCommandResult>;
+            }
+        }
+
+        impl ProjectSessionExternalPort for ResourceGate {
+            forward! {
+                fn poll_external_changes(&self) -> Result<ProjectSessionExternalState, ProjectSessionPortError>;
+                fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, ExternalChangePlan>;
+                fn apply_external_changes(&self, plan: ExternalChangePlan, resolutions: BTreeMap<String, ExternalChangeResolution>) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+                fn recover_failed_publication_and_reset_history(&self,revision:ProjectRevision)->ProjectSessionFuture<'_,()>;
+                fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
+            }
+        }
+        struct GateProvider {
+            inner: DesktopProjectStoreProvider,
+            foreground: std::thread::ThreadId,
+            sessions: Mutex<Vec<Arc<ResourceGate>>>,
+        }
+        impl GateProvider {
+            fn wrap(&self, inner: ProjectSessionHandle) -> ProjectSessionHandle {
+                let mut sessions = self.sessions.lock().unwrap();
+                if let Some(existing) = sessions
+                    .iter()
+                    .find(|gate| ProjectSessionHandle::ptr_eq(&gate.inner, &inner))
+                {
+                    return existing.clone();
+                }
+                let gate = Arc::new(ResourceGate {
+                    inner,
+                    foreground: self.foreground,
+                    busy: AtomicBool::new(false),
+                    injected: AtomicUsize::new(0),
+                    commands: AtomicUsize::new(0),
+                    after_reply: AtomicBool::new(false),
+                    reply_release: Mutex::new(None),
+                    reply_ready: AtomicBool::new(false),
+                    phase: Mutex::new("disarmed"),
+                });
+                sessions.push(gate.clone());
+                gate
+            }
+        }
+        impl ProjectStoreProvider for GateProvider {
+            fn capabilities(&self) -> ProjectStoreCapabilities {
+                self.inner.capabilities()
+            }
+            fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+                self.inner.list_projects()
+            }
+            fn list_recent_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+                self.inner.list_recent_projects()
+            }
+            fn remember_recent_project(
+                &self,
+                record: ProjectStoreRecord,
+            ) -> ProjectStoreFuture<'_, ()> {
+                self.inner.remember_recent_project(record)
+            }
+            fn create_project(
+                &self,
+                request: ProjectCreateRequest,
+            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+                Box::pin(async move {
+                    self.inner
+                        .create_project(request)
+                        .await
+                        .map(|session| self.wrap(session))
+                })
+            }
+            fn import_project(
+                &self,
+                request: ProjectImportRequest,
+            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+                Box::pin(async move {
+                    self.inner
+                        .import_project(request)
+                        .await
+                        .map(|session| self.wrap(session))
+                })
+            }
+            fn open_project(
+                &self,
+                locator: ProjectLocator,
+                mode: ProjectAccessMode,
+            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+                Box::pin(async move {
+                    self.inner
+                        .open_project(locator, mode)
+                        .await
+                        .map(|session| self.wrap(session))
+                })
+            }
+            fn open_project_with_read_admission(
+                &self,
+                locator: ProjectLocator,
+                mode: ProjectAccessMode,
+                admission: Option<ProjectReadAdmissionHandle>,
+            ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError>
+            {
+                let future = self
+                    .inner
+                    .open_project_with_read_admission(locator, mode, admission)?;
+                Ok(Box::pin(async move {
+                    future.await.map(|session| self.wrap(session))
+                }))
+            }
+            fn open_project_readonly_recovery(
+                &self,
+                locator: ProjectLocator,
+                project: db::ProjectId,
+            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+                Box::pin(async move {
+                    self.inner
+                        .open_project_readonly_recovery(locator, project)
+                        .await
+                        .map(|session| self.wrap(session))
+                })
+            }
+            fn delete_project(&self, locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
+                self.inner.delete_project(locator)
+            }
+            fn read_user_state(
+                &self,
+                project: db::ProjectId,
+                key: &str,
+            ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+                self.inner.read_user_state(project, key)
+            }
+            fn write_user_state(
+                &self,
+                project: db::ProjectId,
+                key: &str,
+                bytes: Vec<u8>,
+            ) -> ProjectStoreFuture<'_, ()> {
+                self.inner.write_user_state(project, key, bytes)
+            }
+        }
+        fn fixture_with_gate() -> (
+            tempfile::TempDir,
+            CellEditor,
+            db::AssetId,
+            Arc<ResourceGate>,
+        ) {
+            let temporary = tempfile::tempdir().unwrap();
+            let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+                PlatformKind::Windows,
+            ));
+            let provider = Arc::new(GateProvider {
+                inner: DesktopProjectStoreProvider::with_user_state_root(
+                    temporary.path().join("user-state"),
+                ),
+                foreground: std::thread::current().id(),
+                sessions: Mutex::new(Vec::new()),
+            });
+            crate::project_controller::tests::install_store_provider_for_ui_test(
+                &mut app.project_controller,
+                provider.clone(),
+            );
+            let created = app.project_controller.create_project(
+                crate::command::ProjectSelection::NativePath(
+                    temporary
+                        .path()
+                        .join("resource-gate.cell")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            );
+            settle(&mut app, Some(created));
+            let gate = {
+                let sessions = provider.sessions.lock().unwrap();
+                assert_eq!(
+                    sessions.len(),
+                    1,
+                    "the store returns one stable wrapper for the real Core"
+                );
+                sessions[0].clone()
+            };
+            let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
+            open(&mut app, asset);
+            show(&mut app);
+            let saved = app.project_controller.save_project();
+            settle(&mut app, Some(saved));
+            wait(&mut app);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while app
+                .project_controller
+                .background_poll_observation_for_test()
+                .blocks_author_boundary()
+            {
+                pump(&mut app);
+                // The real App gates its idle cache lane on a GPU host. This
+                // source-only fixture services the existing metadata/cache lookup
+                // entry explicitly; it does not generate a thumbnail or skip IO.
+                app.project_controller
+                    .request_asset_thumbnail_cache_lookup();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "fixture setup must drain real source work: {}",
+                    app.project_controller.source_busy_observation_for_test()
+                );
+                std::thread::yield_now();
+            }
+            wait(&mut app);
+            (temporary, app, asset, gate)
+        }
+        fn enabled(app: &CellEditor, key: &str) -> bool {
+            let id = app.ui_resource_author.id(key).unwrap();
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Button>()
+                        .unwrap()
+                        .is_enabled()
+                })
+                .unwrap()
+        }
+        fn capture_real_dock_selection(
+            app: &mut CellEditor,
+        ) -> (UiAction, input::UiInputCollector) {
+            let id = app.ui_resource_author.id("resource-dock").unwrap();
+            semantic(app, id, SemanticsAction::ScrollIntoView);
+            let bounds = app
+                .declarative
+                .runtime()
+                .scene()
+                .semantics_tree()
+                .and_then(|tree| tree.find(id).map(|node| node.bounds))
+                .expect("the visible resource Select has canonical screen bounds");
+            let mut input = input::UiInputCollector::default();
+            input.pointer_moved((bounds.min + bounds.max) * 0.5);
+            input.primary_pressed();
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(frame, SIZE);
+            input.primary_released();
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(frame, SIZE);
+            assert!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| widget
+                        .as_any()
+                        .downcast_ref::<Select>()
+                        .unwrap()
+                        .is_open())
+                    .unwrap(),
+                "actual pointer must open the resource Select"
+            );
+            for key in [input::UiInputKey::Home, input::UiInputKey::Enter] {
+                for pressed in [true, false] {
+                    input.key_input(key.clone(), pressed, false);
+                    let mut frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+                    if let Some(action) = frame
+                        .actions
+                        .iter()
+                        .find(|action| {
+                            action.source == id && action.kind == UiActionKind::SelectionChanged
+                        })
+                        .cloned()
+                    {
+                        // Keep normal frame work; consume this actual EUI semantic
+                        // action once below, under one precise transport denial.
+                        frame.actions.retain(|action| {
+                            !(action.source == id && action.kind == UiActionKind::SelectionChanged)
+                        });
+                        app.process_frame(frame, SIZE);
+                        if pressed {
+                            input.key_input(key.clone(), false, false);
+                        }
+                        return (action, input);
+                    }
+                    app.process_frame(frame, SIZE);
+                }
+            }
+            panic!("real Select did not produce its SelectionChanged action");
+        }
+        #[test]
+        fn one_busy_ready_query_disables_then_recovers_without_retiring_author_source() {
+            let (_temporary, mut app, asset, gate) = fixture_with_gate();
+            let context = app.ui_resource_author.context.unwrap();
+            let before = author(&app, asset);
+            let history = gate.inner.history_state().unwrap();
+            let cursor = gate.inner.author_cursor().unwrap();
+            let commands = gate.commands.load(Ordering::SeqCst);
+            assert!(enabled(&app, "resource-slot-declare"));
+            gate.arm("ready editable");
+            app.sync_ui_resource_form();
+            assert_eq!(gate.injected.load(Ordering::SeqCst), 1);
+            assert!(!enabled(&app, "resource-slot-declare"));
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert_eq!(app.ui_resource_author.verified, Some(context));
+            wait(&mut app);
+            assert!(enabled(&app, "resource-slot-declare"));
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert_eq!(author(&app, asset), before);
+            assert_eq!(gate.inner.history_state().unwrap(), history);
+            assert_eq!(gate.inner.author_cursor().unwrap(), cursor);
+            assert_eq!(gate.commands.load(Ordering::SeqCst), commands);
+            eprintln!(
+                "UI_RESOURCE_BUSY_PHASE ready recovered=true context={context:?} status={}",
+                app.ui_resource_author.status
+            );
+        }
+        #[test]
+        fn one_busy_selection_guard_records_actual_choice_and_recovers_same_authority() {
+            let (_temporary, mut app, asset, gate) = fixture_with_gate();
+            let context = app.ui_resource_author.context.unwrap();
+            let before = author(&app, asset);
+            let history = gate.inner.history_state().unwrap();
+            let cursor = gate.inner.author_cursor().unwrap();
+            let commands = gate.commands.load(Ordering::SeqCst);
+            let original = app.ui_resource_author.dock;
+            let (action, mut input) = capture_real_dock_selection(&mut app);
+            gate.arm("SelectionChanged");
+            assert!(app.handle_ui_resource_author_action(&action));
+            assert_eq!(gate.injected.load(Ordering::SeqCst), 1);
+            let after = app.ui_resource_author.dock;
+            let status = app.ui_resource_author.status.clone();
+            assert_eq!(
+                after, original,
+                "a rejected selection must not silently stage or replay the offered value"
+            );
+            assert_eq!(status, "来源暂时忙，请稍后重试本次选择");
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(frame, SIZE);
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert_eq!(app.ui_resource_author.verified, Some(context));
+            wait(&mut app);
+            assert!(enabled(&app, "resource-slot-declare"));
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert_eq!(author(&app, asset), before);
+            assert_eq!(gate.inner.history_state().unwrap(), history);
+            assert_eq!(gate.inner.author_cursor().unwrap(), cursor);
+            assert_eq!(gate.commands.load(Ordering::SeqCst), commands);
+            eprintln!(
+                "UI_RESOURCE_BUSY_PHASE selection before={original} offered={:?} after={after} recovered=true rejected_status={status:?} current_status={:?} context={context:?}",
+                action.value, app.ui_resource_author.status
+            );
+        }
+        #[test]
+        fn one_busy_contract_reply_qualification_preserves_read_and_completes_same_source() {
+            let (_temporary, mut app, asset, gate) = fixture_with_gate();
+            let before = author(&app, asset);
+            let history = gate.inner.history_state().unwrap();
+            let cursor = gate.inner.author_cursor().unwrap();
+            let commands = gate.commands.load(Ordering::SeqCst);
+            let (release, released) = std::sync::mpsc::channel();
+            *gate.reply_release.lock().unwrap() = Some(released);
+            gate.after_reply.store(true, Ordering::Release);
+            app.refresh_ui_resource_author().unwrap();
+            let context = app.ui_resource_author.context.unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !gate.reply_ready.load(Ordering::Acquire) {
+                app.poll_ui_resource_author();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "real contract reply not delivered"
+                );
+                std::thread::yield_now();
+            }
+            app.poll_ui_resource_author();
+            assert_eq!(gate.injected.load(Ordering::SeqCst), 1);
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert!(app.ui_resource_author.read.is_some());
+            release.send(()).unwrap();
+            wait(&mut app);
+            assert_eq!(app.ui_resource_author.context, Some(context));
+            assert_eq!(app.ui_resource_author.verified, Some(context));
+            assert!(enabled(&app, "resource-slot-declare"));
+            assert_eq!(author(&app, asset), before);
+            assert_eq!(gate.inner.history_state().unwrap(), history);
+            assert_eq!(gate.inner.author_cursor().unwrap(), cursor);
+            assert_eq!(gate.commands.load(Ordering::SeqCst), commands);
+            eprintln!(
+                "UI_RESOURCE_BUSY_PHASE contract recovered=true context={context:?} status={}",
+                app.ui_resource_author.status
+            );
+        }
     }
 }
 

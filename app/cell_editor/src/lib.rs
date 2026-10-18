@@ -38,6 +38,8 @@ mod function_package_picker;
 mod library_diagnostics;
 pub mod material_draft_input;
 mod output_service;
+mod player_function_helper;
+mod player_input;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
 pub mod recipe_render_cli;
 #[cfg(feature = "pathtrace")]

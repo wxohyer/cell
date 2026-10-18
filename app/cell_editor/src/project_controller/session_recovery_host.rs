@@ -350,6 +350,11 @@ impl SessionRecoveryHost {
         self.background_publication_held = hold;
     }
 
+    #[cfg(test)]
+    pub(super) fn background_publication_held_for_test(&self) -> bool {
+        self.background_publication_held
+    }
+
     /// Controller-owned recovery tasks can contend with a newly wrapped provider.
     /// This only delays admission; it does not equate their Session identities.
     pub(super) fn has_pending_io(&self) -> bool {

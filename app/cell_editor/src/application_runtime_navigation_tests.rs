@@ -278,8 +278,7 @@ fn cancelled_preparation_returns_terminal_receipt_and_preserves_old_scene() {
         assert_eq!(host.scene_host.pending_len(), 0);
         assert!(
             !host
-                .scene_host
-                .deliver_preparation(
+                .deliver_scene_preparation(
                     request.sequence,
                     Ok(f.prepared.scenes[&f.prepared.frozen.root].as_ref().clone())
                 )
@@ -315,8 +314,7 @@ fn application_stop_cancels_detached_navigation_and_rejects_late_resource() {
         assert_eq!(host.scene_host.pending_len(), 0);
         assert!(
             !host
-                .scene_host
-                .deliver_preparation(
+                .deliver_scene_preparation(
                     request.sequence,
                     Ok(f.prepared.scenes[&f.prepared.frozen.root].as_ref().clone())
                 )

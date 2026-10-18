@@ -39,7 +39,7 @@ async fn prepare(
     cache: &Arc<ResourceCache>,
     textures: &BTreeMap<ResourceVersion, Arc<TextureAsset>>,
     blocks: &BTreeMap<BlobId, Arc<[u8]>>,
-) -> Result<PreparedResources, ProjectSessionPortError> {
+) -> Result<PreparedResources, ResourceError> {
     PreparedResources::prepare(
         Some(cache.clone()),
         &BTreeMap::new(),
@@ -178,9 +178,7 @@ fn bad_hdr_bytes_and_small_cache_budget_reject_without_replacing_live_mips_or_le
             }
             let blocks = BTreeMap::from([(expected, Arc::<[u8]>::from(bytes))]);
             let result = prepare(&cache, &BTreeMap::from([(version(2), bad)]), &blocks).await;
-            assert!(
-                matches!(result, Err(ref e) if e.code() == ProjectSessionErrorCode::InvalidRequest)
-            );
+            assert!(matches!(result, Err(ref e) if e.code() == ResourceErrorCode::InvalidRequest));
             let after = cache.stats();
             assert_eq!(
                 (after.entries, after.decoded_bytes, after.total_bytes),
@@ -210,9 +208,7 @@ fn bad_hdr_bytes_and_small_cache_budget_reject_without_replacing_live_mips_or_le
         let blocks = BTreeMap::from([(BlobId::for_bytes(&large_bytes), large_bytes)]);
         let before = cache.stats();
         let rejected = prepare(&cache, &BTreeMap::from([(version(3), large)]), &blocks).await;
-        assert!(
-            matches!(rejected, Err(ref e) if e.code() == ProjectSessionErrorCode::BudgetExceeded)
-        );
+        assert!(matches!(rejected, Err(ref e) if e.code() == ResourceErrorCode::BudgetExceeded));
         assert_eq!(
             cache.stats(),
             before,

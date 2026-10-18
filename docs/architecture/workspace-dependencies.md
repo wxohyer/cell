@@ -36,60 +36,61 @@ flowchart LR
     p27["cell_perf"]
     p28["cell_permission"]
     p29["cell_project"]
-    p30["cell_runtime"]
-    p31["cell_semantics"]
-    p32["cell_storage"]
-    p33["cell_ui"]
-    p34["console_demo"]
-    p35["db"]
-    p36["editor_resources"]
-    p37["editor_ui_shared"]
-    p38["effect_render_shared"]
-    p39["eui"]
-    p40["eui_components"]
-    p41["eui_control"]
-    p42["eui_project"]
-    p43["eui_winit"]
-    p44["eui_workbench"]
-    p45["gaussian_splatting"]
-    p46["input"]
-    p47["layout"]
-    p48["math"]
-    p49["render"]
-    p50["resource_browser"]
-    p51["scene_editor"]
-    p52["scene_editor_frontend"]
-    p53["scene_view"]
-    p54["sdf"]
-    p55["ui_editor"]
-    p56["ui_editor_frontend"]
-    p57["ui_showcase"]
-    p58["widgets"]
-    p0 -->|"normal"| p49
-    p1 -->|"normal"| p48
+    p30["cell_resources"]
+    p31["cell_runtime"]
+    p32["cell_semantics"]
+    p33["cell_storage"]
+    p34["cell_ui"]
+    p35["console_demo"]
+    p36["db"]
+    p37["editor_resources"]
+    p38["editor_ui_shared"]
+    p39["effect_render_shared"]
+    p40["eui"]
+    p41["eui_components"]
+    p42["eui_control"]
+    p43["eui_project"]
+    p44["eui_winit"]
+    p45["eui_workbench"]
+    p46["gaussian_splatting"]
+    p47["input"]
+    p48["layout"]
+    p49["math"]
+    p50["render"]
+    p51["resource_browser"]
+    p52["scene_editor"]
+    p53["scene_editor_frontend"]
+    p54["scene_view"]
+    p55["sdf"]
+    p56["ui_editor"]
+    p57["ui_editor_frontend"]
+    p58["ui_showcase"]
+    p59["widgets"]
+    p0 -->|"normal"| p50
+    p1 -->|"normal"| p49
     p2 -->|"normal"| p1
-    p2 -->|"normal"| p39
-    p2 -->|"normal"| p43
-    p2 -->|"normal"| p48
+    p2 -->|"normal"| p40
+    p2 -->|"normal"| p44
+    p2 -->|"normal"| p49
     p3 -->|"normal"| p11
     p3 -->|"normal"| p12
     p3 -->|"normal"| p24
     p3 -->|"normal"| p26
     p3 -->|"dev"| p28
     p3 -->|"normal"| p29
-    p3 -->|"normal"| p31
     p3 -->|"normal"| p32
-    p3 -->|"normal"| p35
+    p3 -->|"normal"| p33
     p3 -->|"normal"| p36
     p3 -->|"normal"| p37
     p3 -->|"normal"| p38
     p3 -->|"normal"| p39
     p3 -->|"normal"| p40
-    p3 -->|"normal"| p43
-    p3 -->|"normal"| p48
+    p3 -->|"normal"| p41
+    p3 -->|"normal"| p44
     p3 -->|"normal"| p49
-    p3 -->|"normal"| p51
-    p3 -->|"normal"| p53
+    p3 -->|"normal"| p50
+    p3 -->|"normal"| p52
+    p3 -->|"normal"| p54
     p4 -->|"normal"| p7
     p4 -->|"normal"| p26
     p5 -->|"normal"| p14
@@ -107,33 +108,33 @@ flowchart LR
     p8 -->|"normal"| p26
     p8 -->|"dev"| p28
     p8 -->|"normal"| p29
-    p8 -->|"normal"| p31
     p8 -->|"normal"| p32
-    p8 -->|"normal"| p35
-    p8 -->|"normal"| p48
+    p8 -->|"normal"| p33
+    p8 -->|"normal"| p36
+    p8 -->|"normal"| p49
     p9 -->|"normal"| p4
     p9 -->|"normal"| p8
     p9 -->|"normal"| p24
     p9 -->|"normal"| p25
     p9 -->|"dev"| p26
     p9 -->|"normal"| p29
-    p9 -->|"normal"| p31
-    p9 -->|"normal"| p35
-    p9 -->|"normal"| p37
-    p9 -->|"normal"| p39
+    p9 -->|"normal"| p32
+    p9 -->|"normal"| p36
+    p9 -->|"normal"| p38
     p9 -->|"normal"| p40
-    p9 -->|"normal"| p43
-    p9 -->|"dev"| p46
-    p9 -->|"normal"| p48
+    p9 -->|"normal"| p41
+    p9 -->|"normal"| p44
+    p9 -->|"dev"| p47
     p9 -->|"normal"| p49
+    p9 -->|"normal"| p50
     p11 -->|"normal"| p7
     p11 -->|"normal"| p26
     p11 -->|"dev"| p26
-    p11 -->|"normal"| p35
-    p11 -->|"normal"| p48
+    p11 -->|"normal"| p36
+    p11 -->|"normal"| p49
     p12 -->|"normal"| p11
     p12 -->|"normal"| p26
-    p12 -->|"normal"| p35
+    p12 -->|"normal"| p36
     p14 -->|"normal"| p7
     p14 -->|"normal optional: macros"| p15
     p14 -->|"normal"| p26
@@ -159,204 +160,207 @@ flowchart LR
     p19 -->|"normal"| p26
     p19 -->|"normal"| p28
     p19 -->|"normal"| p29
-    p19 -->|"normal"| p30
     p19 -->|"normal"| p31
     p19 -->|"normal"| p32
-    p19 -->|"normal"| p35
+    p19 -->|"normal"| p33
     p19 -->|"normal"| p36
     p19 -->|"normal"| p37
     p19 -->|"normal"| p38
     p19 -->|"normal"| p39
     p19 -->|"normal"| p40
-    p19 -->|"normal"| p42
+    p19 -->|"normal"| p41
     p19 -->|"normal"| p43
-    p19 -->|"normal"| p46
-    p19 -->|"normal"| p48
+    p19 -->|"normal"| p44
+    p19 -->|"normal"| p47
     p19 -->|"normal"| p49
     p19 -->|"normal"| p50
     p19 -->|"normal"| p51
     p19 -->|"normal"| p52
-    p19 -->|"normal"| p55
+    p19 -->|"normal"| p53
     p19 -->|"normal"| p56
+    p19 -->|"normal"| p57
     p20 -->|"normal"| p17
     p20 -->|"normal"| p18
     p20 -->|"normal"| p24
-    p20 -->|"normal"| p39
     p20 -->|"normal"| p40
-    p20 -->|"normal"| p43
-    p20 -->|"normal"| p46
-    p20 -->|"normal"| p48
+    p20 -->|"normal"| p41
+    p20 -->|"normal"| p44
+    p20 -->|"normal"| p47
+    p20 -->|"normal"| p49
     p21 -->|"normal"| p14
     p22 -->|"normal"| p14
     p23 -->|"normal"| p14
-    p24 -->|"normal"| p48
+    p24 -->|"normal"| p49
     p25 -->|"normal"| p24
     p28 -->|"normal"| p26
     p29 -->|"normal"| p26
     p29 -->|"normal"| p28
-    p29 -->|"normal"| p31
     p29 -->|"normal"| p32
-    p29 -->|"normal"| p35
-    p30 -->|"normal"| p4
-    p30 -->|"normal"| p7
-    p30 -->|"dev"| p14
-    p30 -->|"normal"| p26
+    p29 -->|"normal"| p33
+    p29 -->|"normal"| p36
+    p30 -->|"normal"| p11
+    p30 -->|"normal"| p33
+    p30 -->|"normal"| p36
+    p31 -->|"normal"| p4
+    p31 -->|"normal"| p7
+    p31 -->|"dev"| p14
     p31 -->|"normal"| p26
-    p33 -->|"normal"| p7
-    p33 -->|"normal"| p26
-    p34 -->|"normal"| p17
-    p34 -->|"normal"| p18
-    p35 -->|"normal"| p26
-    p35 -->|"normal"| p28
-    p35 -->|"normal"| p32
-    p36 -->|"normal"| p11
-    p36 -->|"normal"| p29
-    p36 -->|"normal"| p32
-    p36 -->|"normal"| p35
-    p37 -->|"normal"| p26
-    p37 -->|"dev"| p26
+    p32 -->|"normal"| p26
+    p34 -->|"normal"| p7
+    p34 -->|"normal"| p26
+    p35 -->|"normal"| p17
+    p35 -->|"normal"| p18
+    p36 -->|"normal"| p26
+    p36 -->|"normal"| p28
+    p36 -->|"normal"| p33
+    p37 -->|"normal"| p11
     p37 -->|"normal"| p29
-    p37 -->|"normal"| p35
-    p37 -->|"normal"| p39
-    p37 -->|"normal"| p46
-    p37 -->|"normal"| p48
-    p38 -->|"normal"| p11
-    p38 -->|"normal"| p35
+    p37 -->|"normal"| p30
+    p37 -->|"normal"| p33
+    p38 -->|"normal"| p26
+    p38 -->|"dev"| p26
+    p38 -->|"normal"| p29
     p38 -->|"normal"| p36
+    p38 -->|"normal"| p40
+    p38 -->|"normal"| p47
     p38 -->|"normal"| p49
-    p39 -->|"normal"| p1
-    p39 -->|"normal"| p24
-    p39 -->|"normal"| p25
-    p39 -->|"normal"| p46
-    p39 -->|"normal"| p48
+    p39 -->|"normal"| p11
+    p39 -->|"normal"| p36
+    p39 -->|"normal"| p37
+    p39 -->|"normal"| p50
+    p40 -->|"normal"| p1
     p40 -->|"normal"| p24
-    p40 -->|"normal"| p39
-    p40 -->|"normal"| p48
-    p41 -->|"normal"| p18
+    p40 -->|"normal"| p25
+    p40 -->|"normal"| p47
+    p40 -->|"normal"| p49
+    p41 -->|"normal"| p24
+    p41 -->|"normal"| p40
     p41 -->|"normal"| p49
-    p42 -->|"dev"| p26
-    p42 -->|"normal"| p29
-    p42 -->|"normal"| p32
-    p42 -->|"normal"| p35
-    p42 -->|"normal"| p39
-    p42 -->|"normal"| p40
-    p43 -->|"normal"| p39
-    p43 -->|"normal"| p46
-    p43 -->|"normal"| p48
-    p43 -->|"normal"| p49
-    p44 -->|"normal"| p39
+    p42 -->|"normal"| p18
+    p42 -->|"normal"| p50
+    p43 -->|"dev"| p26
+    p43 -->|"normal"| p29
+    p43 -->|"normal"| p33
+    p43 -->|"normal"| p36
+    p43 -->|"normal"| p40
+    p43 -->|"normal"| p41
     p44 -->|"normal"| p40
-    p44 -->|"normal"| p43
-    p44 -->|"normal"| p48
-    p45 -->|"normal"| p11
-    p45 -->|"normal"| p24
-    p45 -->|"normal"| p26
-    p45 -->|"normal"| p35
-    p45 -->|"normal"| p39
+    p44 -->|"normal"| p47
+    p44 -->|"normal"| p49
+    p44 -->|"normal"| p50
     p45 -->|"normal"| p40
-    p45 -->|"normal"| p43
-    p45 -->|"dev"| p46
-    p45 -->|"normal"| p48
+    p45 -->|"normal"| p41
+    p45 -->|"normal"| p44
     p45 -->|"normal"| p49
-    p46 -->|"normal optional: ecs"| p18
-    p46 -->|"normal"| p48
-    p47 -->|"normal"| p39
-    p47 -->|"normal"| p43
-    p47 -->|"normal"| p48
-    p49 -->|"normal"| p11
-    p49 -->|"normal"| p24
-    p49 -->|"dev"| p26
-    p49 -->|"dev"| p35
-    p49 -->|"normal"| p39
-    p49 -->|"normal"| p46
-    p49 -->|"normal"| p48
-    p50 -->|"normal"| p29
-    p50 -->|"normal"| p35
+    p46 -->|"normal"| p11
+    p46 -->|"normal"| p24
+    p46 -->|"normal"| p26
+    p46 -->|"normal"| p36
+    p46 -->|"normal"| p40
+    p46 -->|"normal"| p41
+    p46 -->|"normal"| p44
+    p46 -->|"dev"| p47
+    p46 -->|"normal"| p49
+    p46 -->|"normal"| p50
+    p47 -->|"normal optional: ecs"| p18
+    p47 -->|"normal"| p49
+    p48 -->|"normal"| p40
+    p48 -->|"normal"| p44
+    p48 -->|"normal"| p49
+    p50 -->|"normal"| p11
+    p50 -->|"normal"| p24
+    p50 -->|"dev"| p26
+    p50 -->|"dev"| p36
     p50 -->|"normal"| p40
-    p50 -->|"normal"| p42
-    p51 -->|"normal"| p7
-    p51 -->|"normal"| p8
-    p51 -->|"normal"| p11
-    p51 -->|"normal"| p12
-    p51 -->|"dev"| p14
-    p51 -->|"normal"| p26
-    p51 -->|"dev"| p28
+    p50 -->|"normal"| p47
+    p50 -->|"normal"| p49
     p51 -->|"normal"| p29
-    p51 -->|"normal"| p31
-    p51 -->|"normal"| p32
-    p51 -->|"dev"| p32
-    p51 -->|"normal"| p35
     p51 -->|"normal"| p36
+    p51 -->|"normal"| p41
+    p51 -->|"normal"| p43
+    p52 -->|"normal"| p7
+    p52 -->|"normal"| p8
     p52 -->|"normal"| p11
-    p52 -->|"normal"| p24
-    p52 -->|"dev"| p24
-    p52 -->|"dev"| p26
+    p52 -->|"normal"| p12
+    p52 -->|"dev"| p14
+    p52 -->|"normal"| p26
+    p52 -->|"dev"| p28
     p52 -->|"normal"| p29
-    p52 -->|"normal"| p31
     p52 -->|"normal"| p32
-    p52 -->|"normal"| p35
+    p52 -->|"normal"| p33
+    p52 -->|"dev"| p33
     p52 -->|"normal"| p36
     p52 -->|"normal"| p37
-    p52 -->|"normal"| p38
-    p52 -->|"normal"| p39
-    p52 -->|"normal"| p40
-    p52 -->|"normal"| p43
-    p52 -->|"dev"| p46
-    p52 -->|"normal"| p48
-    p52 -->|"normal"| p49
-    p52 -->|"normal"| p51
-    p52 -->|"normal"| p53
     p53 -->|"normal"| p11
     p53 -->|"normal"| p24
+    p53 -->|"dev"| p24
     p53 -->|"dev"| p26
     p53 -->|"normal"| p29
-    p53 -->|"normal"| p35
+    p53 -->|"normal"| p32
+    p53 -->|"normal"| p33
     p53 -->|"normal"| p36
-    p53 -->|"dev"| p37
+    p53 -->|"normal"| p37
     p53 -->|"normal"| p38
     p53 -->|"normal"| p39
     p53 -->|"normal"| p40
-    p53 -->|"normal"| p43
-    p53 -->|"dev"| p46
-    p53 -->|"normal"| p48
+    p53 -->|"normal"| p41
+    p53 -->|"normal"| p44
+    p53 -->|"dev"| p47
     p53 -->|"normal"| p49
-    p53 -->|"normal"| p51
+    p53 -->|"normal"| p50
+    p53 -->|"normal"| p52
+    p53 -->|"normal"| p54
+    p54 -->|"normal"| p11
+    p54 -->|"normal"| p24
+    p54 -->|"dev"| p26
+    p54 -->|"normal"| p29
+    p54 -->|"normal"| p36
+    p54 -->|"normal"| p37
+    p54 -->|"dev"| p38
+    p54 -->|"normal"| p39
+    p54 -->|"normal"| p40
+    p54 -->|"normal"| p41
+    p54 -->|"normal"| p44
+    p54 -->|"dev"| p47
     p54 -->|"normal"| p49
-    p55 -->|"normal"| p7
-    p55 -->|"normal"| p8
-    p55 -->|"normal"| p26
-    p55 -->|"dev"| p28
-    p55 -->|"normal"| p29
-    p55 -->|"normal"| p31
-    p55 -->|"dev"| p32
-    p55 -->|"normal"| p33
-    p55 -->|"normal"| p35
-    p55 -->|"normal"| p39
-    p55 -->|"normal"| p48
-    p56 -->|"normal"| p25
+    p54 -->|"normal"| p50
+    p54 -->|"normal"| p52
+    p55 -->|"normal"| p50
+    p56 -->|"normal"| p7
+    p56 -->|"normal"| p8
     p56 -->|"normal"| p26
+    p56 -->|"dev"| p28
     p56 -->|"normal"| p29
-    p56 -->|"normal"| p31
-    p56 -->|"normal"| p35
-    p56 -->|"normal"| p37
-    p56 -->|"normal"| p39
+    p56 -->|"normal"| p32
+    p56 -->|"dev"| p33
+    p56 -->|"normal"| p34
+    p56 -->|"normal"| p36
     p56 -->|"normal"| p40
-    p56 -->|"normal"| p48
-    p56 -->|"normal"| p55
-    p57 -->|"normal"| p17
-    p57 -->|"normal"| p18
-    p57 -->|"normal"| p24
+    p56 -->|"normal"| p49
     p57 -->|"normal"| p25
-    p57 -->|"normal"| p39
+    p57 -->|"normal"| p26
+    p57 -->|"normal"| p29
+    p57 -->|"normal"| p32
+    p57 -->|"normal"| p36
+    p57 -->|"normal"| p38
     p57 -->|"normal"| p40
     p57 -->|"normal"| p41
-    p57 -->|"normal"| p43
-    p57 -->|"normal"| p46
-    p57 -->|"normal"| p48
-    p58 -->|"normal"| p39
+    p57 -->|"normal"| p49
+    p57 -->|"normal"| p56
+    p58 -->|"normal"| p17
+    p58 -->|"normal"| p18
+    p58 -->|"normal"| p24
+    p58 -->|"normal"| p25
     p58 -->|"normal"| p40
-    p58 -->|"normal"| p43
-    p58 -->|"normal"| p48
+    p58 -->|"normal"| p41
+    p58 -->|"normal"| p42
+    p58 -->|"normal"| p44
+    p58 -->|"normal"| p47
+    p58 -->|"normal"| p49
+    p59 -->|"normal"| p40
+    p59 -->|"normal"| p41
+    p59 -->|"normal"| p44
+    p59 -->|"normal"| p49
 ```
 
 ## Reviewed edge reasons
@@ -371,5 +375,6 @@ flowchart LR
 - `cell_blueprint_function_wasm -> cell_blueprint_function`: WASM hosts reuse the strict scalar wire and validated SDK invocation contract; the adapter owns profile/package validation and bounded platform execution, without Project or Editor dependencies.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.
 - `cell_editor -> cell_blueprint_function_wasm`: The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.
+- `editor_resources -> cell_resources`: Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.
 - `ui_editor -> cell_ui`: Project author adapter and EUI conversion reuse neutral UI identity, node, slot and resource-composition DTOs.

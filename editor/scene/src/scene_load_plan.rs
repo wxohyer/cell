@@ -820,6 +820,7 @@ impl SceneLoadPlan {
             context,
         )
         .await
+        .map_err(editor_resources::into_project_error)
     }
     async fn authorize(&self, loader: &mut Loader<'_>) -> Result<(), Error> {
         loader.check()?;

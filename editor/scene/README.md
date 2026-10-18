@@ -244,3 +244,12 @@ metadata 使用；不读取 Widget、不更改作者正文。稀疏编辑冻结�
 作者测试使用空 clips 仅核验正式绑定与事务，不声称 Animator 可播放；真实 Model/Clip 与运行验收
 另由 App 集成覆盖。测试新增的 SDK dev-dependency 仅复用正式契约 digest，避免在测试平行实现摘要，
 不增加生产依赖边或升级第三方版本。本分支 Cargo 与实际 Native/Web 结果待集成测试中心执行。
+
+## 共享资源边界（P1c）
+
+CPU 缓存、预算、sealed prepared 值和 Effect 资源校验的唯一实现已迁至
+[`cell_resources`](../../resources/README.md)；本包经 `editor_resources` 的临时重导出复用。
+`ProjectSceneReadPort` 的确切版本块读取经过共享 `ResourceReadPort` 和有界身份校验，
+由 Project 适配器继续执行原 Session 授权及 generation 检查；缓存命中不授予权限。
+作者快照、Catalog、来源变更观察与渐进 `SceneLoadPlan` 仍留本包，P3b 再按实际
+作者边界迁移遍历与运行快照，不能将本阶段视为播放器已具有独立 Scene 加载能力。

@@ -2,9 +2,9 @@
 //! are render/cache identities and are never submitted to Project as published revisions.
 use cell_3d::projection::ResourceVersion;
 use cell_project::{
-    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor,
-    ProjectResourceBlobRequest, ProjectRevision, ProjectSessionErrorCode as Code,
-    ProjectSessionFuture, ProjectSessionPortError as Error, ProjectSessionQueryPort,
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectRevision,
+    ProjectSessionErrorCode as Code, ProjectSessionFuture, ProjectSessionPortError as Error,
+    ProjectSessionQueryPort,
 };
 use cell_storage::OperationContext;
 use db::{AssetId, AssetRevisionId, BlobId, ProjectId, ResourceCatalog};
@@ -305,28 +305,24 @@ impl SceneSnapshotReadPort for ProjectSceneReadPort<'_> {
         context: OperationContext,
     ) -> ProjectSessionFuture<'a, SceneReadBlob> {
         Box::pin(async move {
-            let blob = self
-                .port
-                .read_resource_blob(
-                    ProjectResourceBlobRequest {
+            let source = editor_resources::project_read_port::ProjectResourceReadPort::new(
+                self.port, revision,
+            );
+            let blob = editor_resources::read_port::read_exact(
+                &source,
+                editor_resources::read_port::ResourceReadRequest {
+                    key: editor_resources::read_port::ResourceSourceKey {
                         project,
                         asset: view.asset,
                         revision: view.revision,
-                        role: role.into(),
-                        max_bytes,
-                        expected_project_revision: Some(revision),
                     },
-                    context,
-                )
-                .await?;
-            if blob.project != project
-                || blob.project_revision != revision
-                || blob.asset != view.asset
-                || blob.revision != view.revision
-                || blob.role != role
-            {
-                return Err(invalid("Project blob response identity mismatch"));
-            }
+                    role: role.into(),
+                    max_bytes,
+                },
+                context,
+            )
+            .await
+            .map_err(editor_resources::into_project_error)?;
             Ok(SceneReadBlob {
                 view,
                 role: blob.role,

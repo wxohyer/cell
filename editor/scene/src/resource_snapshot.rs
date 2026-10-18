@@ -155,7 +155,10 @@ impl SceneResourceSnapshot {
         let mut updated = self.clone();
         updated.scene = scene;
         updated.resources.generated = projection.generated.clone();
-        updated.prepared.prepare_generated(&projection)?;
+        updated
+            .prepared
+            .prepare_generated(&projection)
+            .map_err(editor_resources::into_project_error)?;
         updated.projection = projection;
         updated.author_revision = author_revision;
         updated.author_dirty = author_dirty;
@@ -428,18 +431,24 @@ impl SceneResourceSnapshot {
                             splat_capacity,
                             loader.context.clone(),
                             move |bytes, context| async move {
-                                context
-                                    .check(0)
-                                    .map_err(|cause| error(Code::Cancelled, cause.to_string()))?;
+                                context.check(0).map_err(|cause| {
+                                    editor_resources::from_project_error(error(
+                                        Code::Cancelled,
+                                        cause.to_string(),
+                                    ))
+                                })?;
                                 cell_3d_tools::gaussian::decode_gaussian(
                                     &bytes,
                                     format,
                                     cell_3d_tools::gaussian::GaussianDecodeLimits::default(),
                                 )
-                                .map_err(invalid)
+                                .map_err(|cause| {
+                                    editor_resources::from_project_error(invalid(cause))
+                                })
                             },
                         )
-                        .await?
+                        .await
+                        .map_err(editor_resources::into_project_error)?
                 } else {
                     if BlobId::for_bytes(&bytes) != digest {
                         return Err(invalid(
@@ -575,7 +584,8 @@ impl SceneResourceSnapshot {
         snapshot
             .prepared
             .prepare_generated_cached(&snapshot.projection, &context)
-            .await?;
+            .await
+            .map_err(editor_resources::into_project_error)?;
         extend_gaussian_bounds(&mut snapshot.projection, &snapshot.gaussians)?;
         let active_materials: std::collections::BTreeSet<_> = snapshot
             .projection
@@ -1206,12 +1216,13 @@ impl<'a> Loader<'a> {
                                 };
                                 self.read_proven_payload(version, block, context, &hash_work)
                                     .await
+                                    .map_err(editor_resources::from_project_error)
                             }
                         },
                     )
                     .await;
                 self.record_payload_hash_work(&hash_work);
-                let result = result?;
+                let result = result.map_err(editor_resources::into_project_error)?;
                 if did_read.get() {
                     self.stats.resource_bytes_read = checked_bytes(
                         self.stats.resource_bytes_read,

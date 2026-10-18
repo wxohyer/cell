@@ -1,10 +1,10 @@
 //! Frozen, verified CPU representations shared by authorized snapshot consumers.
 use crate::resource_cache::*;
+use crate::{ResourceError, ResourceErrorCode};
 use cell_3d::{
     asset::*,
     projection::{GeneratedGeometryKey, PrimitiveKey, ResourceVersion},
 };
-use cell_project::{ProjectSessionErrorCode, ProjectSessionPortError};
 use cell_storage::OperationContext;
 use db::BlobId;
 use std::{collections::BTreeMap, sync::Arc};
@@ -25,9 +25,9 @@ impl std::fmt::Debug for PreparedResources {
             .finish()
     }
 }
-fn invalid(e: impl std::fmt::Display) -> ProjectSessionPortError {
-    ProjectSessionPortError::new(
-        ProjectSessionErrorCode::InvalidRequest,
+fn invalid(e: impl std::fmt::Display) -> ResourceError {
+    ResourceError::new(
+        ResourceErrorCode::InvalidRequest,
         "prepare shared CPU resources",
         e.to_string(),
     )
@@ -95,7 +95,7 @@ impl PreparedResources {
         &mut self,
         projection: &cell_3d::projection::SceneProjection,
         context: &OperationContext,
-    ) -> Result<(), ProjectSessionPortError> {
+    ) -> Result<(), ResourceError> {
         let Some(cache) = self.cache.clone() else {
             return self.prepare_generated(projection);
         };
@@ -138,22 +138,22 @@ impl PreparedResources {
     pub fn prepare_generated(
         &mut self,
         projection: &cell_3d::projection::SceneProjection,
-    ) -> Result<(), ProjectSessionPortError> {
+    ) -> Result<(), ResourceError> {
         self.prepare_generated_with_cancel(projection, &|| false)
     }
     pub fn prepare_generated_with_cancel(
         &mut self,
         projection: &cell_3d::projection::SceneProjection,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(), ProjectSessionPortError> {
+    ) -> Result<(), ResourceError> {
         let mut next = BTreeMap::new();
         for (key, value) in &projection.generated {
             let cell_3d::parametric::GeneratedCurve::Tube(mesh) = value.as_ref() else {
                 continue;
             };
             if cancelled() {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Cancelled,
+                return Err(ResourceError::new(
+                    ResourceErrorCode::Cancelled,
                     "prepare generated geometry",
                     "generation cancelled",
                 ));
@@ -183,7 +183,7 @@ impl PreparedResources {
         requested_textures: &std::collections::BTreeSet<ResourceVersion>,
         blocks: &BTreeMap<BlobId, Arc<[u8]>>,
         context: &OperationContext,
-    ) -> Result<Self, ProjectSessionPortError> {
+    ) -> Result<Self, ResourceError> {
         let Some(cache) = cache else {
             return Ok(Self::default());
         };

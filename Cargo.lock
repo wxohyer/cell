@@ -1686,6 +1686,7 @@ dependencies = [
 name = "editor_resources"
 version = "0.1.0"
 dependencies = [
+ "cell_resources",
  "cell_3d",
  "cell_project",
  "cell_storage",
@@ -6542,4 +6543,14 @@ dependencies = [
  "cell_id",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cell_resources"
+version = "0.1.0"
+dependencies = [
+ "cell_3d",
+ "cell_storage",
+ "db",
+ "pollster",
 ]

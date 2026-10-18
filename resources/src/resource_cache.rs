@@ -5,7 +5,7 @@
 //! and declared preparation scratch; bounded maps, Arc headers and executor allocations are not
 //! an estimate of process RSS. A producer must respect its declared scratch/output reservation.
 //!
-//! Futures are not stored in the shared cache: ProjectSessionFuture is deliberately non-Send.
+//! Futures are not stored in the shared cache: resource producers may deliberately be non-Send.
 //! The leader drives its producer even after its own token is cancelled if followers still need
 //! it. Dropping that leader Future abandons this flight and lets followers retry transparently.
 //! CancellationToken has no wake registration; after cancelling caller tokens, the host must call
@@ -30,11 +30,11 @@ use crate::managed_source_admission::{
     ManagedSourceAdmission, ManagedSourceAdmissionError, ManagedSourceReceipt,
     ManagedSourceSnapshot,
 };
+use crate::{ResourceError as Error, ResourceErrorCode as Code};
 use cell_3d::{
     asset::{VerifiedBlob, VerifiedPrimitive, VerifiedTextureMips},
     gaussian::{GaussianCloud, MAX_GAUSSIANS},
 };
-use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
 use cell_storage::{CancellationToken, OperationContext};
 use db::BlobId;
 

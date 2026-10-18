@@ -64,8 +64,9 @@ fn integrate_coated(initial:Ray,key:SampleKey)->ThinPathSample {
             }
             if b.pdf>0.0 && direct_cosine>0.0 {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
-                let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
+                let shadow=shadow_connection(s.position+s.geometric*epsilon,direct,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+                if !shadow.valid {return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);}
+                let blocked=shadow_scene(shadow.ray,shadow.maximum);
                 if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}let physical=thin_nee_physical(throughput,b.value,direct.radiance,vec3<f32>(1.0),direct_cosine,direct.pdf);
                     if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
                     let added=thin_radiance_add(radiance,physical.value,weight);

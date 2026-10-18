@@ -28,39 +28,28 @@ fn subsurface_phase_pdf(incoming:vec3<f32>,outgoing:vec3<f32>,g:f32)->f32 {
  return (1.0-g*g)/(4.0*PI*denominator*sqrt(denominator));
 }
 
-// Identify the endpoint chosen by the existing joint light proposal. The
-// ordinary LightSample layout and opaque renderer arithmetic stay unchanged.
-fn subsurface_light_index(u:vec4<f32>)->u32 {
- if u.x<environment_probability() {return NONE;}
- var lo=0u;var hi=p.misc.z;
- loop {if lo>=hi {break;}let mid=lo+(hi-lo)/2u;if bitcast<f32>(load_light(mid).header.w)<=u.y {lo=mid+1u;}else {hi=mid;}}
- return min(lo,p.misc.z-1u);
-}
-
 // A straight connection is exact only across equal-index, non-scattering
 // boundaries. It samples no approximate refracted or Fresnel shadow path.
 // The current path's remaining boundary/glossy budgets bound this traversal.
 struct SubsurfaceConnection { attenuation:vec3<f32>, fault:u32 }
-fn subsurface_connection(position:vec3<f32>,direction:vec3<f32>,distance:f32,endpoint_light:u32,
+fn subsurface_connection(position:vec3<f32>,light:LightSample,
  count:u32,owner_input:array<u32,8>,index_input:array<f32,8>,sigma_input:array<vec3<f32>,8>,boundary_budget:u32,
  seed:u32)->SubsurfaceConnection {
  var owners=owner_input;var indices=index_input;var extinction=sigma_input;var medium_count=count;
- var ray=point_ray(position,direction,seed);var remaining=distance;var attenuation=vec3<f32>(1.0);
+ let initial=shadow_connection(position,light,seed);
+ if !initial.valid {return SubsurfaceConnection(vec3<f32>(0.0),THIN_PATH_INPUT);}
+ var ray=initial.ray;var remaining=initial.maximum;var attenuation=vec3<f32>(1.0);
  var window=RayInterval(0.0,owners[medium_count-1u],NONE,0.0);var boundaries=0u;
  for(var step=0u;step<33u;step++) {
   solid_origin_inside=false;
   for(var j=0u;j<medium_count;j++) {if owners[j]==window.excluded_instance {solid_origin_inside=true;}}
   let hit=trace_scene_interval(ray,remaining,true,window);
   // Diagnose a missing closed boundary before Beer underflows to zero.
-  if hit.kind==0u && distance==FAR && medium_count>0u {return SubsurfaceConnection(vec3<f32>(0.0),THIN_PATH_BSDF);}
+  if hit.kind==0u && light.distance==FAR && medium_count>0u {return SubsurfaceConnection(vec3<f32>(0.0),THIN_PATH_BSDF);}
   let travelled=select(hit.distance,remaining,hit.kind==0u);
   if medium_count>0u {attenuation*=exp(-extinction[medium_count-1u]*travelled);}
   if all(attenuation==vec3<f32>(0.0)) {return SubsurfaceConnection(attenuation,0u);}
   if hit.kind==0u {return SubsurfaceConnection(attenuation,0u);}
-  if endpoint_light!=NONE {
-   let light=load_light(endpoint_light);
-   if (hit.kind==2u && hit.light==endpoint_light) || (hit.kind==1u && light.header.x==4u && hit.instance==light.header.y && hit.triangle==light.header.z) {return SubsurfaceConnection(attenuation,0u);}
-  }
   if hit.kind!=1u || boundaries>=boundary_budget {return SubsurfaceConnection(vec3<f32>(0.0),0u);}
   let instance=load_instance(hit.instance);let material=load_material(instance.header.y);
   if material.flags.z==0u {return SubsurfaceConnection(vec3<f32>(0.0),0u);}
@@ -87,8 +76,22 @@ fn subsurface_connection(position:vec3<f32>,direction:vec3<f32>,distance:f32,end
   let u=clamp(hit.bary.x,0.0,1.0);let v=clamp(hit.bary.y,0.0,1.0-u);
   let local_point=face.positions[0].xyz+u*(face.positions[1].xyz-face.positions[0].xyz)+v*(face.positions[2].xyz-face.positions[0].xyz);
   let boundary=point(instance.world,clamp(local_point,min(face.positions[0].xyz,min(face.positions[1].xyz,face.positions[2].xyz)),max(face.positions[0].xyz,max(face.positions[1].xyz,face.positions[2].xyz))));
-  remaining=max(0.0,remaining-hit.distance);boundaries++;
-  ray=point_ray(boundary,direction,seed);window=RayInterval(0.0,hit.instance,hit.triangle,0.0);
+  boundaries++;
+  if light.endpoint_light!=NONE {
+   // Boundary reconstruction may round off the original line. Reconnect to
+   // the same proposal endpoint; never aim along a stale direction or shorten
+   // the segment by an epsilon band. Beer still uses each travelled segment
+   // once, while phase/proposal/MIS retain the original LightSample above.
+   let next=shadow_connection(boundary,light,seed);
+   if !next.valid {return SubsurfaceConnection(vec3<f32>(0.0),THIN_PATH_INPUT);}
+   ray=next.ray;remaining=next.maximum;
+  } else {
+   remaining=max(0.0,remaining-hit.distance);
+   ray=point_ray(boundary,light.direction,seed);
+  }
+  // Both branches start at the reconstructed boundary. Its excluded event is
+  // t=0 in the new world-parameter ray, independent of the changed direction.
+  window=RayInterval(0.0,hit.instance,hit.triangle,0.0);
  }
  return SubsurfaceConnection(vec3<f32>(0.0),0u);
 }

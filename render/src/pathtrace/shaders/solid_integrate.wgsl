@@ -149,7 +149,7 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
      if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
       let phase=subsurface_phase_pdf(ray.direction,direct.direction,medium_material.coat_factors.x);
       let boundary_budget=min(p.settings.y-depth-2u,p.settings.w-glossy_depth);
-      let connection=subsurface_connection(position,direct.direction,direct.distance,subsurface_light_index(light_randoms),
+      let connection=subsurface_connection(position,direct,
        medium_count,owners,indices,sigma,boundary_budget,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
       if connection.fault!=0u {return thin_failure_sample(albedo,normal,connection.fault);}
       var weight=1.0;if direct.delta==0u {weight=power_heuristic(direct.pdf,phase);}
@@ -261,8 +261,9 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
    if pdf>0.0 && cosine>0.0 {
     let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
     let side=select(-1.0,1.0,dot(s.geometric,direct.direction)>0.0);
-    let shadow=point_ray(s.position+side*s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
-    if !shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {
+    let shadow=shadow_connection(s.position+side*s.geometric*epsilon,direct,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+    if !shadow.valid {return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);}
+    if !shadow_scene(shadow.ray,shadow.maximum) {
      var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,pdf);}
      let attenuation=exp(-shadow_sigma*direct.distance);
      let physical=thin_nee_physical(throughput,value,direct.radiance,attenuation,cosine,direct.pdf);

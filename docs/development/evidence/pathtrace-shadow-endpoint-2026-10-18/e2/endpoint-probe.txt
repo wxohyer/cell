@@ -1,0 +1,25 @@
+Compact4 gap=0.00001 near_t=2.9999366 excluded_endpoint_t=-1 wrong_instance_excluded=0 valid=1
+Compact4 gap=0.000001 near_t=2.9999638 excluded_endpoint_t=-1 wrong_instance_excluded=0 valid=1
+Compact4 edgecase2: result=[1.0, 0.25, 1e-8, 1.0]
+Compact4 edgecase3: result=[-1.0, -1.0, -1.0, 0.0]
+Compact4 edgecase4: result=[1.0, 1e-8, 0.25, 1.0]
+Compact4 edgecase5: result=[-1.0, -1.0, -1.0, 0.0]
+Compact4 edgecase6: result=[1.0, 0.5, 0.49999988, 1.0]
+Compact4 edgecase7: result=[-1.0, -1.0, -1.0, 0.0]
+Compact4 edgecase8: result=[1.0, 0.5, 0.5, 1.0]
+Compact4 edgecase9: result=[-1.0, -1.0, -1.0, 0.0]
+Compact4 edgecase10: result=[0.0, 0.5, 0.5, 0.0]
+Compact4 edgecase11: result=[-1.0, -1.0, -1.0, 0.0]
+Extended8 gap=0.00001 near_t=2.9999366 excluded_endpoint_t=-1 wrong_instance_excluded=0 valid=1
+Extended8 gap=0.000001 near_t=2.9999638 excluded_endpoint_t=-1 wrong_instance_excluded=0 valid=1
+Extended8 edgecase2: result=[1.0, 0.25, 1e-8, 1.0]
+Extended8 edgecase3: result=[-1.0, -1.0, -1.0, 0.0]
+Extended8 edgecase4: result=[1.0, 1e-8, 0.25, 1.0]
+Extended8 edgecase5: result=[-1.0, -1.0, -1.0, 0.0]
+Extended8 edgecase6: result=[1.0, 0.5, 0.49999988, 1.0]
+Extended8 edgecase7: result=[-1.0, -1.0, -1.0, 0.0]
+Extended8 edgecase8: result=[1.0, 0.5, 0.5, 1.0]
+Extended8 edgecase9: result=[-1.0, -1.0, -1.0, 0.0]
+Extended8 edgecase10: result=[0.0, 0.5, 0.5, 0.0]
+Extended8 edgecase11: result=[-1.0, -1.0, -1.0, 0.0]
+failures=[]

@@ -1,0 +1,25 @@
+{
+  "label": "e2-compat-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_scaled_emission",
+    "--test",
+    "pathtrace_subsurface_nee",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 5.162260055541992,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e2-compat-cpu.log",
+  "sha256": "0d4e5cd7907a2548f0623fbdc17444e8bbf747411662843d087a525d013b6a82",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

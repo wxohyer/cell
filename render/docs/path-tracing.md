@@ -815,3 +815,6 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 
 局部极小几何的求交、法线与发光采样尺度合同及当前验证范围见
 [尺度稳健性修复](../../docs/development/path-tracing-scale-fix-2026-10-18.md)。
+
+有限光源的可见性端点、精确primitive排除和近边算术选择见
+[宽角阴影端点修复](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md)。

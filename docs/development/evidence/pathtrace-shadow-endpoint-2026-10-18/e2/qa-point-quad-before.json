@@ -1,0 +1,25 @@
+{
+  "label": "qa-point-quad-before",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_shadow_endpoint",
+    "light_types_respect_physical_front_and_behind_blockers_two_abis",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 9.4409019947052,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-point-quad-before.log",
+  "sha256": "bd34d22947ba5ce4b78527a8961dd012e20aa8c5b500600eb76e52ce60f35f0a",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

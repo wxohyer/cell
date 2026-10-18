@@ -1,0 +1,26 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.72s
+     Running tests/pathtrace_scaled_emission.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_scaled_emission-fabc7f61ecd83340)
+
+running 5 tests
+test original_mirror_64spp_seed0_preserves_decimal_analytic_gate_two_abis ... ignored, actual two-ABI original mirror maxAbs3e-7 gate; serialize GPU
+test production_emissive_pdf_and_positive_bsdf_mis_weight_ignore_local_scale_two_abis ... ignored, actual GPU production emissive_pdf numeric probe with explicit record adapters
+test scaled_emissive_pdf_probe_parses_actual_production_functions_for_both_abis ... ok
+test tiny_mesh_emitters_preserve_nee_and_bsdf_hit_mis_two_abis ... ignored, actual two-ABI scaled mesh emitter NEE and non-delta MIS; serialize GPU
+test tiny_nonemissive_geometry_retains_direct_light_and_surface_normals_two_abis ... ignored, actual two-ABI non-emissive scaled geometry; serialize GPU
+
+test result: ok. 1 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/pathtrace_subsurface_nee.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_subsurface_nee-b6797ae41f4748b3)
+
+running 6 tests
+test actual_connection_fault_and_finite_target_probe_two_abis ... ignored, actual production helper fault/finite-target GPU probe; exclusive queue, fresh CELL_SUBSURFACE_CONNECTION_OUTPUT
+test actual_connection_probe_sources_validate_and_independent_hg_density_normalizes ... ok
+test all_preregistered_sources_have_qualified_geometry_and_fixed_gates ... ok
+test independent_single_collision_reference_converges_before_gpu ... POINT_SINGLE_COLLISION 0.019050688332, higher_order_bound 0.011223344557
+ok
+test physical_sources_prepare_and_do_not_mutate_or_relax_depth_contract ... ok
+test subsurface_nee_physical_render_jobs_two_abis ... ignored, actual exclusive GPU RenderJobs; fresh CELL_SUBSURFACE_NEE_OUTPUT
+
+test result: ok. 4 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.89s
+

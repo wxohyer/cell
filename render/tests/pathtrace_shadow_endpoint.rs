@@ -115,7 +115,7 @@ fn camera(half_height: f32) -> TraceCamera {
     }
 }
 // Wide square: corner cosine is 1/3; old offset-distance approximation self-occludes.
-fn shadow_scene(blocker: u32) -> Arc<PreparedScene> {
+fn shadow_input(blocker: u32) -> TraceScene {
     let receiver = geometry(
         vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
         vec![0, 1, 2, 0, 2, 3],
@@ -182,7 +182,10 @@ fn shadow_scene(blocker: u32) -> Arc<PreparedScene> {
             },
         ));
     }
-    Arc::new(prepare::prepare(&input).unwrap())
+    input
+}
+fn shadow_scene(blocker: u32) -> Arc<PreparedScene> {
+    Arc::new(prepare::prepare(&shadow_input(blocker)).unwrap())
 }
 fn tick(job: &mut RenderJob, admission: &GpuWorkClient) {
     job.domain.device().poll(wgpu::PollType::Poll).unwrap();
@@ -380,6 +383,416 @@ fn wide_square_and_real_near_endpoint_blockers_two_abis() {
                 }
             }
         }
+    }
+    writeln!(report, "failures={failures:#?}").unwrap();
+    std::fs::write(out.join("capture.txt"), report).unwrap();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// The oracle fixes world geometry and source radiometry independently of shadow epsilon.
+fn light_type_scene(kind: &str, blocker: u32) -> Arc<PreparedScene> {
+    let mut input = shadow_input(blocker);
+    if blocker > 0
+        && matches!(kind, "point" | "spot")
+        && std::env::var("CELL_SHADOW_ENDPOINT_POINT_SINGLE").as_deref() == Ok("1")
+        && std::env::var("CELL_SHADOW_ENDPOINT_POINT_QUAD").as_deref() != Ok("1")
+    {
+        // Isolate endpoint visibility from the archived quad shared-edge leak candidate.
+        // This triangle covers the square; gap and strict black oracle are unchanged.
+        input.meshes[2].geometry = geometry(
+            vec![[-8., -4., 0.], [8., -4., 0.], [0., 12., 0.]],
+            vec![0, 1, 2],
+            1.,
+        );
+    }
+    match kind {
+        "mesh-front" => {}
+        "mesh-back" | "mesh-double-back" => {
+            for tri in input.meshes[1].geometry.indices.chunks_exact_mut(3) {
+                tri.swap(1, 2);
+            }
+            input.materials[1].double_sided = kind == "mesh-double-back";
+        }
+        _ => {
+            input.instances.remove(1);
+            input.lights = match kind {
+                "rectangle" => vec![TraceLight::Rectangle {
+                    corner: [-2., -2., 1.],
+                    u: [0., 4., 0.],
+                    v: [4., 0., 0.],
+                    radiance: [1.; 3],
+                }],
+                "point" => vec![TraceLight::Point {
+                    position: [0., 0., 1.],
+                    intensity: [1.; 3],
+                    range: None,
+                }],
+                "spot" => vec![TraceLight::Spot {
+                    position: [0., 0., 1.],
+                    direction: [0., 0., -1.],
+                    intensity: [1.; 3],
+                    range: None,
+                    inner_angle: 0.5,
+                    outer_angle: 0.7,
+                }],
+                "directional" => vec![TraceLight::Directional {
+                    direction: [0., 0., -1.],
+                    radiance: [1.; 3],
+                }],
+                "environment" => vec![],
+                _ => panic!("unknown source"),
+            };
+            if kind == "environment" {
+                input.environment.pixels = vec![[1.; 3]];
+            }
+            if blocker > 0 && matches!(kind, "environment" | "directional") {
+                // Independent far blocker, with independently integrated finite angular coverage.
+                let last = input.instances.last_mut().unwrap();
+                last.world[3][2] = 10.;
+                input.meshes[2].geometry = geometry(
+                    vec![[-2., -2., 0.], [2., -2., 0.], [2., 2., 0.], [-2., 2., 0.]],
+                    vec![0, 1, 2, 0, 2, 3],
+                    1.,
+                );
+                for p in &mut input.meshes[2].geometry.positions {
+                    p[0] *= 10.;
+                    p[1] *= 10.;
+                }
+            }
+        }
+    }
+    Arc::new(prepare::prepare(&input).unwrap())
+}
+#[test]
+fn light_type_fixtures_prepare_without_gpu() {
+    for kind in [
+        "mesh-front",
+        "mesh-back",
+        "mesh-double-back",
+        "rectangle",
+        "point",
+        "spot",
+        "directional",
+        "environment",
+    ] {
+        for blocker in 0..3 {
+            let scene = light_type_scene(kind, blocker);
+            assert!(scene.triangle_count() >= 2);
+        }
+    }
+}
+#[test]
+#[ignore = "actual GPU finite/infinite light endpoint regression; serialize both ABIs"]
+fn light_types_respect_physical_front_and_behind_blockers_two_abis() {
+    let out = output("light-types");
+    let mut report = String::from(
+        "Pure Lambert light-type regression; front gap1e-5, behind gap1e-5; infinite far blocker z10 halfwidth20\n",
+    );
+    let mut failures = vec![];
+    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+        let domain = domain(abi);
+        let scheduler = domain.shared(GpuWorkScheduler::default);
+        let admission = scheduler.register(GpuWorkPriority::Interactive);
+        for kind in [
+            "mesh-front",
+            "mesh-back",
+            "mesh-double-back",
+            "rectangle",
+            "point",
+            "spot",
+            "directional",
+            "environment",
+        ] {
+            if std::env::var("CELL_SHADOW_ENDPOINT_POINT_ONLY").as_deref() == Ok("1")
+                && !matches!(kind, "point" | "spot")
+            {
+                continue;
+            }
+            for blocker in 0..3 {
+                // Infinite-source blocker variants are identical far planes, run one.
+                if blocker == 2 && matches!(kind, "environment" | "directional") {
+                    continue;
+                }
+                let image = render(
+                    &domain,
+                    &admission,
+                    &light_type_scene(kind, blocker),
+                    abi,
+                    0,
+                    1,
+                    64,
+                );
+                let label = format!("{abi:?}-{kind}-blocker{blocker}");
+                record(&out, &mut report, &label, &image, &mut failures);
+                let dark = kind == "mesh-back" || (blocker == 1 && kind != "environment");
+                let source_factor = match kind {
+                    "mesh-front" | "mesh-double-back" | "rectangle" => factor(512),
+                    "point" | "spot" | "directional" => 1. / std::f64::consts::PI,
+                    "environment" if blocker == 1 => 1. - factor(512),
+                    _ => 1.,
+                };
+                for (c, value) in mean(&image).into_iter().enumerate() {
+                    let target = if dark {
+                        0.
+                    } else {
+                        f64::from(BASE[c]) * source_factor
+                    };
+                    if (value - target).abs() > 0.02 * target + 2e-4 {
+                        failures.push(format!(
+                            "{label}: channel{c} measured={value} independent_target={target}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    writeln!(report, "failures={failures:#?}").unwrap();
+    std::fs::write(out.join("capture.txt"), report).unwrap();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn declaration(source: &str, marker: &str) -> String {
+    let start = source
+        .find(marker)
+        .unwrap_or_else(|| panic!("missing production {marker}"));
+    let open = start + source[start..].find('{').unwrap();
+    let mut balance = 0;
+    for (offset, byte) in source.as_bytes()[open..].iter().enumerate() {
+        match byte {
+            b'{' => balance += 1,
+            b'}' => {
+                balance -= 1;
+                if balance == 0 {
+                    return source[start..open + offset + 1].to_owned();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unclosed production declaration {marker}");
+}
+
+// Frozen record adapters exercise actual opaque admission, not Alpha/Solid transport.
+fn endpoint_probe_source(abi: TraceAbi) -> String {
+    let production = render::pathtrace::shader_sources_for_abi(abi)[0].1;
+    let mut source =
+        String::from("const NONE:u32=0xffffffffu;const CELL_SOLID_TRANSPORT:bool=false;\n");
+    for name in [
+        "Triangle",
+        "Instance",
+        "TextureBinding",
+        "Material",
+        "Light",
+        "VisibilityMaterial",
+        "Parameters",
+        "Ray",
+        "LightSample",
+        "ShadowConnection",
+        "SolidPlaneDistance",
+        "SolidFresnel",
+    ] {
+        writeln!(
+            source,
+            "{}",
+            declaration(production, &format!("struct {name} {{"))
+        )
+        .unwrap();
+    }
+    for name in [
+        "point_ray",
+        "max_abs3",
+        "geometry_scale_risk",
+        "geometry_scale",
+        "scaled_triangle_hit",
+        "triangle_hit",
+        "shadow_connection",
+        "shadow_endpoint_triangle",
+        "accepted_triangle",
+        "hash",
+        "solid_qsign",
+        "solid_edge",
+        "solid_plane_distance",
+        "solid_scaled_triangle",
+        "solid_crossing_distance",
+        "solid_triangle_hit",
+        "solid_triangle_hit_scaled",
+    ] {
+        writeln!(
+            source,
+            "{}",
+            declaration(production, &format!("fn {name}("))
+        )
+        .unwrap();
+    }
+    source.push_str(include_str!(
+        "../src/pathtrace/shaders/solid_precision.wgsl"
+    ));
+    source.push_str(r#"
+struct TextureFootprint {dummy:u32}
+var<private> p:Parameters;
+var<private> triangles:array<Triangle,2>;
+var<private> fixture_light:Light;
+fn load_light(index:u32)->Light {return fixture_light;}
+fn load_material(index:u32)->Material {var m:Material;return m;}
+fn load_instance(index:u32)->Instance {var i:Instance;return i;}
+fn footprint(t:Triangle,r:Ray,b:vec2<f32>)->TextureFootprint{return TextureFootprint(0u);}
+fn opacity(t:Triangle,m:Material,b:vec2<f32>,f:TextureFootprint)->f32{return 1.0;}
+@group(0) @binding(0) var<storage,read_write> observed:array<vec4<f32>>;
+@compute @workgroup_size(1) fn observe_endpoint(@builtin(global_invocation_id) id:vec3<u32>) {
+ let row=id.x;if row>=12u{return;}solid_lane_index=id.x%64u;
+ p.misc.z=1u;fixture_light.header=vec4<u32>(4u,0u,1u,0u);
+ if row>=2u {
+  triangles[0].positions[0]=vec4<f32>(0.0,0.0,1.0,0.0);
+  triangles[0].positions[1]=vec4<f32>(1.0,0.0,1.0,0.0);
+  triangles[0].positions[2]=vec4<f32>(0.0,1.0,1.0,0.0);
+  var xy=vec2<f32>(0.25,0.00000001);var z=0.0;var maximum=2.0;
+  if row==3u {xy.y=-0.00000001;}
+  if row==4u {xy=vec2<f32>(0.00000001,0.25);}
+  if row==5u {xy=vec2<f32>(-0.00000001,0.25);}
+  if row==6u {xy=vec2<f32>(0.5,0.49999988);}
+  if row==7u {xy=vec2<f32>(0.5,0.50000012);}
+  if row>=8u {xy=vec2<f32>(0.5);}
+  if row==9u {maximum=1.0;}
+  if row==10u {z=1.0;}
+  if row==11u {z=2.0;}
+  var ray=point_ray(vec3<f32>(xy,z),vec3<f32>(0.0,0.0,1.0),0u);ray.shadow_endpoint_light=0u;
+  let candidate=accepted_triangle(ray,0u,0u,VisibilityMaterial(-1.0,1u),maximum,0u);
+  observed[row]=vec4<f32>(candidate,select(0.0,1.0,row==2u||row==4u||row==6u||row==8u));return;
+ }
+ let gap=select(1e-5,1e-6,row==1u);
+ p.misc.z=1u;fixture_light.header=vec4<u32>(4u,0u,1u,0u);
+ for(var t=0u;t<2u;t++) {
+  let z=select(1.0-gap,1.0,t==1u);
+  triangles[t].positions[0]=vec4<f32>(-10.0,-10.0,z,0.0);
+  triangles[t].positions[1]=vec4<f32>(0.0,20.0,z,0.0);
+  triangles[t].positions[2]=vec4<f32>(20.0,-10.0,z,0.0);
+ }
+ var light:LightSample;light.direction=normalize(vec3<f32>(2.0,2.0,1.0));light.distance=3.0;light.endpoint=vec3<f32>(2.0,2.0,1.0);light.endpoint_light=0u;
+ let connection=shadow_connection(vec3<f32>(0.0,0.0,0.0001),light,7u);
+ let visibility=VisibilityMaterial(-1.0,1u);
+ let near=accepted_triangle(connection.ray,0u,0u,visibility,connection.maximum,0u);
+ // Deliberately widen only this query: selected far primitive must be excluded by identity.
+ let endpoint=accepted_triangle(connection.ray,1u,0u,visibility,connection.maximum+0.01,0u);
+ let wrong_instance=shadow_endpoint_triangle(connection.ray,1u,1u);
+ observed[row]=vec4<f32>(near.x,endpoint.x,select(0.0,1.0,wrong_instance),select(0.0,1.0,connection.valid));
+}
+"#);
+    source
+}
+#[test]
+fn production_endpoint_probe_validates_both_abis() {
+    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+        let source = endpoint_probe_source(abi);
+        let module = wgpu::naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{abi:?}: {}", e.emit_to_string(&source)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "actual GPU exact selected triangle exclusion and near-end blocker admission"]
+fn exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis() {
+    let out = output("endpoint-probe");
+    let mut report = String::new();
+    let mut failures = vec![];
+    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+        let domain = domain(abi);
+        let source = endpoint_probe_source(abi);
+        std::fs::write(out.join(format!("{abi:?}-probe.wgsl")), &source).unwrap();
+        let module = domain
+            .device()
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("production endpoint admission probe"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        let pipeline = domain
+            .device()
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: None,
+                layout: None,
+                module: &module,
+                entry_point: Some("observe_endpoint"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let buffer = domain.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 12 * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = domain.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 12 * 16,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let group = domain
+            .device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+        let mut encoder = domain.device().create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(12, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 12 * 16);
+        let pins = domain.new_frame().unwrap();
+        domain.submit_tracked(encoder.finish(), pins).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                sender.send(result).unwrap()
+            });
+        domain
+            .device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(30)),
+            })
+            .unwrap();
+        receiver
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        let mapped = readback.slice(..).get_mapped_range().unwrap();
+        let values: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
+
+        for (row, value) in values.iter().enumerate() {
+            if row >= 2 {
+                let hit = value[0] > 0.0;
+                writeln!(report, "{abi:?} edgecase{row}: result={value:?}").unwrap();
+                if !value.iter().all(|v| v.is_finite()) || hit != (value[3] == 1.0) {
+                    failures.push(format!("{abi:?} edgecase{row}: {value:?}"));
+                }
+                continue;
+            }
+            writeln!(report,"{abi:?} gap={} near_t={} excluded_endpoint_t={} wrong_instance_excluded={} valid={}",if row==0 {1e-5} else {1e-6},value[0],value[1],value[2],value[3]).unwrap();
+            if !value.iter().all(|v| v.is_finite())
+                || value[0] <= 0.0
+                || value[1] >= 0.0
+                || value[2] != 0.0
+                || value[3] != 1.0
+            {
+                failures.push(format!("{abi:?} row{row}: {value:?}"));
+            }
+        }
+        drop(mapped);
+        readback.unmap();
     }
     writeln!(report, "failures={failures:#?}").unwrap();
     std::fs::write(out.join("capture.txt"), report).unwrap();

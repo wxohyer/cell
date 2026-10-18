@@ -13,14 +13,16 @@ const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
 struct Ray {
     origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32,
-    origin_x:vec3<f32>, origin_y:vec3<f32>, direction_x:vec3<f32>, direction_y:vec3<f32>, primary:bool
+    origin_x:vec3<f32>, origin_y:vec3<f32>, direction_x:vec3<f32>, direction_y:vec3<f32>, primary:bool,
+    shadow_endpoint_light:u32
 }
 struct TextureFootprint { dx:vec2<f32>, dy:vec2<f32>, primary:bool, conservative:bool }
 fn point_ray(origin:vec3<f32>,direction:vec3<f32>,seed:u32)->Ray {
-    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false);
+    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false,NONE);
 }
 fn local_ray(ray:Ray,inst:Instance)->Ray {
     var local=point_ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    local.shadow_endpoint_light=ray.shadow_endpoint_light;
     if ray.primary {
         local.origin_x=point(inst.inverse,ray.origin_x);local.origin_y=point(inst.inverse,ray.origin_y);
         local.direction_x=vector(inst.inverse,ray.direction_x);local.direction_y=vector(inst.inverse,ray.direction_y);local.primary=true;
@@ -63,7 +65,43 @@ fn footprint(t:Triangle,local:Ray,bary:vec2<f32>)->TextureFootprint {
 struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32, kind:u32 }
 struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32, dielectric_f0:vec3<f32>, dielectric_f90:f32, tangent:vec4<f32>, anisotropy:vec2<f32>, anisotropy_energy:u32 , sheen:vec4<f32> }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
-struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:f32, delta:u32 }
+// Endpoint metadata changes visibility only. BSDF/phase, radiance and MIS retain
+// the proposal evaluated at the original, unoffset shading/volume position.
+struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:f32, delta:u32, endpoint:vec3<f32>, endpoint_light:u32 }
+struct ShadowConnection { ray:Ray, maximum:f32, valid:bool }
+fn shadow_connection(origin:vec3<f32>,light:LightSample,seed:u32)->ShadowConnection {
+    var result=ShadowConnection(point_ray(origin,light.direction,seed),light.distance,true);
+    // Environment and directional proposals retain their original direction
+    // and infinite range, without reconstructing a distant surrogate endpoint.
+    if light.endpoint_light==NONE {return result;}
+    result.valid=false;
+    // Scalar bitcasts also cover Metal's packed_float3 struct members; a vec3
+    // bitcast can lower to an invalid packed_float3 -> uint3 as_type conversion.
+    if light.endpoint_light>=p.misc.z
+        || (bitcast<u32>(origin.x)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(origin.y)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(origin.z)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(light.endpoint.x)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(light.endpoint.y)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(light.endpoint.z)&0x7f800000u)==0x7f800000u {return result;}
+    let delta=light.endpoint-origin;let distance=length(delta);
+    if !(distance>0.0 && distance<3.4028234663852886e38) {return result;}
+    let direction=delta/distance;
+    if (bitcast<u32>(direction.x)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(direction.y)&0x7f800000u)==0x7f800000u
+        || (bitcast<u32>(direction.z)&0x7f800000u)==0x7f800000u {return result;}
+    result.ray=point_ray(origin,direction,seed);
+    result.ray.shadow_endpoint_light=light.endpoint_light;
+    result.maximum=distance;result.valid=true;return result;
+}
+// A planar selected primitive has only its sampled endpoint on this finite
+// segment. Exclude that exact primitive, never the emitter's whole instance or
+// a distance band that could hide another surface immediately before the light.
+fn shadow_endpoint_triangle(ray:Ray,triangle_index:u32,instance_index:u32)->bool {
+    if ray.shadow_endpoint_light==NONE {return false;}
+    let light=load_light(ray.shadow_endpoint_light);
+    return light.header.x==4u && light.header.y==instance_index && light.header.z==triangle_index;
+}
 struct PathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
 struct ThinPathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32>, failure_mask:u32 }
 
@@ -240,6 +278,11 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     let e2=triangles[triangle_index].positions[2].xyz-p0;
     let delta=ray.origin-p0;
     if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {
+        // Finite endpoint connections can converge onto a shared edge. Keep
+        // the same strict sheared q predicate at exceptional local scales too.
+        // Unqualified opaque records have no adjacency tags: allow_zero skips
+        // that closed-shell rule; traversal still only accepts positive t.
+        if ray.shadow_endpoint_light!=NONE {return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);}
         // Scale the entire local coordinate system, including direction, so t
         // remains the original world ray parameter. Cull only after scaling.
         let divisor=geometry_scale(max(max_abs3(e1),max(max_abs3(e2),max(max_abs3(delta),max_abs3(ray.direction)))));
@@ -251,8 +294,19 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     // Preserve world t in the unnormalized local ray; use a scale-relative parallel test.
     if abs(determinant)<=1e-7*length(normal)*length(ray.direction) {return vec3<f32>(-1.0);}
     let inverse=1.0/determinant;
-    let u=dot(delta,q)*inverse;if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
+    let u=dot(delta,q)*inverse;
+    // This band selects arithmetic, not surface coverage. The q solver uses
+    // strict edge signs, positive traversal t and the original strict maximum.
+    // Test before each early barycentric rejection so rounded outside values
+    // cannot leave a crack between independently evaluated adjacent triangles.
+    if ray.shadow_endpoint_light!=NONE && (abs(u)<=0.00000095367431640625 || abs(u-1.0)<=0.00000095367431640625) {
+        return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);
+    }
+    if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
     let r=cross(delta,e1);let v=dot(ray.direction,r)*inverse;
+    if ray.shadow_endpoint_light!=NONE && (abs(v)<=0.00000095367431640625 || abs(u+v-1.0)<=0.00000095367431640625) {
+        return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);
+    }
     if v<0.0 || u+v>1.0 {return vec3<f32>(-1.0);}
     let distance=dot(e2,r)*inverse;
     if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
@@ -266,6 +320,7 @@ struct RayInterval { minimum_t:f32, excluded_instance:u32, excluded_triangle:u32
 fn ray_interval_none()->RayInterval {return RayInterval(0.0,NONE,NONE,0.0);}
 // Share the exact sidedness and alpha decision for nearest and shadow rays.
 fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,maximum:f32,instance_index:u32)->vec3<f32> {
+    if shadow_endpoint_triangle(ray,triangle_index,instance_index) {return vec3<f32>(-1.0);}
     let candidate=triangle_hit(ray,triangle_index,maximum,visibility.double_sided);
     if candidate.x>0.0 && (visibility.alpha_mode>=0.0 || visibility.alpha_mode==-2.0) {
         // Defer the large value loads and texture sampling to confirmed Mask/Blend hits.
@@ -287,6 +342,9 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
 }
 fn accepted_triangle_interval(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,
     maximum:f32,instance_index:u32,window:RayInterval)->vec3<f32> {
+    // Keep this ahead of owner-side zero-distance recovery, which can call the
+    // solid primitive directly after accepted_triangle returned a miss.
+    if shadow_endpoint_triangle(ray,triangle_index,instance_index) {return vec3<f32>(-1.0);}
     if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance && window.excluded_triangle!=NONE {
         if triangle_index==window.excluded_triangle {return vec3<f32>(-1.0);}
         let plane=triangles[triangle_index].positions[0].w;
@@ -385,6 +443,7 @@ fn trace_scene_interval(ray:Ray,maximum:f32,include_lights:bool,window:RayInterv
     // Emissive mesh visibility is unchanged; shadow_scene still treats rectangles as blockers.
     if include_lights {
         for(var i=0u;i<p.state.y;i++) {
+            if i==ray.shadow_endpoint_light {continue;}
             let light=load_light(i);if light.header.x!=3u {continue;}
             let candidate=rectangle_hit(ray,light,hit.distance);
             if candidate.x>0.0 && candidate.x>=window.minimum_t {hit=Hit(candidate.x,candidate.yz,0u,0u,i,2u);}
@@ -395,6 +454,7 @@ fn trace_scene_interval(ray:Ray,maximum:f32,include_lights:bool,window:RayInterv
 fn shadow_scene(ray:Ray,maximum:f32)->bool {
     // Visibility only: never find the closest blocker or construct its shaded surface.
     for(var i=0u;i<p.state.y;i++) {
+        if i==ray.shadow_endpoint_light {continue;}
         let light=load_light(i);if light.header.x!=3u {continue;}
         if rectangle_hit(ray,light,maximum).x>0.0 {return true;}
     }
@@ -507,7 +567,7 @@ fn sample_environment(u:vec3<f32>)->LightSample {
     let cos_theta=select(1.0-q,q-1.0,y>=(p.env.z+1u)/2u);
     let sin_theta=sqrt(max(0.0,q*(2.0-q)));
     let direction=environment_to_world(vec3<f32>(sin_theta*cos(phi),cos_theta,sin_theta*sin(phi)));
-    return LightSample(direction,environment_radiance(direction),FAR,environment_probability()*environment_pixel_pdf(index),0u);
+    return LightSample(direction,environment_radiance(direction),FAR,environment_probability()*environment_pixel_pdf(index),0u,vec3<f32>(0.0),NONE);
 }
 fn light_probability(index:u32)->f32 {
     var before=0.0;if index>0u {before=bitcast<f32>(load_light(index-1u).header.w);}
@@ -518,12 +578,12 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
     let value=u.y;var lo=0u;var hi=p.misc.z;
     loop {if lo>=hi {break;}let mid=lo+(hi-lo)/2u;if bitcast<f32>(load_light(mid).header.w)<=value {lo=mid+1u;}else{hi=mid;}}
     let index=min(lo,p.misc.z-1u);let light=load_light(index);let choose_pdf=light_probability(index);
-    if light.header.x==1u {return LightSample(-safe_normalize(light.p1.xyz),light.emission.xyz,FAR,choose_pdf,1u);}
+    if light.header.x==1u {return LightSample(-safe_normalize(light.p1.xyz),light.emission.xyz,FAR,choose_pdf,1u,vec3<f32>(0.0),NONE);}
     if light.header.x==0u || light.header.x==2u {
         let delta=light.p0.xyz-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var attenuation=1.0/max(distance*distance,1e-20);
         if light.p0.w>0.0 {attenuation*=clamp(1.0-pow(distance/light.p0.w,4.0),0.0,1.0);}
         if light.header.x==2u {let cos_theta=dot(-direction,safe_normalize(light.p1.xyz));let width=light.p1.w-light.p2.w;var cone=select(0.0,1.0,cos_theta>=light.p2.w);if width>1e-6 {cone=clamp((cos_theta-light.p2.w)/width,0.0,1.0);}attenuation*=cone*cone;}
-        return LightSample(direction,light.emission.xyz*attenuation,distance,choose_pdf,1u);
+        return LightSample(direction,light.emission.xyz*attenuation,distance,choose_pdf,1u,light.p0.xyz,index);
     }
     var light_position:vec3<f32>;var emission=light.emission.xyz;var normal:vec3<f32>;var double_sided=false;
     if light.header.x==3u {light_position=light.p0.xyz+light.p1.xyz*u.z+light.p2.xyz*u.w;normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));}
@@ -548,8 +608,8 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
     }
     let delta=light_position-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var cosine=dot(normal,-direction);
     if double_sided {cosine=abs(cosine);}
-    if cosine<=0.0 {return LightSample(direction,vec3<f32>(0.0),distance,0.0,0u);}
-    return LightSample(direction,emission,distance,choose_pdf*distance*distance/max(light.emission.w*cosine,1e-20),0u);
+    if cosine<=0.0 {return LightSample(direction,vec3<f32>(0.0),distance,0.0,0u,light_position,index);}
+    return LightSample(direction,emission,distance,choose_pdf*distance*distance/max(light.emission.w*cosine,1e-20),0u,light_position,index);
 }
 fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
     var index=hit.light;
@@ -645,8 +705,11 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
                 let b=evaluate_prepared_bsdf(s,bsdf_state,wo,direct.direction,allow_diffuse,allow_glossy);
                 if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
                     let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                    let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
-                    let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
+                    let shadow=shadow_connection(s.position+s.geometric*epsilon,direct,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+                    // A negative finite sample is rejected by trace_main's
+                    // existing invalid-sample accounting, never treated clear.
+                    if !shadow.valid {return PathSample(vec4<f32>(-1.0),albedo,normal);}
+                    let blocked=shadow_scene(shadow.ray,shadow.maximum);
                     if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
                 }
             }
@@ -783,8 +846,9 @@ fn integrate_mixed_thin(initial:Ray,key:SampleKey)->ThinPathSample {
             let b=evaluated.bsdf;
             if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 && any(b.value>vec3<f32>(0.0)) {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow_ray=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
-                let shadow=thin_optical_shadow(shadow_ray,max(0.0,direct.distance-2.0*epsilon),depth,p.settings.y);
+                let connection_ray=shadow_connection(s.position+s.geometric*epsilon,direct,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+                if !connection_ray.valid {return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);}
+                let shadow=thin_optical_shadow(connection_ray.ray,connection_ray.maximum,depth,p.settings.y);
                 if shadow.failure_mask!=0u {return thin_failure_sample(albedo,normal,shadow.failure_mask);}
                 var connection=thin_empty_anchor();connection.position=s.position;connection.depth=depth;connection.continuous=1u;
                 let pdf=thin_positive_log2(b.pdf);
@@ -856,9 +920,10 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     let weight=luminance(direct.radiance)*direct.direction.y/(PI*direct.pdf);
     if !(weight>=0.0 && weight<1e25) {return vec4<f32>(0.0,0.0,0.0,1.0);}
     let epsilon=max(p.environment.w,max(max(abs(position.x),abs(position.y)),abs(position.z))*2e-6);
-    let shadow=point_ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,sample_seed(key,SAMPLE_RECEIVER_SHADOW,0u));
+    let shadow=shadow_connection(position+vec3<f32>(0.0,epsilon,0.0),direct,sample_seed(key,SAMPLE_RECEIVER_SHADOW,0u));
+    if !shadow.valid {return vec4<f32>(0.0,0.0,0.0,1.0);}
     result.x=weight;
-    if shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {result.y=weight;}
+    if shadow_scene(shadow.ray,shadow.maximum) {result.y=weight;}
     return result;
 }
 // Float guides are accumulated only with valid beauty samples. Normal sums retain

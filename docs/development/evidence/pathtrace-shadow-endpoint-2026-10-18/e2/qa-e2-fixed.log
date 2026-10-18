@@ -1,0 +1,61 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.06s
+     Running tests/pathtrace_shadow_endpoint.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_shadow_endpoint-fba0e1356009da12)
+
+running 6 tests
+test exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis ... shadow-endpoint Compact4: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+shadow-endpoint Extended8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test independent_wide_square_integral_converges ... ok
+test light_type_fixtures_prepare_without_gpu ... ok
+test light_types_respect_physical_front_and_behind_blockers_two_abis ... shadow-endpoint Compact4: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+shadow-endpoint Extended8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+
+thread 'light_types_respect_physical_front_and_behind_blockers_two_abis' (1013828) panicked at render/tests/pathtrace_shadow_endpoint.rs:527:5:
+[
+    "Compact4-point-blocker1: channel0 measured=0.02574219920620635 independent_target=0",
+    "Compact4-point-blocker1: channel1 measured=0.038613297264191715 independent_target=0",
+    "Compact4-point-blocker1: channel2 measured=0.0514843984124127 independent_target=0",
+    "Compact4-spot-blocker1: channel0 measured=0.02574219920620635 independent_target=0",
+    "Compact4-spot-blocker1: channel1 measured=0.038613297264191715 independent_target=0",
+    "Compact4-spot-blocker1: channel2 measured=0.0514843984124127 independent_target=0",
+    "Compact4-directional-blocker0: channel0 measured=0.1273239552974701 independent_target=0.4000000059604645",
+    "Compact4-directional-blocker0: channel1 measured=0.19098593294620514 independent_target=0.6000000238418579",
+    "Compact4-directional-blocker0: channel2 measured=0.2546479105949402 independent_target=0.800000011920929",
+    "Compact4-directional-blocker1: channel0 measured=0.1273239552974701 independent_target=0",
+    "Compact4-directional-blocker1: channel1 measured=0.19098593294620514 independent_target=0",
+    "Compact4-directional-blocker1: channel2 measured=0.2546479105949402 independent_target=0",
+    "Compact4-environment-blocker1: channel0 measured=0.0004474990091694053 independent_target=0",
+    "Compact4-environment-blocker1: channel1 measured=0.0006712485114803712 independent_target=0",
+    "Compact4-environment-blocker1: channel2 measured=0.0008949980183388107 independent_target=0",
+    "Extended8-point-blocker1: channel0 measured=0.02574219920620635 independent_target=0",
+    "Extended8-point-blocker1: channel1 measured=0.038613297264191715 independent_target=0",
+    "Extended8-point-blocker1: channel2 measured=0.0514843984124127 independent_target=0",
+    "Extended8-spot-blocker1: channel0 measured=0.02574219920620635 independent_target=0",
+    "Extended8-spot-blocker1: channel1 measured=0.038613297264191715 independent_target=0",
+    "Extended8-spot-blocker1: channel2 measured=0.0514843984124127 independent_target=0",
+    "Extended8-directional-blocker0: channel0 measured=0.1273239552974701 independent_target=0.4000000059604645",
+    "Extended8-directional-blocker0: channel1 measured=0.19098593294620514 independent_target=0.6000000238418579",
+    "Extended8-directional-blocker0: channel2 measured=0.2546479105949402 independent_target=0.800000011920929",
+    "Extended8-directional-blocker1: channel0 measured=0.1273239552974701 independent_target=0",
+    "Extended8-directional-blocker1: channel1 measured=0.19098593294620514 independent_target=0",
+    "Extended8-directional-blocker1: channel2 measured=0.2546479105949402 independent_target=0",
+    "Extended8-environment-blocker1: channel0 measured=0.0004474990091694053 independent_target=0",
+    "Extended8-environment-blocker1: channel1 measured=0.0006712485114803712 independent_target=0",
+    "Extended8-environment-blocker1: channel2 measured=0.0008949980183388107 independent_target=0",
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test production_endpoint_probe_validates_both_abis ... ok
+test wide_square_and_real_near_endpoint_blockers_two_abis ... shadow-endpoint Compact4: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+shadow-endpoint Extended8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+failures:
+
+failures:
+    light_types_respect_physical_front_and_behind_blockers_two_abis
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.28s
+
+error: test failed, to rerun pass `-p render --test pathtrace_shadow_endpoint`

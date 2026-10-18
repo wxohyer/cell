@@ -109,8 +109,9 @@ if !private_r1_direction_ok(direct.direction) {return thin_failure_sample(albedo
   let b=private_r1_eval(local_direct,eta);
   if b.pdf>0.0 {
    let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-   let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,0u));
-   if !shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {
+   let shadow=shadow_connection(s.position+s.geometric*epsilon,direct,sample_seed(key,SAMPLE_SHADOW_ALPHA,0u));
+   if !shadow.valid {return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);}
+   if !shadow_scene(shadow.ray,shadow.maximum) {
     var mis=1.0;if direct.delta==0u && p.settings.y>1u {mis=power_heuristic(direct.pdf,b.pdf);}
     let physical=thin_nee_physical(vec3<f32>(1.0),b.value,direct.radiance,vec3<f32>(1.0),local_direct.z,direct.pdf);
     if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}

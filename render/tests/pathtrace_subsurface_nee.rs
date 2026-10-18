@@ -669,9 +669,13 @@ const CONNECTION_PROBE: &str = r#"
 fn subsurface_connection_probe_main() {
  var owners:array<u32,8>;var indices:array<f32,8>;var sigma:array<vec3<f32>,8>;
  owners[0]=77u;indices[0]=1.0;sigma[0]=vec3<f32>(0.5,1.0,2.0);
- let infinite=subsurface_connection(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),FAR,NONE,1u,owners,indices,sigma,32u,123u);
+ // These deliberately empty-scene probes retain the original untagged bounded
+ // and infinite queries. Real sampled endpoint identity is covered separately.
+ let infinite_light=LightSample(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0),FAR,1.0,0u,vec3<f32>(0.0),NONE);
+ let infinite=subsurface_connection(vec3<f32>(0.0),infinite_light,1u,owners,indices,sigma,32u,123u);
  connection_probe_output[0]=vec4<u32>(bitcast<u32>(infinite.attenuation.x),bitcast<u32>(infinite.attenuation.y),bitcast<u32>(infinite.attenuation.z),infinite.fault);
- let finite=subsurface_connection(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),1.0,NONE,1u,owners,indices,sigma,32u,123u);
+ let finite_light=LightSample(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0),1.0,1.0,0u,vec3<f32>(0.0,0.0,1.0),NONE);
+ let finite=subsurface_connection(vec3<f32>(0.0),finite_light,1u,owners,indices,sigma,32u,123u);
  connection_probe_output[1]=vec4<u32>(bitcast<u32>(finite.attenuation.x),bitcast<u32>(finite.attenuation.y),bitcast<u32>(finite.attenuation.z),finite.fault);
  for(var i=0u;i<5u;i++) {
   let mu=-1.0+0.5*f32(i);let outgoing=vec3<f32>(sqrt(max(0.0,1.0-mu*mu)),0.0,mu);

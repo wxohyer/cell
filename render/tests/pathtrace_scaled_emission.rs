@@ -529,7 +529,7 @@ fn declaration(source: &str, marker: &str) -> String {
 }
 fn pdf_probe_source(abi: TraceAbi) -> String {
     let production = render::pathtrace::shader_sources_for_abi(abi)[0].1;
-    let mut source = String::new();
+    let mut source = String::from("const NONE:u32=0xffffffffu;\n");
     for name in [
         "Triangle",
         "Instance",
@@ -548,6 +548,7 @@ fn pdf_probe_source(abi: TraceAbi) -> String {
         .unwrap();
     }
     for name in [
+        "point_ray",
         "safe_normalize",
         "vector",
         "max_abs3",
@@ -589,8 +590,7 @@ fn light_probability(index:u32)->f32 {return 1.0;}
  fixture_light.emission=vec4<f32>(1.0,1.0,1.0,2.0);
  p.misc=vec4<u32>(0u,0u,1u,0u);p.state=vec4<u32>(0u);
  let hit=Hit(1.0,vec2<f32>(0.25),0u,0u,0xffffffffu,1u);
- let ray=Ray(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),0u,
-             vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false);
+ let ray=point_ray(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),0u);
  let pdf=emissive_pdf(hit,ray);
  let bsdf_pdf=0.3183098861837907;
  let weight=power_heuristic(bsdf_pdf,pdf);

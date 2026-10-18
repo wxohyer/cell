@@ -4057,6 +4057,11 @@ impl EuiApplication for CellEditor {
         {
             self.package_picker.save(bytes);
         }
+        if !self.package_picker.is_pending()
+            && let Some(bytes) = self.project_controller.take_runtime_export()
+        {
+            self.package_picker.save_runtime(bytes);
+        }
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;
             let outcome = match result {
@@ -4072,6 +4077,15 @@ impl EuiApplication for CellEditor {
                     })
                 }
                 Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
+                Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
+                    if cfg!(target_arch = "wasm32") {
+                        "已请求浏览器下载 .cellapp 已发布项目"
+                    } else {
+                        ".cellapp 已发布项目已保存，可使用 Cell 运行器打开"
+                    }
+                } else {
+                    "已取消保存已发布项目"
+                }),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);

@@ -1,4 +1,4 @@
-//! Real saved publication and session-bound delivery; no manufactured RunRelease.
+//! Real saved runtime publication and session-bound delivery.
 #![cfg(feature = "memory-authoring-test")]
 use super::*;
 use cell_blueprint_function::LibraryTarget;
@@ -47,10 +47,10 @@ fn read_author(controller: &ProjectController, asset: AssetId) -> ProjectAuthorD
     .unwrap()
 }
 
-fn actual_release(session: &ProjectSessionHandle) -> crate::run_release::RunRelease {
+fn actual_release(session: &ProjectSessionHandle) -> cell_publish::build::RuntimePublication {
     let revision =
         cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
-    pollster::block_on(crate::run_release::publish_saved_main(
+    pollster::block_on(super::super::run_release_export::publish_runtime_main(
         session.as_ref(),
         revision,
         LibraryTarget::Native,
@@ -76,10 +76,26 @@ fn saved_run_controller_export_keeps_actual_dirty_main_revision_history_and_curs
         let initial = controller.export_saved_run_package(target);
         settle(&mut controller, initial);
         let bytes = controller
-            .take_package_export()
+            .take_runtime_export()
             .expect("real saved run package");
-        cell_project::validate_resource_package(&bytes).unwrap();
-        assert!(controller.take_package_export().is_none());
+        assert_eq!(&bytes[..8], b"CELLAPP\0");
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&bytes),
+            0,
+            bytes.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        reader.verify_all(&OperationContext::default()).unwrap();
+        assert_eq!(
+            reader.index().manifest.target_profiles[0].id,
+            match target {
+                LibraryTarget::Native => "native.raster",
+                LibraryTarget::Web => "web.raster",
+            }
+        );
+        assert!(controller.take_runtime_export().is_none());
         assert_eq!(scene_revision(&controller), before_revision);
         assert_eq!(session.edit_cursor().unwrap(), before_cursor);
         assert_eq!(session.history_state().unwrap(), before_history);
@@ -94,7 +110,7 @@ fn actual_saved_run_result_after_project_switch_does_not_offer_old_package() {
     let old_session = controller.session.as_ref().unwrap().clone();
     let old_project = old_session.manifest().project_id;
     let release = actual_release(&old_session);
-    cell_project::validate_resource_package(&release.cellpack).unwrap();
+    assert_eq!(&release.cellapp[..8], b"CELLAPP\0");
     let new_directory = tempfile::tempdir().unwrap();
     let initial = controller.create_project(ProjectSelection::NativePath(
         new_directory
@@ -118,7 +134,7 @@ fn actual_saved_run_result_after_project_switch_does_not_offer_old_package() {
         result: Ok(release),
     });
     assert!(outcome.status.contains("项目已切换"), "{outcome:?}");
-    assert!(controller.take_package_export().is_none());
+    assert!(controller.take_runtime_export().is_none());
     assert_eq!(
         (
             current.current_catalog().unwrap(),
@@ -174,7 +190,7 @@ fn actual_saved_run_result_after_same_project_session_replacement_does_not_offer
         result: Ok(release),
     });
     assert!(outcome.status.contains("项目已切换"), "{outcome:?}");
-    assert!(controller.take_package_export().is_none());
+    assert!(controller.take_runtime_export().is_none());
     assert_eq!(
         (
             replacement.current_catalog().unwrap(),
@@ -184,4 +200,30 @@ fn actual_saved_run_result_after_same_project_session_replacement_does_not_offer
         ),
         before
     );
+}
+
+#[test]
+fn queued_runtime_publication_is_not_offered_after_project_switch() {
+    let (_old_directory, mut controller, _) = saved_main("QueuedRuntimeProject");
+    let session = controller.session.as_ref().unwrap().clone();
+    let project = session.manifest().project_id;
+    let release = actual_release(&session);
+    let delivered = controller.apply_task_event(ProjectTaskEvent::SavedRunExported {
+        project,
+        session,
+        result: Ok(release),
+    });
+    assert!(delivered.error_code.is_none(), "{delivered:?}");
+    let new_directory = tempfile::tempdir().unwrap();
+    let initial = controller.create_project(ProjectSelection::NativePath(
+        new_directory
+            .path()
+            .join("Other.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    settle(&mut controller, initial);
+    assert_ne!(controller.current_project_id(), Some(project));
+    assert!(controller.take_runtime_export().is_none());
+    assert!(controller.take_package_export().is_none());
 }

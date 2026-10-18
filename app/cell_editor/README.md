@@ -164,25 +164,34 @@ scalar 修改时解码完整 UI。切回 Layout（包括跨表面晚到 Accepted
 不使用旧 Layout 正文的游标。读取状态不等于保存回执，Pending/Unknown 仍由原请求消费。
 运行工作区的标题栏显示冻结资源目标，并提供暂停、继续、终止；按钮按运行序号退休旧来源。
 作者页签切换或作者版本变化保留当前冻结运行，新的运行再读取当前作者状态。
+UI 资源组合表单的来源暂时 Busy 时拒绝本次只读选择，提示稍后重试该选择；不会自动回放，
+也不重试已确认命令。真正来源身份变化、修订冲突或撤权继续拒绝并提示刷新。
 相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
 `project_controller/entrypoints.rs`；运行冻结和实际 Host 仍由 `ui/application_run.rs` 组合。
 
-## 导出已保存运行包
+## 发布已保存项目
 
-“文件 → 导出已保存运行包 → Native… / Web…”通过统一 `CellEditorCommand` 请求当前项目 main。
-导出沿 `SavedPublished` 冻结最后保存正文、正式编译并核完整保存依赖；现有 dirty 作者状态保留，
-不自动 Save，也不改变 PR、历史或作者游标。必须先有可用的已保存入口；缺包、坏包、目标未注册
-profile、来源或修订变化均明确拒绝。
+“文件 → 发布已保存项目（Native）…”与“发布已保存项目（Web 目标）…”通过统一
+`CellEditorCommand` 调用 `cell_publish`，沿 `SavedPublished` 冻结最后保存正文、正式编译并核验
+完整静态保存依赖，生成 `.cellapp`。菜单当前不提供显式动态资源集合配置；依赖不能从任意字符串猜测。dirty 作者状态保持原状，不自动 Save，也不改变 PR、历史或作者
+游标。必须先有可用的已保存入口；缺包、坏包、目标 profile 不支持、来源或修订冲突均明确拒绝。
 
-两个目标均只接受当前正式 Task 适配器精确注册的 `cell.scalar.v1`、`cell.buffer.v1`、
-`cell.typed.v1`；静态核验不会运行 guest 或创建执行授权。旧项目或已替换 Session 的迟到结果
-不交给当前项目保存。成功字节复用已有资源包保存器，Native 选择项目外 `.cellpack` 位置，Web
-走浏览器资源包下载。交付包仍是 CELLPKB1/schema 1；`cell.run_release_report` schema 1 是有界
-派生核验报告，当前 GUI 仅交付包字节。
+UI 使用与实际运行相同的 EUI 注册表验证；Blueprint、UI、Scene/Prefab 转换为运行 DTO，
+编辑历史、恢复记录和蓝图节点布局不进入运行包。函数包保留精确实现与许可，发布核验不运行 guest，
+也不创建执行授权。旧项目、已替换 Session 及已排队后切换项目的结果不交给当前项目保存。
+
+Native 保存窗口使用 `.cellapp`，禁止写入 `.cell` 工程内部，以同目录暂存与原子替换交付；
+取消不写包，失败清理暂存。浏览器制作端使用明确的 `.cellapp` 下载窗口。
+Native 目标文件供独立 Cell 加载，运行器实现与实际验收按 P4c 推进；
+Web 目标包输出不等于已完成网页运行器嵌入，后者属于 P6。
+实际阶段证据见[实施记录](../../docs/development/cell-player-implementation-progress.md)。
+
+资源浏览器的“导出资源包”继续输出作者交换格式 `.cellpack`，由 Project 导入，不能当运行包打开。
+下列既有函数库证据验证的是旧 `.cellpack` 交换流程，不能作为新 `.cellapp` 独立播放验收：
 
 Native 静态 publisher 7 项、真实 Controller 3 项通过；两个 target 在同一 Native 测试进程核验。
 正式菜单路由已接入；后续实际GUI导出两包、Native新项目导入/批准/隔离冷缓存复跑与Web导入编辑/
-冷reload复跑有独立证据。最新constructor修补后完整 App为1159 passed、0 failed、50 ignored，367.14s、exit0；
+冷reload复跑有独立证据。该历史 constructor 修补快照的完整 App 为 1159 passed、0 failed、50 ignored，367.14s、exit0；
 先前1157快照、随后recipe-worker fixture失败与修正完整保留；wasm all-targets也exit0、12.73s，
 警告保留。UI构造参数的实际Native表单与完整保存冷重开见
 [D4F](../../docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)；

@@ -131,6 +131,7 @@ struct ProjectAccessPresentation {
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
+    runtime_export: Option<(ProjectId, ProjectSessionHandle, Vec<u8>)>,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
@@ -403,7 +404,7 @@ enum ProjectTaskEvent {
     SavedRunExported {
         project: ProjectId,
         session: cell_project::ProjectSessionHandle,
-        result: Result<crate::run_release::RunRelease, String>,
+        result: Result<cell_publish::build::RuntimePublication, String>,
     },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
@@ -569,6 +570,7 @@ impl ProjectController {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
                 package_export: None,
+                runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -635,6 +637,7 @@ impl ProjectController {
         {
             let mut controller = Self {
                 package_export: None,
+                runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -3944,14 +3947,11 @@ impl ProjectController {
                 }
                 match result {
                     Ok(release) => {
-                        let target = match release.report.target {
-                            cell_blueprint_function::LibraryTarget::Native => "Native",
-                            cell_blueprint_function::LibraryTarget::Web => "Web",
-                        };
-                        self.package_export = Some(release.cellpack);
+                        let target = &release.report.target_profile;
+                        self.runtime_export = Some((project, session, release.cellapp));
                         outcome(format!(
                             "已核验 {target} 已保存版本 PR{}，共 {} 项资源及依赖；未保存的正文草稿不包含，请选择保存位置",
-                            release.report.project_revision, release.report.exported_asset_count
+                            release.report.project_revision, release.report.resources
                         ))
                     }
                     Err(message) => {

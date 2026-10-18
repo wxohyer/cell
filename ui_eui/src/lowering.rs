@@ -393,35 +393,10 @@ pub fn validate_public_slots<R>(
     registry: &WidgetFactoryRegistry,
 ) -> Result<(), LayoutError> {
     use cell_ui::{UiSlotCardinality, UiSlotLayout};
-    if public_slots.len() > 256 {
-        return Err(error(
-            "public_slots",
-            "public slot declaration budget exceeds 256",
-        ));
-    }
-    let mut names = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    for (id, slot) in public_slots {
-        if *id != slot.id
-            || slot.name.trim().is_empty()
-            || slot.name.len() > 1024
-            || !names.insert(&slot.name)
-            || !targets.insert(slot.target)
-        {
-            return Err(error(
-                "public_slots",
-                "slot identity, name and target must be unique",
-            ));
-        }
-        let target = nodes
-            .get(&slot.target)
-            .ok_or_else(|| error("public_slots", "target node missing"))?;
-        if target.resource_instance.is_some() {
-            return Err(error(
-                "public_slots",
-                "a public slot must target a local builtin container",
-            ));
-        }
+    cell_ui::validation::validate_public_slot_shapes(nodes, public_slots)
+        .map_err(|e| error(e.field, e.reason))?;
+    for slot in public_slots.values() {
+        let target = &nodes[&slot.target];
         let desc = registry
             .descriptor(&target.tag)
             .ok_or_else(|| error("public_slots", "unknown slot container"))?;

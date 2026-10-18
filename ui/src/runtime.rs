@@ -7,7 +7,7 @@ use crate::{LayoutBudget, UiLayoutNode, UiNodeId, UiPublicSlot, UiPublicSlotId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Platform-neutral tree after publication has resolved its resource references.
-/// No persistent release codec is defined until the release container phase.
+/// The strict publication wire is owned by `runtime_codec`, separately from author data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiRuntimeData<R> {
     pub root: UiNodeId,
@@ -19,7 +19,7 @@ pub struct UiRuntimeData<R> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiStructureError {
     pub field: &'static str,
-    pub reason: &'static str,
+    pub reason: String,
 }
 impl std::fmt::Display for UiStructureError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -27,8 +27,11 @@ impl std::fmt::Display for UiStructureError {
     }
 }
 impl std::error::Error for UiStructureError {}
-fn error(field: &'static str, reason: &'static str) -> UiStructureError {
-    UiStructureError { field, reason }
+pub(crate) fn error(field: &'static str, reason: impl Into<String>) -> UiStructureError {
+    UiStructureError {
+        field,
+        reason: reason.into(),
+    }
 }
 
 /// The common rooted-tree identity and text budget contract. This deliberately
@@ -120,6 +123,49 @@ pub fn validate_structure<R>(
     Ok(())
 }
 impl<R> UiRuntimeData<R> {
+    /// Converts only resource identities. All persisted UI identity, appearance,
+    /// caller topology and constructor contracts remain intact.
+    pub fn try_map_resources<S, E>(
+        &self,
+        mut map: impl FnMut(&R) -> Result<S, E>,
+    ) -> Result<UiRuntimeData<S>, E> {
+        let nodes = self
+            .nodes
+            .iter()
+            .map(|(id, node)| {
+                let resource_instance = node
+                    .resource_instance
+                    .as_ref()
+                    .map(|instance| {
+                        Ok::<_, E>(crate::UiResourceInstance {
+                            instance: instance.instance,
+                            resource: map(&instance.resource)?,
+                            properties: instance.properties.clone(),
+                        })
+                    })
+                    .transpose()?;
+                Ok((
+                    *id,
+                    UiLayoutNode {
+                        id: node.id,
+                        resource_instance,
+                        tag: node.tag.clone(),
+                        name: node.name.clone(),
+                        text: node.text.clone(),
+                        visible: node.visible,
+                        attributes: node.attributes.clone(),
+                        children: node.children.clone(),
+                    },
+                ))
+            })
+            .collect::<Result<_, E>>()?;
+        Ok(UiRuntimeData {
+            root: self.root,
+            nodes,
+            stylesheet: self.stylesheet.clone(),
+            public_slots: self.public_slots.clone(),
+        })
+    }
     pub fn validate_structure(&self, budget: LayoutBudget) -> Result<(), UiStructureError> {
         validate_structure(self.root, &self.nodes, "", &self.stylesheet, budget)
     }

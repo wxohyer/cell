@@ -8,6 +8,4 @@ description = "Platform-neutral Cell UI identities, document values and runtime 
 cell_id = { workspace = true, features = ["system-generator"] }
 blueprint_definition = { workspace = true }
 serde = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }

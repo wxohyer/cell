@@ -1334,6 +1334,31 @@
         "three_d/src/runtime/scene_data.rs"
       ],
       "decode_policy": "strict_v1_runtime_only_scene_entities_components_hierarchy_camera_listener_exact_current_resource_versions_dependencies; no_author_Blueprint_attachment; RuntimeBehaviorLink_slot_definition_cross_checked_against_separate_compiled_binding_plan; metadata_topology_and_dependency_set_validated"
+    },
+    {
+      "schema_id": "cell.ui_runtime",
+      "schema_version": 1,
+      "owner": "ui/src/runtime_codec.rs",
+      "type": "RuntimeWire",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "UI_RUNTIME_SCHEMA_ID",
+      "version_constant": "UI_RUNTIME_SCHEMA_VERSION",
+      "constant_source": "ui/src/runtime_codec.rs",
+      "codec_sources": [
+        "ui/src/runtime_codec.rs",
+        "ui/src/runtime.rs",
+        "ui/src/validation.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "ui/src/runtime_codec.rs",
+          "type": "RuntimeWireRef",
+          "identity_type": "&str"
+        }
+      ],
+      "decode_policy": "bounded_unique_object_current_UI_runtime_only_tree_no_author_attachment; strict_nodes_public_slots_and_finite_values; nonempty_author_constructor_cache_rejected_values_only_in_compiled_instance_binding_plans; generic_exact_resource_references_verified_by_package_callback; EUI_widget_CSS_and_slot_semantics_use_single_shared_lowering"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1839,6 +1864,11 @@
       "owner": "three_d/src/runtime/scene_data.rs",
       "format": "cell.prefab_runtime",
       "policy": "from_scene/from_prefab projects runtime fields and freezes exact resource dependency choices through shared domain reference scanner; encode/decode validate_complete_structure_and_exact_dependency_set; to_scene/to_prefab return data with no_author_attachment; runtime_behavior_slot_definition_requires_host_plan_crosscheck"
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "format": "cell.ui_runtime",
+      "policy": "encode_runtime bounded writer and decode_runtime bounded recursive strict JSON check_then_RuntimeWire; root/nodes/styles/public_slots retain visible result while omitting author Blueprint attachment; encode_and_decode_reject_nonempty_author_constructor_cache_and_use_only_separate_compiled_instance_plans; validate_runtime_references may run before_cache_removal_and_enumerates_every_instance_and_constructor_endpoint against package exact resource callback; shared UiTree EUI schema validation remains required at publish/player boundary"
     }
   ],
   "serialization_boundary_audit": [
@@ -5146,6 +5176,26 @@
       "families": [
         "cell.scene_runtime",
         "cell.prefab_runtime"
+      ]
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "function": "encode_runtime",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "owned_envelope_codec; bounded strict current UI runtime tree with unique maps, exact constructor-source callback validation and no author behavior attachment; widget/style/slot semantics retain shared EUI adapter gate",
+      "families": [
+        "cell.ui_runtime"
+      ]
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "function": "decode_runtime",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; bounded strict current UI runtime tree with unique maps, exact constructor-source callback validation and no author behavior attachment; widget/style/slot semantics retain shared EUI adapter gate",
+      "families": [
+        "cell.ui_runtime"
       ]
     }
   ]

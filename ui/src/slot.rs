@@ -176,3 +176,64 @@ impl StoredSlot {
         }
     }
 }
+
+impl StoredLength {
+    fn is_finite(self) -> bool {
+        match self {
+            Self::Auto => true,
+            Self::Pixels(v) | Self::Percent(v) => v.is_finite(),
+        }
+    }
+}
+impl StoredAnchorAxis {
+    fn is_finite(self) -> bool {
+        match self {
+            Self::Point { at, offset } => at.is_finite() && offset.is_finite(),
+            Self::Stretch {
+                min,
+                max,
+                start_inset,
+                end_inset,
+            } => [min, max, start_inset, end_inset]
+                .iter()
+                .all(|v| v.is_finite()),
+        }
+    }
+}
+impl StoredSlot {
+    /// JSON/runtime wire values must preserve finite numbers. Ranges and layout
+    /// relations are validated by the single EUI adapter.
+    pub fn is_finite(self) -> bool {
+        if let Some(item) = self.item() {
+            if !item.width.is_finite()
+                || !item.height.is_finite()
+                || item
+                    .min
+                    .iter()
+                    .chain(item.margin.iter())
+                    .any(|v| !v.is_finite())
+                || item.max.into_iter().flatten().any(|v| !v.is_finite())
+            {
+                return false;
+            }
+        }
+        match self {
+            Self::Anchor { x, y, pivot, .. } => {
+                x.is_finite() && y.is_finite() && pivot.into_iter().all(f32::is_finite)
+            }
+            Self::Linear { grow, .. } => grow.is_finite(),
+            Self::Dock {
+                size,
+                min_size,
+                max_size,
+                ..
+            } => {
+                let value = match size {
+                    StoredDockSize::Pixels(v) | StoredDockSize::Fraction(v) => v,
+                };
+                value.is_finite() && min_size.is_finite() && max_size.is_none_or(f32::is_finite)
+            }
+            _ => true,
+        }
+    }
+}

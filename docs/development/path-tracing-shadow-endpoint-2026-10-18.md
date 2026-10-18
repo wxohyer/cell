@@ -14,7 +14,7 @@
 | E2 | 显式采样端点、有限阴影重连接、精确primitive排除及共享运输入口 | 实现及独立6项通过 |
 | E3 | 数值与历史门、其他光源/运输、Native及独立测试 | 首轮完成，追加定位catcher严格端点缺陷 |
 | E4 | 严格q有限段、1ULP近端挡板、catcher与复验 | 核心及32个SSS通过，追加发现普通变换表示失配 |
-| E5 | 同一world-forward几何、旋转反例及最终源码验收 | 核心四门与246项CPU通过，最终验收进行中 |
+| E5 | 同一world-forward几何、旋转反例及最终源码验收 | 核心四门、246项CPU、最终共享回归/32个SSS与新Native出图重开通过；第1项阶段收尾 |
 
 独立测试由GPT-6.1 Sol轻度代理执行，发现问题转生产/测试负责人处理；主代理负责整合、
 原件复核与提交。默认ignored不算GPU通过，实际执行和编译分别报告。
@@ -160,7 +160,7 @@ epoch正确、invalid/fault0、全黑beauty、完整receiver coverage；每seed�
 逐字比原radiometry来源，防止副本漂移；artifact-only旧缺陷诊断的原复现断言另行保留。
 
 这批核心门通过后固定阶段提交，再重建Native并复验历史与共享输运；最终证据封存另记，
-当前尚未将E4标为全部完成。
+E4当时尚未标为全部完成；追加E5与最终封存见后文。
 
 [E3首轮验收与缺陷诊断](evidence/pathtrace-shadow-endpoint-2026-10-18/e3/archive-manifest.json)、
 [E4核心修复收据与本机原件摘要](evidence/pathtrace-shadow-endpoint-2026-10-18/e4/archive-manifest.json)。
@@ -199,7 +199,7 @@ world t与SSS重连合同不变，无storage ABI或作者格式迁移。
 冻结源码已通过独立246项CPU/Naga（20忽略不计GPU）、feature-off、wasm编译；
 实际旋转反例两ABI正确clear，fault0。完整shadow target为4CPU+3实际GPU全过，
 原radiometry3项和corrected catcher双ABI8seed16Job全过，1ULP前真实挡板仍命中。
-source freeze后需绑定新提交、新Native包及最终历史/共享运输收据。
+此为E5核心门时点，随后绑定的新提交、新Native包及最终历史/共享运输收据见后文。
 
 本例修后实际q参数为`[1,+4.736952e-15]`，严格在端点外而miss；不能称q算得数学精确τ1。
 本轮证明这组反例及物理门通过，paired-f32仍有有限精度。rounded proposal endpoint与
@@ -243,9 +243,48 @@ reference和断言均保留。case0/1/2每个ABI分别有5/3/2个像素的RGB增
 不是“仅改identity”的单变量实验。主结论由old-visibility完整恢复及逐事件独立几何共同支持。
 原历史零ULP结论仍保留在其[累计精度版本范围](../../render/docs/pathtrace-accumulation-precision.md)。
 
+## E5 最终源码复验与第1项收尾
+
+最终生产源码为`5e417e81`。用户将本轮范围限定为完成总计划第1项后阶段性收尾，
+第2–6项不在本轮实施；正式入口的后续缺口仍见[当前状态](path-tracing-current-status.md)。
+本节追加最终源码的实际结果，不将E3/E4的旧包、旧门改写为新源码证据。
+
+原历史门在该提交实际exit101：case0–2各双ABI，共6/8对失败；case3双ABI逐位相同。
+独立事件诊断随后exit0，仍是每ABI的5/3/2/0个变化像素、总20事件，完整Pixel96桥接、
+old-visibility恢复和独立f64几何资格全部通过，没有新增差异。原历史门不改reference与阈值，
+其失败作为上述可见性修正的已知兼容变化保留，不能汇总为“全部旧测试通过”。
+
+最终尺度发光完整target 5项、RenderJob 17项、Thin实际GPU门1项、Coat实际GPU门1项、
+Solid slab实际GPU门1项和SSS连接helper实际GPU门1项已通过。
+最终完整SSS为16场景×两ABI共32个真实Job，原32²/256SPP/seed83991与`.015`等门保持，
+exit0，收据实际1030.16s。两ABI图像逐位相同、所有像素samples256、invalid/fault0，
+三类真实不透明挡板精确黑、深度2/3/4与原支持门通过。主代理另核对32条summary、
+32份采样诊断和双ABI空error scopes；这是正确性验收，含并行时段，不作性能比较。
+最终明细由
+[独立验收报告](evidence/pathtrace-shadow-endpoint-2026-10-18/e5/qa-final-report.md)登记。
+
+新Native包由干净的`5e417e81`构建，构建exit0；五份完整生产WGSL literal均与提交相同并
+存在于签名后二进制，SHA256为`4bf01be8b4d8f75ac2e946dc9b85ca4259d07590fcdf3323e5fe83a7d8a3bae4`。
+包位于本机任务目录`native-world-final/Cell Wide Emitter Final.app`；项目为
+`WideEmitterAudit.cell`，保留原GUI创建的64²/64SPP、Imported Model、无环境、EV0配方。
+独立代理在该新包执行首次Trace至64/64SPP、Clean后正常退出，再以同一实际应用路径
+启动并从Recent重开同项目/配方，参数与模型绑定保持、第二次Trace也完成64/64SPP且Clean。
+主代理直接复核[重开后的完成画面](evidence/pathtrace-shadow-endpoint-2026-10-18/e5/qa-native-final-reopen.png)
+与对应AX：蓝灰受光面可见，采样完成、降噪Off。应用留在第二次完成状态供用户查看。
+首次Trace后的CUA读状态10秒超时并重置工具；仅重连读取即确认完成，没有重复点击或
+把工具等待当作产品渲染失败。两份旧包原件保留，未以其画面替代本次结果。
+本轮最终没有重建或运行Web应用；共享wasm编译通过，不能替代Web运行验收。
+
+至此，总计划第1项按本轮授权阶段性完成：原五项、极小几何与追加阴影端点均已实现、
+按阶段测试/运行并同步文档。危险高级材质动态API仍明确要求重新prepare，并非新增任意
+高级材质热更新。最终封存提交仅含文档与证据，不改变`5e417e81`的生产shader。
+保留原历史RGB兼容变化与paired-f32精度边界；第2–6项继续留待下一阶段。
+
 ## 复验入口
 
-所有GPU用例串行执行；以下带OUTPUT的目录必须不存在，保留失败原件后换新目录。
+每个GPU测试进程内部以单线程执行；以下带OUTPUT的目录必须不存在，保留失败原件后换新目录。
+E1–E4核心数值队列串行；E5最终SSS与独立短门/Native允许不同进程、设备和输出目录并行，
+仅用于正确性验收。并行收据记录实际时长，但不用于吞吐、性能或独占GPU时长比较。
 构建缓存与TMPDIR置于本任务目录或`/Volumes/App/codex/cell/build-cache`。
 
 ```sh

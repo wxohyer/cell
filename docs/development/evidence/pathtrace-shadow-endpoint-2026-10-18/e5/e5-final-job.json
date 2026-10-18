@@ -1,0 +1,23 @@
+{
+  "label": "e5-final-job",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_job",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 13.604352951049805,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e5-final-job.log",
+  "sha256": "5bf36900dbf4514f8998ceac9a7ae4df4c60acc1cee1d61bde1bcdb38f47c762",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -1,0 +1,79 @@
+{
+  "production_commit": "5e417e81adacf9e6bc87f62dc775cd5c7603574d",
+  "app": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/native-world-final/Cell Wide Emitter Final.app",
+  "signed_binary_sha256": "4bf01be8b4d8f75ac2e946dc9b85ca4259d07590fcdf3323e5fe83a7d8a3bae4",
+  "build_receipt": {
+    "source_head": "5e417e81adacf9e6bc87f62dc775cd5c7603574d",
+    "source_dirty": false,
+    "source_snapshot": {
+      "head": "5e417e81adacf9e6bc87f62dc775cd5c7603574d",
+      "status": "",
+      "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profile": "debug",
+    "features": [
+      "pathtrace"
+    ],
+    "build_command": [
+      "cargo",
+      "build",
+      "--locked",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--bin",
+      "cell_editor_desktop",
+      "--offline"
+    ],
+    "startup_environment": {
+      "CELL_USER_DATA_PATH": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa/native-user-data"
+    },
+    "built_at_utc": "2026-10-18T09:43:46.717337+00:00",
+    "native_function_helper": {
+      "policy": 1,
+      "relative_path": "../Helpers/cell-function-runner",
+      "sha256": "434ef1fd76bac39bd23220554e6272bef6c84a593ad414958d8f340ba07770f1"
+    },
+    "schema_version": 1,
+    "managed_by": "cell.package_macos_app",
+    "source_path": "/Volumes/App/worktrees/da29/Cell",
+    "bundle_id": "dev.cell.pathtrace.shadow.endpoint.final",
+    "executable": "cell_editor_desktop",
+    "source_binary_sha256": "aaff25d843f646cb1c82eec5933a1a269b12a0b1d253e4d632455759735f2e45",
+    "binary_hash_scope": "cargo-artifact-before-bundle-signing",
+    "signing": "ad-hoc"
+  },
+  "production_sources": [
+    {
+      "source": "render/src/pathtrace/shaders/trace.wgsl",
+      "sha256": "1a9bc6b262d24d27f5a0b3bf39ac9fc2062779b384cb6f1b45c8c84dfe1839e1",
+      "equals_build_commit": true,
+      "complete_source_literal_in_signed_app_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/clearcoat_integrate.wgsl",
+      "sha256": "5dd5cab96373a831c67c8e96cde1ff766cc73d3c28174fef2bb64e2548a2b989",
+      "equals_build_commit": true,
+      "complete_source_literal_in_signed_app_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl",
+      "sha256": "20630250303b483335f54af6da080e8a6e9d497b71aebdf44d1a188bfd9e0e6f",
+      "equals_build_commit": true,
+      "complete_source_literal_in_signed_app_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/solid_integrate.wgsl",
+      "sha256": "35034780536dc2ca33000dd0debc1852e88d969b7587195e098d19ba86fced8e",
+      "equals_build_commit": true,
+      "complete_source_literal_in_signed_app_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/subsurface.wgsl",
+      "sha256": "49125c56e0371d3eded0302d5c6f786cf5ae4942eb9671a0630d9f9fc8f2db0a",
+      "equals_build_commit": true,
+      "complete_source_literal_in_signed_app_binary": true
+    }
+  ]
+}

@@ -17,13 +17,14 @@ C0已在`e2fb532c`提交并收束V06a2.1，UI/能力说明与错误反馈由`5ba
 
 ## 2026-10-18 用户实施顺序与当前所在位置
 
-当前仍在第一项缺陷修复的收尾。原五项已在main `9649448f`之上的
+第一项缺陷修复已完成阶段性收尾。原五项已在main `9649448f`之上的
 `codex/pathtrace-audit-fixes`修复并提交，随后按追加授权修复极小几何及阴影端点；
-尚未把后续正式产品入口计为本轮新增完成。
+最终生产源码为`5e417e81`；按用户要求到第一项结束，第2–6项留待后续，
+不把已有基础能力计为本轮新增产品入口。
 
 | 顺序 | 范围 | 本次核对状态 |
 | --- | --- | --- |
-| 1 | 五项缺陷，先守住高级材质动态更新与编辑恢复 | 原五项完成；Aniso/闭介质危险更新明确要求重新prepare，普通Opaque保留；Native/Web输入恢复、Undo/Redo和保存重开通过。极小几何修复已验收；阴影端点E5核心门通过，最终包与共享回归收尾中。 |
+| 1 | 五项缺陷，先守住高级材质动态更新与编辑恢复 | 已阶段性完成。原五项完成；Aniso/闭介质危险更新明确要求重新prepare，普通Opaque保留；原五项版本Native/Web输入恢复、Undo/Redo和保存重开通过。极小几何修复已验收；最终阴影端点E5核心门、246项CPU、短回归、32Job SSS及新Native两次64SPP Trace/重开通过。历史RGB零ULP门6/8对失败按20处旧自遮挡兼容变化记录；最终Web只复验共享wasm编译。 |
 | 2 | 正式GUI出图、CPU OIDN及Recipe控件 | 正式单Recipe CLI的Job/PNG/EXR/OIDN/取消与收据已有；GUI仍Off预览，无完整文件输出。seed/display/background/filter/denoise控件待接入。 |
 | 3 | 真实glTF扩展、组合/贴图与二次过滤 | IOR/specular/emissive strength等有限映射已有；transmission/clearcoat/volume/anisotropy正式映射、高级maps/组合与secondary/shadow/emitter footprint待补。 |
 | 4 | Model/Material/Scene Trace与同镜头Compare | 正式Trace仅Recipe；三类视口、Compare及旧图身份、Draft、拾取/Gizmo、交互失效链待接入。 |

@@ -1,0 +1,16 @@
+{
+  "production_commit": "5e417e81adacf9e6bc87f62dc775cd5c7603574d",
+  "cases": 32,
+  "by_abi": {
+    "Compact4": 16,
+    "Extended8": 16
+  },
+  "samples_per_pixel": 256,
+  "all_32_sample_diagnostics_match": true,
+  "error_scopes_empty": true,
+  "original_failures_empty": true,
+  "all_gates_and_abi_exact_comparison": "passed in unmodified test; exit0",
+  "performance_comparison": false,
+  "summary_sha256": "4ab2a755780780eec3248fca9f139f19be5551cbdd13d2aa91320b29bda729f0",
+  "execution_receipt": "e5-final-sss-nee.json"
+}

@@ -1,0 +1,24 @@
+{
+  "label": "e5-final-historical-events",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "actual_legacy_visibility_clones_and_bounded_endpoint_events",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 294.278657913208,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e5-final-historical-events.log",
+  "sha256": "a0d2a481585e1679d9c1bad6467f95a7b24a6b7eeb81c114c1f7b5e995ec9ddc",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

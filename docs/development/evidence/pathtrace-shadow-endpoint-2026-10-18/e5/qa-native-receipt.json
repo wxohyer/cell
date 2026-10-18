@@ -1,0 +1,23 @@
+{
+  "source_commit": "5e417e81",
+  "app": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/native-world-final/Cell Wide Emitter Final.app",
+  "project": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/WideEmitterAudit.cell",
+  "recipe": "New Render Recipe.cellrenderrecipe",
+  "first_trace_spp": 64,
+  "reopen_trace_spp": 64,
+  "clean": true,
+  "settings": {
+    "width": 64,
+    "height": 64,
+    "spp": 64,
+    "model": "Imported Model",
+    "environment": "None",
+    "ev": 0
+  },
+  "files": {
+    "qa-native-final.png": "cd913cdb1fc0bd876f567b99d72dbd22b6896a4a8ab9a372d7338e3e5fb6bf10",
+    "qa-native-final-ax.txt": "bcf9300e2b476e5f908969e66dd6cde1471316012fadeb211618f12feadea2d8",
+    "qa-native-final-reopen.png": "eacf4b76017446cf0a79f1a23e0cd73015c35511345579a028fc4b51428c7b96",
+    "qa-native-final-reopen-ax.txt": "bcf9300e2b476e5f908969e66dd6cde1471316012fadeb211618f12feadea2d8"
+  }
+}

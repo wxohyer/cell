@@ -1,0 +1,12 @@
+{
+  "label": "e5-archived-docs",
+  "command": [
+    "python3",
+    "scripts/check_docs.py"
+  ],
+  "exit_code": 0,
+  "seconds": 0.6751699447631836,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e5-archived-docs.log",
+  "sha256": "67dcc4666689d3db28c4d80b7bad85b201828fb4592e1f02944190274a51df1e",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

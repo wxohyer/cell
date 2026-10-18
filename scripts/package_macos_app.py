@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -285,6 +286,12 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
         metadata = stage / BUILD_METADATA
         metadata.write_text(json.dumps(build, indent=2, ensure_ascii=False) + '\n')
         signer(stage)
+        # Updates preserve unrelated directory metadata, including the previous
+        # app root's timestamp. Publish a fresh root modification time after all
+        # nested writes so package-size observers can invalidate that aggregate.
+        # Only staging changes; verification/publication failure keeps the old app.
+        root_metadata = stage.stat()
+        os.utime(stage, ns=(root_metadata.st_atime_ns, time.time_ns()))
         checked_tree(stage)
         verifier(stage)
         if old is not None:

@@ -70,7 +70,9 @@ Native实际打开EngineLesson、运行Main.eui、显示中文与模型、点击
 `--update` 仅接受本 checkout 生成、有开发身份记录且 Bundle ID／Executable 相同的包。
 无身份记录的旧脚本产物和其它应用会拒绝更新，应选择新的 `--output` 目录。
 Bundle 本身及内部的 symlink／特殊文件也会拒绝。脚本暂存并签名验证后通过 macOS 原子目录
-交换发布；未受管普通文件保留内容、inode 与元数据，已有包在构建或签名失败时保持原状。
+交换发布；未受管普通文件保留内容、inode 与元数据。新包全部内容与签名完成后，仅更新
+暂存应用包根目录的修改时间，再校验和发布；保留旧根日期可能使包级聚合观察者继续显示旧统计。
+未受管子目录的时间等元数据继续保留，已有包在构建、签名或最终校验失败时保持原状。
 并发修改检测到后拒绝发布。打包锁的 PID 位于同级 `.Cell Editor.app.package.lock/owner.json`；
 中断留下的锁需在确认对应打包进程结束后移除。
 
@@ -96,6 +98,11 @@ python3 scripts/package_macos_app.py cell_editor --update --offline \
 每个包的 `Contents/Resources/cell-dev-build.json` 记录 source path、Git HEAD／dirty、profile、
 Bundle ID 和 `source_binary_sha256`。该 hash 明确对应本次复制的 Cargo 产物、位于打包签名前；
 签名会改变 Mach-O 字节，因此不把签名后整个二进制的 hash 写回已封印资源形成自引用。
+体积比较应同时记录逐文件逻辑字节、磁盘分配字节、可执行文件／helper／资源组成，以及
+profile、实际覆盖参数和源码标识。Finder 的应用包根聚合读数可能与其 `Contents` 子树和逐文件
+统计不一致；遇到矛盾保留原始读数，不仅根据 Finder 根目录日期判断包版本，也不将 Debug QA
+包与优化 Release 包直接比较。窗口、项目运行和音画同步仍须独立验收。
+
 新包完整执行 `codesign --verify --strict`；旧包更新前验证代码和 Info 签名及受管资源 hash，
 允许用户增加无关资源文件。此开发包使用临时 ad-hoc 签名，未执行发行公证。
 

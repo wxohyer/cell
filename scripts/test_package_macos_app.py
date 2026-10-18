@@ -198,6 +198,53 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(package.PackagingError, 'target/dev-app-bundles'):
             self.publish(update=True)
 
+    def test_update_refreshes_only_app_root_time_and_preserves_user_metadata(self):
+        self.publish()
+        user_directory = self.bundle / 'Contents/Resources/user-data'
+        user_directory.mkdir()
+        user = user_directory / 'notes.txt'
+        user.write_text('keep user metadata')
+        previous_time = 1_600_000_000_000_000_000
+        for path in [user, user_directory, self.bundle]:
+            os.utime(path, ns=(previous_time, previous_time))
+        user_inode = user.stat().st_ino
+        user_mode = user.stat().st_mode
+        self.binary.write_bytes(b'a larger replacement executable')
+
+        def verify(stage):
+            self.assertGreater(stage.stat().st_mtime_ns, previous_time)
+            staged_user = stage / 'Contents/Resources/user-data/notes.txt'
+            self.assertEqual(staged_user.stat().st_ino, user_inode)
+            self.assertEqual(staged_user.stat().st_mtime_ns, previous_time)
+            self.assertEqual(staged_user.parent.stat().st_mtime_ns, previous_time)
+            self.assertEqual(self.bundle.stat().st_mtime_ns, previous_time,
+                             'refresh must not touch the old app before atomic publication')
+
+        self.publish(update=True, verifier=verify)
+        self.assertGreater(self.bundle.stat().st_mtime_ns, previous_time)
+        self.assertEqual(user.stat().st_ino, user_inode)
+        self.assertEqual(user.stat().st_mode, user_mode)
+        self.assertEqual(user.stat().st_mtime_ns, previous_time)
+        self.assertEqual(user_directory.stat().st_mtime_ns, previous_time)
+        self.assertEqual(user.read_text(), 'keep user metadata')
+
+    def test_failed_verification_after_root_refresh_preserves_old_tree(self):
+        self.publish()
+        previous_time = 1_600_000_000_000_000_000
+        os.utime(self.bundle, ns=(previous_time, previous_time))
+        before = package.fingerprint(self.bundle)
+        self.binary.write_bytes(b'candidate that must not be published')
+
+        def fail(stage):
+            self.assertGreater(stage.stat().st_mtime_ns, previous_time)
+            raise package.PackagingError('injected verification failure after root refresh')
+
+        with self.assertRaisesRegex(package.PackagingError, 'after root refresh'):
+            self.publish(update=True, verifier=fail)
+        self.assertEqual(package.fingerprint(self.bundle), before)
+        self.assertEqual(list(self.root.glob('.*.stage-*')), [])
+        self.assertFalse((self.root / '.Cell Editor.app.package.lock').exists())
+
     def test_foreign_identity_or_source_checkout_is_refused(self):
         self.publish()
         for key, value in [('CFBundleIdentifier', 'foreign.app'), ('CFBundleExecutable', 'other')]:

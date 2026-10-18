@@ -1,0 +1,29 @@
+{
+  "head": "538650fa67998ccdbc4c4ced71d13b6547489a64",
+  "branch": "codex/pathtrace-audit-fixes",
+  "production_sha256": {
+    "render/src/pathtrace/shaders/clearcoat_rough_pair.wgsl": "496ced92691b45100b5e40cbb7e62b09aa0448640ecc71a52752ce1dca951115",
+    "render/src/pathtrace/shaders/types.wgsl": "3a1f0003cefc8de589910656d58974576300753fa197babdd2316b5600f67de3",
+    "render/src/pathtrace/shaders/clearcoat_smooth.wgsl": "4f6b800f1730b8e0fab34dd99d94f338eb06921e65aa84f019fec806a53aa4eb",
+    "render/src/pathtrace/shaders/bindings_compact4.wgsl": "ff2258efaee1a6e180db62f1cea001eaaef3e4c80ee1acc16fe420adcd6ebc7d",
+    "render/src/pathtrace/shaders/solid_integrate.wgsl": "1b01db6551fec9fe29bbc2aeae06a81545ad23fdfb27f8b2ec7cfe848020b641",
+    "render/src/pathtrace/shaders/clearcoat_pbr_rough.wgsl": "64871b9a8713521b1e6967bd9f28df4548b64b5b4d75f02b023cf3d2796cf406",
+    "render/src/pathtrace/shaders/resolve.wgsl": "5051f3af7a891bf7d752e5b94d67585edb14d1d150498c6a13921f657d9e184c",
+    "render/src/pathtrace/shaders/clearcoat_integrate.wgsl": "7070743f5e7518c4809de900bc8b772161c660119b848585489b41e623d92dba",
+    "render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl": "37ff41a01e433d9e97255f36ccea49f425655f20d8c524cf53a383d349742681",
+    "render/src/pathtrace/shaders/trace.wgsl": "8f63b98809dff04138f4913783b9f8e98fea4512c381cde5fcd309d35ab02b55",
+    "render/src/pathtrace/shaders/bindings_extended8.wgsl": "5ecb6df8e92eb331972f674ae48ea6a1d8ce478ee9332267c24f04eda35a272d",
+    "render/src/pathtrace/shaders/clearcoat_rough_dot.wgsl": "4dd71ff9e5c390b7bf76fcaa56e259c6d1d7085305234e38a6088ffc384898cc",
+    "render/src/pathtrace/shaders/thin_optical_paths.wgsl": "e08b73ca467a892675d68de44f595cd347708ac2ff01284c2111f0f4243e61cf",
+    "render/src/pathtrace/shaders/solid_bsdf.wgsl": "695282f0c68efb22a04e747a8d4267ef2bce69fbbb86010e464ea2ef4ae21e2e",
+    "render/src/pathtrace/shaders/subsurface.wgsl": "6fe4df5255f6510d77ed538c30999b1f18880a07fb95c3fb63acd7f45f02e019",
+    "render/src/pathtrace/shaders/sheen.wgsl": "2db9ad2d0878db5b7cb91dc98b12cb6d0e2dbe334258699c20d8c775a9ca55d9",
+    "render/src/pathtrace/shaders/thin_bsdf.wgsl": "785dafd1df02bf49a9af9e5106726095b9a848c7cfe2f24dd76fad79f81d2921",
+    "render/src/pathtrace/shaders/bsdf.wgsl": "2ae66792d746c6d960b54ba4c72b3ab80c0170d298fc7f98517ca58f8e1ee503",
+    "render/src/pathtrace/shaders/normal_filter.wgsl": "a55e1b118a0c8abeace223abfd318cc3af9665eb2a64ccb6492c55125d9dfcd5",
+    "render/src/pathtrace/shaders/sampling.wgsl": "6ddd10ce2e11e020e8f924333801e61fdc6bd808aa6106a61723255246d78fe0",
+    "render/src/pathtrace/shaders/clearcoat_lambert_rough.wgsl": "68c9b926b9c077f4263ddcb019955f305af55a3ff0131609850c313ddec95543",
+    "render/src/pathtrace/shaders/thin_transmission.wgsl": "404815c926eb9fc52af2cb554aac552ec44a7777009fe9202387cbe4e04feb1c",
+    "render/src/pathtrace/shaders/solid_precision.wgsl": "18de37b08ff5b8bc7f37b0822ccf4740e3cbd4b7848040d159e9d434add54549"
+  }
+}

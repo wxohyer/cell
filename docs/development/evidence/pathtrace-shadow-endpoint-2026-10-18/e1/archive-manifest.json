@@ -1,0 +1,26 @@
+{
+  "Compact4-blocker1-depth1.png": {
+    "sha256": "cde9d45c03c92ad3429a03037182acc45f4c1ad492e513c57b905a3c836e97de",
+    "bytes": 218
+  },
+  "qa-core-before-corrected.log": {
+    "sha256": "f17f007d495142b85af3fa3734aab9716b3f183210eb220bb65adef98fee3c07",
+    "bytes": 4184
+  },
+  "capture.txt": {
+    "sha256": "944ebbc4da80cb37bad4fa2e1faf67abb8250279adaf4fa2eebc7195cf5927e0",
+    "bytes": 3953
+  },
+  "baseline.json": {
+    "sha256": "3df8a021e60ba2de8355d54c7839e717c8c9650a26665475b46f2ef13e9006fd",
+    "bytes": 2974
+  },
+  "Compact4-blocker0-depth1.png": {
+    "sha256": "bfdcea225f1e44e9fef979f888700dc05c0555d1ac88eeb91cd4d5e452405008",
+    "bytes": 2994
+  },
+  "qa-core-before-corrected.json": {
+    "sha256": "6236845a9d0bcfa482210fd5d884caca82e7ddf5e1a45fded144e6a7979e6a34",
+    "bytes": 417
+  }
+}

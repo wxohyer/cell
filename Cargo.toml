@@ -19,6 +19,7 @@ members = [
     "blueprint_function_macros",
     "blueprint_function_wasm",
     "runtime",
+    "editor/blueprint_compiler",
     "editor/blueprint",
     "editor/ui",
     "editor/scene",
@@ -70,6 +71,7 @@ wasm-bindgen-futures = "0.4"
 libloading = "=0.8.9"
 blueprint = { path = "blueprint" }
 cell_runtime = { path = "runtime" }
+blueprint_compiler = { path = "editor/blueprint_compiler" }
 blueprint_definition = { path = "blueprint_definition" }
 cell_blueprint_function = { path = "blueprint_function" }
 cell_blueprint_function_macros = { path = "blueprint_function_macros" }

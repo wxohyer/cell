@@ -7,6 +7,7 @@ edition = "2024"
 memory-first-authoring = ["cell_project/memory-first-authoring"]
 
 [dependencies]
+blueprint_compiler = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_blueprint_function = { workspace = true, default-features = false }
 cell_blueprint_function_wasm = { workspace = true }

@@ -1,0 +1,12 @@
+[package]
+name = "blueprint_compiler"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+blueprint = { path = "../../blueprint" }
+blueprint_definition = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+
+[dev-dependencies]
+cell_id = { workspace = true, features = ["system-generator"] }

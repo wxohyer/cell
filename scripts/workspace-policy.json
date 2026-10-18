@@ -103,7 +103,8 @@
       "math",
       "cell_blueprint_function_wasm",
       "cell_storage",
-      "cell_blueprint_function"
+      "cell_blueprint_function",
+      "blueprint_compiler"
     ],
     "editor_ui_shared": [
       "eui",
@@ -263,6 +264,11 @@
     "cell_blueprint_function_wasm": [
       "blueprint_definition",
       "cell_blueprint_function"
+    ],
+    "blueprint_compiler": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_blueprint_function"
     ]
   },
   "exceptions": [
@@ -349,6 +355,13 @@
       "kind": "dev",
       "target": null,
       "reason": "Scene binding Project Command tests compute exact callable contract digests with the canonical SDK; test-only edge avoids a parallel hash implementation and does not add a Scene editor production SDK dependency."
+    },
+    {
+      "source": "blueprint_compiler",
+      "destination": "cell_id",
+      "kind": "dev",
+      "target": null,
+      "reason": "Pure compiler fixtures use deterministic typed identity generation without adding Project or editor dependencies."
     }
   ],
   "edge_reasons": {
@@ -360,7 +373,9 @@
     "blueprint_editor -> cell_blueprint_function_wasm": "Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.",
     "blueprint_editor -> cell_storage": "Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.",
     "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.",
-    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring."
+    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring.",
+    "blueprint_compiler -> blueprint": "Pure author-to-program conversion uses the single VM program contract without Project, Widget or live host reads.",
+    "blueprint_editor -> blueprint_compiler": "Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation."
   },
   "feature_edges": [
     {

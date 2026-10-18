@@ -499,6 +499,7 @@ dependencies = [
 name = "blueprint_editor"
 version = "0.1.0"
 dependencies = [
+ "blueprint_compiler",
  "blueprint",
  "blueprint_definition",
  "cell_blueprint_function",
@@ -6520,4 +6521,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
+]
+
+[[package]]
+name = "blueprint_compiler"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_definition",
+ "cell_blueprint_function",
+ "cell_id",
 ]

@@ -2207,7 +2207,7 @@ mod stock_catalog_tests {
         assert_eq!(
             seek.inputs
                 .iter()
-                .map(|p| (p.name.as_str(), p.ty))
+                .map(|p| (p.name.as_str(), p.ty.clone()))
                 .collect::<Vec<_>>(),
             vec![("target", ValueType::Handle), ("time", ValueType::Float)]
         );
@@ -2221,7 +2221,7 @@ mod stock_catalog_tests {
             query
                 .outputs
                 .iter()
-                .map(|p| (p.name.as_str(), p.ty))
+                .map(|p| (p.name.as_str(), p.ty.clone()))
                 .collect::<Vec<_>>(),
             vec![
                 ("seconds", ValueType::Float),

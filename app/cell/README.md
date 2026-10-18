@@ -4,6 +4,14 @@
 [`cell_editor`](../cell_editor/README.md) 编辑器并列。
 目标类似游戏引擎打包后的播放器：加载发布时已剔除编辑信息的项目，执行其运行内容。
 
+待评审的[跨平台运行器与发布格式设计](../../docs/architecture/cell-player-and-release-design.md)
+覆盖发布文件播放、与项目捆绑分发和 WASM 网页嵌入；
+[分阶段重构计划](../../docs/development/cell-player-refactor-plan.md)列出模块迁移与验收顺序。
+这两份文档是提案，尚未开始实现。
+
+本版渲染范围已明确为光栅。`pathtrace` 仅保留未来能力占位，不接入光追执行、OIDN、
+光追资源准备或发行依赖；Native、项目独立应用和 Web 均遵守这一范围。
+
 ## 当前状态
 
 当前仅提供空的 Rust 可执行包、工作区注册和启动入口。启动打印骨架提示后退出；

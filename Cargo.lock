@@ -993,6 +993,8 @@ dependencies = [
  "cell_storage",
  "db",
  "pollster",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

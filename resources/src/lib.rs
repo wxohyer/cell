@@ -9,6 +9,19 @@ pub mod managed_source_admission;
 mod prepared_resources;
 pub mod read_port;
 pub mod resource_cache;
+pub mod scene;
+pub mod scene_picking;
 
 pub use error::{ResourceError, ResourceErrorCode};
 pub use prepared_resources::PreparedResources;
+
+mod runtime_identity;
+pub use runtime_identity::{RuntimeAssetKey, RuntimeEntryKind};
+
+pub mod scene_release;
+
+pub mod scene_effects;
+
+pub mod runtime_source;
+
+pub mod scene_budget;

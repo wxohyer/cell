@@ -1359,6 +1359,23 @@
         }
       ],
       "decode_policy": "bounded_unique_object_current_UI_runtime_only_tree_no_author_attachment; strict_nodes_public_slots_and_finite_values; nonempty_author_constructor_cache_rejected_values_only_in_compiled_instance_binding_plans; generic_exact_resource_references_verified_by_package_callback; EUI_widget_CSS_and_slot_semantics_use_single_shared_lowering"
+    },
+    {
+      "schema_id": "cell.raw_runtime_source",
+      "schema_version": 1,
+      "owner": "resources/src/runtime_source.rs",
+      "type": "RawRuntimeSource",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RAW_RUNTIME_SOURCE_SCHEMA_ID",
+      "version_constant": "RAW_RUNTIME_SOURCE_SCHEMA_VERSION",
+      "constant_source": "resources/src/runtime_source.rs",
+      "codec_sources": [
+        "resources/src/runtime_source.rs",
+        "three_d/src/bounded_json.rs"
+      ],
+      "decode_policy": "domain_neutral_ordered_raw_source_descriptor; strict_current_schema_no_paths_editor_or_execution_authority; shared_preallocation_duplicate_key_depth_string_item_parts_JSON_gate; source128MiB_part16MiB_parts128_descriptor64KiB_supported_bounds_can_only_tighten; exact_order_lengths_each_decoded_SHA256_and_whole_source_SHA256_before_domain_decode; caller_charges_retained_parts_plus_assembly_and_decoder_total_CPU"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1869,6 +1886,11 @@
       "owner": "ui/src/runtime_codec.rs",
       "format": "cell.ui_runtime",
       "policy": "encode_runtime bounded writer and decode_runtime bounded recursive strict JSON check_then_RuntimeWire; root/nodes/styles/public_slots retain visible result while omitting author Blueprint attachment; encode_and_decode_reject_nonempty_author_constructor_cache_and_use_only_separate_compiled_instance_plans; validate_runtime_references may run before_cache_removal_and_enumerates_every_instance_and_constructor_endpoint against package exact resource callback; shared UiTree EUI schema validation remains required at publish/player boundary"
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "format": "cell.raw_runtime_source",
+      "policy": "for_bytes/validate preserve explicit_domain_format_and_business_order_part_tuples; encode/decode uses same_strict_3D_bounded_json_gate_no_second_parser; assemble_parts verifies all parts before contiguous allocation_then_whole_source_hash_and_cancellation; limits_do_not_override_container_VM_Bytes_or_total_CPU_budgets; small_and_large_sources_share_one_path"
     }
   ],
   "serialization_boundary_audit": [
@@ -5196,6 +5218,34 @@
       "review": "owned_envelope_codec; bounded strict current UI runtime tree with unique maps, exact constructor-source callback validation and no author behavior attachment; widget/style/slot semantics retain shared EUI adapter gate",
       "families": [
         "cell.ui_runtime"
+      ]
+    },
+    {
+      "owner": "resources/src/scene_budget.rs",
+      "function": "descriptor",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_ephemeral_source_budget_measurement; sole shared SceneSourceBudget descriptor cost serializes existing sealed domain values only for retained allocation admission, no alternate storage or domain envelope; Player Host and Native prepare delegate to same accounting implementation",
+      "families": []
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_raw_runtime_source_envelope; bounded ordered source metadata with exact SHA256/len tuples, explicit domain format, strict current schema and shared preallocation duplicate-key budget gate; bytes remain separate container payload parts, no author path or execution grant",
+      "families": [
+        "cell.raw_runtime_source"
+      ]
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_raw_runtime_source_envelope; bounded ordered source metadata with exact SHA256/len tuples, explicit domain format, strict current schema and shared preallocation duplicate-key budget gate; bytes remain separate container payload parts, no author path or execution grant",
+      "families": [
+        "cell.raw_runtime_source"
       ]
     }
   ]

@@ -81,3 +81,18 @@ require their own layout admission. Allocator/platform runtime storage is not
 process RSS coverage. This foundation does not change cache defaults, payload
 ownership, Project permission/history or any renderer Missing condition; loader,
 public escaped Arc and callback lifetimes still need their actual integration.
+
+## Neutral runtime inputs
+
+`scene::SceneRuntimeSnapshot` provides immutable Scene/Prefab runtime data without
+author revisions or ProjectSession authority. `scene_picking` and `scene_effects`
+provide reusable pure queries; `scene_budget::SceneSourceBudget` charges exact
+retained source identities across a run. Cache and source admission remain separate
+from process or GPU memory measurements.
+
+`runtime_source` defines the strict `cell.raw_runtime_source` v1 ordered-part
+envelope. It validates lengths, per-part and whole-content hashes and bounded JSON
+before domain decoding. `scene_release` prepares checked Scene/Prefab descriptors
+and exact payloads through the shared CPU cache. These checks do not grant execution
+permission. Caller migration and actual platform evidence are tracked in the
+[implementation record](../docs/development/cell-player-implementation-progress.md).

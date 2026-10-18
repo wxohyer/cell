@@ -1,0 +1,8 @@
+Production emissive_pdf; fixture record adapters, no PreparedScene ABI claim. One world-area2 triangle at distance1, normal-Z, choose probability1 => PDF0.5. BSDF pdf1/PI.
+Compact4-reference: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+Compact4-binary-tiny: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+Compact4-decimal-tiny: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+Extended8-reference: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+Extended8-binary-tiny: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+Extended8-decimal-tiny: pdf=0.5 positive_bsdf_emission_MIS_weight=0.28840044 expected_pdf=0.5 expected_weight=0.288400439142001
+failures=[]

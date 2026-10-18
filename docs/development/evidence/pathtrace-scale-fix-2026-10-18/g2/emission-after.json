@@ -1,0 +1,24 @@
+{
+  "label": "emission-after",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_scaled_emission",
+    "--",
+    "--include-ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 15.410607099533081,
+  "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/emission-after.log",
+  "sha256": "096b3368e6a05aa4f6e97e963fd2dfe0388a7f0679de31a20706a8818f0491fd",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

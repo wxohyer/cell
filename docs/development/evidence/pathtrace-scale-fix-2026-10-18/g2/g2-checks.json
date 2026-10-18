@@ -1,0 +1,46 @@
+[
+  {
+    "name": "fmt",
+    "command": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/g2-fmt.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "docs",
+    "command": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/g2-docs.log",
+    "sha256": "978b627bc726540bde41630f56ce5baf9ee3c664fba534588c98e29da26d1cd2"
+  },
+  {
+    "name": "deps",
+    "command": [
+      "python3",
+      "scripts/workspace_dependencies.py",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/g2-deps.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "diff",
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18/g2-diff.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

@@ -1,0 +1,22 @@
+32x32 SPP8 seed137 non-emissive triangle; directional light only; no authored normals
+Compact4-beauty-reference: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Compact4-beauty-binary-tiny: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Compact4-beauty-binary-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Compact4-beauty-decimal-tiny: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Compact4-beauty-decimal-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Compact4-surface-normal-reference: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Compact4-surface-normal-binary-tiny: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Compact4-surface-normal-binary-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Compact4-surface-normal-decimal-tiny: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Compact4-surface-normal-decimal-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Extended8-beauty-reference: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Extended8-beauty-binary-tiny: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Extended8-beauty-binary-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Extended8-beauty-decimal-tiny: mean=[0.04090779422040214, 0.04602126964709896, 0.04090779422040214] finite=true invalid=0 diagnostic=0x0
+Extended8-beauty-decimal-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Extended8-surface-normal-reference: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Extended8-surface-normal-binary-tiny: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Extended8-surface-normal-binary-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+Extended8-surface-normal-decimal-tiny: mean=[0.16064453125, 0.16064453125, 0.3212890625] finite=true invalid=0 diagnostic=0x0
+Extended8-surface-normal-decimal-tiny: scale max_rgba_delta=0e0 relative_l1=0e0
+failures=[]

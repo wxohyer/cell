@@ -1,0 +1,5 @@
+original analytic mirror gate: 64x64 64SPP seed0 metal1 rough0 base [.3,.6,.9] unit-white HDR ortho [0,0,2] toward0 no denoise; expected decimal f64 [.3,.6,.9], unchanged maxAbs<=3e-7. Core fixture, no claim of author Project/Blender producer validation.
+Compact4: maxAbs=2.384185793236071e-8 limit=3e-7 expected_f64=[0.3, 0.6, 0.9] first_actual=[0.3, 0.6, 0.9, 1.0] alpha_one=true samples64=true nonfinite=false invalid=0 diagnostics=0x0 producer_shader_sha256=cc218e6afff9bd6342f8b5f90f3b43aaef5f98a5eca4aea7f585178e8e75956b
+Extended8: maxAbs=2.384185793236071e-8 limit=3e-7 expected_f64=[0.3, 0.6, 0.9] first_actual=[0.3, 0.6, 0.9, 1.0] alpha_one=true samples64=true nonfinite=false invalid=0 diagnostics=0x0 producer_shader_sha256=d7c9ef6543fcfe68782b13e361afae2a6a587c6d6e4a5e5bba6e4853431ba24d
+two_ABI_exact_RGBA=true
+failures=[]

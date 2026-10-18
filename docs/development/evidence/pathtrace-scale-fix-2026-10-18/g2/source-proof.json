@@ -1,0 +1,5 @@
+{
+  "render/src/pathtrace/shaders/trace.wgsl": "1ec30c380624a0f1a86168c734d55c61e00b7d6201672be32b04e8f2a0713f86",
+  "render/src/pathtrace/shaders/solid_integrate.wgsl": "1b01db6551fec9fe29bbc2aeae06a81545ad23fdfb27f8b2ec7cfe848020b641",
+  "render/tests/pathtrace_scaled_emission.rs": "b69fe97a1a6c01967f8ce342b7a105785f948a548863bf7de45eb41134595517"
+}

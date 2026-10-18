@@ -531,7 +531,7 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
         let root=sqrt(u.z);let bary=vec2<f32>(1.0-root,u.w*root);
         light_position=light.p0.xyz*(1.0-bary.x-bary.y)+light.p1.xyz*bary.x+light.p2.xyz*bary.y;
         let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
-        normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
+        normal=geometric_normal(inst,tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
         double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz;
         // Directional fiber attenuation must also affect sampled emission.
         // Reuse the same complete normal/texture evaluation as a BSDF hit.
@@ -565,7 +565,7 @@ fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
         let light=load_light(index);
             var normal:vec3<f32>;var double_sided=false;
             if hit.kind==2u {normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));}
-            else {let tri=triangles[hit.triangle];let inst=load_instance(hit.instance);normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));double_sided=load_material(inst.header.y).flags.x!=0u;}
+            else {let tri=triangles[hit.triangle];let inst=load_instance(hit.instance);normal=geometric_normal(inst,tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);double_sided=load_material(inst.header.y).flags.x!=0u;}
             var cosine=dot(normal,-ray.direction);if double_sided {cosine=abs(cosine);}
             if cosine<=0.0 {return 0.0;}
             return light_probability(index)*hit.distance*hit.distance/max(light.emission.w*cosine,1e-20);

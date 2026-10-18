@@ -1,0 +1,82 @@
+{
+  "Compact4-depth2-decimal-tiny.png": {
+    "bytes": 2199,
+    "sha256": "53cbab0f1001847166225a192e440ec3e634a3df58c77e7ef756d605d4d5eff5"
+  },
+  "Compact4-depth2-reference.png": {
+    "bytes": 2199,
+    "sha256": "53cbab0f1001847166225a192e440ec3e634a3df58c77e7ef756d605d4d5eff5"
+  },
+  "emission-after.json": {
+    "bytes": 561,
+    "sha256": "143d50327afe305d87b81302ffe12a84930547abe7b6c7255e63e41f0e2da85b"
+  },
+  "emission-after.log": {
+    "bytes": 3879,
+    "sha256": "096b3368e6a05aa4f6e97e963fd2dfe0388a7f0679de31a20706a8818f0491fd"
+  },
+  "emission-before-qualified.json": {
+    "bytes": 585,
+    "sha256": "3108844d4c1d7de7a20ab53de4001b797f01d64090970a09d63483cd3f8b7003"
+  },
+  "emission-before-qualified.log": {
+    "bytes": 5531,
+    "sha256": "b850774ec300e2b7fb1709895e6be3f79f8cfc6265271849cdb5525490886589"
+  },
+  "emission-before.json": {
+    "bytes": 564,
+    "sha256": "cb04368a17197e4117249e2961748e4323a7f1156e851fd8db3283866349e4c9"
+  },
+  "emission-before.log": {
+    "bytes": 6889,
+    "sha256": "28a765d30402259f37b4005ecc72767e39854715c8f3ce8c44951ba804baf95f"
+  },
+  "emission-fixture-diagnosis.md": {
+    "bytes": 3275,
+    "sha256": "f2cedc8f58f00702c3f5fed436c6bfbde563f73bf54df6273a7795b0ca472596"
+  },
+  "g2-checks.json": {
+    "bytes": 1166,
+    "sha256": "a1eccbfee261783442ebf642ea72a8e863d3e789ba0d6b9705a8954003d627d5"
+  },
+  "g2-deps.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "g2-diff.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "g2-docs.log": {
+    "bytes": 50,
+    "sha256": "978b627bc726540bde41630f56ce5baf9ee3c664fba534588c98e29da26d1cd2"
+  },
+  "g2-fmt.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "mesh-emitter.txt": {
+    "bytes": 2554,
+    "sha256": "d05a7a6bcc5e50621e9773c1891d23e0f7d5eefe89f32f0fc7d53a0b3bc6271b"
+  },
+  "nonemissive.txt": {
+    "bytes": 2254,
+    "sha256": "04a2ac9e43390297bfe3fc80fcad44468ad42ccbdc8ab83d1e3e0a6f9de99aa5"
+  },
+  "original-mirror-gate.txt": {
+    "bytes": 836,
+    "sha256": "731c783afa58f0293b1cc64025e0c9a8fe49da3c6c23e11d9cb2e64b53c11977"
+  },
+  "pdf-probe.txt": {
+    "bytes": 941,
+    "sha256": "13821bdb035f53471a0ba3c7e97c041bbf3f6c1b241060d1f013559f8a67f8f7"
+  },
+  "scaled-emission-test-plan.md": {
+    "bytes": 4619,
+    "sha256": "4b851918aeb1f4cde25ad8add42d8429de19dbddd8f2842a42754a9f3bf2dbdd"
+  },
+  "source-proof.json": {
+    "bytes": 354,
+    "sha256": "125d416f59b615e192d42781bdf9ea297a86224389d527c7dc41bd3fa3078e99"
+  }
+}

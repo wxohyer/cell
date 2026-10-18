@@ -10,7 +10,7 @@
 | 阶段 | 范围 | 状态 |
 | --- | --- | --- |
 | G1 | 普通/闭介质求交、几何法线、UV微分尺度处理 | 普通真实20图及91数值案例通过；闭介质整场景在G3收尾 |
-| G2 | 发光面采样和命中PDF使用同一几何法线 | 待实施 |
+| G2 | 发光面采样和命中PDF使用同一几何法线 | 两ABI实际NEE/MIS/PDF及原镜面门通过 |
 | G3 | 原数值门、共享Web编译、实际应用和最终证据 | 待验收 |
 
 本机生成物位于 `/Volumes/App/codex/Cell-pathtrace-scale-fix-2026-10-18`，构建复用
@@ -59,3 +59,29 @@ maximum相等和正负t、倾斜/非均匀/镜像；普通案例逐bit等于冻�
 普通参考在独立Lambert目标内。修前记录和后续修复分目录保留。
 
 [G1原始日志、数值读回与源摘要](evidence/pathtrace-scale-fix-2026-10-18/g1/archive-manifest.json)。
+
+## G2 发光采样与PDF
+
+`sample_light`和`emissive_pdf`两处都复用Surface的`geometric_normal`。世界面积、光强、
+CDF/选择概率、随机地址、BSDF、MIS公式及epsilon均未改，避免半修复造成proposal不一致。
+两ABI的mesh emitter场景只由相机后方发光面照亮普通接收面：depth1仅NEE、depth2有
+连续BSDF-hit/MIS，两个估计器1024个像素均实际不同。各尺度12图均通过；二进制表达
+RGBA差0，十进制depth2最大差5.96e-8。无自发光的Surface12图也再次通过。
+
+独立f64面积积分目标RGB约[.221651,.332476,.443302]；depth1实际均值约
+[.221563,.332344,.443125]，depth2约[.221813,.332720,.443626]，保留原2%+2e-4门。
+独立生产PDF探针的全部6行得到PDF=.5、正BSDF端MIS权重=.28840044，修前tiny为0/1。
+探针的record adapters不代表真实ABI，真实Job另行覆盖完整上传与运输。
+
+原镜面参数64²/64SPP/seed0、metal1/rough0/base[.3,.6,.9]/单位白HDR/正交不改，
+两ABI对精确十进制f64的最大误差2.384185793236071e-8，通过原3e-7门；alpha1、
+actual samples64、invalid/diagnostic0，两ABI逐bit相同。该Core重建不冒充原作者项目或
+旧Blender producer验证。全部5项（1CPU解析、4实际GPU）通过。
+
+初版测试发光面半宽2/高度1的普通参考先偏暗约8%，tiny BSDF-only反而接近独立目标。
+源码显示法线偏移起点与固定distance-2epsilon在宽角时可能把光源自身纳入阴影区间；
+该独立候选保留原失败，尚需专门blocker事件复现。正式尺度回归收为半宽1，使最小
+cos=1/sqrt3有明确余量，独立积分同步该几何，原门未放宽。后续应单独修复/验证宽角
+NEE可见性，当前不据本轮通过宣称任意面积光源可见性正确。
+
+[G2修前/修后日志、积分与PDF收据](evidence/pathtrace-scale-fix-2026-10-18/g2/archive-manifest.json)。

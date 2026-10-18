@@ -1,0 +1,12 @@
+{
+  "label": "environment",
+  "command": [
+    "python3",
+    "scripts/check_environment.py"
+  ],
+  "exit_code": 0,
+  "seconds": 1.144956111907959,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/environment.log",
+  "sha256": "46edba60b8dfd5b5b37616694d9aa2c84cddf487291d9843273c91317fa2fe5e",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

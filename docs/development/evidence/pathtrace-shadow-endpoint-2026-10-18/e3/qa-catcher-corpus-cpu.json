@@ -1,0 +1,23 @@
+{
+  "label": "qa-catcher-corpus-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "shadow_endpoint_diagnostic::catcher::source_and_exact_radiometry_fixture_validate_without_gpu",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 8.884618043899536,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-catcher-corpus-cpu.log",
+  "sha256": "ef8292a40a51b76228e6c22bac51eb33103c57cbab007edf0e54760b81b78566",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

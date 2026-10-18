@@ -530,6 +530,13 @@ fn declaration(source: &str, marker: &str) -> String {
 fn pdf_probe_source(abi: TraceAbi) -> String {
     let production = render::pathtrace::shader_sources_for_abi(abi)[0].1;
     let mut source = String::from("const NONE:u32=0xffffffffu;\n");
+    source.push_str(
+        production
+            .lines()
+            .find(|line| line.starts_with("alias ShadowQPoint="))
+            .expect("production Ray endpoint type"),
+    );
+    source.push('\n');
     for name in [
         "Triangle",
         "Instance",

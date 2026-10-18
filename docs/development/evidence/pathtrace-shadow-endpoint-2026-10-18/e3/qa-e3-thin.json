@@ -1,0 +1,25 @@
+{
+  "label": "qa-e3-thin",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_thin_jobs",
+    "positive_thin_jobs_validate_publish_and_retire_actual_gpu",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 12.443920850753784,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e3-thin.log",
+  "sha256": "9bec5557c47f81829b7ab52f57cbcae9aabfe9fa101a4d55c4fb2ab8876e3550",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

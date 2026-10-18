@@ -1,0 +1,21 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+warning: method `tick` is never used
+   --> render/tests/pathtrace_solid_jobs.rs:182:8
+    |
+174 | impl Pump {
+    | --------- method in this implementation
+...
+182 |     fn tick(&mut self, job: &mut RenderJob) -> Result<(), String> {
+    |        ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (test "pathtrace_solid_jobs") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.04s
+     Running tests/pathtrace_solid_jobs.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_solid_jobs-44e7fefc54c7ee78)
+
+running 1 test
+test solid_closed_slab_jobs_two_abis_verified_samples_and_absorption ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 9.04s
+

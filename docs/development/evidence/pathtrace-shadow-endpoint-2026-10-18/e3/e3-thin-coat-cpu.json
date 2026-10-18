@@ -1,0 +1,25 @@
+{
+  "label": "e3-thin-coat-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_thin_jobs",
+    "--test",
+    "pathtrace_clearcoat_jobs",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 4.888778924942017,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e3-thin-coat-cpu.log",
+  "sha256": "e313680bb3ce1c6483a29becd96f44f7b2de4f74f2ef9c8bbf2badd6c56e6cde",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

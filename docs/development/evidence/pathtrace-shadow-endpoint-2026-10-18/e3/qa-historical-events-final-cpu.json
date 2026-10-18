@@ -1,0 +1,23 @@
+{
+  "label": "qa-historical-events-final-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "shadow_endpoint_diagnostic",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 9.110117673873901,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-historical-events-final-cpu.log",
+  "sha256": "c8116adcc2d967fe5a58257675889bf4e5b5dbc96d195191722b1602fd30f8de",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -986,6 +986,11 @@ fn raw(
 }
 #[test]
 #[ignore = "actual old/current compiled trace_main; Root source freeze and exclusive GPU window required"]
+// This frozen compatibility oracle remains unchanged. The 2026-10-18 finite-light
+// visibility fix intentionally corrects self-occluded RGB in cases 0..2; this
+// original gate still fails there. Run shadow_endpoint_diagnostic separately for
+// full Pixel96 replay identity and independent endpoint-event geometry evidence.
+// See docs/development/path-tracing-shadow-endpoint-2026-10-18.md.
 fn old_v4_and_current_integrated_trace_main_full_raw_pixels_are_bitwise_equal() {
     compare_material30_with_current32(false);
 }
@@ -1709,3 +1714,5 @@ fn specialized_opaque_case0_full_raw_actual_gpu() {
         "prototype raw/inputs/stages saved before strict assertions"
     );
 }
+
+mod shadow_endpoint_diagnostic;

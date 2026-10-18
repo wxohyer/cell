@@ -1,0 +1,27 @@
+warning: unused import: `std::fmt::Write`
+ --> render/src/pathtrace/tracer/thin_interval_legacy_raw_tests/shadow_endpoint_diagnostic/catcher.rs:5:5
+  |
+5 | use std::fmt::Write as _;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-2984828c553935e9)
+
+running 1 test
+test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::actual_mesh_catcher_first_seed_logs_blocked_samples_without_changing_canonical_pixels ... 
+thread 'pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::actual_mesh_catcher_first_seed_logs_blocked_samples_without_changing_canonical_pixels' (1111402) panicked at render/src/pathtrace/tracer/thin_interval_legacy_raw_tests/shadow_endpoint_diagnostic/catcher.rs:490:9:
+original nonzero blocked catcher was not reproduced; do not use this run to explain its failure
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::actual_mesh_catcher_first_seed_logs_blocked_samples_without_changing_canonical_pixels
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 513 filtered out; finished in 0.81s
+
+error: test failed, to rerun pass `-p render --lib`

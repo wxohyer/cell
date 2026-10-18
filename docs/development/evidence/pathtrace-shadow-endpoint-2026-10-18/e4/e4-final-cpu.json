@@ -1,0 +1,22 @@
+{
+  "label": "e4-final-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::",
+    "--",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 27.605472087860107,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e4-final-cpu.log",
+  "sha256": "a8add6ffc58bac8a1abed4194d9790a023d2e552817a3d328d10bb52a663685d",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

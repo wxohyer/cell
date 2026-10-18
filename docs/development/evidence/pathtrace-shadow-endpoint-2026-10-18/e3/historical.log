@@ -1,0 +1,20 @@
+    Blocking waiting for file lock on build directory
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.56s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-2984828c553935e9)
+
+running 1 test
+test pathtrace::tracer::thin_interval_legacy_raw_tests::old_v4_and_current_integrated_trace_main_full_raw_pixels_are_bitwise_equal ... 
+thread 'pathtrace::tracer::thin_interval_legacy_raw_tests::old_v4_and_current_integrated_trace_main_full_raw_pixels_are_bitwise_equal' (1042580) panicked at render/src/pathtrace/tracer/thin_interval_legacy_raw_tests.rs:1298:5:
+all old/current raw saved before assertions
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    pathtrace::tracer::thin_interval_legacy_raw_tests::old_v4_and_current_integrated_trace_main_full_raw_pixels_are_bitwise_equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 508 filtered out; finished in 4.91s
+
+error: test failed, to rerun pass `-p render --lib`

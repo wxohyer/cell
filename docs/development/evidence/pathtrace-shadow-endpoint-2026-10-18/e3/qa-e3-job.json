@@ -1,0 +1,23 @@
+{
+  "label": "qa-e3-job",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_job",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 17.628017902374268,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e3-job.log",
+  "sha256": "4af00fd02745c3d5ff7362049bb09c138de8ea109a9a81b22faab60b4ad13b88",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -1,0 +1,106 @@
+{
+  "schema": "subsurface-nee-physical-gates-v1",
+  "baseline_commit": "3df964ac",
+  "absolute_mean_gate": 0.015,
+  "width": 32,
+  "height": 32,
+  "spp": 256,
+  "seed": 83991,
+  "sampling": "Sobol4",
+  "roi": [
+    8,
+    8,
+    24,
+    24
+  ],
+  "white_furnace": {
+    "albedo": 1,
+    "radius": 4,
+    "expected": [
+      1,
+      1,
+      1
+    ],
+    "g": [
+      -0.7,
+      0,
+      0.7
+    ]
+  },
+  "beer": {
+    "thickness": 2,
+    "radius_rgb": [
+      0.6,
+      1.2,
+      2.4
+    ],
+    "expected": "exp(-2/radius)",
+    "partial_weight": 0.5
+  },
+  "point_single_collision": {
+    "albedo": 0.01,
+    "radius": 2,
+    "position": [
+      4,
+      0,
+      0
+    ],
+    "intensity": 1000,
+    "independent_reference": "f64 axial quadrature of camera Tr * sigma_s * (1/4pi) * shadow Tr * intensity/r^2",
+    "maximum_higher_order_bound": "(1000/9)*(0.01^2)/(1-0.01) < 0.015",
+    "support_min": 0.005
+  },
+  "area_and_mesh": {
+    "plane": "x=4",
+    "extent_yz": [
+      -1,
+      1
+    ],
+    "radiance": 100,
+    "support_min": 0.0005,
+    "pair_mean_gate": 0.015
+  },
+  "opaque_blocker_max": 1e-07,
+  "depth_two_or_three_no_remaining_boundary_and_endpoint_support_max": 1e-07,
+  "depth_four_remaining_boundary_and_endpoint_support_min": 0.0005,
+  "nested": "half-scale inner cube; equal index 1 and nonmatching index 1.5",
+  "gpu_gates": [
+    "finite",
+    "nonnegative",
+    "invalid_samples=0",
+    "all sample counts=256",
+    "completed_spp=256",
+    "empty validation/oom/internal/uncaptured errors",
+    "two ABI raw pixel equality"
+  ],
+  "native_note": "The Native 128x128 64 SPP fixture and its quality gate remain unchanged; this separate mathematical test uses 256 SPP.",
+  "production_connection_probe": {
+    "controlled_empty_parameters": "256 zero bytes; misc.w=0 and state.y=0",
+    "medium_count": 1,
+    "owner": 77,
+    "index": 1,
+    "sigma_rgb": [
+      0.5,
+      1,
+      2
+    ],
+    "infinite_distance": "actual FAR; attenuation bits all zero and fault!=0",
+    "finite_distance": 1,
+    "finite_expected": "exp(-sigma), fault=0",
+    "finite_abs_gate": 2e-07,
+    "hg_pdf": {
+      "g": 0.3,
+      "mu": [
+        -1,
+        -0.5,
+        0,
+        0.5,
+        1
+      ],
+      "independent_pdf": "(1-g*g)/(4*pi*(1+g*g-2*g*mu)^(3/2))",
+      "absolute_gate": 2e-07
+    },
+    "abi_gate": "exact raw helper output bytes",
+    "purpose": "Intentional invalid owned-medium escape exercises actual helper fault path, separate from admitted RenderJob scenes."
+  }
+}

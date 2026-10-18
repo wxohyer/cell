@@ -1,0 +1,24 @@
+{
+  "label": "qa-e4-corrected-catcher-gpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "shadow_endpoint_diagnostic::catcher::actual_corrected_mesh_catcher_all_original_seeds_and_abis_keep_zero_blocked_and_integral",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 13.409725904464722,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e4-corrected-catcher-gpu.log",
+  "sha256": "2b94cbd869a714590118f44a5c8ed484ea831fbc5c9d9aa1f301e8ea0431c924",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

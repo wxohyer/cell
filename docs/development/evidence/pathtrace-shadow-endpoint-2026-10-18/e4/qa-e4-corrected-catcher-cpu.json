@@ -1,0 +1,23 @@
+{
+  "label": "qa-e4-corrected-catcher-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "shadow_endpoint_diagnostic::catcher::",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 1.2857882976531982,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e4-corrected-catcher-cpu.log",
+  "sha256": "d8bc78e83bdf0871389f289e970a7633e9e4fe216c18444b6e4e03783970343a",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

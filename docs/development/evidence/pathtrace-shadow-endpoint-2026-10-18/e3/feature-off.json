@@ -1,0 +1,19 @@
+{
+  "label": "feature-off",
+  "command": [
+    "cargo",
+    "check",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--no-default-features",
+    "--lib",
+    "--examples"
+  ],
+  "exit_code": 0,
+  "seconds": 5.497182846069336,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/feature-off.log",
+  "sha256": "a4cf5601cc4a82966ab7a71142f71070921d8383fe69cb6c422346e8fb18f00b",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

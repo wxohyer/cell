@@ -1,0 +1,25 @@
+{
+  "label": "qa-e3-sss-connection",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_subsurface_nee",
+    "actual_connection_fault_and_finite_target_probe_two_abis",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 2.947481155395508,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e3-sss-connection.log",
+  "sha256": "d8f74c37e5371c708d966fcd9ab98698f396b043251e3fb8a427f6a4a7391127",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

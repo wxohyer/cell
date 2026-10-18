@@ -1,0 +1,24 @@
+{
+  "label": "e4-pdf-adapter-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_scaled_emission",
+    "scaled_emissive_pdf_probe_parses_actual_production_functions_for_both_abis",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 3.49692702293396,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e4-pdf-adapter-cpu.log",
+  "sha256": "8e89c914ec3d72f548be8dadcdcb5dbde4b81334e902618e07bfdde68345e927",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

@@ -1,0 +1,25 @@
+{
+  "label": "qa-e4-oneulp-before",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_shadow_endpoint",
+    "exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 6.893699884414673,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e4-oneulp-before.log",
+  "sha256": "2691f13b4d05ae64af7e937d315d4cd3772d99e92a2f5712a4f764cf8736e6e0",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

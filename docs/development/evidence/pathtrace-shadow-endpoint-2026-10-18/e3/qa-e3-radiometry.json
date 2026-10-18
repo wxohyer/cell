@@ -1,0 +1,23 @@
+{
+  "label": "qa-e3-radiometry",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_radiometry",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 17.98953127861023,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e3-radiometry.log",
+  "sha256": "61c675570c8c3139ee4c395dc2f4a3118c27bc3e19d2e790ec7020a328831b77",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

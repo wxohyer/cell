@@ -11,18 +11,40 @@ override CELL_ADVANCED_SURFACE:bool=true;
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
+// Keep the named array type identical in Ray storage and helper arguments.
+// Metal does not implicitly convert separate generated array wrapper structs.
+alias ShadowQPoint=array<vec2<f32>,3>;
 struct Ray {
     origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32,
     origin_x:vec3<f32>, origin_y:vec3<f32>, direction_x:vec3<f32>, direction_y:vec3<f32>, primary:bool,
-    shadow_endpoint_light:u32
+    shadow_endpoint_light:u32,
+    shadow_origin_q:ShadowQPoint, shadow_endpoint_q:ShadowQPoint, shadow_world_distance:f32
 }
+var<private> shadow_query_fault:u32;
 struct TextureFootprint { dx:vec2<f32>, dy:vec2<f32>, primary:bool, conservative:bool }
 fn point_ray(origin:vec3<f32>,direction:vec3<f32>,seed:u32)->Ray {
-    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false,NONE);
+    let q=ShadowQPoint(vec2<f32>(origin.x,0.0),vec2<f32>(origin.y,0.0),vec2<f32>(origin.z,0.0));
+    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false,NONE,q,q,0.0);
+}
+fn shadow_transform_point(rows:array<vec4<f32>,3>,value:ShadowQPoint)->ShadowQPoint {
+    var result:ShadowQPoint;
+    for(var axis=0u;axis<3u;axis++) {
+        var sum=solid_q(rows[axis].w);
+        for(var component=0u;component<3u;component++) {
+            sum=solid_qadd(sum,solid_qmul(solid_q(rows[axis][component]),value[component]));
+        }
+        result[axis]=sum;
+    }
+    return result;
 }
 fn local_ray(ray:Ray,inst:Instance)->Ray {
     var local=point_ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
     local.shadow_endpoint_light=ray.shadow_endpoint_light;
+    if ray.shadow_endpoint_light!=NONE {
+        local.shadow_origin_q=shadow_transform_point(inst.inverse,ray.shadow_origin_q);
+        local.shadow_endpoint_q=shadow_transform_point(inst.inverse,ray.shadow_endpoint_q);
+        local.shadow_world_distance=ray.shadow_world_distance;
+    }
     if ray.primary {
         local.origin_x=point(inst.inverse,ray.origin_x);local.origin_y=point(inst.inverse,ray.origin_y);
         local.direction_x=vector(inst.inverse,ray.direction_x);local.direction_y=vector(inst.inverse,ray.direction_y);local.primary=true;
@@ -92,6 +114,8 @@ fn shadow_connection(origin:vec3<f32>,light:LightSample,seed:u32)->ShadowConnect
         || (bitcast<u32>(direction.z)&0x7f800000u)==0x7f800000u {return result;}
     result.ray=point_ray(origin,direction,seed);
     result.ray.shadow_endpoint_light=light.endpoint_light;
+    result.ray.shadow_endpoint_q=ShadowQPoint(solid_q(light.endpoint.x),solid_q(light.endpoint.y),solid_q(light.endpoint.z));
+    result.ray.shadow_world_distance=distance;
     result.maximum=distance;result.valid=true;return result;
 }
 // A planar selected primitive has only its sampled endpoint on this finite
@@ -235,6 +259,7 @@ fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
 }
 // Returns the unchanged ray parameter at box entry, or -1 for a miss.
 fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
+    if ray.shadow_endpoint_light!=NONE {return shadow_segment_box_near(ray,node,maximum);}
     if CELL_SOLID_TRANSPORT {return solid_box_near(ray,node,maximum);}
     var near=0.0; var far=maximum;
     for(var axis=0u;axis<3u;axis++) {
@@ -271,6 +296,11 @@ fn scaled_triangle_hit(e1:vec3<f32>,e2:vec3<f32>,delta:vec3<f32>,direction:vec3<
     return vec3<f32>(distance,u,v);
 }
 fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
+    if ray.shadow_endpoint_light!=NONE {
+        // Finite visibility is the open segment between two explicit q points,
+        // never the rounded normalized direction multiplied by a float range.
+        return solid_triangle_hit(ray,triangle_index,maximum,double_sided,!CELL_SOLID_TRANSPORT);
+    }
     if CELL_SOLID_TRANSPORT {return solid_triangle_hit(ray,triangle_index,maximum,double_sided,false);}
     // Opaque traversal never loads normals, tangents, UVs or vertex colors.
     let p0=triangles[triangle_index].positions[0].xyz;
@@ -278,11 +308,6 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     let e2=triangles[triangle_index].positions[2].xyz-p0;
     let delta=ray.origin-p0;
     if geometry_scale_risk(max_abs3(e1)) || geometry_scale_risk(max_abs3(e2)) || geometry_scale_risk(max_abs3(ray.direction)) {
-        // Finite endpoint connections can converge onto a shared edge. Keep
-        // the same strict sheared q predicate at exceptional local scales too.
-        // Unqualified opaque records have no adjacency tags: allow_zero skips
-        // that closed-shell rule; traversal still only accepts positive t.
-        if ray.shadow_endpoint_light!=NONE {return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);}
         // Scale the entire local coordinate system, including direction, so t
         // remains the original world ray parameter. Cull only after scaling.
         let divisor=geometry_scale(max(max_abs3(e1),max(max_abs3(e2),max(max_abs3(delta),max_abs3(ray.direction)))));
@@ -295,18 +320,8 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     if abs(determinant)<=1e-7*length(normal)*length(ray.direction) {return vec3<f32>(-1.0);}
     let inverse=1.0/determinant;
     let u=dot(delta,q)*inverse;
-    // This band selects arithmetic, not surface coverage. The q solver uses
-    // strict edge signs, positive traversal t and the original strict maximum.
-    // Test before each early barycentric rejection so rounded outside values
-    // cannot leave a crack between independently evaluated adjacent triangles.
-    if ray.shadow_endpoint_light!=NONE && (abs(u)<=0.00000095367431640625 || abs(u-1.0)<=0.00000095367431640625) {
-        return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);
-    }
     if u<0.0 || u>1.0 {return vec3<f32>(-1.0);}
     let r=cross(delta,e1);let v=dot(ray.direction,r)*inverse;
-    if ray.shadow_endpoint_light!=NONE && (abs(v)<=0.00000095367431640625 || abs(u+v-1.0)<=0.00000095367431640625) {
-        return solid_triangle_hit(ray,triangle_index,maximum,double_sided,true);
-    }
     if v<0.0 || u+v>1.0 {return vec3<f32>(-1.0);}
     let distance=dot(e2,r)*inverse;
     if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
@@ -412,6 +427,7 @@ fn shadow_blas(ray:Ray,instance_index:u32,maximum:f32)->bool {
     return false;
 }
 fn rectangle_hit(ray:Ray,light:Light,maximum:f32)->vec3<f32> {
+    if ray.shadow_endpoint_light!=NONE {return shadow_segment_rectangle_hit(ray,light,maximum);}
     let u=light.p1.xyz;let v=light.p2.xyz;let n=cross(u,v);let denominator=dot(n,ray.direction);
     if abs(denominator)<1e-12 {return vec3<f32>(-1.0);}
     let distance=dot(light.p0.xyz-ray.origin,n)/denominator;
@@ -924,12 +940,14 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     if !shadow.valid {return vec4<f32>(0.0,0.0,0.0,1.0);}
     result.x=weight;
     if shadow_scene(shadow.ray,shadow.maximum) {result.y=weight;}
+    if shadow_query_fault!=0u {return vec4<f32>(0.0,0.0,0.0,1.0);}
     return result;
 }
 // Float guides are accumulated only with valid beauty samples. Normal sums retain
 // length lost to subpixel mixing; do not re-normalize the pixel mean.
 @compute @workgroup_size(64) fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
     solid_lane_index=id.x%64u;
+    shadow_query_fault=0u;
 
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
     var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
@@ -957,6 +975,7 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
             } else {value=vec4<f32>(vec3<f32>(1.0-exp(-hit.distance/p.forward.w)),1.0);}
         }
     }
+    failure_mask|=shadow_query_fault;
     if failure_mask!=0u {
         pixel.count.w|=failure_mask;pixel.count.z=min(pixel.count.z+1u,255u);
     }else if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25))
@@ -969,6 +988,7 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
             pixel.catcher+=vec4<f32>(receiver.xyz,0.0);
             if receiver.w!=0.0 {
                 pixel.count.z=min(pixel.count.z+1u,255u);
+                pixel.count.w|=shadow_query_fault;
             }
         }
         }else{

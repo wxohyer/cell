@@ -1,0 +1,25 @@
+{
+  "label": "e3-sss-nee",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_subsurface_nee",
+    "subsurface_nee_physical_render_jobs_two_abis",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 939.4796233177185,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/e3-sss-nee.log",
+  "sha256": "749aec729742ba125fc51839e2a281226d345e9736c5b16e86a4ce8cdde93f8f",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

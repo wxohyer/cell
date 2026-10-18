@@ -1,0 +1,23 @@
+{
+  "label": "qa-e4-radiometry",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_radiometry",
+    "--",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 8.522917032241821,
+  "log": "/Volumes/App/codex/Cell-pathtrace-shadow-endpoint-2026-10-18/qa-e4-radiometry.log",
+  "sha256": "913ff5489f673d09a8ce648432df90628331d2664a27a3cadba9872908f29185",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

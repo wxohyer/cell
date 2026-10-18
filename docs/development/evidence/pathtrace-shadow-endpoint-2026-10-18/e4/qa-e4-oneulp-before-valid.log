@@ -1,0 +1,28 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.25s
+     Running tests/pathtrace_shadow_endpoint.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_shadow_endpoint-fba0e1356009da12)
+
+running 1 test
+test exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis ... shadow-endpoint Compact4: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+shadow-endpoint Extended8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+
+thread 'exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis' (1176315) panicked at render/tests/pathtrace_shadow_endpoint.rs:852:5:
+[
+    "Compact4 oneULPcase12: [-1.0, 1.0, 0.0, 1.0]",
+    "Compact4 oneULPcase15: [-1.0, 1.0, 0.0, 1.0]",
+    "Compact4 oneULPcase18: [-1.0, 1.0, 0.0, 1.0]",
+    "Extended8 oneULPcase12: [-1.0, 1.0, 0.0, 1.0]",
+    "Extended8 oneULPcase15: [-1.0, 1.0, 0.0, 1.0]",
+    "Extended8 oneULPcase18: [-1.0, 1.0, 0.0, 1.0]",
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1.82s
+
+error: test failed, to rerun pass `-p render --test pathtrace_shadow_endpoint`

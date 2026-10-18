@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.46s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-2984828c553935e9)
+
+running 4 tests
+test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::actual_corrected_mesh_catcher_all_original_seeds_and_abis_keep_zero_blocked_and_integral ... ignored, corrected catcher gate: original eight seeds, both ABIs, actual GPU; fresh CELL_CATCHER_ENDPOINT_CORRECTED_OUTPUT
+test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::actual_mesh_catcher_seed_corpus_logs_blocked_samples_without_changing_canonical_pixels ... ignored, artifact-only reproduction of catcher failure seed corpus; exclusive GPU; fresh CELL_CATCHER_ENDPOINT_DIAGNOSTIC_OUTPUT
+test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::corrected_gate_keeps_original_physical_fixture_and_integral_sem_contract ... ok
+test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::catcher::source_and_exact_radiometry_fixture_validate_without_gpu ... ok
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 512 filtered out; finished in 0.75s
+

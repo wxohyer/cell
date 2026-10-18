@@ -574,9 +574,23 @@ fn declaration(source: &str, marker: &str) -> String {
 
 // Frozen record adapters exercise actual opaque admission, not Alpha/Solid transport.
 fn endpoint_probe_source(abi: TraceAbi) -> String {
-    let production = render::pathtrace::shader_sources_for_abi(abi)[0].1;
+    // A frozen source directory is an explicit diagnostic; default is actual production.
+    let frozen = std::env::var_os("CELL_SHADOW_ENDPOINT_PROBE_SOURCE_DIR").map(PathBuf::from);
+    let owned_source = frozen.as_ref().map(|root| {
+        let trace = std::fs::read_to_string(root.join("trace.wgsl")).unwrap();
+        render::pathtrace::shader_sources_for_abi(abi)[0]
+            .1
+            .replace(include_str!("../src/pathtrace/shaders/trace.wgsl"), &trace)
+    });
+    let production = owned_source
+        .as_deref()
+        .unwrap_or(render::pathtrace::shader_sources_for_abi(abi)[0].1);
     let mut source =
         String::from("const NONE:u32=0xffffffffu;const CELL_SOLID_TRANSPORT:bool=false;\n");
+    if let Some(start) = production.find("alias ShadowQPoint=") {
+        let end = start + production[start..].find(';').unwrap() + 1;
+        source.push_str(&production[start..end]);
+    }
     for name in [
         "Triangle",
         "Instance",
@@ -588,7 +602,7 @@ fn endpoint_probe_source(abi: TraceAbi) -> String {
         "Ray",
         "LightSample",
         "ShadowConnection",
-        "SolidPlaneDistance",
+        "BvhNode",
         "SolidFresnel",
     ] {
         writeln!(
@@ -600,6 +614,10 @@ fn endpoint_probe_source(abi: TraceAbi) -> String {
     }
     for name in [
         "point_ray",
+        "point",
+        "vector",
+        "shadow_transform_point",
+        "local_ray",
         "max_abs3",
         "geometry_scale_risk",
         "geometry_scale",
@@ -609,14 +627,10 @@ fn endpoint_probe_source(abi: TraceAbi) -> String {
         "shadow_endpoint_triangle",
         "accepted_triangle",
         "hash",
-        "solid_qsign",
-        "solid_edge",
-        "solid_plane_distance",
-        "solid_scaled_triangle",
-        "solid_crossing_distance",
-        "solid_triangle_hit",
-        "solid_triangle_hit_scaled",
     ] {
+        if name == "shadow_transform_point" && !production.contains("fn shadow_transform_point(") {
+            continue;
+        }
         writeln!(
             source,
             "{}",
@@ -624,11 +638,19 @@ fn endpoint_probe_source(abi: TraceAbi) -> String {
         )
         .unwrap();
     }
+    let owned_solid = frozen
+        .as_ref()
+        .map(|root| std::fs::read_to_string(root.join("solid_integrate.wgsl")).unwrap());
+    let solid = owned_solid.as_deref().unwrap_or(include_str!(
+        "../src/pathtrace/shaders/solid_integrate.wgsl"
+    ));
+    source.push_str(&solid[..solid.find("fn integrate_solid(").unwrap()]);
     source.push_str(include_str!(
         "../src/pathtrace/shaders/solid_precision.wgsl"
     ));
     source.push_str(r#"
 struct TextureFootprint {dummy:u32}
+var<private> shadow_query_fault:u32;
 var<private> p:Parameters;
 var<private> triangles:array<Triangle,2>;
 var<private> fixture_light:Light;
@@ -639,8 +661,27 @@ fn footprint(t:Triangle,r:Ray,b:vec2<f32>)->TextureFootprint{return TextureFootp
 fn opacity(t:Triangle,m:Material,b:vec2<f32>,f:TextureFootprint)->f32{return 1.0;}
 @group(0) @binding(0) var<storage,read_write> observed:array<vec4<f32>>;
 @compute @workgroup_size(1) fn observe_endpoint(@builtin(global_invocation_id) id:vec3<u32>) {
- let row=id.x;if row>=12u{return;}solid_lane_index=id.x%64u;
+ let row=id.x;if row>=21u{return;}solid_lane_index=id.x%64u;
  p.misc.z=1u;fixture_light.header=vec4<u32>(4u,0u,1u,0u);
+ if row>=12u {
+  let kind=(row-12u)/3u;let plane_case=(row-12u)%3u;
+  let z=select(select(bitcast<f32>(0x3f7fffffu),1.0,plane_case==1u),bitcast<f32>(0x3f800001u),plane_case==2u);
+  fixture_light.header=vec4<u32>(select(select(0u,2u,kind==1u),4u,kind==2u),0u,1u,0u);
+  // Same-instance tested sibling is triangle0; selected emitter is triangle1.
+  triangles[0].positions[0]=vec4<f32>(-1.0,-1.0,z,0.0);
+  triangles[0].positions[1]=vec4<f32>(1.0,1.0,z,0.0);
+  triangles[0].positions[2]=vec4<f32>(-1.0,1.0,z,0.0);
+  // Interior front query avoids edge rounding; exact endpoint deliberately uses shared x=y.
+  if plane_case!=1u {
+   triangles[0].positions[0]=vec4<f32>(-2.0,-2.0,z,0.0);
+   triangles[0].positions[1]=vec4<f32>(2.0,-2.0,z,0.0);
+   triangles[0].positions[2]=vec4<f32>(0.0,4.0,z,0.0);
+  }
+  var light:LightSample;light.endpoint=vec3<f32>(0.40666306,0.40666306,1.0);light.endpoint_light=0u;light.direction=vec3<f32>(0.0,0.0,1.0);light.distance=2.0;
+  let connection=shadow_connection(vec3<f32>(-6.623166e-6,-3.428322e-7,2e-6),light,0u);
+  let candidate=accepted_triangle(connection.ray,0u,0u,VisibilityMaterial(-1.0,1u),connection.maximum,0u);
+  observed[row]=vec4<f32>(candidate.x,select(0.0,1.0,connection.valid),f32(shadow_query_fault),select(0.0,1.0,plane_case==0u));return;
+ }
  if row>=2u {
   triangles[0].positions[0]=vec4<f32>(0.0,0.0,1.0,0.0);
   triangles[0].positions[1]=vec4<f32>(1.0,0.0,1.0,0.0);
@@ -655,7 +696,8 @@ fn opacity(t:Triangle,m:Material,b:vec2<f32>,f:TextureFootprint)->f32{return 1.0
   if row==9u {maximum=1.0;}
   if row==10u {z=1.0;}
   if row==11u {z=2.0;}
-  var ray=point_ray(vec3<f32>(xy,z),vec3<f32>(0.0,0.0,1.0),0u);ray.shadow_endpoint_light=0u;
+  var light:LightSample;light.endpoint=vec3<f32>(xy,z+maximum);light.endpoint_light=0u;light.direction=vec3<f32>(0.0,0.0,1.0);light.distance=maximum;
+  let connection=shadow_connection(vec3<f32>(xy,z),light,0u);let ray=connection.ray;
   let candidate=accepted_triangle(ray,0u,0u,VisibilityMaterial(-1.0,1u),maximum,0u);
   observed[row]=vec4<f32>(candidate,select(0.0,1.0,row==2u||row==4u||row==6u||row==8u));return;
  }
@@ -722,13 +764,13 @@ fn exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis() {
             });
         let buffer = domain.device().create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 12 * 16,
+            size: 21 * 16,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let readback = domain.device().create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 12 * 16,
+            size: 21 * 16,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -747,9 +789,9 @@ fn exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis() {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(12, 1, 1);
+            pass.dispatch_workgroups(21, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 12 * 16);
+        encoder.copy_buffer_to_buffer(&buffer, 0, &readback, 0, 21 * 16);
         let pins = domain.new_frame().unwrap();
         domain.submit_tracked(encoder.finish(), pins).unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -773,6 +815,17 @@ fn exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis() {
         let values: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
 
         for (row, value) in values.iter().enumerate() {
+            if row >= 12 {
+                writeln!(report, "{abi:?} oneULPcase{row}: result={value:?}").unwrap();
+                if !value.iter().all(|v| v.is_finite())
+                    || (value[0] > 0.) != (value[3] == 1.)
+                    || value[1] != 1.
+                    || value[2] != 0.
+                {
+                    failures.push(format!("{abi:?} oneULPcase{row}: {value:?}"));
+                }
+                continue;
+            }
             if row >= 2 {
                 let hit = value[0] > 0.0;
                 writeln!(report, "{abi:?} edgecase{row}: result={value:?}").unwrap();
@@ -797,4 +850,72 @@ fn exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis() {
     writeln!(report, "failures={failures:#?}").unwrap();
     std::fs::write(out.join("capture.txt"), report).unwrap();
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// Independent f64 geometry oracle. No production ray direction/range or epsilon enters it.
+fn segment_triangle_f64(origin: [f64; 3], endpoint: [f64; 3], triangle: [[f64; 3]; 3]) -> bool {
+    let sub = |a: [f64; 3], b: [f64; 3]| std::array::from_fn::<_, 3, _>(|i| a[i] - b[i]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let direction = sub(endpoint, origin);
+    let a = sub(triangle[1], triangle[0]);
+    let b = sub(triangle[2], triangle[0]);
+    let n = cross(a, b);
+    let denominator = dot(n, direction);
+    if denominator == 0. {
+        return false;
+    }
+    let t = dot(n, sub(triangle[0], origin)) / denominator;
+    if !(t > 0. && t < 1.) {
+        return false;
+    }
+    let hit = std::array::from_fn(|i| origin[i] + t * direction[i] - triangle[0][i]);
+    let aa = dot(a, a);
+    let ab = dot(a, b);
+    let bb = dot(b, b);
+    let determinant = aa * bb - ab * ab;
+    if determinant <= 0. {
+        return false;
+    }
+    let u = (dot(a, hit) * bb - dot(b, hit) * ab) / determinant;
+    let v = (dot(b, hit) * aa - dot(a, hit) * ab) / determinant;
+    u >= 0. && v >= 0. && u + v <= 1.
+}
+
+#[test]
+fn independent_one_ulp_segment_fixture_distinguishes_real_front_and_behind_geometry() {
+    // Z-swizzled actual seed88 catcher event; endpoint is exactly on x=y shared edge.
+    let origin = [-6.623166e-6_f32, -3.428322e-7, 2e-6].map(f64::from);
+    let endpoint = [0.40666306_f32, 0.40666306, 1.].map(f64::from);
+    let previous = f32::from_bits(1_f32.to_bits() - 1);
+    let next = f32::from_bits(1_f32.to_bits() + 1);
+    assert!(previous < 1. && next > 1.);
+    for (z, expected) in [(previous, true), (1., false), (next, false)] {
+        // Large triangle keeps the near endpoint strictly inside, away from shared edges.
+        let triangle = [
+            [-2., -2., f64::from(z)],
+            [2., -2., f64::from(z)],
+            [0., 4., f64::from(z)],
+        ];
+        assert_eq!(
+            segment_triangle_f64(origin, endpoint, triangle),
+            expected,
+            "world plane z={z:?}"
+        );
+    }
+    for triangle in [
+        [[-1., -1., 1.], [1., -1., 1.], [1., 1., 1.]],
+        [[-1., -1., 1.], [1., 1., 1.], [-1., 1., 1.]],
+    ] {
+        assert!(
+            !segment_triangle_f64(origin, endpoint, triangle),
+            "both exact shared endpoint faces are beyond the open segment"
+        );
+    }
 }

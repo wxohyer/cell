@@ -88,6 +88,15 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 `read_author_document` 在固定项目版本读取完整当前草稿或保存/初始正文，并分别返回作者 revision
 与已保存 AssetRevisionId；Desktop/Web 均实现有界读取，Remote 暂时明确 Unsupported。
 
+运行发布使用独立的只读保存合同：`saved_publication_snapshot(project, expected)` 从同一
+Session 的最后 Published 根读取 Catalog、入口与确切 Revision 库存；存在 Accepted 作者
+metadata 时复用 `published_state`，不会把未保存的 main、改名、移动、创建或删除混入发行闭包。
+`read_saved_publication_blob` 与普通读取共用唯一预算/摘要/Head 实现，但从该保存根选择
+资源与版本。资产权限始终按当前 Principal 和当前策略重新核验，旧保存策略不提供授权。
+读取不改变作者状态、历史或保存游标，期间修订/Head/作者游标变化由发布调用方拒绝。
+Desktop/Web 明确实现这两个端口；未实现的 provider 返回 Unsupported，禁止回退当前 Catalog。
+作者预览与资源交换的当前 metadata 合同保持各自原有语义。
+
 ## 当前入口
 
 - [项目设置与 Manifest 双向适配](docs/project-settings.md)：基本信息和主入口通过一条

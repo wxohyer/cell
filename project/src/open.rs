@@ -321,6 +321,55 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             ))
         })
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: db::ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "saved publication snapshot",
+                    "another project operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "saved publication snapshot",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+            pollster::block_on(resource.saved_publication_snapshot(
+                &self.principal,
+                project,
+                expected,
+            ))
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read saved publication blob",
+                    "another project operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "read saved publication blob",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+            pollster::block_on(resource.read_saved_publication_blob(
+                &self.principal,
+                &request,
+                &context,
+            ))
+        })
+    }
+
     fn read_resource_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

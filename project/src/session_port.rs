@@ -270,6 +270,35 @@ pub trait ProjectSessionQueryPort {
             ))
         })
     }
+    /// Trusted saved metadata view; current Principal permissions still gate
+    /// selected payload reads. Unsupported providers must not use current state.
+    fn saved_publication_snapshot(
+        &self,
+        _project: db::ProjectId,
+        _expected: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSavedPublicationSnapshot> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "saved publication snapshot",
+                "provider has no authoritative saved metadata reader",
+            ))
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        _request: crate::ProjectResourceBlobRequest,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read saved publication blob",
+                "provider has no authoritative saved payload reader",
+            ))
+        })
+    }
+
     /// Authorized, bounded access to one exact immutable resource revision role.
     /// Remote providers without a trusted data-transfer protocol explicitly reject this read.
     fn read_resource_blob(

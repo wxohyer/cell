@@ -301,6 +301,53 @@ impl ProjectSessionQueryPort for WebProjectSession {
             Ok(result)
         })
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: db::ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("saved publication snapshot", e))?;
+            let snapshot = resource
+                .saved_publication_snapshot(&self.principal, project, expected)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "saved publication snapshot",
+                    "external project generation changed",
+                ));
+            }
+            Ok(snapshot)
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("read saved publication blob", e))?;
+            let blob = resource
+                .read_saved_publication_blob(&self.principal, &request, &context)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read saved publication blob",
+                    "external project generation changed",
+                ));
+            }
+            Ok(blob)
+        })
+    }
+
     fn read_resource_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

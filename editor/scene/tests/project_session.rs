@@ -126,6 +126,13 @@ const SHARED_AUTHORING_ADDITIONS: [(&str, &str); 7] = [
     ("blueprint.nodes_move", "blueprint.graph"),
     ("blueprint.organize", "blueprint.graph"),
 ];
+// Already registered before the Cell Player refactor; the old inventory omitted
+// these three exact-library authoring operations. They do not grant execution.
+const LIBRARY_AUTHORING_OPERATIONS: [(&str, &str); 3] = [
+    ("blueprint.library_call_create", "blueprint.graph"),
+    ("blueprint.library_call_rebind", "blueprint.node"),
+    ("blueprint.library_error_mode", "blueprint.node"),
+];
 const SCENE_ONLY_OPERATIONS: [&str; 3] = [
     "scene.audio_listener_main_set",
     "scene.camera_main_set",
@@ -173,6 +180,70 @@ fn assert_current_host_operation_inventory(
             BTreeSet::from([target_kind]),
             "wrong target scope: {operation}"
         );
+    }
+    for (operation, target_kind) in LIBRARY_AUTHORING_OPERATIONS {
+        assert!(expected.insert(operation.to_owned()));
+        let registered = schema
+            .operations
+            .iter()
+            .find(|entry| entry.action.operation.as_str() == operation)
+            .unwrap_or_else(|| panic!("missing exact-library author operation: {operation}"));
+        assert_eq!(
+            registered
+                .target_kinds
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([target_kind])
+        );
+        assert_eq!(
+            registered
+                .action
+                .permission
+                .as_ref()
+                .map(|permission| permission.as_str()),
+            Some("project.domain.edit")
+        );
+        assert!(registered.action.reversible);
+        assert_eq!(
+            registered.action.risk,
+            cell_semantics::ActionRisk::Reversible
+        );
+        let parameter = |name: &str| {
+            registered
+                .action
+                .parameters
+                .iter()
+                .find(|parameter| parameter.name.as_str() == name)
+                .unwrap_or_else(|| panic!("missing {operation} parameter {name}"))
+        };
+        match operation {
+            "blueprint.library_call_create" => {
+                for name in ["blueprint.library_spec", "blueprint.callable_ref"] {
+                    assert!(parameter(name).schema.required);
+                    assert_eq!(
+                        parameter(name).schema.kind,
+                        Some(cell_semantics::SemanticValueKind::Text)
+                    );
+                }
+                assert!(!parameter("blueprint.package_source").schema.required);
+            }
+            "blueprint.library_call_rebind" => assert_eq!(
+                parameter("blueprint.rebind_mode").schema.allowed,
+                vec![
+                    cell_semantics::SemanticValue::Text("restore_exact".into()),
+                    cell_semantics::SemanticValue::Text("compatible_upgrade".into())
+                ]
+            ),
+            "blueprint.library_error_mode" => assert_eq!(
+                parameter("blueprint.error_mode").schema.allowed,
+                vec![
+                    cell_semantics::SemanticValue::Text("propagate".into()),
+                    cell_semantics::SemanticValue::Text("capture_business".into())
+                ]
+            ),
+            _ => unreachable!(),
+        }
     }
     // The subtree plane is an entity property in both host domains. Preserve the
     // frozen baseline set and add this specific reviewed command explicitly.
@@ -230,7 +301,7 @@ fn assert_current_host_operation_inventory(
         schema.operations.len(),
         "operation IDs must be unique"
     );
-    assert_eq!(expected.len(), if prefab { 95 } else { 98 });
+    assert_eq!(expected.len(), if prefab { 98 } else { 101 });
     let missing: Vec<_> = expected.difference(&actual).cloned().collect();
     let unexpected: Vec<_> = actual.difference(&expected).cloned().collect();
     assert_eq!(
@@ -993,7 +1064,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         // Includes shared authoring, physical lights, Camera, active-state, Audio and subtree sections.
-        assert_eq!(before.schema.operations.len(), 98);
+        assert_eq!(before.schema.operations.len(), 101);
         assert_current_host_operation_inventory(&before.schema, false);
         for operation in [
             "scene.controlled_camera_create",
@@ -1100,7 +1171,7 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 95);
+        assert_eq!(before.schema.operations.len(), 98);
         assert_current_host_operation_inventory(&before.schema, true);
         assert_section_affordances(&before.snapshot, true);
         for operation in [

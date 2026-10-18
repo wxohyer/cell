@@ -1,7 +1,9 @@
 # Cell 跨平台运行器与发布格式设计
 
-状态：第一版提案，待用户评审，尚未批准实施。日期：2026-10-18。
-源码基线：`bd01a96a`。本文中的新增模块、API、后缀、字段和预算均为建议，不代表现有能力。
+状态：用户已于 2026-10-18 批准分阶段实施，P0–P4 进行中；尚未完成的模块不代表现有能力。
+设计审计基线：`bd01a96a`；实施起点：`cell_app` / `14fb6ae1`。
+冻结决策见 [ADR-0032](../adr/0032-cell-player-and-runtime-package.md)，实际进展见
+[实施记录](../development/cell-player-implementation-progress.md)。
 执行顺序见[分阶段重构计划](../development/cell-player-refactor-plan.md)。
 
 ## 1. 产品目标与交付方式
@@ -23,7 +25,7 @@ Web 目标把同一 Rust 运行层编译为 WASM，外加薄 JS 接口；不把 
 代替含 UI、渲染、字体、音频、函数后端和实际项目的发行体积。
 
 已确认的本版范围补充：Cell 只实现光栅渲染，Native、项目独立应用和 Web 均不提供 pathtrace。
-光追只保留未来扩展占位，不计入本版功能、性能目标或交付门禁；整体重构方案仍待评审。
+光追只保留未来扩展占位，不计入本版功能、性能目标或交付门禁。
 
 ## 2. 已有基础与缺口
 
@@ -194,9 +196,11 @@ v1 元数据和领域 DTO 用严格 UTF-8 JSON；JSON 不含完整作者图/文�
 可直接构建执行数据。大载荷继续使用二进制块。这样先复用当前工具链与类型校验，后续依据
 启动测量决定是否引入紧凑二进制 DTO；不直接序列化 Rust 内存布局或依赖 Rust 枚举的隐式序号。
 
-Header 固定含 magic、container_version、header_length、package_length、manifest_offset、
-manifest_length、manifest_sha256；整数范围字段采用明确 little-endian u64，版本/头长度采用 u32。
-magic、精确字节布局在 P0 冻结，实施时与格式登记同步。Manifest 紧接头部，读取首段即可获得索引；
+Header 冻结为 80 字节：magic `CELLAPP\0` 占 0–7；container_version u32 占 8–11（1）；
+header_length u32 占 12–15（80）；package_length u64 占 16–23；manifest_offset u64 占
+24–31（固定 80）；manifest_length u64 占 32–39；manifest_sha256 原始 32 字节占 40–71；
+reserved 占 72–79（必须全零）。整数为 little-endian，实施时与格式登记同步。
+Manifest 紧接头部，读取首段即可获得索引；
 头部不可凭声明长度无界分配。
 
 每块只支持 `none` 或独立 `deflate`（复用当前依赖）。已压缩纹理/音频可选 none，禁止整包外套 gzip。
@@ -430,6 +434,6 @@ feature 合并掩盖缺失依赖。缺必需能力在 load 阶段拒绝。
 变化、平台能力被 Native/Web 标签掩盖，以及把完整发行大小误当可执行文件大小。
 对应回归、基线和退出条件见[重构计划](../development/cell-player-refactor-plan.md)。
 
-本轮请评审：三模式产品边界；六个模块的职责；`.cellapp` 命名和容器/DTO 分离；平台单文件范围；
-分阶段顺序。批准后先冻结 P0 的协议细节与预算，再开始代码迁移。当前不新增 crate、codec、
-格式登记或已采纳 ADR，也不将本提案描述成已经实现的跨平台能力。
+三模式产品边界、六个模块职责、`.cellapp` 命名、容器/DTO 分离、平台交付范围和阶段顺序已获实施
+授权。先落实 P0 协议与基线，独立基础模块可并行开发；阶段完成必须符合计划退出条件。
+P4 只有发布后脱离源工程的 Native 运行闭环通过才通知用户完成，不能用容器测试或编译成功替代。

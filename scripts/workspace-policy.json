@@ -297,6 +297,17 @@
       "cell_ui",
       "eui",
       "math"
+    ],
+    "blueprint_program_codec": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_blueprint_function",
+      "cell_id"
+    ],
+    "cell_release": [
+      "cell_storage",
+      "db",
+      "cell_id"
     ]
   },
   "exceptions": [
@@ -390,6 +401,13 @@
       "kind": "dev",
       "target": null,
       "reason": "Pure compiler fixtures use deterministic typed identity generation without adding Project or editor dependencies."
+    },
+    {
+      "source": "blueprint_program_codec",
+      "destination": "blueprint_compiler",
+      "kind": "dev",
+      "target": null,
+      "reason": "Compiled author cases are an independent oracle for full runtime codec and execution equivalence tests; production release loading never compiles author graphs."
     }
   ],
   "edge_reasons": {
@@ -410,7 +428,12 @@
     "cell_player -> cell_blueprint_function": "Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.",
     "cell_player -> cell_blueprint_function_wasm": "Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.",
     "ui_editor_frontend -> cell_player": "Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters.",
-    "cell_ui_eui -> eui": "One shared slot/lowering adapter preserves EUI as the sole widget and layout semantics owner while the UI definition crate remains device-neutral."
+    "cell_ui_eui -> eui": "One shared slot/lowering adapter preserves EUI as the sole widget and layout semantics owner while the UI definition crate remains device-neutral.",
+    "cell_release -> cell_storage": "Runtime-package reader consumes bounded immutable byte ranges without Project author sessions.",
+    "cell_release -> db": "Reuse existing typed project, asset, revision and content identities; the reader never opens an author repository.",
+    "blueprint_program_codec -> blueprint": "Stable release DTO codec reconstructs the single VM program through validated public constructors; the VM never depends on its serialization adapter.",
+    "blueprint_program_codec -> cell_blueprint_function": "Release decoding reuses canonical exact library contract validation without placing SDK or serialization dependencies in the VM kernel.",
+    "cell_release -> cell_id": "Runtime container records instance identifiers for compiled constructor bindings without importing UI or Blueprint domain implementations."
   },
   "feature_edges": [
     {

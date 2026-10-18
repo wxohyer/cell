@@ -14,6 +14,8 @@ members = [
     "graphics",
     "render",
     "blueprint",
+    "release",
+    "blueprint_codec",
     "blueprint_definition",
     "blueprint_function",
     "blueprint_function_macros",
@@ -67,6 +69,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+db = { path = "db" }
 cell_audio = { path = "audio" }
 kira = { version = "=0.12.5", default-features = false, features = ["cpal", "wav", "pcm", "mp3", "ogg", "vorbis"] }
 cpal = { version = "=0.18.2", default-features = false }
@@ -75,6 +78,8 @@ wasm-bindgen-futures = "0.4"
 libloading = "=0.8.9"
 blueprint = { path = "blueprint" }
 cell_runtime = { path = "runtime" }
+cell_release = { path = "release" }
+blueprint_program_codec = { path = "blueprint_codec" }
 cell_player = { path = "player" }
 cell_resources = { path = "resources" }
 cell_ui = { path = "ui" }

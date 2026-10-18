@@ -1,0 +1,16 @@
+[package]
+name = "cell_release"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded, platform-neutral Cell runtime package container"
+readme = "README.md"
+
+[dependencies]
+cell_storage = { workspace = true }
+cell_id = { workspace = true }
+db = { workspace = true }
+flate2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_json_canonicalizer = { workspace = true }
+thiserror = { workspace = true }

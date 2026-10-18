@@ -6580,3 +6580,30 @@ dependencies = [
  "eui",
  "math",
 ]
+
+[[package]]
+name = "blueprint_program_codec"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_compiler",
+ "blueprint_definition",
+ "cell_blueprint_function",
+ "cell_id",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cell_release"
+version = "0.1.0"
+dependencies = [
+ "cell_id",
+ "cell_storage",
+ "db",
+ "flate2",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "thiserror 2.0.20",
+]

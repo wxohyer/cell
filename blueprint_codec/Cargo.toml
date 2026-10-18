@@ -1,0 +1,15 @@
+[package]
+name = "blueprint_program_codec"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+blueprint = { path = "../blueprint" }
+blueprint_definition = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+cell_id = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+blueprint_compiler = { workspace = true }

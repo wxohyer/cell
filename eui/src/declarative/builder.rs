@@ -168,6 +168,22 @@ pub struct BuildOutput {
 }
 
 impl BuildOutput {
+    /// Apply the same strict factory/style/binding diagnostic policy to an
+    /// already built candidate, without constructing another Widget tree.
+    pub fn validate_diagnostics(&self, root_tag: &str) -> Result<(), DeclarativeError> {
+        let style = self.style_diagnostics();
+        let bindings = self.binding_diagnostics();
+        if !style.is_empty() || !bindings.is_empty() {
+            return Err(DeclarativeError::Build {
+                tag: root_tag.to_owned(),
+                message: format!(
+                    "UI validation diagnostics: styles={style:?}; bindings={bindings:?}"
+                ),
+            });
+        }
+        Ok(())
+    }
+
     pub fn prepare_theme_update(
         &self,
         scene: &UiScene,
@@ -486,17 +502,7 @@ impl UiDocument {
     ) -> Result<(), DeclarativeError> {
         crate::widgets::widget::text_measure::with_author_validation_font_context(|| {
             let built = self.build(styles, factories)?;
-            let style = built.style_diagnostics();
-            let bindings = built.binding_diagnostics();
-            if !style.is_empty() || !bindings.is_empty() {
-                return Err(DeclarativeError::Build {
-                    tag: self.root.tag.clone(),
-                    message: format!(
-                        "author validation diagnostics: styles={style:?}; bindings={bindings:?}"
-                    ),
-                });
-            }
-            Ok(())
+            built.validate_diagnostics(&self.root.tag)
         })
     }
 

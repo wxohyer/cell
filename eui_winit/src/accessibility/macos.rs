@@ -127,25 +127,24 @@ impl MacAccessibility {
             events.raise();
         }
     }
-    pub fn collect_actions(&mut self, runtime: &mut eui::UiRuntime, event_count: usize) {
-        for request in std::mem::take(&mut *self.actions.lock().unwrap()) {
-            if let Some(request) = self.mapping.action(request) {
-                runtime.perform_semantics_action_after_input(request, event_count);
-            }
-        }
+    pub fn take_actions(&mut self) -> Vec<SemanticsActionRequest> {
+        std::mem::take(&mut *self.actions.lock().unwrap())
+            .into_iter()
+            .filter_map(|request| self.mapping.action(request))
+            .collect()
     }
-    pub fn publish(&mut self, scene: &eui::UiScene, changed: bool) {
+    pub fn should_publish(&self, changed: bool) -> bool {
+        changed || self.requested.load(Ordering::Acquire) || self.previous.is_empty()
+    }
+    pub fn publish(&mut self, tree: Option<&SemanticsNode>, changed: bool) {
         let full = self.requested.swap(false, Ordering::AcqRel);
         self.active |= full;
-        if !full && !changed && !self.previous.is_empty() {
+        if !full && !changed && !self.previous.is_empty() && tree.is_some() {
             return;
         }
-        let Some(tree) = scene.semantics_tree() else {
-            return;
-        };
         let (nodes, focus) =
             self.mapping
-                .convert(&tree, &self.window.title(), self.window.scale_factor());
+                .convert_optional(tree, &self.window.title(), self.window.scale_factor());
         let updates = nodes
             .iter()
             .filter(|(id, node)| full || self.previous.get(id) != Some(node))
@@ -202,9 +201,18 @@ impl NodeMapping {
             id
         })
     }
+    #[cfg(test)]
     fn convert(
         &mut self,
         tree: &SemanticsNode,
+        title: &str,
+        scale: f64,
+    ) -> (HashMap<NodeId, Node>, NodeId) {
+        self.convert_optional(Some(tree), title, scale)
+    }
+    fn convert_optional(
+        &mut self,
+        tree: Option<&SemanticsNode>,
         title: &str,
         scale: f64,
     ) -> (HashMap<NodeId, Node>, NodeId) {
@@ -212,11 +220,14 @@ impl NodeMapping {
         self.text_runs.clear();
         let mut nodes = HashMap::new();
         let mut focus = ROOT;
-        let child = self.node(tree, &mut nodes, &mut focus);
+        let children = tree
+            .map(|tree| self.node(tree, &mut nodes, &mut focus))
+            .into_iter()
+            .collect::<Vec<_>>();
         let mut root = Node::new(Role::Window);
         root.set_label(title);
         root.set_transform(accesskit::Affine::scale(scale));
-        root.set_children(vec![child]);
+        root.set_children(children);
         nodes.insert(ROOT, root);
         // Keep all nodes in the complete semantic tree, including scrollable offscreen nodes.
         // Removed widgets must release their mappings and reject late native actions. Platform
@@ -650,5 +661,28 @@ mod tests {
                 })
                 .is_none()
         );
+    }
+    #[test]
+    fn empty_embedded_surface_retires_real_actions_without_reusing_native_ids() {
+        let original = source(WidgetId::new_v4());
+        let mut mapping = NodeMapping::default();
+        mapping.convert_optional(Some(&original), "Running project", 2.0);
+        let old = mapping.id(original.id);
+        let (empty, focus) = mapping.convert_optional(None, "Stopped", 2.0);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(focus, ROOT);
+        assert!(
+            mapping
+                .action(ActionRequest {
+                    action: Action::Click,
+                    target_tree: TreeId::ROOT,
+                    target_node: old,
+                    data: None
+                })
+                .is_none()
+        );
+        let replacement = source(WidgetId::new_v4());
+        mapping.convert_optional(Some(&replacement), "Next project", 2.0);
+        assert_ne!(mapping.id(replacement.id), old);
     }
 }

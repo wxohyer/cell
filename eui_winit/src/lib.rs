@@ -373,6 +373,23 @@ pub trait EuiApplication: 'static {
 
     fn runtime_mut(&mut self) -> &mut UiRuntime;
 
+    /// The platform accessibility surface may come from an embedded running
+    /// scene rather than the application's status/control UiRuntime.
+    fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+        self.runtime().scene().semantics_tree()
+    }
+
+    /// Preserve native accessibility arrival order relative to canonical Input.
+    /// Embedded runtimes override only this routing boundary, not key/IME rules.
+    fn perform_accessibility_action_after_input(
+        &mut self,
+        request: eui::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.runtime_mut()
+            .perform_semantics_action_after_input(request, event_count);
+    }
+
     /// Aggregate registered renderer preferences before requesting the window device.
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         Default::default()
@@ -1259,6 +1276,18 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn take_clipboard_text(&mut self) -> Option<String> {
         self.app.take_clipboard_text()
+    }
+
+    fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+        self.app.accessibility_tree()
+    }
+    fn perform_accessibility_action_after_input(
+        &mut self,
+        request: eui::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.app
+            .perform_accessibility_action_after_input(request, event_count);
     }
 
     fn clipboard_context(
@@ -2379,8 +2408,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
-        self.accessibility
-            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        route_accessibility_actions(
+            &mut self.app,
+            self.accessibility.take_actions(),
+            self.input.pending_ui_event_count(),
+        );
         self.clipboard.collect_commands(&mut self.input);
         self.clipboard.observe_input(event);
         self.accessibility.observe_input(event);
@@ -2463,8 +2495,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        self.accessibility
-            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        route_accessibility_actions(
+            &mut self.app,
+            self.accessibility.take_actions(),
+            self.input.pending_ui_event_count(),
+        );
         self.clipboard.collect_commands(&mut self.input);
         let input = self.input.next_frame_with_delta(delta);
         self.update_ui(&input);
@@ -2529,8 +2564,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui_timings.mesh.as_secs_f64() * 1000.);
 
         self.clipboard.publish(self.app.clipboard_context());
+        let app = &self.app;
         self.accessibility
-            .publish(self.app.runtime().scene(), output.mesh_changed);
+            .publish(output.mesh_changed, || app.accessibility_tree());
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
@@ -4013,3 +4049,73 @@ mod web_gpu_startup_tests {
 
 #[cfg(test)]
 mod application_work_tests;
+
+fn route_accessibility_actions(
+    app: &mut impl EuiApplication,
+    requests: Vec<eui::SemanticsActionRequest>,
+    event_count: usize,
+) {
+    for request in requests {
+        app.perform_accessibility_action_after_input(request, event_count);
+    }
+}
+
+#[cfg(test)]
+mod embedded_accessibility_tests {
+    use super::*;
+    struct Embedded {
+        status: UiRuntime,
+        running: UiRuntime,
+    }
+    impl EuiApplication for Embedded {
+        fn init() -> Self {
+            Self {
+                status: UiRuntime::new(eui::UiScene::new(eui::Label::new("Launcher"))),
+                running: UiRuntime::new(eui::UiScene::new(eui::Button::new(
+                    "Actual project action",
+                ))),
+            }
+        }
+        fn runtime(&self) -> &UiRuntime {
+            &self.status
+        }
+        fn runtime_mut(&mut self) -> &mut UiRuntime {
+            &mut self.status
+        }
+        fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+            self.running.scene().semantics_tree()
+        }
+        fn perform_accessibility_action_after_input(
+            &mut self,
+            request: eui::SemanticsActionRequest,
+            event_count: usize,
+        ) {
+            self.running
+                .perform_semantics_action_after_input(request, event_count);
+        }
+        fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
+            FrameOutput::new(frame.mesh, frame.mesh_changed)
+        }
+    }
+    #[test]
+    fn embedded_accessibility_routes_real_actions_without_touching_status_runtime() {
+        let mut app = Embedded::init();
+        app.running.update(Vec2::new(320., 100.));
+        let target = app.running.scene().root().id();
+        assert!(app.accessibility_tree().unwrap().find(target).is_some());
+        assert_ne!(target, app.runtime().scene().root().id());
+        route_accessibility_actions(
+            &mut app,
+            vec![eui::SemanticsActionRequest {
+                target,
+                action: eui::SemanticsAction::Activate,
+            }],
+            0,
+        );
+        assert!(!app.status.has_pending_input_transactions());
+        assert!(app.running.has_pending_input_transactions());
+        let frame = app.running.update(Vec2::new(320., 100.));
+        assert!(frame.actions.iter().any(|action| action.source == target));
+        assert!(!app.status.has_pending_input_transactions());
+    }
+}

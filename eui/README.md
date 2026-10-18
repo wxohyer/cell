@@ -81,6 +81,8 @@ Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)�
   不改变 ID 或子树结构的高频状态更新可使用 `with_widget_mut_preserving_structure`，保留路径
   索引并依赖 Widget 的 Paint/Layout invalidation 更新输出。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
+  `runtime::canonical_input_event` 对嵌入场景公开同一事件转换结果，直接复用 Runtime 原映射；
+  宿主只补区域、顺序和生命周期策略，不复制键盘、IME、剪贴板及 Tab 解释。
 - `UiScene::semantics_subtree_bounded` 从实际活动路径读取指定子树，继承根外祖先的
   可见性、禁用状态、平移、裁切和全局焦点作用域。Widget 必须显式支持有界结构与语义；
   索引未就绪、未知控件或超预算均拒绝，不自动遍历整树作为后备。
@@ -201,3 +203,8 @@ InputNumber 的标准 `Submitted` 保留为有效显式 Enter 的数值事件，
 拖动 Up/普通 blur 仅确认编辑，不触发业务 Submitted；语义 SetValue 仅设置数值，不冒充 Enter。
 运行 UI 将 Submitted 映射为一次 `ui.submitted` Number 输出，TextInput 对应 String 输出；
 通用 EditStarted/EditConfirmed/EditCancelled 不进入 Blueprint 业务事件队列。
+
+Window 的路由输入在真实移动、缩放、折叠/展开或关闭时，通过正式 WidgetUpdate 请求布局，
+使当前帧在绘制前重新安排 content 与其托管的运行 viewport。几何变化不能仅更新窗口边框后
+等待 dirty 标志，因为绘制清理可能先退休该标志；空闲或未改变几何的输入不重复请求布局。
+Window 的 UiScene 回归同时检查实际子容器几何、同帧布局和后续空闲零布局。

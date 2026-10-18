@@ -100,6 +100,13 @@ AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语�
 桥通过 Escape 或对话框内按钮退出，不映射不存在的 AccessKit Cancel 动作。
 TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生文本排版另有边界。
 
+嵌入运行场景可覆盖 `EuiApplication::accessibility_tree` 与
+`perform_accessibility_action_after_input`，发布真实运行表面并把平台动作送入同一保序输入路径。
+默认实现继续使用原 `UiRuntime`；Host 不因状态/控制用的 Runtime 与作品场景分离而发布错误的树。
+语义树仅在原生投影需要更新时惰性生成，保留静态界面的空闲路径。空表面会退休旧映射，
+其迟到动作不能命中新项目；应用负责校验运行 Owner、区域与来源 lease，不建立另一套输入解释。
+这些桥接回归不替代实际辅助技术的端到端验收。
+
 ## 窗口图标
 
 `WindowSpec::with_icon_rgba` 接收应用提供的非预乘 RGBA8 像素并校验尺寸，交给 winit 设置

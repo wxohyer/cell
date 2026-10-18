@@ -1,0 +1,19 @@
+{
+  "label": "s4-feature-off-check",
+  "command": [
+    "cargo",
+    "check",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--no-default-features",
+    "--example",
+    "pathtrace_scaled_geometry"
+  ],
+  "exit_code": 0,
+  "seconds": 46.76771402359009,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-feature-off-check.log",
+  "sha256": "c6ce4fdc8bd2f688e37c94a73a76989aa37f741f85d90f30210407e8c71337eb",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

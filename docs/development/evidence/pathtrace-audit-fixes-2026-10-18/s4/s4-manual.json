@@ -1,0 +1,20 @@
+{
+  "label": "s4-manual",
+  "command": [
+    "cargo",
+    "run",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--example",
+    "pathtrace_scaled_geometry"
+  ],
+  "exit_code": 1,
+  "seconds": 8.588910818099976,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-manual.log",
+  "sha256": "8e2e1da692ccb6a142f12d25d0b272bd840e5cba408fe24be4dbc9643ec43674",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

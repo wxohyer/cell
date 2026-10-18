@@ -10,8 +10,8 @@
 | --- | --- | --- | --- |
 | S1 输入与相机 | 超大有限法线/灯光方向不归零；prepare与共享相机投影、裁剪校验一致 | 修前失败、修后完整prepare回归；普通输入浮点位保持；实际两ABI光照/相机图像检查；文档后提交 | 已提交 `a006a1ec` |
 | S2 动态高级材质 | 活动Aniso MR patch要求重新prepare；Solid/SSS变换不绕过闭介质资格 | 拒绝原子性、精确no-op及普通Opaque更新/refit保留；实际Job/两ABI回归；文档后提交 | 已提交 `5f3a1bb3` |
-| S3 配方输入恢复 | 全部数值字段非法Confirm结束segment并保留最后合法完整Draft | 真实Widget与正式reducer回归；Native/Web非法输入后继续编辑、确认、保存重开；文档后提交 | CPU、Native/Web构建和实际输入、保存重开及渲染均通过 |
-| S4 极小三角形 | 同一世界几何的普通表达、精确二进制缩小和原1e-15表达 | 两ABI生产closest/Beauty复现确认，固定原输入与失败图；本轮不扩大为第六项积分器修复 | 工具与证据单独提交 |
+| S3 配方输入恢复 | 全部数值字段非法Confirm结束segment并保留最后合法完整Draft | 真实Widget与正式reducer回归；Native/Web非法输入后继续编辑、确认、保存重开；文档后提交 | 已提交 `e569ca1a` |
+| S4 极小三角形 | 同一世界几何的普通表达、精确二进制缩小和原1e-15表达 | 两ABI生产closest/Beauty复现确认，固定原输入与失败图；本轮不扩大为第六项积分器修复 | 已真实复现，工具与证据已归档 |
 
 每阶段只提交对应边界，已通过的检查不无故扩大重跑。核心动态API的保护不新增作者字段或
 Project写入路径；正式Recipe仍使用原冻结输入和同设备作业。需要重新准备时明确拒绝，
@@ -78,3 +78,33 @@ Web首次使用原`cutout.glb`时，默认mip-threshold-v1将细密alpha平均�
 `opaque-endpoint.glb`，完成可见图验收。Native仅导入后者。模型原件SHA、构建/source收据、
 实际持久化配方副本、截图及执行记录见[S3归档](evidence/pathtrace-audit-fixes-2026-10-18/s3/archive-manifest.json)。
 验收应用与QA项目保留在本机输出目录，未纳入源码版本控制。
+
+## S4 极小三角形已确认的缺陷
+
+实际Apple M4／Metal，Compact4精确4槽与Extended8精确8槽，各运行普通参考、
+本地`2^-50`配倒数实例、本地`1e-15`配倒数实例。世界bounds、相机、64²尺寸、
+seed137和8SPP保持相同，分别读取正式Beauty与closest-depth，共12图。
+
+| 两ABI结果均相同 | 普通参考 | 精确二进制缩小 | 原十进制缩小 |
+| --- | --- | --- | --- |
+| Beauty命中像素 | 1380 | 0 | 0 |
+| closest-depth命中像素 | 1380 | 0 | 0 |
+| 中央256像素覆盖率 | 1 | 0 | 0 |
+| invalid / diagnostic | 0 / 0 | 0 / 0 | 0 / 0 |
+
+这证实同一世界几何会因本地尺度表达而静默漏画，属于**已确认、尚未修复**的问题。
+Root直接查看参考和空图，并独立解码12份float32读回核对覆盖率。
+本轮按用户范围修复五项、复现确认这一项，未修改生产WGSL，不冒称极小问题已修。
+
+可复跑的手动工具为[scale表达复现example](../../render/examples/pathtrace_scaled_geometry.rs)：
+
+```sh
+CELL_PATHTRACE_SCALE_CAPTURE_DIR=/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/tiny-confirmed \
+cargo run --locked --offline -p render --features pathtrace --example pathtrace_scaled_geometry
+```
+
+等值失败但所有捕获完成时明确exit1，环境/断言失败为101，未来等值成立为0。它不是预期通过的
+GPU门，不把故意失败测试混入常规套件；关闭feature时example仍可编译，运行会明确exit2。
+[原始收据与参考/空图](evidence/pathtrace-audit-fixes-2026-10-18/s4/archive-manifest.json)已归档。
+后续修复还需同时验证求交、Surface几何法线、emitter NEE/PDF、普通输入旧像素与原数值门；
+不能仅用发光主可见图恢复就认定整个数值路径正确。

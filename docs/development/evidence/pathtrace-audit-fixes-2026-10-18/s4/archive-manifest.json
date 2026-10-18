@@ -1,0 +1,82 @@
+[
+  {
+    "path": "s4-before.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-before.json",
+    "sha256": "0e976a632c04fca41706d634854f1a9ee26bbdb3a35a2592fe71859e7e561a97"
+  },
+  {
+    "path": "s4-before.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-before.log",
+    "sha256": "ed6c45cef257fdd13506d9bb3f594d53a1f69e7fbd2b4d3176c215decd9b93f2"
+  },
+  {
+    "path": "s4-manual.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-manual.json",
+    "sha256": "3a02c66279c5f2f110fe0f3de58b822a80201b47072700e056cb2dbcf98aaedb"
+  },
+  {
+    "path": "s4-manual.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-manual.log",
+    "sha256": "8e2e1da692ccb6a142f12d25d0b272bd840e5cba408fe24be4dbc9643ec43674"
+  },
+  {
+    "path": "s4-feature-off-check.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-feature-off-check.json",
+    "sha256": "52c85cbe3bdd9cec749da9470283a591a0642c6848337e5ad6d358efa93bc350"
+  },
+  {
+    "path": "s4-feature-off-check.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-feature-off-check.log",
+    "sha256": "c6ce4fdc8bd2f688e37c94a73a76989aa37f741f85d90f30210407e8c71337eb"
+  },
+  {
+    "path": "tiny-confirmation.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/tiny-confirmation.json",
+    "sha256": "37548b48afe3dae17e7a37bfa42e8ee1c9bd4f9f07cac1050a57198c2bee866f"
+  },
+  {
+    "path": "tiny-independent-pixel-check.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/tiny-independent-pixel-check.json",
+    "sha256": "c8797ea43a6938c3b9648233cdb573964633ad19cede584583b4aeb574257292"
+  },
+  {
+    "path": "capture.txt",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/tiny-confirmed/capture.txt",
+    "sha256": "997bebf2bf0f2396d9431e6a5126e01ba6016e05b8a6477192ac2f86816d45ba"
+  },
+  {
+    "path": "Compact4-beauty-reference.png",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/tiny-confirmed/Compact4-beauty-reference.png",
+    "sha256": "b44c0c78f81ad81da26e96cb71bf35601930b4cbe41f9da2e151f0e8cdacaade"
+  },
+  {
+    "path": "Compact4-beauty-decimal-tiny.png",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/tiny-confirmed/Compact4-beauty-decimal-tiny.png",
+    "sha256": "4f26fd7a0feb4a160ab2b30078b5c275bbb403fb4ec9d14b6049a835256e3835"
+  },
+  {
+    "path": "s4-checks.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-checks.json",
+    "sha256": "d8a73e8d0e9670bcabf604ee492e01d0068692de4cd87f7679f75b800347f9d4"
+  },
+  {
+    "path": "s4-fmt.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-fmt.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "path": "s4-docs.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-docs.log",
+    "sha256": "f15cece02531d732233a06c366ecfb00d34951246fda167f277367d0cde8b1ca"
+  },
+  {
+    "path": "s4-deps.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-deps.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "path": "s4-diff.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s4-diff.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

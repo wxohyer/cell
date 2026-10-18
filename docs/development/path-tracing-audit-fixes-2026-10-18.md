@@ -8,8 +8,8 @@
 
 | 阶段 | 修复范围 | 退出条件 | 当前状态 |
 | --- | --- | --- | --- |
-| S1 输入与相机 | 超大有限法线/灯光方向不归零；prepare与共享相机投影、裁剪校验一致 | 修前失败、修后完整prepare回归；普通输入浮点位保持；实际两ABI光照/相机图像检查；文档后提交 | 实现及CPU/GPU通过 |
-| S2 动态高级材质 | 活动Aniso MR patch要求重新prepare；Solid/SSS变换不绕过闭介质资格 | 拒绝原子性、精确no-op及普通Opaque更新/refit保留；实际Job/两ABI回归；文档后提交 | 待实施 |
+| S1 输入与相机 | 超大有限法线/灯光方向不归零；prepare与共享相机投影、裁剪校验一致 | 修前失败、修后完整prepare回归；普通输入浮点位保持；实际两ABI光照/相机图像检查；文档后提交 | 已提交 `a006a1ec` |
+| S2 动态高级材质 | 活动Aniso MR patch要求重新prepare；Solid/SSS变换不绕过闭介质资格 | 拒绝原子性、精确no-op及普通Opaque更新/refit保留；实际Job/两ABI回归；文档后提交 | 实现及CPU/GPU通过 |
 | S3 配方输入恢复 | 全部数值字段非法Confirm结束segment并保留最后合法完整Draft | 真实Widget与正式reducer回归；Native/Web非法输入后继续编辑、确认、保存重开；文档后提交 | 待实施 |
 | S4 极小三角形 | 同一世界几何的普通表达、精确二进制缩小和原1e-15表达 | 两ABI生产closest/Beauty复现；确认后修复或明确记录未复现范围；固定输入复验与图像检查；文档后提交 | 待复现 |
 
@@ -41,3 +41,18 @@ diagnostic=0。Root直接查看了两ABI输出。PNG仅为固定可视化，数�
 [GPU逐图收据](evidence/pathtrace-audit-fixes-2026-10-18/s1/capture.txt)与
 [修前失败](evidence/pathtrace-audit-fixes-2026-10-18/s1/s1-before.log)。这些为真实无窗口Core作业，
 不冒充Native/Web作者表单验收，后者在S3独立执行。
+
+## S2 实际结果
+
+只加入回归和等价批次验证helper、尚未增加两个守卫时，CPU结果为1通过/2失败/1忽略，
+直接证实错误准入。增加守卫后3个CPU回归通过，覆盖patch批次原子性、Glass/SSS交叠与
+缩放/移动拒绝、原数据/队列/digest不变、精确packed no-op和普通Opaque refit保留。
+
+两ABI实际Job验证direct/Job/tagged拒绝后的状态保持；合法普通材质pending patch完成真实
+64²/4SPP光追后，再次拒绝三种入口，保留同一完成图Arc、逐bit像素、epoch/tag及无新工作。
+每ABI7次实际tracked提交、4个采样batch；guide证明有非空几何且受光，invalid/diagnostic均0。
+Root查看了实际图像。原`pathtrace_abi`材质patch/相机/resize图像合同、
+`pathtrace_refit`两ABI的exclusive对照及恢复base也实际通过。
+
+闭介质限制作用于整个场景，包含只移动其中的普通物体；活动Aniso的相同值MR请求也明确拒绝。
+这是要求重新验证派生表/几何资格的有限动态API边界，不影响作者合法值的保存。

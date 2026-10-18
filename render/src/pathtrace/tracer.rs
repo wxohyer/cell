@@ -29,6 +29,48 @@ mod instance_refit;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod thin_interval_legacy_raw_tests;
 
+#[cfg(test)]
+mod dynamic_admission_tests;
+
+/// Validate the complete batch before touching an existing pending queue.
+/// Anisotropic energy tables are frozen by (roughness, strength) at prepare;
+/// patching their factors cannot preserve that qualification or the metal domain.
+fn queue_material_factor_updates(
+    scene: &PreparedScene,
+    pending: &mut BTreeMap<usize, [f32; 4]>,
+    updates: &[(usize, f32, f32)],
+) -> Result<(), String> {
+    for &(index, metallic, roughness) in updates {
+        let Some(material) = scene.materials.get(index) else {
+            return Err(
+                "Material preview factors require a valid index and finite 0–1 values".into(),
+            );
+        };
+        if !metallic.is_finite()
+            || !roughness.is_finite()
+            || !(0.0..=1.0).contains(&metallic)
+            || !(0.0..=1.0).contains(&roughness)
+        {
+            return Err(
+                "Material preview factors require a valid index and finite 0–1 values".into(),
+            );
+        }
+        if material.emission[3] > 0. {
+            return Err(
+                "Anisotropic material changes require a fresh qualified scene and energy table"
+                    .into(),
+            );
+        }
+    }
+    for &(index, metallic, roughness) in updates {
+        let mut factors = scene.materials[index].factors;
+        factors[0] = metallic;
+        factors[1] = roughness;
+        pending.insert(index, factors);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
     pub mask_filter: cell_3d::render_recipe::RecipeMaskFilter,
@@ -2100,6 +2142,7 @@ impl PathTracer {
     }
     /// Coalesces scratch preview MR edits. The host resets sampling once for its accepted draft.
     /// Normal scale, alpha cutoff, emission, geometry, BVH and immutable resources stay intact.
+    /// Active anisotropic materials need fresh preparation with a matching energy table.
     pub fn queue_material_factors(&mut self, updates: &[(usize, f32, f32)]) -> Result<(), String> {
         if self.scene.has_solid() {
             return Err("Solid glass material changes require a fresh qualified scene".into());
@@ -2111,25 +2154,7 @@ impl PathTracer {
                     .into(),
             );
         }
-        for &(index, metallic, roughness) in updates {
-            if index >= self.scene.materials.len()
-                || !metallic.is_finite()
-                || !roughness.is_finite()
-                || !(0.0..=1.0).contains(&metallic)
-                || !(0.0..=1.0).contains(&roughness)
-            {
-                return Err(
-                    "Material preview factors require a valid index and finite 0–1 values".into(),
-                );
-            }
-        }
-        for &(index, metallic, roughness) in updates {
-            let mut factors = self.scene.materials[index].factors;
-            factors[0] = metallic;
-            factors[1] = roughness;
-            self.pending_material_patches.insert(index, factors);
-        }
-        Ok(())
+        queue_material_factor_updates(&self.scene, &mut self.pending_material_patches, updates)
     }
     fn encode_material_patches(
         &mut self,

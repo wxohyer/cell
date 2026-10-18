@@ -45,6 +45,11 @@ Cycles Principled closure、GGX 多次散射玻璃或各向异性玻璃。
 复用。重准备建立新的资格与栈；实例 refit、材质patch要求重新准备合格场景。当前不含
 历史帧光照复用或 ReSTIR，因此此能力不证明将来的历史引用退役规则已经实现。
 
+exclusive refit和共享candidate的共用验证在任何安装前拒绝闭介质场景的变换变化；
+精确packed no-op继续允许。这个限制覆盖整个含Solid/SSS场景，包括仅移动其中普通物体，
+避免场景尺度变化绕过原吸收偏移与闭壳资格。拒绝保留原TLAS、实例、光源、bounds和digest，
+不产生半安装候选。实际回归见[审查修复记录](../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
+
 普通 visibility 阴影射线仍将玻璃视作遮挡物；没有直线透明阴影替代折射，没有 MNEE、
 光子映射或其他专用焦散算法。路径续射可抵达折射／内部反射后的发光端点，但有限深度
 和采样数会截断路径并影响噪声，不能据一组场景声称全部焦散收敛。

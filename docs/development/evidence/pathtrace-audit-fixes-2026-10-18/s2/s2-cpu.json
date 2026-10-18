@@ -1,0 +1,22 @@
+{
+  "label": "s2-cpu",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "dynamic_admission_tests",
+    "--",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "seconds": 7.082152843475342,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-cpu.log",
+  "sha256": "d627663f432d0498d5de1c148276fedf52f5ee93ddd609335124de2dfda2a7f1",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

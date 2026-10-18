@@ -46,6 +46,11 @@ Material仍32条vec4/512字节：`emission.w`为强度，`flags.w`为旋转f32�
 [组合档案](material-composition.md#不同物体与场景档案)。中性材料沿用原profile。
 shader源码摘要继续参与正式管线缓存key。
 
+活动Aniso的能量表在prepare时固定；Core的MR局部patch明确要求fresh prepare，
+包括相同因子请求。整个patch批次先验证再入队，混入非法Aniso更新不会留下部分普通材质更新。
+混合场景中非Aniso材质的合法局部更新仍可使用原路径；不为动态更新改写作者参数。
+实际回归见[审查修复记录](../../docs/development/path-tracing-audit-fixes-2026-10-18.md)。
+
 ## 光栅
 
 MaterialUniform仍432字节；`coat_tint.w`为强度、`params.y`为旋转。

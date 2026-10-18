@@ -1,0 +1,26 @@
+{
+  "label": "s2-refit",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_refit",
+    "actual_refit_four_and_eight_match_exclusive_refit_and_restore_base",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 9.531871795654297,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-refit.log",
+  "sha256": "e5e4b82734e4d96bf8ad3fc7c8c2b14c32ee77dec7e95ec89b4b94a58ff5a5f8",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

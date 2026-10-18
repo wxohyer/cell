@@ -1,0 +1,26 @@
+{
+  "label": "s2-abi",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_abi",
+    "abi_material_patches_camera_reuse_and_resize_preserve_exact_contracts",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 8.10724663734436,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-abi.log",
+  "sha256": "45dec489411bc53991113f503931f9d882262599b98275915244c65a03645642",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

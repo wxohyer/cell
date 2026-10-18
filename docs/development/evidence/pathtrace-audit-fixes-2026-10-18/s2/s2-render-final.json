@@ -1,0 +1,25 @@
+{
+  "label": "s2-render-final",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "pathtrace::tracer::dynamic_admission_tests::dynamic_job_rejections_keep_pending_factors_epoch_tag_and_refit_state_two_abis",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "seconds": 12.942499160766602,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-render-final.log",
+  "sha256": "ad72e6084a5ececace689b4024d7cd687d2a07d28e18d66cccd6af56f3f521b5",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

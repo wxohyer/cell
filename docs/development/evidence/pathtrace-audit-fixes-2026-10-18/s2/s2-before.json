@@ -1,0 +1,22 @@
+{
+  "label": "s2-before",
+  "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "dynamic_admission_tests",
+    "--",
+    "--nocapture"
+  ],
+  "exit_code": 101,
+  "seconds": 13.312423944473267,
+  "log": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-before.log",
+  "sha256": "d56848d8394781e77cf6cb12cc3bf50378e44f593244e1540492e180e61fea20",
+  "target": "/Volumes/App/codex/cell/build-cache"
+}

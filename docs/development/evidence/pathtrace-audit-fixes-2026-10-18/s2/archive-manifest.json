@@ -1,0 +1,72 @@
+[
+  {
+    "path": "s2-before.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-before.json",
+    "sha256": "0aa078ac162e3644d58461531d2effb0e72af0b1cd9af1d24d844ace287b7dab"
+  },
+  {
+    "path": "s2-before.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-before.log",
+    "sha256": "d56848d8394781e77cf6cb12cc3bf50378e44f593244e1540492e180e61fea20"
+  },
+  {
+    "path": "s2-cpu.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-cpu.json",
+    "sha256": "b81f074b5468ddadec80435a43e0fde96d96a39df18964c32a9727fecf321956"
+  },
+  {
+    "path": "s2-cpu.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-cpu.log",
+    "sha256": "d627663f432d0498d5de1c148276fedf52f5ee93ddd609335124de2dfda2a7f1"
+  },
+  {
+    "path": "s2-render-final.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-render-final.json",
+    "sha256": "9d8207979224a775ea6430d55af15edab5b40f0f9465949fcebaf073b0eff848"
+  },
+  {
+    "path": "s2-render-final.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-render-final.log",
+    "sha256": "ad72e6084a5ececace689b4024d7cd687d2a07d28e18d66cccd6af56f3f521b5"
+  },
+  {
+    "path": "s2-abi.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-abi.json",
+    "sha256": "e9d7011e44bf4ba5440d4e8e885fb70cbcae4f2d557c7c4997efe72f297a0fcd"
+  },
+  {
+    "path": "s2-abi.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-abi.log",
+    "sha256": "45dec489411bc53991113f503931f9d882262599b98275915244c65a03645642"
+  },
+  {
+    "path": "s2-refit.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-refit.json",
+    "sha256": "9ff07640cc05cc16a611cbb23f9e868468e4811d163413f875220fbaa1ff105c"
+  },
+  {
+    "path": "s2-refit.log",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-refit.log",
+    "sha256": "e5e4b82734e4d96bf8ad3fc7c8c2b14c32ee77dec7e95ec89b4b94a58ff5a5f8"
+  },
+  {
+    "path": "s2-checks.json",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/s2-checks.json",
+    "sha256": "0ace3dfc91e48e0eacf8e1a4878919a25057b858a8d53013079166c3460a0ba5"
+  },
+  {
+    "path": "dynamic-admission-compact4.png",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/dynamic-final/dynamic-admission-compact4.png",
+    "sha256": "97aac34dfbce5cb42f8840a5c373438f5e60754f6eb040eece9ed9ac40963b47"
+  },
+  {
+    "path": "dynamic-admission-compact4.txt",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/dynamic-final/dynamic-admission-compact4.txt",
+    "sha256": "e4f14e12afa4602d2d2d23114c91491d572eb1a148188f4ebae4bd9363060229"
+  },
+  {
+    "path": "dynamic-admission-extended8.txt",
+    "original": "/Volumes/App/codex/Cell-pathtrace-fixes-2026-10-18/gpu/dynamic-final/dynamic-admission-extended8.txt",
+    "sha256": "9578a81fafe800729378516857387e735d5ab30890b1d2c5506c41f01a998a29"
+  }
+]

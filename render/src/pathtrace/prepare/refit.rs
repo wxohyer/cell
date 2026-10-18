@@ -215,6 +215,16 @@ fn compute_refit(
             payload: None,
         });
     }
+    // Closed glass and SSS retain geometry/containment, camera bounds and
+    // absorption-offset qualification from their prepared transforms. Refit
+    // cannot renew those facts. Keep exact packed no-ops, reject changed poses
+    // before either public operation can install a candidate or mutate a scene.
+    if base.has_solid() {
+        return Err(
+            "Closed-medium (solid glass/subsurface) refit requires fresh geometry/containment qualification"
+                .into(),
+        );
+    }
     // prepare appends TLAS after every BLAS, in parent-before-child order.
     let root = base.tlas_root as usize;
     let mut nodes = copy_checked(&base.nodes[root..], check)?;
@@ -414,6 +424,8 @@ impl PreparedScene {
     /// Prepare a candidate from complete absolute transforms in source order.
     /// The caller admits incremental memory; this also enforces the existing
     /// 512MiB bound for base plus incremental peak. Failure never mutates base.
+    /// Closed glass/SSS scenes accept exact packed no-ops only; changed poses
+    /// require fresh preparation to renew geometry/containment qualification.
     pub fn prepare_instance_refit(
         base: &Arc<Self>,
         worlds: &[Matrix4],
@@ -493,6 +505,7 @@ impl PreparedScene {
 
     /// The original exclusive operation. All fallible work precedes commit;
     /// existing typed/packed allocations and M46's admission meaning are retained.
+    /// Closed glass/SSS scenes require fresh preparation for changed poses.
     pub fn refit_instances_with_cancel(
         &mut self,
         worlds: &[Matrix4],

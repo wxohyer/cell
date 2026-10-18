@@ -68,6 +68,7 @@ cargo test --locked --workspace --all-targets
 | `editor/resources/` | 包 `editor_resources`：共享授权资源读取与 CPU 缓存 |
 | `frontend/` | Blueprint、UI、Scene、资源浏览与预览的展示模块；职责和当前迁移状态见各模块 README |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
+| [`app/cell/`](app/cell/README.md) | 已发布项目的独立运行器；当前为空项目骨架 |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |

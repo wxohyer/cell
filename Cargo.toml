@@ -43,6 +43,7 @@ members = [
     "core",
     "console",
     "app/cell_editor",
+    "app/cell",
     "arena/sdf",
     "arena/gaussian_splatting",
     "arena/altas",

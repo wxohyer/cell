@@ -1,0 +1,8 @@
+[package]
+name = "cell"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Cell 已发布项目的独立运行器骨架"
+
+[dependencies]

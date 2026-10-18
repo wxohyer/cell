@@ -277,6 +277,53 @@ impl AssetDocument {
         }
         Ok(())
     }
+    /// Resolve only floating references for publication. Existing pins retain their
+    /// exact historical revision. The original author descriptor is never changed.
+    /// All writes use the same domain `bind` operation as existing resource edits.
+    pub fn freeze_runtime_references(
+        &self,
+        versions: &std::collections::BTreeMap<AssetId, crate::projection::ResourceVersion>,
+    ) -> AssetResult<Self> {
+        let slots: Vec<(String, AssetRef)> = match &self.data {
+            AssetData::Model(model) => model
+                .material_slots
+                .iter()
+                .filter_map(|slot| {
+                    slot.material
+                        .map(|reference| (slot.id.as_str().into(), reference))
+                })
+                .collect(),
+            AssetData::Material(material) => material
+                .textures
+                .iter()
+                .map(|binding| (binding.id.as_str().into(), binding.texture))
+                .collect(),
+            AssetData::Texture(_) | AssetData::Animation(_) => Vec::new(),
+            AssetData::Effect(effect) => effect
+                .resources
+                .iter()
+                .map(|resource| match resource.source {
+                    crate::effects::EffectResourceSource::Asset(reference) => {
+                        Ok((resource.id.as_str().into(), reference))
+                    }
+                    _ => Err(AssetError::Invalid("unresolved runtime FX resource alias")),
+                })
+                .collect::<AssetResult<Vec<_>>>()?,
+        };
+        let mut frozen = self.clone();
+        for (slot, mut reference) in slots {
+            if reference.revision.is_none() {
+                let version = versions
+                    .get(&reference.asset)
+                    .filter(|value| value.asset == reference.asset)
+                    .ok_or(AssetError::Invalid("resource has no exact runtime version"))?;
+                reference.revision = Some(version.revision);
+            }
+            frozen.bind(&slot, reference)?;
+        }
+        Ok(frozen)
+    }
+
     pub fn remap_assets(
         &mut self,
         assets: &std::collections::BTreeMap<AssetId, AssetId>,

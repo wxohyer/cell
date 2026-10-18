@@ -495,3 +495,50 @@ fn all_current_asset_envelopes_and_import_drafts_require_explicit_schema_identit
     old.as_object_mut().unwrap().remove("schema_id");
     assert!(ResourceImportDraft::decode(&serde_json::to_vec(&old).unwrap()).is_err());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn runtime_reference_freezing_preserves_author_bytes_and_historical_pins() {
+    use cell_3d::projection::ResourceVersion;
+    let mut author = model();
+    let floating = AssetRef {
+        revision: None,
+        ..binding().texture
+    };
+    author.bind("slot:surface", floating).unwrap();
+    let before = author.clone();
+    let selected = ResourceVersion {
+        asset: floating.asset,
+        revision: "revision:00000000-0000-0000-0000-000000000007"
+            .parse()
+            .unwrap(),
+    };
+    let versions = std::collections::BTreeMap::from([(floating.asset, selected)]);
+    let frozen = author.freeze_runtime_references(&versions).unwrap();
+    assert_eq!(author, before);
+    assert_eq!(
+        frozen.references()[0].0,
+        AssetRef {
+            asset: floating.asset,
+            revision: Some(selected.revision)
+        }
+    );
+    assert!(
+        author
+            .freeze_runtime_references(&Default::default())
+            .is_err()
+    );
+    assert_eq!(author, before);
+    let historical = AssetRef {
+        asset: floating.asset,
+        revision: Some(
+            "revision:00000000-0000-0000-0000-000000000006"
+                .parse()
+                .unwrap(),
+        ),
+    };
+    author.bind("slot:surface", historical).unwrap();
+    let frozen = author.freeze_runtime_references(&versions).unwrap();
+    assert_eq!(frozen.references()[0].0, historical);
+    assert_eq!(author.references()[0].0, historical);
+}

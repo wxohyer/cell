@@ -22,3 +22,5 @@ mod behavior_format_tests;
 
 mod behavior;
 pub use behavior::{SceneBehaviorAttachment, SceneBehaviorResource, SceneBehaviorTarget};
+
+pub mod resource_refs;

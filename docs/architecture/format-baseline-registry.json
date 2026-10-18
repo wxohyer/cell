@@ -1302,6 +1302,38 @@
         "blueprint_codec/src/data.rs"
       ],
       "decode_policy": "bounded_unique_strict_v1_source_marker_only; nonempty_unique_definition_list_same_published_BlueprintLibrary_resource_cross_checked_against_manifest_expected_exact_source; no_graph_type_author_body_program_ABI_or_execution"
+    },
+    {
+      "schema_id": "cell.scene_runtime",
+      "schema_version": 1,
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "type": "SceneRuntimeData",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "SCENE_RUNTIME_SCHEMA",
+      "version_constant": "SCENE_RUNTIME_VERSION",
+      "constant_source": "three_d/src/runtime/scene_data.rs",
+      "codec_sources": [
+        "three_d/src/runtime/scene_data.rs"
+      ],
+      "decode_policy": "strict_v1_runtime_only_scene_entities_components_hierarchy_camera_listener_exact_current_resource_versions_dependencies; no_author_Blueprint_attachment; RuntimeBehaviorLink_slot_definition_cross_checked_against_separate_compiled_binding_plan; metadata_topology_and_dependency_set_validated"
+    },
+    {
+      "schema_id": "cell.prefab_runtime",
+      "schema_version": 1,
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "type": "PrefabRuntimeData",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "PREFAB_RUNTIME_SCHEMA",
+      "version_constant": "SCENE_RUNTIME_VERSION",
+      "constant_source": "three_d/src/runtime/scene_data.rs",
+      "codec_sources": [
+        "three_d/src/runtime/scene_data.rs"
+      ],
+      "decode_policy": "strict_v1_runtime_only_scene_entities_components_hierarchy_camera_listener_exact_current_resource_versions_dependencies; no_author_Blueprint_attachment; RuntimeBehaviorLink_slot_definition_cross_checked_against_separate_compiled_binding_plan; metadata_topology_and_dependency_set_validated"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1797,6 +1829,16 @@
       "owner": "blueprint_codec/src/source_metadata.rs",
       "format": "cell.blueprint_runtime_source",
       "policy": "encode_source_metadata/decode_source_metadata preserve exact Published BlueprintLibrary DefinitionSourceKeys for type/interface-only dependencies; same bounded lexical_and_duplicate-key_preflight as program codec, strict envelope and manifest source crosscheck; marker is not executable code and decode_program rejects its schema"
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "format": "cell.scene_runtime",
+      "policy": "from_scene/from_prefab projects runtime fields and freezes exact resource dependency choices through shared domain reference scanner; encode/decode validate_complete_structure_and_exact_dependency_set; to_scene/to_prefab return data with no_author_attachment; runtime_behavior_slot_definition_requires_host_plan_crosscheck"
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "format": "cell.prefab_runtime",
+      "policy": "from_scene/from_prefab projects runtime fields and freezes exact resource dependency choices through shared domain reference scanner; encode/decode validate_complete_structure_and_exact_dependency_set; to_scene/to_prefab return data with no_author_attachment; runtime_behavior_slot_definition_requires_host_plan_crosscheck"
     }
   ],
   "serialization_boundary_audit": [
@@ -5082,6 +5124,28 @@
       "families": [
         "cell.blueprint_runtime_program",
         "cell.runtime_package"
+      ]
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "owned_envelope_codec; Scene/Prefab runtime-only current schema and fixed resource dependencies, validated topology and no author Blueprint definitions; external runtime program/binding relationship remains a separate domain Host gate",
+      "families": [
+        "cell.scene_runtime",
+        "cell.prefab_runtime"
+      ]
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec; Scene/Prefab runtime-only current schema and fixed resource dependencies, validated topology and no author Blueprint definitions; external runtime program/binding relationship remains a separate domain Host gate",
+      "families": [
+        "cell.scene_runtime",
+        "cell.prefab_runtime"
       ]
     }
   ]

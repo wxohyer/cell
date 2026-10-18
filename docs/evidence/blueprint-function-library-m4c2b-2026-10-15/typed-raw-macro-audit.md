@@ -1,5 +1,7 @@
 # M4C2B typed raw / 宏 / 静态 profile 封包审计与独立回归
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期：2026-10-15。开始审计 HEAD `9ddcb7d9706bf5603e997d5770a2ec3906b6e7b3`，工作目录 `/Volumes/App/worktrees/09ff/Cell`，其上有 Root 的未提交 M4C2B 修改。本代理首先只读审计；经随后授权，仅新增 `blueprint_function_wasm/tests/typed_profile_package.rs` 并执行该文件。没有修改实现、其他源码或运行 GUI，没有提交。
 
 当前结论：最初发现的静态 profile 隔离和 package 完整 types 对比缺口，已经由 Root 修复，并通过本代理独立 **5 passed / 0 failed / 0 ignored** 回归。raw 的重复/缺失/递归/深度 const 闭包检查已经加上；其完整“任意手写 static metadata”检查仍有下述边界，不能宣称所有动态校验都已有 const 等价门。实际 guest 执行与静态回归分开报告。
@@ -22,7 +24,7 @@ cargo test --locked --offline -p cell_blueprint_function_wasm \
   --no-default-features --test typed_profile_package
 ```
 
-最终 [typed-profile-package-diagnostic-final.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-profile-package-diagnostic-final.log)：5 passed / 0 failed / 0 ignored；只验静态模块与包，不启用执行后端。owned-file rustfmt（skip_children=true）及 diff check 通过。首轮 [typed-profile-package-first.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-profile-package-first.log) 仅因 fixture 把 wasmparser 的 Range<u64>直接索引Rust slice编译失败，已改检查转换为usize；没有修改实现门禁。
+最终 typed-profile-package-diagnostic-final.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-profile-package-diagnostic-final.log`）（本机已缺失）：5 passed / 0 failed / 0 ignored；只验静态模块与包，不启用执行后端。owned-file rustfmt（skip_children=true）及 diff check 通过。首轮 typed-profile-package-first.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-profile-package-first.log`）（本机已缺失） 仅因 fixture 把 wasmparser 的 Range<u64>直接索引Rust slice编译失败，已改检查转换为usize；没有修改实现门禁。
 
 | 场景 | 真实基线与断言 |
 | --- | --- |
@@ -52,7 +54,7 @@ Root在 [package.rs:366–372](../../../blueprint_function_wasm/src/package.rs) 
 
 初读const仅有计数、容量、Task、字段numeric/default与1MiB限制；重复types、缺失Named依赖和递归直到动态decode才拒绝。现在 [raw.rs:106](../../../blueprint_function/src/typed/raw.rs) 的 `validate_closure` 在record之前核验稳定keys、type/member/function/error重复、完整Named lookup、所有type DFS cycle与高度≤32；[distinct_groups:202](../../../blueprint_function/src/typed/raw.rs) 又加跨inputs/parameters/outputs的全局key唯一性。动态decode继续调用唯一LibrarySpec完整验证，没有删动态门。
 
-Root已在actual macro_compile源加入重复、缺失和递归guest const负例；本代理核读 [typed-negative-compile-codec.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-negative-compile-codec.log)：真实consumer compile wrapper 1 passed / 0 failed，typed_wire 3 passed / 0 failed。负例要求编译失败并匹配指定错误文字，故这些新增const negative已经有实际编译证据；本代理未重跑该suite。
+Root已在actual macro_compile源加入重复、缺失和递归guest const负例；本代理核读 typed-negative-compile-codec.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-negative-compile-codec.log`）（本机已缺失）：真实consumer compile wrapper 1 passed / 0 failed，typed_wire 3 passed / 0 failed。负例要求编译失败并匹配指定错误文字，故这些新增const negative已经有实际编译证据；本代理未重跑该suite。
 
 ## raw 新检查的剩余边界
 
@@ -67,21 +69,21 @@ Root已在actual macro_compile源加入重复、缺失和递归guest const负例
 - guest导出仍是 `cell_abi_version/cell_alloc/cell_invoke`，但alloc/invoke调用typed入口。Typed和scalar共享无imports的ABI形状，profile身份由finalSection区分；buffer继续八个限定imports及独立buffer exports。profile.rs末尾仅buffer走其独立ABI，typed按无imports/core ABI路径验证，这与当前宏名字一致，没有凭名称推断profile。
 - [seal_module:37](../../../blueprint_function_wasm/src/pack.rs) 只接受一份raw，混合scalar/buffer/typed raw或raw+final拒绝。typed raw先动态decode完整LibrarySpec，再生成每个entry的contract_digest；[final section:146–158](../../../blueprint_function_wasm/src/pack.rs) 使用完整LibrarySpec、正确typed profile与entries，写JCS后重新ValidatedModule校验。
 - final metadata仅在 `cell.blueprint.functions.v1` 中；profile拒绝未封口或未知cell.* section。Module digest对最终完整WASM字节算SHA256，Package index再绑定所有文件长度/SHA；不是先签原模块再追加section。
-- 旧scalar/buffer raw decoder继续拒绝CELLBTF1及typed tags；typed raw不编码Bytes或预派生foreign IDs。Root的 [raw-conformance-first.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/raw-conformance-first.log) 2 passed，其中测试完整LibrarySpec equality、唯一canonical types bytes、callable digest、entry id/key及两个旧decoder拒绝；本代理核读该日志，未重跑。
+- 旧scalar/buffer raw decoder继续拒绝CELLBTF1及typed tags；typed raw不编码Bytes或预派生foreign IDs。Root的 raw-conformance-first.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/raw-conformance-first.log`）（本机已缺失） 2 passed，其中测试完整LibrarySpec equality、唯一canonical types bytes、callable digest、entry id/key及两个旧decoder拒绝；本代理核读该日志，未重跑。
 
 ## 真实 guest 证据与当前报告标签
 
-Root先前 [typed-seal.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-seal.log) 的真实guest seal因未设置memory maximum失败；该失败日志保留。后续 [typed-seal-profile.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-seal-profile.log) 已正式seal，functions=1，该轮历史候选模块SHA：
+Root先前 typed-seal.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-seal.log`）（本机已缺失） 的真实guest seal因未设置memory maximum失败；该失败日志保留。后续 typed-seal-profile.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-seal-profile.log`）（本机已缺失） 已正式seal，functions=1，该轮历史候选模块SHA：
 
 ```text
 sha256:be2caf36ea3249fa85e816273eeed0a7fc80a5db72e0206c22a3d69fe59d7881
 ```
 
-本代理重算 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/cell_function_typed_fixture.wasm` 得到相同SHA；Root的 [typed-native-probe.json](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-native-probe.json) 六项均pass且每项module_digest相同，含嵌套canonical、负零、业务错误，以及完整参数/TypeId/窄整数负例；warm10亦pass。实际分派根据module.section.profile调用submit_typed，因此这是真实Native guest向量证据，和本代理五项静态回归分开。
+本代理重算 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/cell_function_typed_fixture.wasm` 得到相同SHA；Root的 typed-native-probe.json（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-native-probe.json`）（本机已缺失） 六项均pass且每项module_digest相同，含嵌套canonical、负零、业务错误，以及完整参数/TypeId/窄整数负例；warm10亦pass。实际分派根据module.section.profile调用submit_typed，因此这是真实Native guest向量证据，和本代理五项静态回归分开。
 
 **探针标签问题：**审计采样时上述JSON顶层仍写 `profile=cell.scalar.v1`、`configuration=scalar-probe-1`，由旧probe硬编码造成，不能将它作为正确typed profile标签。Root现已在probe源码加入plan.profile与实际section的比对并输出typed-task-1，但此报告采样时没有看到重跑后的刷新JSON，仍需Root提供更新报告。错误标签没有把真实submit_typed改为scalar执行；原six-vector/WASM摘要事实与标签修正必须分别描述。
 
-本报告没有自行运行Native/Chrome guest probe，但已核读 Root [typed-chrome-postmessage.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-chrome-postmessage.log)：明确 Running headless tests in Chrome，actual_typed_guest_vectors_in_browser_workers **1 passed / 0 failed / 0 ignored**。测试要求profile=cell.typed.v1、cases恰为6、每项pass且module digest等于编译时冻结值，并检查active/queued/typed staging归零；浏览器plan指定warm10，runner将performance结果并入report.pass。本轮Native6+warm10与Chrome6+warm10是实际执行证据，不能和局部编译混用。GUI/作品保存重开和完整guest故障矩阵不由此验收。**最终guest source正在重建；上述be2caf…d7881摘要仅属于已经执行的历史候选，不作为最新源码最终冻结摘要。新候选必须重新核验sealing、全值输出及双端同字节摘要。**
+本报告没有自行运行Native/Chrome guest probe，但已核读 Root typed-chrome-postmessage.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2b/root/typed-chrome-postmessage.log`）（本机已缺失）：明确 Running headless tests in Chrome，actual_typed_guest_vectors_in_browser_workers **1 passed / 0 failed / 0 ignored**。测试要求profile=cell.typed.v1、cases恰为6、每项pass且module digest等于编译时冻结值，并检查active/queued/typed staging归零；浏览器plan指定warm10，runner将performance结果并入report.pass。本轮Native6+warm10与Chrome6+warm10是实际执行证据，不能和局部编译混用。GUI/作品保存重开和完整guest故障矩阵不由此验收。**最终guest source正在重建；上述be2caf…d7881摘要仅属于已经执行的历史候选，不作为最新源码最终冻结摘要。新候选必须重新核验sealing、全值输出及双端同字节摘要。**
 
 ## 审计采样源 SHA256
 

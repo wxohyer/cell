@@ -1,5 +1,7 @@
 # M5 UI Save 发布回执只读交接证据
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期：2026-10-15。专项门已通过。Root 已复核五份源文件、34 项原件与规范化副本摘要，见 [整合复核](root-review.json)。原草稿 receipt、来源和初始整理检查保持各自记录时的含义；提交后的源码核验记录位于 Q 的 `ui-save-head-proof.json`。
 
 真实 Session 故障注入先得到 **0 passed / 1 failed** 的红测试；修补后新增 handoff 组 **7/7**，相关既有回归 **11/11**，共 18 个不同用例通过。这些结果支持 UI Save 发布成功后遇到 metadata Busy 的只读交接修复，**不证明历史 full-suite UiSave 失败来自该分支，也不代表完整 App、Web 或 GUI 验收通过**。
@@ -8,7 +10,7 @@
 
 [草稿 receipt](receipt.json)、[选定源码清单](source-manifest.json)、[源码范围报告](source-report.md) 和 [执行命令](commands.json) 共同描述证据边界。执行时记录的 HEAD 为 `054a5c511a0a64316e246d6e7a363bc82100b33a`，工作区有未提交修改；它只是上下文，不能当作修复已提交或 HEAD 已验证的声明。四个 owned 文件当前 SHA256 与执行 receipt 一致；第五个文件只涉及 Root 的最小 no-change hook，见源码报告。没有保留完整工作树或冻结 test-bin 的摘要。
 
-原生成物完整路径为 [/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save](/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save)，原报告为 [/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save-closeout.md](/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save-closeout.md)。本目录保留 [原执行 receipt](original-records/receipt.json)、[原报告文本](original-records/ui-save-closeout.md.txt) 和原命令记录；原报告文本作为历史材料保留，其内部链接仍以原 Q 目录为基准，请使用本 README 导航。
+原生成物完整路径为 `/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save`（本机已缺失），原报告为 `/Volumes/App/codex/cell/blueprint-function-library/m5/ui-save-closeout.md`（本机已缺失）。本目录保留 [原执行 receipt](original-records/receipt.json)、[原报告文本](original-records/ui-save-closeout.md.txt) 和原命令记录；原报告文本作为历史材料保留，其内部链接仍以原 Q 目录为基准，请使用本 README 导航。
 
 复制文本仅去掉整个文件末尾的空白并保留一个换行，正文、堆栈、警告和失败断言不改。[复制清单](copy-manifest.json) 同时记录原文件绝对路径、原字节 SHA256 与规范化副本 SHA256；原 receipt 中的日志摘要对应原字节。
 

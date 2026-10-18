@@ -1,5 +1,7 @@
 # 函数库 M5B：App 静态已保存运行发布证据草稿
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期：2026-10-15。状态 **draft**，`phase_commit: null`、`head_verified: false`。静态 publisher **7/7**、正式 Controller **3/3** 已通过；最新constructor修复后第二次完整 App **1159 passed / 0 failed / 50 ignored，367.14s，exit0**。此前1157通过快照、其后的1158/1/50及更早失败原件全部保留。Root原20项M5源码清单保留，另新增当前21项清单纳入recipe-worker测试，不吸收另owner的UI constructor/D4F边界；M4整体结论与兼容升级生命周期待Root分别确认。
 
 ## 生产边界
@@ -61,7 +63,7 @@ Root 实际 FileSetMain/Save 后导出两种 target包、Native新项目导入/�
 
 ## 证据复制与身份
 
-原生成物目录完整路径为 [/Volumes/App/codex/cell/blueprint-function-library/m5](/Volumes/App/codex/cell/blueprint-function-library/m5)，本次文档整合生成物位于 [/Volumes/App/codex/cell/blueprint-function-library/m5b](/Volumes/App/codex/cell/blueprint-function-library/m5b)。[日志复制清单](log-copy-manifest.json) 逐份记录原绝对路径、原始 SHA256 与末尾空白规范化后的副本 SHA256；原 combined stdout/stderr 不伪拆成两个独立流。
+原生成物目录完整路径为 `/Volumes/App/codex/cell/blueprint-function-library/m5`（本机已缺失），本次文档整合生成物位于 `/Volumes/App/codex/cell/blueprint-function-library/m5b`（本机已缺失）。[日志复制清单](log-copy-manifest.json) 逐份记录原绝对路径、原始 SHA256 与末尾空白规范化后的副本 SHA256；原 combined stdout/stderr 不伪拆成两个独立流。
 
 初始仅两源码文件的 [receipt](original-records/publisher-first-draft-receipt.json)、[命令](original-records/publisher-first-draft-commands.json) 和 [源码摘要](original-records/publisher-first-draft-source-sha256.json) 均保留。扩展后的 [源码身份](source-identity.json) 对比 publisher/Controller 原 receipt 与 full App 前置记录；首次整合的16 个选定文件中，full App 第一轮原记录涵盖的 13 个文件当时逐份相等。其余三个既有常量/保存器来源只作当前核对，未冒充原运行单独记录。该清单不是整个 dirty tree 的通过证明。
 

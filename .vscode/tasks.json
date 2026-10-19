@@ -2,6 +2,49 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "macOS: Package Cell development app",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/scripts/package_macos_app.py",
+                "cell",
+                "--update",
+                "--offline",
+                "--output",
+                "/Volumes/App/codex/cell-runtime/dev-app-bundles"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell-runtime/native-target"
+                }
+            },
+            "problemMatcher": ["$rustc"],
+            "group": "build"
+        },
+        {
+            "label": "macOS: Package Cell release app",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/scripts/package_macos_app.py",
+                "cell",
+                "--release",
+                "--update",
+                "--offline",
+                "--output",
+                "/Volumes/App/codex/cell-runtime/release-app-bundles"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell-runtime/native-target"
+                }
+            },
+            "problemMatcher": ["$rustc"],
+            "group": "build"
+        },
+        {
             "label": "macOS: Package Cell Editor development app",
             "type": "process",
             "command": "python3",

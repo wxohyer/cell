@@ -5,6 +5,25 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "macOS: Debug Cell (.app)",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "macOS: Package Cell development app",
+            "program": "/Volumes/App/codex/cell-runtime/dev-app-bundles/Cell.app/Contents/MacOS/cell",
+            "cwd": "${workspaceFolder}",
+            "args": []
+        },
+        {
+            "name": "macOS: Release Cell (.app)",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "macOS: Package Cell release app",
+            "program": "/Volumes/App/codex/cell-runtime/release-app-bundles/Cell.app/Contents/MacOS/cell",
+            "cwd": "${workspaceFolder}",
+            "args": [],
+            "stopOnEntry": false
+        },
+        {
             "name": "macOS: Debug Cell Editor (.app)",
             "type": "lldb",
             "request": "launch",

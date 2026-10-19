@@ -128,6 +128,86 @@ class OptionsTests(unittest.TestCase):
                 self.assertEqual(publish.call_args.kwargs['build']['source_head'], 'a' * 40)
                 self.assertNotIn('ready', publish.call_args.kwargs['build'])
 
+    def test_cell_options_have_no_author_startup_and_allow_bundle_override(self):
+        self.assertEqual(package.validate_options(package.parser().parse_args(['cell'])),
+                         ('dev.cell.cell', {}))
+        self.assertEqual(package.validate_options(package.parser().parse_args([
+            'cell', '--bundle-id', 'dev.cell.player.debug'])), ('dev.cell.player.debug', {}))
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary) / 'Author.cell'
+            project.mkdir()
+            for options in [['--project', str(project)], ['--access', 'read-only'],
+                            ['--automation-write']]:
+                with self.subTest(options=options), self.assertRaisesRegex(
+                        package.PackagingError, 'only supported by Cell Editor'):
+                    package.validate_options(package.parser().parse_args(['cell'] + options))
+            self.assertEqual(list(project.iterdir()), [])
+
+    def test_cell_cli_builds_debug_and_release_with_pinned_helper(self):
+        for release in [False, True]:
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary)
+                metadata = {'target_directory': temporary,
+                            'packages': [{'name': 'cell', 'version': '0.1.0'}]}
+                signed_helper = target / 'signed-helper'
+                events = []
+
+                def prepare(*args, **kwargs):
+                    events.append('signed-helper')
+                    return signed_helper, 'd' * 64
+
+                def compile_app(*args, **kwargs):
+                    events.append('app-build')
+
+                with mock.patch.object(sys, 'platform', 'darwin'), \
+                     mock.patch.dict(os.environ, {'CARGO_TARGET_DIR': temporary}, clear=True), \
+                     mock.patch.object(package.subprocess, 'check_output', side_effect=[
+                         json.dumps(metadata).encode(), 'e' * 40, b'']) as query, \
+                     mock.patch.object(package.subprocess, 'run', side_effect=compile_app) as build, \
+                     mock.patch.object(package, 'prepare_function_helper', side_effect=prepare) as helper, \
+                     mock.patch.object(package, 'publish_bundle', return_value=target / 'Cell.app') as publish, \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    arguments = ['cell', '--offline', '--output', temporary]
+                    if release:
+                        arguments.append('--release')
+                    self.assertEqual(package.main(arguments), 0)
+                    profile = 'release' if release else 'debug'
+                    expected_command = ['cargo', 'build', '--locked', '-p', 'cell',
+                                        '--bin', 'cell', '--offline']
+                    if release:
+                        expected_command.append('--release')
+                    self.assertEqual(build.call_args.args[0], expected_command)
+                    self.assertEqual(events, ['signed-helper', 'app-build'])
+                    helper.assert_called_once_with(target, profile, offline=True)
+                    environment = build.call_args.kwargs['env']
+                    self.assertEqual(environment['CELL_FUNCTION_HELPER_SHA256'], 'd' * 64)
+                    metadata_command = query.call_args_list[0].args[0]
+                    self.assertIn('--locked', metadata_command)
+                    self.assertIn('--offline', metadata_command)
+                    self.assertEqual(query.call_args_list[0].kwargs['env'], {
+                        key: value for key, value in environment.items()
+                        if key != 'CELL_FUNCTION_HELPER_SHA256'})
+                    self.assertEqual(publish.call_args.args[0], target / 'Cell.app')
+                    output = publish.call_args.kwargs
+                    self.assertEqual(output['binary_source'], target / profile / 'cell')
+                    self.assertEqual(output['helper_source'], signed_helper)
+                    self.assertEqual(output['helper_sha256'], 'd' * 64)
+                    self.assertEqual(output['info']['CFBundleExecutable'], 'cell')
+                    self.assertEqual(output['info']['CFBundleName'], 'Cell')
+                    self.assertEqual(output['info']['CFBundleIdentifier'], 'dev.cell.cell')
+                    self.assertNotIn('LSEnvironment', output['info'])
+                    self.assertEqual(output['build']['profile'], profile)
+                    self.assertEqual(output['build']['startup_environment'], {})
+                    if release:
+                        for key, value in package.RELEASE_PROFILE_DEFAULTS.items():
+                            self.assertEqual(environment[key], value)
+                        self.assertEqual(output['build']['cargo_release_overrides'],
+                                         package.RELEASE_PROFILE_DEFAULTS)
+                    else:
+                        self.assertNotIn('cargo_release_overrides', output['build'])
+                        for key in package.RELEASE_PROFILE_DEFAULTS:
+                            self.assertNotIn(key, environment)
+
 
 @unittest.skipUnless(sys.platform == 'darwin', 'publisher uses macOS atomic renameatx_np')
 class PublisherTests(unittest.TestCase):

@@ -17,7 +17,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APPS = {'cell_editor': ('Cell Editor', 'cell_editor_desktop')}
+APPS = {'cell_editor': ('Cell Editor', 'cell_editor_desktop'),
+        'cell': ('Cell', 'cell')}
 MANAGER = 'cell.package_macos_app'
 BUILD_METADATA = Path('Contents/Resources/cell-dev-build.json')
 # Native app packaging only: leave workspace Debug/perf and Web builds unchanged.
@@ -64,6 +65,8 @@ def validate_options(args):
     bundle_id = args.bundle_id or 'dev.cell.' + args.package.replace('_', '-')
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle_id):
         raise PackagingError('--bundle-id must contain dot-separated ASCII identifier parts')
+    if args.package == 'cell' and (args.project is not None or args.access or args.automation_write):
+        raise PackagingError('--project, --access and --automation-write are only supported by Cell Editor')
     if args.access and args.project is None:
         raise PackagingError('--access requires --project')
     environment = {}

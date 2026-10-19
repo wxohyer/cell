@@ -1,0 +1,1342 @@
+//! Native window/clipboard/GPU adapter around the sole shared Player.
+mod diagnostics;
+mod navigation;
+use crate::{package, prepare::ExecutionPolicy};
+use cell_graphics::paint_image::ExternalImageId;
+use cell_player::{
+    ApplicationRun, application_runtime_host::ApplicationRuntimeHost,
+    functions::diagnostics::LibraryAdvanceDriver, prepared::PreparedPlayerInput,
+};
+use diagnostics::DiagnosticFeedback;
+use eui::{FontAtlas, Text, TextStyle, Theme, UiFrame, UiRuntime, UiScene, UiTextureAtlas, Widget};
+use eui_winit::{EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, WindowSpec};
+use math::{Color32, Rect, Vec2};
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+thread_local! {static INITIAL:RefCell<Option<(Option<PathBuf>,String)>>=const{RefCell::new(None)};}
+pub fn run(path: Option<PathBuf>, profile: String) -> anyhow::Result<()> {
+    INITIAL.with(|slot| *slot.borrow_mut() = Some((path, profile)));
+    eui_winit::run_app::<NativePlayer>(WindowSpec::new("Cell", (1280, 800)).with_min_size(320, 240))
+}
+/// The supported local host policy; loading a file never extends this set.
+pub fn capabilities() -> BTreeSet<String> {
+    let mut values = BTreeSet::from(["render.raster".into()]);
+    for entry in cell_player::functions::builtin::catalog() {
+        for function in &entry.library.functions {
+            values.extend(function.capabilities.iter().cloned());
+        }
+    }
+    // External compute profiles have no ambient filesystem/network authority.
+    values
+}
+pub struct NativePlayer {
+    diagnostics: DiagnosticFeedback,
+    runtime: UiRuntime,
+    status: eui::WidgetId,
+    run: Option<ApplicationRun<PreparedPlayerInput>>,
+    host: Option<ApplicationRuntimeHost>,
+    frame_driver: LibraryAdvanceDriver,
+    profile: String,
+    error: Option<String>,
+    scene_view: cell_player::scene::execution_view::SceneExecutionView,
+    navigation: navigation::NativeCameraNavigation,
+    image: ExternalImageId,
+    size: Vec2,
+    waker: Option<eui_winit::HostWaker>,
+    outputs: Vec<(blueprint::ScreenMessage, Instant)>,
+    focused_region: Option<String>,
+    // Last observed OS fact survives Stop/Loading; shared Host owns input gates.
+    last_window_focus: Option<bool>,
+    last_ui_mesh: Option<eui::SharedUiMesh>,
+    loading: crate::loading::LoadingController<(
+        PathBuf,
+        package::LoadedPackage<package::FileRangeSource>,
+    )>,
+    loading_wake: Arc<Mutex<Option<eui_winit::HostWaker>>>,
+    preparing: Option<(
+        u64,
+        PathBuf,
+        package::LoadedPackage<package::FileRangeSource>,
+    )>,
+    loading_pending: bool,
+}
+impl NativePlayer {
+    fn show_status(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        self.runtime
+            .scene_mut()
+            .with_widget_mut(self.status, |widget| {
+                if let Some(widget) = widget.as_any_mut().downcast_mut::<Text>() {
+                    widget.set_content(text);
+                }
+            });
+    }
+    fn fail(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.stop();
+        eprintln!("Cell: {message}");
+        self.error = Some(message.clone());
+        self.show_status(format!(
+            "无法运行发布项目\n\n{message}\n\n可从“文件 → 打开”重新选择 .cellapp。"
+        ));
+    }
+    pub fn open(&mut self, path: &Path) -> Result<(), String> {
+        // Retire before scheduling; a bad replacement never restores an old Run.
+        self.stop();
+        self.loading
+            .schedule(path.to_owned(), self.profile.clone())?;
+        self.loading_pending = true;
+        self.show_status("正在加载发布项目…");
+        Ok(())
+    }
+    fn install_package(
+        &mut self,
+        path: &Path,
+        package: package::LoadedPackage<package::FileRangeSource>,
+    ) -> Result<(), String> {
+        let mut registry = eui::WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut registry).map_err(|e| e.to_string())?;
+        // This explicit launch action is local policy, never a package approval flag.
+        let mut input = pollster::block_on(package.prepare_player(
+            &registry,
+            ExecutionPolicy {
+                allow_external_functions: true,
+            },
+        ))?;
+        #[cfg(unix)]
+        if !input.function_libraries.is_empty() {
+            Arc::get_mut(&mut input)
+                .ok_or("运行输入已被意外共享")?
+                .native_helper = Some(native_helper_provider()?);
+        }
+        let ui = cell_player::ui::host::RuntimeUiHost::new_with_window_focus(
+            input.clone(),
+            registry,
+            self.runtime.font_atlas(),
+            self.runtime.image_atlas(),
+            Theme::default(),
+            self.last_window_focus.unwrap_or(false),
+        );
+        let mut host = ApplicationRuntimeHost::new(input.clone(), ui)?;
+        if let Some(waker) = &self.waker {
+            host.set_runtime_progress_waker(Some(waker.clone()));
+        }
+        let run = ApplicationRun::start(input, &mut host)?;
+        self.diagnostics = DiagnosticFeedback::default();
+        for line in self.diagnostics.collect(&run.observe(), None) {
+            eprintln!("Cell runtime: {line}");
+        }
+        self.loading_pending = false;
+        self.run = Some(run);
+        self.host = Some(host);
+        self.error = None;
+        self.outputs.clear();
+        self.scene_view.clear();
+        self.show_status("");
+        println!(
+            "CELL_LOADED content={} resources={} file={}",
+            package.manifest.content_id,
+            package.resources.len(),
+            path.display()
+        );
+        Ok(())
+    }
+    pub fn stop(&mut self) {
+        self.navigation.clear();
+        self.loading.cancel();
+        self.preparing = None;
+        self.loading_pending = false;
+        if let (Some(run), Some(host)) = (&mut self.run, &mut self.host) {
+            host.scene_host.cancel_camera_navigation();
+            for implementation in &host.prepared_input().function_libraries.implementations {
+                implementation.grant.revoke();
+            }
+            for implementation in &host.prepared_input().sync_functions.implementations {
+                implementation.grant.revoke();
+            }
+            run.stop(host);
+        }
+        self.run = None;
+        self.host = None;
+        self.error = None;
+        self.diagnostics = DiagnosticFeedback::default();
+        self.outputs.clear();
+        self.last_ui_mesh = None;
+        self.scene_view.clear();
+        self.show_status("Cell\n\n从“文件 → 打开”选择已发布的 .cellapp 项目。");
+    }
+    fn poll_loading(&mut self) {
+        // A completed CPU candidate is staged for one whole UI frame. That frame
+        // paints Preparing before the non-divisible main-thread materialization.
+        if let Some((generation, path, package)) = self.preparing.take() {
+            if generation == self.loading.generation() {
+                if let Err(error) = self.install_package(&path, package) {
+                    self.fail(error);
+                }
+            }
+            return;
+        }
+        if let Some(completed) = self.loading.take_current() {
+            match completed.result {
+                Ok((path, package)) => {
+                    self.preparing = Some((completed.generation, path, package));
+                    self.show_status("正在准备运行环境…");
+                }
+                Err(error) => self.fail(error),
+            }
+        }
+    }
+    fn advance(&mut self, delta: Duration, presentation: bool) -> bool {
+        let (Some(run), Some(host)) = (&mut self.run, &mut self.host) else {
+            return false;
+        };
+        let epoch = self.frame_driver.work_epoch();
+        let report = match run.drive_frame(
+            host,
+            delta,
+            cell_player::driver::AdvanceOptions {
+                presentation,
+                ..Default::default()
+            },
+            epoch,
+        ) {
+            Ok(report) => report,
+            Err(error) => {
+                self.fail(error.to_string());
+                return true;
+            }
+        };
+        let fresh = self
+            .diagnostics
+            .collect(&run.observe(), report.tick.as_ref());
+        for line in &fresh {
+            eprintln!("Cell runtime: {line}");
+        }
+        let outputs = host.take_outputs();
+        let changed = !outputs.is_empty() || !fresh.is_empty();
+        for output in outputs {
+            if output.channel == blueprint::RuntimeMessageChannel::Console {
+                println!("{}", output.text);
+            }
+            if output.channel == blueprint::RuntimeMessageChannel::Screen {
+                let message = blueprint::ScreenMessage {
+                    text: output.text.clone(),
+                    color: output.color,
+                    duration: output.duration,
+                    key: output.key.clone(),
+                };
+                if let Some(key) = &message.key {
+                    self.outputs
+                        .retain(|(previous, _)| previous.key.as_ref() != Some(key));
+                }
+                if self.outputs.len() == 16 {
+                    self.outputs.remove(0);
+                }
+                self.outputs.push((
+                    message,
+                    Instant::now()
+                        .checked_add(output.duration)
+                        .unwrap_or_else(Instant::now),
+                ));
+            }
+        }
+        // The shared driver has concrete ready work. Re-arm its Host turn,
+        // independently of whether the shell chooses to draw another frame.
+        if report.request_progress {
+            if let Some(wake) = &self.waker {
+                wake();
+            }
+        }
+        changed || report.request_progress
+    }
+    fn diagnostic_semantics(&self) -> Option<eui::SemanticsNode> {
+        if self.diagnostics.lines.is_empty() {
+            return None;
+        }
+        Some(eui::SemanticsNode {
+            id: self.status,
+            owner: self.status,
+            clips_children: false,
+            bounds: Rect::from_min_max(Vec2::new(0., (self.size.y - 104.).max(0.)), self.size),
+            enabled: true,
+            focused: false,
+            semantics: eui::WidgetSemantics {
+                role: eui::SemanticsRole::Alert,
+                label: Some("项目运行诊断".into()),
+                description: Some(
+                    self.diagnostics
+                        .lines
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                read_only: true,
+                ..Default::default()
+            },
+            children: vec![],
+        })
+    }
+    fn set_paused(&mut self, paused: bool) -> Result<(), String> {
+        self.navigation.clear();
+        let (Some(run), Some(host)) = (&mut self.run, &mut self.host) else {
+            return Ok(());
+        };
+        host.scene_host.cancel_camera_navigation();
+        if paused {
+            run.pause()?;
+        } else {
+            run.resume()?;
+        }
+        // The Runtime state and all shared UI/Scene/function gates change in
+        // the same menu turn; paused frames do not pump ordinary input.
+        host.synchronize_gate(run.observe().state)
+            .map_err(|e| e.to_string())
+    }
+    fn check_execution(&self) -> Result<(), String> {
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        if let Some(error) = self.diagnostics.failure() {
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn pick_and_open(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Cell 已发布项目", &["cellapp"])
+            .pick_file()
+        {
+            if let Err(error) = self.open(&path) {
+                self.fail(error);
+            }
+        }
+    }
+    fn compose(&self, mut frame: UiFrame, scene: bool) -> UiFrame {
+        if !scene && self.outputs.is_empty() && self.diagnostics.lines.is_empty() {
+            return frame;
+        }
+        let font = self.runtime.font_atlas();
+        let images = self.runtime.image_atlas();
+        let mut font = font.borrow_mut();
+        let images = images.borrow();
+        let mut renderer = eui::Renderer::new(&mut font, Some(&images));
+        if scene {
+            renderer.draw_external_image(
+                self.image,
+                Rect::from_min_max(Vec2::ZERO, self.size),
+                Color32::from_rgb(255, 255, 255),
+            );
+        }
+        if renderer.draw_mesh(&frame.mesh).is_err() {
+            return frame;
+        }
+        for (index, (message, _)) in self.outputs.iter().enumerate() {
+            let rgba = message
+                .color
+                .map(|value| (value.clamp(0., 1.) * 255.).round() as u8);
+            renderer.draw_text(
+                Vec2::new(16., 16. + index as f32 * 23.),
+                &message.text,
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
+                16.,
+                Some((self.size.x - 32.).max(0.)),
+            );
+        }
+        if !self.diagnostics.lines.is_empty() {
+            let shown = self
+                .diagnostics
+                .lines
+                .iter()
+                .rev()
+                .take(3)
+                .collect::<Vec<_>>();
+            let top = (self.size.y - 32. - shown.len() as f32 * 24.).max(0.);
+            renderer.draw_rect(
+                Rect::from_min_max(Vec2::new(0., top), self.size),
+                Some(Color32::from_rgba_unmultiplied(62, 15, 18, 245)),
+                None,
+            );
+            renderer.draw_text(
+                Vec2::new(12., top + 6.),
+                &format!(
+                    "项目运行诊断（{}条；其余运行内容继续保留）",
+                    self.diagnostics.watermark
+                ),
+                Color32::from_rgb(255, 190, 170),
+                14.,
+                None,
+            );
+            for (index, line) in shown.iter().enumerate() {
+                let visible = line.chars().take(150).collect::<String>();
+                renderer.draw_text(
+                    Vec2::new(12., top + 28. + index as f32 * 24.),
+                    &visible,
+                    Color32::from_rgb(255, 215, 205),
+                    13.,
+                    None,
+                );
+            }
+        }
+        frame.mesh = Arc::new(renderer.into_mesh());
+        frame.mesh_changed = true;
+        frame
+    }
+}
+impl EuiApplication for NativePlayer {
+    fn init() -> Self {
+        let text = Text::new(
+            "Cell\n\n从“文件 → 打开”选择已发布的 .cellapp 项目。",
+            TextStyle::default(),
+        );
+        let status = text.id();
+        let loading_wake = Arc::new(Mutex::new(None));
+        let loading = crate::loading::LoadingController::new(
+            |job| {
+                let package = package::open_file_with_context(
+                    &job.path,
+                    &job.profile,
+                    &capabilities(),
+                    job.context,
+                )?;
+                Ok((job.path, package))
+            },
+            loading_wake.clone(),
+        );
+        let mut app = Self {
+            diagnostics: DiagnosticFeedback::default(),
+            runtime: UiRuntime::new(UiScene::with_shared_resources(
+                text,
+                FontAtlas::default_shared(),
+                UiTextureAtlas::default_shared(),
+            )),
+            status,
+            run: None,
+            host: None,
+            frame_driver: Default::default(),
+            profile: String::new(),
+            error: None,
+            scene_view: Default::default(),
+            navigation: Default::default(),
+            image: ExternalImageId::new(),
+            size: Vec2::ZERO,
+            waker: None,
+            outputs: vec![],
+            focused_region: None,
+            last_window_focus: None,
+            last_ui_mesh: None,
+            loading,
+            loading_wake,
+            preparing: None,
+            loading_pending: false,
+        };
+        let initial = INITIAL.with(|slot| slot.borrow_mut().take());
+        if let Some((path, profile)) = initial {
+            app.profile = profile;
+            if let Some(path) = path {
+                if let Err(error) = app.open(&path) {
+                    app.fail(error);
+                }
+            }
+        }
+        app
+    }
+    fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+        if self.error.is_none() {
+            if let Some(host) = &self.host {
+                let entries = host.renderables();
+                let layout = region_layout(
+                    self.size,
+                    &entries
+                        .iter()
+                        .map(|entry| entry.region.clone())
+                        .collect::<Vec<_>>(),
+                );
+                let regions = entries
+                    .iter()
+                    .filter_map(|entry| {
+                        layout
+                            .get(&entry.region)
+                            .copied()
+                            .map(|bounds| (entry.owner, bounds))
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(mut tree) = host.semantics_tree_in_regions(&regions) {
+                    if let Some(alert) = self.diagnostic_semantics() {
+                        if tree.find(alert.id).is_none() {
+                            tree.children.push(alert);
+                        }
+                    }
+                    return Some(tree);
+                }
+            }
+        }
+        self.diagnostic_semantics()
+            .or_else(|| self.runtime.scene().semantics_tree())
+    }
+    fn perform_accessibility_action_after_input(
+        &mut self,
+        request: eui::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        if self.run.is_some() || self.host.is_some() {
+            if self.error.is_some()
+                || self
+                    .run
+                    .as_ref()
+                    .is_none_or(|run| run.observe().state != cell_runtime::RunState::Running)
+            {
+                return;
+            }
+            if let Some(host) = &mut self.host {
+                if let Err(error) =
+                    host.queue_accessibility_action_after_input(request, event_count)
+                {
+                    if !matches!(
+                        error,
+                        cell_player::ui::host::RuntimeUiHostError::InvalidHandle
+                            | cell_player::ui::host::RuntimeUiHostError::NotReady
+                            | cell_player::ui::host::RuntimeUiHostError::Paused
+                    ) {
+                        eprintln!("Cell accessibility request rejected: {error}");
+                    }
+                }
+            }
+            // A rejected live-runtime action must never target the static shell.
+            return;
+        }
+        self.runtime
+            .perform_semantics_action_after_input(request, event_count);
+    }
+    fn runtime(&self) -> &UiRuntime {
+        &self.runtime
+    }
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        &mut self.runtime
+    }
+    fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        if let Some(host) = &mut self.host {
+            host.set_runtime_progress_waker(Some(wake.clone()));
+        }
+        *self.loading_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
+        self.waker = Some(wake);
+    }
+    fn service_host_work(&mut self) -> bool {
+        if self.loading_pending {
+            return true;
+        }
+        // A genuine standalone host notification is a new finite work turn.
+        // Controls/services inside an ordinary UI frame share its exact epoch.
+        let standalone = !self.frame_driver.in_frame();
+        if standalone {
+            self.frame_driver.begin_frame();
+        }
+        let changed = self.advance(Duration::ZERO, false);
+        if standalone {
+            self.frame_driver.end_frame();
+        }
+        changed
+    }
+    fn update(&mut self, input: &input::UiInputFrame, size: Vec2) -> UiFrame {
+        self.size = size;
+        self.poll_loading();
+        self.frame_driver.begin_frame();
+        let delta = Duration::from_secs_f32(input.delta_seconds().clamp(0., 0.25));
+        self.outputs
+            .retain(|(_, deadline)| *deadline > Instant::now());
+        self.advance(delta, true);
+        let mut ui_frames = Vec::new();
+        let mut ui_error = None;
+        let mut recover_input = false;
+        if self.error.is_none() {
+            if let (Some(run), Some(host)) = (&mut self.run, &mut self.host) {
+                let entries = host.renderables();
+                let regions = region_layout(
+                    size,
+                    &entries
+                        .iter()
+                        .map(|entry| entry.region.clone())
+                        .collect::<Vec<_>>(),
+                );
+                if self
+                    .focused_region
+                    .as_ref()
+                    .is_none_or(|name| !regions.contains_key(name))
+                    && !self.navigation.focused()
+                {
+                    self.focused_region = regions
+                        .contains_key("main")
+                        .then(|| "main".into())
+                        .or_else(|| regions.keys().next().cloned());
+                }
+                for intent in host.take_focus_intents() {
+                    if let Ok(Some((region, _))) = host.owner_region(intent.owner) {
+                        self.focused_region = Some(region);
+                    }
+                }
+                let running = run.observe().state == cell_runtime::RunState::Running;
+                self.navigation.synchronize(host, running);
+                let mut input_regions = Vec::new();
+                for entry in &entries {
+                    let Some(bounds) = regions.get(&entry.region).copied() else {
+                        continue;
+                    };
+                    if let Err(error) = host.set_region_size(&entry.region, bounds.size()) {
+                        ui_error = Some(error.to_string());
+                        break;
+                    }
+                    input_regions.push((
+                        entry.owner,
+                        bounds,
+                        self.focused_region.as_deref() == Some(&entry.region),
+                    ));
+                }
+                if ui_error.is_none() {
+                    let update = if running {
+                        let navigation = &mut self.navigation;
+                        let bounds = Rect::from_min_max(Vec2::ZERO, size);
+                        host.update_input_frame_in_regions(
+                            run.session_mut(),
+                            &input_regions,
+                            input,
+                            |step| {
+                                let mut consumed = false;
+                                let mut blur_ui = false;
+                                // AX and prior UI events at this exact index may
+                                // have acquired keyboard ownership. Retire the
+                                // old camera capture before any following move;
+                                // a fresh legal background Down can then acquire
+                                // it again through the shared adapter.
+                                navigation.synchronize_input_gate(
+                                    step.window_focused,
+                                    step.ui_keyboard_blocked,
+                                );
+                                for event in step.events {
+                                    let blocked = match event {
+                                        eui::UiEventKind::Pointer(_) => {
+                                            step.ui_pointer_blocked || step.ui_pointer_captured
+                                        }
+                                        eui::UiEventKind::Wheel(_) => {
+                                            step.ui_wheel_blocked || step.ui_pointer_captured
+                                        }
+                                        _ => step.ui_keyboard_blocked,
+                                    };
+                                    let (taken, blur) = navigation.event(
+                                        event,
+                                        bounds,
+                                        step.window_focused,
+                                        blocked,
+                                    );
+                                    consumed |= taken;
+                                    blur_ui |= blur;
+                                }
+                                cell_player::ui::host::RuntimeUiInputDisposition {
+                                    consumed,
+                                    blur_ui,
+                                    suppress_pointer_idle: navigation.capturing(),
+                                }
+                            },
+                        )
+                        .map(|batch| {
+                            self.focused_region = batch.focused.and_then(|owner| {
+                                entries
+                                    .iter()
+                                    .find(|entry| entry.owner == owner)
+                                    .map(|entry| entry.region.clone())
+                            });
+                            batch.frames
+                        })
+                    } else {
+                        // Paused presentation must still retire real OS focus
+                        // loss in the shared Host, without dispatching business
+                        // input or advancing a canonical UI/VM batch.
+                        host.synchronize_gate(run.observe().state)
+                            .and_then(|()| host.observe_inactive_window_focus(input))
+                            .and_then(|()| {
+                                input_regions
+                                    .iter()
+                                    .map(|(owner, bounds, _)| {
+                                        host.arrange(*owner, bounds.size())
+                                            .map(|frame| (*owner, frame))
+                                    })
+                                    .collect()
+                            })
+                    };
+                    // The observer can only enqueue intents for the exact active
+                    // lease sampled above. UI events enter RunSession, not a new
+                    // scene installation, during this single canonical batch.
+                    if update.is_ok() {
+                        if let Err(error) = host
+                            .scene_host
+                            .camera_navigation(self.navigation.take_intents())
+                        {
+                            ui_error = Some(error.to_string());
+                        }
+                    } else {
+                        self.navigation.clear();
+                        host.scene_host.cancel_camera_navigation();
+                    }
+                    match update {
+                        Ok(results) => {
+                            for (owner, mut result) in results {
+                                let Some((_, bounds, _)) = input_regions
+                                    .iter()
+                                    .find(|(candidate, _, _)| *candidate == owner)
+                                else {
+                                    continue;
+                                };
+                                if let Some(position) = &mut result.frame.ime_position {
+                                    *position += bounds.min;
+                                }
+                                ui_frames.push((*bounds, result.frame));
+                            }
+                        }
+                        Err(
+                            cell_player::ui::host::RuntimeUiHostError::Paused
+                            | cell_player::ui::host::RuntimeUiHostError::InvalidHandle
+                            | cell_player::ui::host::RuntimeUiHostError::NotReady,
+                        ) => {
+                            recover_input = true;
+                        }
+                        Err(error) => {
+                            ui_error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(error) = ui_error {
+            self.fail(error);
+        }
+        let frame = if recover_input && self.last_ui_mesh.is_some() {
+            let mut frame = UiFrame::default();
+            frame.mesh = self.last_ui_mesh.as_ref().unwrap().clone();
+            frame
+        } else if ui_frames.is_empty() {
+            self.last_ui_mesh = None;
+            if self.run.is_some() {
+                // Live project input has already passed the sole canonical
+                // arbitration batch, including scenes with no UI documents.
+                self.runtime
+                    .update_with_input(size, &input::UiInputFrame::default())
+            } else {
+                self.runtime.update_with_input(size, input)
+            }
+        } else {
+            let font = self.runtime.font_atlas();
+            let images = self.runtime.image_atlas();
+            let mut font = font.borrow_mut();
+            let images = images.borrow();
+            let mut renderer = eui::Renderer::new(&mut font, Some(&images));
+            let mut combined = UiFrame::default();
+            for (bounds, mut part) in ui_frames {
+                if let Err(error) =
+                    renderer.draw_mesh_translated_clipped(&part.mesh, bounds, bounds.min)
+                {
+                    eprintln!("Cell UI frame will refresh: {error:?}");
+                }
+                combined.actions.append(&mut part.actions);
+                combined.ui_events.append(&mut part.ui_events);
+                combined
+                    .clipboard_requests
+                    .append(&mut part.clipboard_requests);
+                combined
+                    .clipboard_reports
+                    .append(&mut part.clipboard_reports);
+                if part.ime_position.is_some() {
+                    combined.ime_position = part.ime_position;
+                }
+                if part.cursor_icon.is_some() {
+                    combined.cursor_icon = part.cursor_icon;
+                }
+                if part.clipboard_text.is_some() {
+                    combined.clipboard_text = part.clipboard_text;
+                }
+                combined.animations_active |= part.animations_active;
+                combined.wheel_consumed |= part.wheel_consumed;
+            }
+            combined.mesh = Arc::new(renderer.into_mesh());
+            combined.mesh_changed = true;
+            self.last_ui_mesh = Some(combined.mesh.clone());
+            combined
+        };
+        self.frame_driver.end_frame();
+        let scene = self.error.is_none()
+            && self.host.as_ref().is_some_and(|host| {
+                host.scene_host
+                    .active_scene()
+                    .and_then(|owner| host.scene_host.render_source(owner).ok())
+                    .is_some_and(|source| {
+                        cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
+                            .is_some()
+                    })
+            });
+        let frame = self.compose(frame, scene);
+        // Record only after this frame's ordered Running dispatch. Reading a
+        // batch tail before that would move a later focus loss ahead of input.
+        if let Some(focused) = input.events().iter().rev().find_map(|event| {
+            if let input::UiInputEventKind::WindowFocus(focused) = &event.kind {
+                Some(*focused)
+            } else {
+                None
+            }
+        }) {
+            self.last_window_focus = Some(focused);
+        }
+        frame
+    }
+    fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
+        FrameOutput::new(frame.mesh, frame.mesh_changed)
+    }
+    fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if self.error.is_some() {
+            return;
+        }
+        let Some(host) = &self.host else { return };
+        let Some(owner) = host.scene_host.active_scene() else {
+            self.scene_view.clear();
+            frame.images.unregister(self.image);
+            return;
+        };
+        let source = match host.scene_host.render_source(owner) {
+            Ok(source) => source,
+            Err(error) => {
+                self.fail(error.to_string());
+                return;
+            }
+        };
+        if let Some(snapshot) =
+            cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
+        {
+            match cell_player::scene::camera::RunCameraPlan::from_source(
+                &snapshot.source.scene,
+                snapshot.projection,
+                None,
+            ) {
+                Ok(plan) => self.scene_view.set_camera_plan(plan),
+                Err(error) => {
+                    self.fail(error);
+                    return;
+                }
+            }
+        }
+        if let Err(error) = self.scene_view.encode_source(
+            frame,
+            self.image,
+            Rect::from_min_max(Vec2::ZERO, self.size),
+            &source,
+            render::three_d::OrbitCamera::default(),
+        ) {
+            self.fail(error);
+        }
+    }
+    fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self.scene_view.cpu_preparation_pending(),
+            budget_deferred: self.scene_view.budget_deferred(),
+            ..Default::default()
+        }
+    }
+    fn needs_continuous_redraw(&self) -> bool {
+        self.loading_pending
+            || !self.outputs.is_empty()
+            || self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.observe().state == cell_runtime::RunState::Running)
+    }
+    fn clipboard_context(
+        &self,
+    ) -> Option<(
+        eui::ClipboardSessionId,
+        eui::ClipboardTarget,
+        eui::ClipboardSnapshot,
+    )> {
+        if self
+            .run
+            .as_ref()
+            .is_none_or(|run| run.observe().state != cell_runtime::RunState::Running)
+        {
+            return None;
+        }
+        self.host.as_ref().and_then(|host| host.clipboard_context())
+    }
+    fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
+        if let Some(host) = &mut self.host {
+            if let Err(error) = host.complete_clipboard(completion) {
+                self.fail(error.to_string());
+            }
+        }
+    }
+    fn can_close_host_window(&mut self) -> bool {
+        self.stop();
+        true
+    }
+    fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
+        vec![
+            NativeMenuGroup::new(
+                "文件",
+                [
+                    NativeMenuItem::new("open", "打开发布项目…").with_accelerator("CmdOrCtrl+O"),
+                    NativeMenuItem::new("stop", "停止"),
+                ],
+            ),
+            NativeMenuGroup::new(
+                "运行",
+                [
+                    NativeMenuItem::new("pause", "暂停"),
+                    NativeMenuItem::new("resume", "继续"),
+                ],
+            ),
+        ]
+    }
+    fn handle_native_menu_command(&mut self, command: &str) -> bool {
+        match command {
+            "open" => self.pick_and_open(),
+            "stop" => self.stop(),
+            "pause" => {
+                if let Err(error) = self.set_paused(true) {
+                    self.fail(error);
+                }
+            }
+            "resume" => {
+                if let Err(error) = self.set_paused(false) {
+                    self.fail(error);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+#[cfg(unix)]
+fn native_helper_provider() -> Result<cell_player::platform::NativeHelperProvider, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(Arc::new(move || {
+        cell_player::platform::helper::plan_at(
+            &executable,
+            option_env!("CELL_FUNCTION_HELPER_SHA256"),
+            cell_player::platform::helper::POLICY_VERSION,
+        )
+    }))
+}
+
+/// The same installed Host and driver, without a window, for output equivalence checks.
+pub fn run_headless(path: &Path, profile: String, ticks: u32) -> Result<(), String> {
+    let mut app = NativePlayer::init();
+    app.profile = profile;
+    // CLI execution intentionally has no window; it uses the same loader and
+    // installer synchronously, then the same shared driver.
+    let package = package::open_file(path, &app.profile, &capabilities())?;
+    app.install_package(path, package)?;
+    for _ in 0..ticks.clamp(1, 100_000) {
+        app.frame_driver.begin_frame();
+        app.advance(Duration::from_millis(16), true);
+        app.frame_driver.end_frame();
+        if let Err(error) = app.check_execution() {
+            app.stop();
+            return Err(error);
+        }
+        if app.host.as_ref().is_some_and(|host| host.pending_len() > 0) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    // Fixed simulation frames can finish before a real helper process does.
+    // Continue normal zero-GPU turns under a real wall-clock bound; a receipt
+    // is never fabricated by spinning the VM or reporting a still-pending task.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut previous = Instant::now();
+    while app.host.as_ref().is_some_and(|host| host.pending_len() > 0) {
+        if Instant::now() >= deadline {
+            app.stop();
+            return Err("无窗口运行等待异步任务超过10秒，已取消本次Run".into());
+        }
+        std::thread::sleep(Duration::from_millis(4));
+        let now = Instant::now();
+        let delta = now.saturating_duration_since(previous);
+        previous = now;
+        app.frame_driver.begin_frame();
+        app.advance(delta, true);
+        app.frame_driver.end_frame();
+        if let Err(error) = app.check_execution() {
+            app.stop();
+            return Err(error);
+        }
+    }
+    if let Some(run) = &app.run {
+        let observation = run.observe();
+        for line in app.diagnostics.collect(&observation, None) {
+            eprintln!("Cell runtime: {line}");
+        }
+    }
+    if let Err(error) = app.check_execution() {
+        app.stop();
+        return Err(error);
+    }
+    if let Some(run) = &app.run {
+        println!("CELL_RUN_STATE {:?}", run.observe().state);
+    }
+    app.stop();
+    Ok(())
+}
+
+fn region_layout(size: Vec2, names: &[String]) -> std::collections::BTreeMap<String, Rect> {
+    let active = ["left", "main", "right"]
+        .into_iter()
+        .filter(|name| names.iter().any(|actual| actual == name))
+        .collect::<Vec<_>>();
+    let mut result = std::collections::BTreeMap::new();
+    let mut x = 0.;
+    for name in &active {
+        let fraction = if active.len() == 3 {
+            if *name == "main" { 0.5 } else { 0.25 }
+        } else {
+            1. / active.len() as f32
+        };
+        let right = x + size.x * fraction;
+        result.insert(
+            (*name).to_string(),
+            Rect::from_min_max(Vec2::new(x, 0.), Vec2::new(right, size.y)),
+        );
+        x = right;
+    }
+    result
+}
+
+#[cfg(test)]
+fn focus_window_for_test(app: &mut NativePlayer, size: Vec2) {
+    let mut collector = input::UiInputCollector::default();
+    collector.focus_gained();
+    app.update(&collector.next_frame_with_delta(None, 0.), size);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn artifact(fault: bool, label: &str) -> PathBuf {
+        let directory = PathBuf::from("/Volumes/App/codex/cell-player/p4/runtime-faults");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!(
+            "{label}-{}.cellapp",
+            if fault { "fault" } else { "normal" }
+        ));
+        std::fs::write(&path, crate::package::tests::native_runtime_fixture(fault)).unwrap();
+        path
+    }
+    #[test]
+    fn real_vm_fault_is_visible_in_native_feedback_without_changing_instance_fault_policy() {
+        let path = artifact(true, "gui");
+        let mut app = NativePlayer::init();
+        let loaded = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, loaded).unwrap();
+        app.frame_driver.begin_frame();
+        app.advance(Duration::from_millis(16), true);
+        app.frame_driver.end_frame();
+        assert!(
+            app.error.is_none(),
+            "an instance fault must not turn into a global Native fail/stop"
+        );
+        assert!(app.run.is_some());
+        assert!(
+            app.diagnostics
+                .lines
+                .iter()
+                .any(|line| line.contains("division by zero"))
+        );
+        assert!(app.check_execution().is_err());
+        let watermark = app.diagnostics.watermark;
+        let lines = app.diagnostics.lines.clone();
+        app.advance(Duration::from_millis(16), true);
+        assert_eq!(app.diagnostics.watermark, watermark);
+        assert_eq!(app.diagnostics.lines, lines);
+        app.size = Vec2::new(640., 360.);
+        let frame = app
+            .runtime
+            .update_with_input(app.size, &input::UiInputFrame::default());
+        let shown = app.compose(frame, false);
+        assert!(
+            !shown.mesh.glyphs.is_empty(),
+            "runtime diagnostics must contribute a visible Native frame"
+        );
+        assert_eq!(
+            app.accessibility_tree().unwrap().semantics.role,
+            eui::SemanticsRole::Alert
+        );
+        app.stop();
+        assert_eq!(app.diagnostics.watermark, 0);
+        assert!(app.diagnostics.lines.is_empty());
+        let normal = artifact(false, "gui");
+        let loaded = package::open_file(&normal, "", &capabilities()).unwrap();
+        app.install_package(&normal, loaded).unwrap();
+        app.advance(Duration::from_millis(16), true);
+        assert!(app.check_execution().is_ok());
+        assert!(app.diagnostics.lines.is_empty());
+        // Supplementary presentation-window check. The actual fault evidence
+        // above comes from the loader/VM; diagnostic presence alone is not an
+        // uncaught fault (captured business failures have no TickReport faults).
+        let mut observation = app.run.as_ref().unwrap().observe();
+        observation.diagnostics_total = 100;
+        observation.diagnostics = (0..100)
+            .map(|i| cell_runtime::RuntimeError::host_failure(format!("diagnostic {i}")))
+            .collect();
+        let mut feedback = DiagnosticFeedback::default();
+        assert_eq!(feedback.collect(&observation, None).len(), 8);
+        assert_eq!(feedback.lines.len(), 8);
+        assert!(feedback.failure().is_none());
+        assert!(feedback.collect(&observation, None).is_empty());
+        app.stop();
+    }
+    #[test]
+    fn headless_real_release_vm_fault_returns_error_and_normal_output_remains_success() {
+        let fault = artifact(true, "headless");
+        let normal = artifact(false, "headless");
+        let error = run_headless(&fault, String::new(), 2).unwrap_err();
+        assert!(error.contains("division by zero"));
+        assert!(error.contains("未捕获故障"));
+        run_headless(&normal, String::new(), 2).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    #[test]
+    fn real_builtin_finishes_from_distinct_idle_host_turns_without_drawing_or_clock_advance() {
+        const ROUNDS: i64 = 100_000;
+        let directory = PathBuf::from("/Volumes/App/codex/cell-player/p4/runtime-faults");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("native-idle-builtin.cellapp");
+        std::fs::write(
+            &path,
+            crate::package::tests::native_builtin_service_fixture(ROUNDS),
+        )
+        .unwrap();
+        let mut app = NativePlayer::init();
+        let (send, recv) = std::sync::mpsc::channel();
+        app.set_host_waker(Arc::new(move || {
+            let _ = send.send(());
+        }));
+        let loaded = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, loaded).unwrap();
+        app.frame_driver.begin_frame();
+        app.advance(Duration::ZERO, true);
+        app.frame_driver.end_frame();
+        assert!(app.host.as_ref().unwrap().has_pending_builtins());
+        let initial_time = app.run.as_ref().unwrap().observe().active_time;
+        // A real next Host notification may arrive after the previous 2ms soft
+        // allowance expired. Do not refresh that allowance within one UI frame.
+        std::thread::sleep(Duration::from_millis(4));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut turns = 0;
+        let mut completed = 0;
+        while app.host.as_ref().unwrap().has_pending_builtins()
+            || app.run.as_ref().unwrap().observe().tasks > 0
+        {
+            assert!(
+                Instant::now() < deadline,
+                "real builtin did not complete from idle Host notifications"
+            );
+            recv.recv_timeout(Duration::from_secs(5))
+                .expect("builtin must issue a genuine Host notification");
+            app.service_host_work();
+            turns += 1;
+            assert!(!app.frame_driver.in_frame());
+            app.check_execution().unwrap();
+            let run = app.run.as_ref().unwrap().observe();
+            let progress = app
+                .host
+                .as_ref()
+                .unwrap()
+                .diagnostic_snapshot(run.run, run.state);
+            completed = completed.max(
+                progress
+                    .rows
+                    .iter()
+                    .map(|row| row.completed)
+                    .max()
+                    .unwrap_or(0),
+            );
+            assert_eq!(run.active_time, initial_time);
+        }
+        assert!(turns > 1);
+        assert_eq!(completed, ROUNDS as u64);
+        // A service callback that occurs inside a normal frame must continue
+        // using that frame's original epoch rather than obtaining fresh quota.
+        app.frame_driver.begin_frame();
+        let epoch = app.frame_driver.work_epoch();
+        app.service_host_work();
+        assert!(app.frame_driver.in_frame());
+        assert_eq!(app.frame_driver.work_epoch(), epoch);
+        app.frame_driver.end_frame();
+        app.stop();
+    }
+}
+
+#[cfg(test)]
+mod paused_input_tests {
+    use super::*;
+    fn text_input(tree: &eui::SemanticsNode) -> Option<&eui::SemanticsNode> {
+        if tree.semantics.role == eui::SemanticsRole::TextInput {
+            return Some(tree);
+        }
+        tree.children.iter().find_map(text_input)
+    }
+    fn value(app: &NativePlayer) -> String {
+        text_input(&app.accessibility_tree().unwrap())
+            .unwrap()
+            .semantics
+            .value
+            .clone()
+            .unwrap()
+    }
+    fn set(app: &mut NativePlayer, target: eui::WidgetId, value: &str) {
+        app.perform_accessibility_action_after_input(
+            eui::SemanticsActionRequest {
+                target,
+                action: eui::SemanticsAction::SetValue(value.into()),
+            },
+            0,
+        );
+    }
+    #[test]
+    fn focus_lost_without_a_host_is_inherited_by_new_and_replacement_hosts() {
+        let path = PathBuf::from(
+            "/Volumes/App/codex/cell-player/p4/runtime-faults/native-initial-window-focus.cellapp",
+        );
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, crate::package::tests::native_text_input_fixture()).unwrap();
+        let mut app = NativePlayer::init();
+        let size = Vec2::new(640., 360.);
+        let mut collector = input::UiInputCollector::default();
+        assert!(app.host.is_none());
+        assert_eq!(app.last_window_focus, None);
+        collector.focus_lost();
+        app.update(&collector.next_frame_with_delta(None, 0.), size);
+        assert_eq!(app.last_window_focus, Some(false));
+        for _ in 0..2 {
+            let package = package::open_file(&path, "", &capabilities()).unwrap();
+            app.install_package(&path, package).unwrap();
+            app.update(&input::UiInputFrame::default(), size);
+            assert_eq!(
+                app.run.as_ref().unwrap().observe().state,
+                cell_runtime::RunState::Running
+            );
+            let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+            set(&mut app, target, "must not invent focus during install");
+            app.update(&input::UiInputFrame::default(), size);
+            assert_eq!(value(&app), "initial");
+            assert!(app.clipboard_context().is_none());
+            app.stop();
+            assert_eq!(
+                app.last_window_focus,
+                Some(false),
+                "Stop must not discard the observed OS fact"
+            );
+        }
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        collector.focus_gained();
+        app.update(&collector.next_frame_with_delta(None, 0.), size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "real gain permits new input");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "real gain permits new input");
+        assert_eq!(app.last_window_focus, Some(true));
+        collector.focus_lost();
+        app.update(&collector.next_frame_with_delta(None, 0.), size);
+        app.stop();
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        app.update(&input::UiInputFrame::default(), size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "old active host focus must not revive");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "initial");
+        app.stop();
+    }
+    #[test]
+    fn paused_window_focus_loss_retires_ax_until_a_real_focus_gain() {
+        let path = PathBuf::from(
+            "/Volumes/App/codex/cell-player/p4/runtime-faults/native-paused-window-focus.cellapp",
+        );
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, crate::package::tests::native_text_input_fixture()).unwrap();
+        let mut app = NativePlayer::init();
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        let size = Vec2::new(640., 360.);
+        focus_window_for_test(&mut app, size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "before pause");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "before pause");
+        app.handle_native_menu_command("pause");
+        let mut collector = input::UiInputCollector::default();
+        collector.focus_lost();
+        app.update(&collector.next_frame_with_delta(None, 0.), size);
+        app.handle_native_menu_command("resume");
+        set(&mut app, target, "unfocused must reject");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(
+            value(&app),
+            "before pause",
+            "Resume must not invent an OS focus gain or replay the rejected AX value"
+        );
+        assert!(app.clipboard_context().is_none());
+        collector.focus_gained();
+        app.update(&collector.next_frame_with_delta(None, 0.), size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "fresh after focus gain");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "fresh after focus gain");
+        app.stop();
+    }
+
+    #[test]
+    fn real_native_ui_pause_retires_queued_and_paused_ax_actions_instead_of_replaying_on_resume() {
+        let path = PathBuf::from(
+            "/Volumes/App/codex/cell-player/p4/runtime-faults/native-paused-input.cellapp",
+        );
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, crate::package::tests::native_text_input_fixture()).unwrap();
+        let mut app = NativePlayer::init();
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        let size = Vec2::new(640., 360.);
+        focus_window_for_test(&mut app, size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        assert_eq!(value(&app), "initial");
+        set(&mut app, target, "running");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "running");
+        set(&mut app, target, "queued before pause");
+        app.handle_native_menu_command("pause");
+        assert_eq!(
+            app.run.as_ref().unwrap().observe().state,
+            cell_runtime::RunState::Paused
+        );
+        set(&mut app, target, "paused must reject");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "running");
+        assert!(app.clipboard_context().is_none());
+        app.handle_native_menu_command("resume");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(
+            value(&app),
+            "running",
+            "resume with no new input must not replay stale AX requests"
+        );
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "fresh after resume");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "fresh after resume");
+        app.stop();
+    }
+}

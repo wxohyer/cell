@@ -207,4 +207,46 @@ mod tests {
         assert!(!grant.is_active());
         assert!(FunctionExecutionGrant::approved_for_installation(&first, &entry).is_err());
     }
+
+    #[test]
+    fn a_valid_changed_wasm_package_digest_cannot_reuse_the_installation() {
+        let entry = entry();
+        let lease = FunctionInstallationLease::new([1; 32], std::slice::from_ref(&entry)).unwrap();
+        let grant = FunctionExecutionGrant::approved_for_installation(&lease, &entry).unwrap();
+        assert!(grant.validate_installation(Some(&lease), &entry).is_ok());
+
+        let mut changed = entry.clone();
+        let ImplementationRef::Wasm { package_digest, .. } = &mut changed.reference.implementation
+        else {
+            panic!("fixture must contain a real WASM implementation");
+        };
+        let replacement = format!("sha256:{}", "a".repeat(64));
+        assert_ne!(*package_digest, replacement);
+        *package_digest = replacement;
+        changed.validate().unwrap();
+        assert!(grant.validate_installation(Some(&lease), &changed).is_err());
+        assert!(FunctionExecutionGrant::approved_for_installation(&lease, &changed).is_err());
+        assert!(grant.validate_installation(Some(&lease), &entry).is_ok());
+    }
+
+    #[test]
+    fn a_valid_changed_wasm_module_digest_cannot_reuse_the_installation() {
+        let entry = entry();
+        let lease = FunctionInstallationLease::new([1; 32], std::slice::from_ref(&entry)).unwrap();
+        let grant = FunctionExecutionGrant::approved_for_installation(&lease, &entry).unwrap();
+        assert!(grant.validate_installation(Some(&lease), &entry).is_ok());
+
+        let mut changed = entry.clone();
+        let ImplementationRef::Wasm { module_digest, .. } = &mut changed.reference.implementation
+        else {
+            panic!("fixture must contain a real WASM implementation");
+        };
+        let replacement = format!("sha256:{}", "b".repeat(64));
+        assert_ne!(*module_digest, replacement);
+        *module_digest = replacement;
+        changed.validate().unwrap();
+        assert!(grant.validate_installation(Some(&lease), &changed).is_err());
+        assert!(FunctionExecutionGrant::approved_for_installation(&lease, &changed).is_err());
+        assert!(grant.validate_installation(Some(&lease), &entry).is_ok());
+    }
 }

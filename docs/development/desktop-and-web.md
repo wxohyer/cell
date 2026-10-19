@@ -57,6 +57,21 @@ VS Code 的 **macOS: Release Cell Editor (.app)** 配置通过同名 Release 打
 Release 运行与体积验收；源码断点调试使用原 Debug 配置。当前路径是本机工作区约定，
 其他 checkout／机器需使用各自的输出位置，受管包来源校验仍会拒绝不同 checkout 覆盖。
 
+独立 Cell 运行器使用同一个打包脚本，包名为 `Cell.app`、主程序为 `cell`，默认 Bundle ID 为
+`dev.cell.cell`。VS Code 提供以下两个配置，均先运行对应打包任务，再启动包内主程序：
+
+| launch 配置 | 应用包输出 |
+| --- | --- |
+| `macOS: Debug Cell (.app)` | `/Volumes/App/codex/cell-runtime/dev-app-bundles/Cell.app` |
+| `macOS: Release Cell (.app)` | `/Volumes/App/codex/cell-runtime/release-app-bundles/Cell.app` |
+
+两项任务共用 `/Volumes/App/codex/cell-runtime/native-target` 构建缓存，分别使用 Debug 和上述
+Release 优化配方；均保持 `--locked --offline`，首次创建与后续受管更新复用 `--update`。
+Cell 启动后由“文件 → 打开”选择 `.cellapp`；也可在 launch 的 `args` 中填写已发布文件路径。
+打包仍包含已签名并固定摘要的 Native 函数 helper。`--project`、`--access` 和
+`--automation-write` 属于 Editor 作者工程启动参数，不能传给 Cell。项目与运行器的捆绑分发
+按 P5 单独实现；当前配置生成通用运行器的本机应用包。
+
 2026-10-16在arm64 Mac上的本轮实测：旧课件验收Debug包304,768,787字节；以
 `3c82fa83`的Rust源码和上述四个profile覆盖生成的完整Editor Release包64,023,915字节，
 约缩小79%。这是保留编辑器与全部内置字体的结果，尚未达到20–30MB。

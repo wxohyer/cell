@@ -48,6 +48,13 @@ cargo test --locked --workspace --all-targets
 | `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |
 | `blueprint/` | 运行时图、类型化 Host 协议、多入口执行与调试 |
 | `runtime/` | 应用运行会话、Owner/行为实例、事件 FIFO、任务和资源句柄预算；不拥有作者状态 |
+| `player/` | 共享应用生命周期与运行 Host；当前分阶段迁移中 |
+| `ui/` | 中立 UI 身份、节点、Slot、资源组合与运行 DTO codec |
+| `ui_eui/` | 中立 UI 数据到 EUI 的唯一运行转换与语义验证 |
+| `resources/` | 精确只读资源源、受预算 CPU 缓存与准备数据 |
+| `release/` | `.cellapp` 发布容器、索引与有界分块读取 |
+| `publish/` | 保存基线冻结、依赖闭包、运行编译与发布构建；保留原资源交换入口 |
+| `blueprint_codec/` | 蓝图执行程序与实例绑定计划的显式发行 codec |
 | `blueprint_definition/` | 纯作者定义、稳定图/节点/Pin 身份与结构预算；不包含编辑器或运行状态 |
 | `blueprint_function/` | Rust 函数库 SDK：标量类型适配、精确注册、受控调用与契约摘要 |
 | `blueprint_function_macros/` | 函数标签与显式库导出的编译期宏 |
@@ -60,7 +67,8 @@ cargo test --locked --workspace --all-targets
 | `eui_control/` | Control 命令到 EUI 宿主策略的可复用适配器 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
 | `render/` | wgpu 渲染上下文、UI 绘制、静态三维基础颜色预览和帧调度 |
-| `editor/blueprint/` | 包 `blueprint_editor`：平台无关的蓝图编辑状态与图编译 |
+| `editor/blueprint/` | 包 `blueprint_editor`：平台无关的蓝图作者状态与项目接入 |
+| `editor/blueprint_compiler/` | 包 `blueprint_compiler`：纯作者定义到运行程序的唯一编译实现 |
 | `editor/ui/` | 包 `ui_editor`：平台无关的 UI 文档、层级、绑定与项目适配 |
 | `three_d/` | 三维作者文档、稳定 ID 与纯校验；Scene/Prefab 与静态 Model/Material/Texture 格式 |
 | `three_d_tools/` | 有预算的三维来源转换、身份 sidecar 与逐块输出 |
@@ -68,7 +76,7 @@ cargo test --locked --workspace --all-targets
 | `editor/resources/` | 包 `editor_resources`：共享授权资源读取与 CPU 缓存 |
 | `frontend/` | Blueprint、UI、Scene、资源浏览与预览的展示模块；职责和当前迁移状态见各模块 README |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
-| [`app/cell/`](app/cell/README.md) | 已发布项目的独立运行器；当前为空项目骨架 |
+| [`app/cell/`](app/cell/README.md) | 已发布项目的独立 Native 运行器；当前实施与验收进度见[实施记录](docs/development/cell-player-implementation-progress.md) |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |

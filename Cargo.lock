@@ -661,6 +661,32 @@ dependencies = [
 [[package]]
 name = "cell"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint",
+ "blueprint_definition",
+ "blueprint_program_codec",
+ "cell_3d",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
+ "cell_graphics",
+ "cell_player",
+ "cell_release",
+ "cell_resources",
+ "cell_runtime",
+ "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
+ "db",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "input",
+ "math",
+ "pollster",
+ "render",
+ "rfd",
+]
 
 [[package]]
 name = "cell_3d"

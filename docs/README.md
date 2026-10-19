@@ -57,6 +57,7 @@
 - [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
+- [Cell Editor CLI 与 GUI 共用架构（待评审）](architecture/cell-editor-cli.md)
 - [编辑器主工具栏迁入 TitleBar：设计与实施规划（提案）](architecture/editor-titlebar-toolbar.md)
 - [三编辑器单属性事务局部化设计（待评审）](architecture/editor-property-transaction-refactor.md)
 - [三编辑器内存优先编辑与延迟发布（已批准，施工中）](architecture/editor-memory-first-authoring-proposal-2026-09-23.md)
@@ -71,6 +72,7 @@
 
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
+- [Cell Editor CLI 分阶段实施计划（待评审）](development/cell-editor-cli-plan.md)
 - [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)
 - [蓝图函数库实施里程碑（实施中）](development/blueprint-function-library-milestones.md)

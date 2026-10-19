@@ -879,6 +879,23 @@
       "constant_source": "frontend/asset_preview/src/thumbnail_cache.rs"
     },
     {
+      "schema_id": "cell.automation_cli_batch",
+      "schema_version": 1,
+      "owner": "app/cell_editor_cli/src/batch.rs",
+      "type": null,
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "identity_constant": "BATCH_SCHEMA_ID",
+      "version_constant": "BATCH_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor_cli/src/batch.rs",
+      "codec_sources": [
+        "app/cell_editor_cli/src/batch.rs",
+        "app/cell_editor_cli/src/lib.rs"
+      ],
+      "decode_policy": "input_only; manual strict object envelope requires exact schema_id/version1, rejects unknown and duplicate fields through shared strict JSON reader, bounds 4MiB/64steps/256references and validates backward-only missing-field bindings; each complete materialized request uses original typed Request codec, never a new author format or execution authority"
+    },
+    {
       "schema_id": "cell.automation_cli_reply",
       "schema_version": 1,
       "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
@@ -1918,6 +1935,11 @@
       "owner": "app/cell_editor_cli/src/output.rs",
       "format": "cell.automation_cli_reply",
       "policy": "output_only; C1/C2 CLI wraps original Host results and errors without introducing author schemas; checked writes preserve AcceptedInSession/save/Unknown distinctions"
+    },
+    {
+      "owner": "app/cell_editor_cli/src/batch.rs",
+      "format": "cell.automation_cli_batch",
+      "policy": "input_only; parse_batch_value requires exact schema_id and u32 version1 constant with explicit fields; shared read_input enforces duplicate-key/depth/4MiB budget before Value; complete literals use original decode_request_value before Host selection, bound templates validate static method/pointer/backward-reference structure then materialize and use same Request codec before dispatch. Bounded sequential run pins original Instance/project/session generation, charges before cloning and reserves complete16MiB results within64MiB output; first nonzero retains original complete receipts and successful prefix without replay, new author schema or implicit save"
     }
   ],
   "serialization_boundary_audit": [
@@ -5329,28 +5351,28 @@
     },
     {
       "owner": "app/cell_editor_cli/src/output.rs",
-      "function": "write",
+      "function": "write_formatted",
       "serde_call": "serde_json::to_writer",
-      "count": 1,
-      "review": "envelope; emits existing cell.automation_cli_reply version 1 with original Host result or typed error; ordinary requests emit one JSON line, foreground serve emits one envelope per lifecycle event using the same writer",
+      "count": 2,
+      "review": "envelope_and_compact_human_batch; emits existing cell.automation_cli_reply version1 for JSON mode, or the same bounded batch value compactly in human batch mode. Compact selection is the parsed Batch command flag, never author payload fields; ordinary and batch original values/results are not truncated, serve keeps one envelope per lifecycle event",
       "families": [
         "cell.automation_cli_reply"
       ]
     },
     {
       "owner": "app/cell_editor_cli/src/output.rs",
-      "function": "write",
+      "function": "write_formatted",
       "serde_call": "serde_json::to_writer_pretty",
       "count": 1,
-      "review": "human_presentation; original Host result or typed error printed for interactive use; machine consumers use the registered JSON envelope",
+      "review": "ordinary_human_presentation; original non-batch Host result or typed error printed prettily for interactive use; parsed batch uses compact value and machine consumers use registered JSON envelope",
       "families": []
     },
     {
       "owner": "app/cell_editor_cli/src/lib.rs",
-      "function": "decode_input",
+      "function": "decode_value",
       "serde_call": "serde_json::to_value",
       "count": 1,
-      "review": "nested_dto_projection; roundtrips the strict typed Request supplied by shared checked_request_value to reject unknown nested keys, then admits only C1 reads or checked Prepare/Apply/Save/History; preserves caller context without a latest-source fallback",
+      "review": "nested_request_codec_roundtrip; single commands and fully materialized batch requests share the original strict typed Request/Closed facade roundtrip including checked author/lifecycle requests, nested unknown-key rejection and exact caller context; no latest-source fallback or parallel command schema",
       "families": [
         "cell.automation_request"
       ]
@@ -5464,6 +5486,38 @@
       "review": "owned_head_parent_fingerprint; hashes the exact original publisher-loaded Head for the frozen discard candidate parent link in the same formal save/publication lane; no new format family or direct CLI persistence",
       "families": [
         "cell.project_head"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/batch.rs",
+      "function": "parse_batch_value",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_context_validation; decodes only literal complete AuthorContext from a strict bounded batch request for logical project/session binding; compares exact existing identities and never synthesizes or updates revision/cursor",
+      "families": [
+        "cell.automation_cli_batch",
+        "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/batch.rs",
+      "function": "official_context",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_official_context_projection; decodes exact context only from declared original Host context-bearing results to pin logical ProjectId/session_generation; malformed context is unknown, and author cursor epoch may change only through original explicit commands",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/batch.rs",
+      "function": "encoded_size",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "bounded_count_only; writes JSON into a size-only Counter before cloning binding values, constructing requests or dispatching next steps; reserves complete original results and bounds the final64MiB reply, never writes author data or a sidecar",
+      "families": [
+        "cell.automation_cli_batch",
+        "cell.automation_cli_reply"
       ]
     }
   ]

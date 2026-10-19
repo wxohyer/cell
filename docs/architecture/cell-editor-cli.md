@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a 已完成本轮 macOS 验收；C4b 已完成本轮 macOS 验收**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -142,6 +142,34 @@ Native ingress 使用 5 秒绝对 frame deadline、100 ms 有界 read slice，�
 pause generation；关闭暂停后重新恢复准入也不能让旧未解码帧入队。已准入队列与原作者
 future 仍排空。此修复对应 C4a 已记录的 predecode trickle 限制，本轮 C4b 的测试与真实 socket
 现场已独立验证，范围和测量见本阶段记录。
+
+## C4c batch 编排（本轮macOS作者验收完成，2026-10-20）
+
+C4c 当前仅在 CLI 前端编排原 Request/回执与显式结果依赖，不新增领域或作者权威。
+batch 目标一次固定原 Instance 与逻辑 ProjectId/session_generation；discard/restore 的合法
+作者 epoch 变化不误判为换 Session，但后续请求仍要保留其真实新来源。首错停止、完整成功
+前缀、完整 Diff/分页、新 ID 双射、保存重开及新构建 GUI 打开 headless 作品均单独验收，
+本轮已核门禁见 [C4c记录](../development/cell-editor-cli-c4c-evidence.md)。实际152项完整比较、
+139个非基线ID双射与三份saved-body/DTO独立复核通过；解锁后五张作者/Inspector原图、
+同签名App新受控冷开及wait0/端点退休均已取得证据。UI Canvas未显示Label文字，Scene
+为空Entity，旧PID21438的exit保持unknown；不把作者重开验收扩为RuntimeUI/mesh/声音。
+
+`batch.rs` 拥有严格 `cell.automation_cli_batch` v1 输入、显式引用更早步骤的结果与字节预算。
+共享 `read_input` 保留 JSON 大小/重复键/深度检查；完整 literal Request 连接前预检，动态
+模板只预检与结果无关的 method/引用结构，构造后走原 `decode_request_value`。不新增领域
+schema。普通单命令与 batch 经同一 `execute_request` 能力协商、transport 和原 operation
+等待；绑定只填缺失对象字段，不刷新旧 context、不构造或重发 opaque plan。
+
+结果空间在下一步之前预留完整最大原结果，保留每步原 `CliOutcome.value`、完整 Diff 与
+未知/已知 body-omitted 证明；首个非零退出码停止，先前成功不会自动撤销或保存。64 MiB
+包含原 reply 信封预留；显式解析出的 Batch command 选择 compact human 展示，使两种
+batch stdout 都遵守预算，普通单命令显示不由作者 payload 改变。batch 自己不发文件外
+save，目标 Host 已配置的自动保存策略独立运行，不能混同作者 Accepted 和 Published。
+
+C4c 的实际长会话达到原完整 receipt 容量后，CLI 另窄接显式 OperationAck：命名/raw/batch
+入口均交给原 engine acknowledge，原 tombstone、容量与 Pending/Unknown 拒绝不变。
+该请求属于回执生命周期，不是作者 Command，不自动确认或重放；完整结果归档与显式确认
+分开，后续摘要不能作为完整语义比较或重试授权。C3 单次只读入口仍在 Provider open 前拒绝。
 
 ## 1. 结论与范围
 

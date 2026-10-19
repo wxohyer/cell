@@ -116,7 +116,6 @@ fn grouped_commands_reject_method_injection() {
 fn raw_requests_cannot_escape_readonly_capabilities() {
     for input in [
         r#"{"method":"apply","prepared":"opaque"}"#,
-        r#"{"method":"operation_ack","operation":"op"}"#,
         r#"{"method":"save_all","expected_revision":0}"#,
         r#"{"method":"save_document","asset":"asset:01a13a2a-0917-75e0-9d36-729bae92ca15","expected_revision":0}"#,
         r#"{"method":"history","redo":false,"expected_revision":0}"#,
@@ -318,4 +317,135 @@ fn c4b_legacy_writes_and_c3_capability_escalation_fail_before_connecting() {
         all.extend(args);
         assert_eq!(run(&all, b"").0, 5);
     }
+}
+
+#[test]
+fn batch_strict_json_and_literal_preflight_fail_without_a_host() {
+    for input in [
+        br#"{"schema_id":"cell.automation_cli_batch","schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[{"id":"read","request":{"method":"state"}}]}"#.as_slice(),
+        br#"{"schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[{"id":"read","request":{"method":"state"},"request":{"method":"state"}}]}"#,
+        br#"{"schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[],"unknown":true}"#,
+        br#"{"schema_id":"cell.automation_cli_batch","schema_version":2,"steps":[{"id":"read","request":{"method":"state"}}]}"#,
+        br#"{"schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[{"id":"read","request":{"method":"state"}},{"id":"bad","request":{"method":"state","extra":true}}]}"#,
+        br#"{"schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[{"id":"write","request":{"method":"save_all","expected_revision":0},"bind":{"/expected_context":{"step":"later","pointer":"/context"}}},{"id":"later","request":{"method":"session_status"}}]}"#,
+    ] {
+        let (exit,value,_)=run(&["--json","batch","--file","-"],input);
+        assert_eq!(exit,2,"{value}");assert_eq!(value["batch"]["status"],"rejected");assert_eq!(value["batch"]["steps"],serde_json::json!([]));
+    }
+    let nested = format!("{}0{}", "[".repeat(300), "]".repeat(300));
+    assert_eq!(
+        run(&["--json", "batch", "--file", "-"], nested.as_bytes()).0,
+        2
+    );
+}
+
+#[test]
+fn batch_never_opens_an_independent_writer_and_requires_explicit_file() {
+    assert_eq!(run(&["--json", "batch"], b"").0, 2);
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c4/c4c/no-project/Project.cell",
+                "batch",
+                "--file",
+                "/Volumes/App/codex/Cell-editor-cli/c4/c4c/no-batch.json"
+            ],
+            b""
+        )
+        .0,
+        5
+    );
+    let input=br#"{"schema_id":"cell.automation_cli_batch","schema_version":1,"steps":[{"id":"read","request":{"method":"state"}}]}"#;
+    let (exit, value, _) = run(
+        &[
+            "--json",
+            "--session",
+            "00000000-0000-4000-8000-000000000001",
+            "batch",
+            "--file",
+            "-",
+        ],
+        input,
+    );
+    assert_eq!(exit, 6, "{value}");
+    assert_eq!(value["batch"]["successful_prefix"], 0);
+    assert_eq!(value["batch"]["steps"][0]["dispatched"], false);
+}
+
+#[test]
+fn batch_file_input_keeps_the_same_four_mib_limit() {
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4c/test-inputs");
+    std::fs::create_dir_all(root).unwrap();
+    let path = root.join(format!("oversized-batch-{}.json", std::process::id()));
+    std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
+    let (exit, value, _) = run(&["--json", "batch", "--file", path.to_str().unwrap()], b"");
+    assert_eq!(exit, 2);
+    assert_eq!(value["batch"]["status"], "rejected");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn explicit_ack_process_keeps_id_and_c3_policy_without_wait_controls() {
+    for args in [
+        vec!["--json", "operation", "ack"],
+        vec!["--json", "operation", "ack", "original", "--no-wait"],
+        vec![
+            "--json",
+            "operation",
+            "ack",
+            "original",
+            "--timeout-ms",
+            "0",
+        ],
+    ] {
+        assert_eq!(run(&args, b"").0, 2);
+    }
+    let (exit, value, _) = run(
+        &[
+            "--json",
+            "--session",
+            "00000000-0000-4000-8000-000000000001",
+            "operation",
+            "ack",
+            "original",
+        ],
+        b"",
+    );
+    assert_eq!(exit, 7);
+    assert_eq!(value["error"]["operation"], "original");
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c4/c4c/no-project/Project.cell",
+                "operation",
+                "ack",
+                "original"
+            ],
+            b""
+        )
+        .0,
+        5
+    );
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c4/c4c/no-project/Project.cell",
+                "request"
+            ],
+            br#"{"method":"operation_ack","operation":"original"}"#
+        )
+        .0,
+        5
+    );
+    let oversized = serde_json::to_vec(
+        &serde_json::json!({"method":"operation_ack","operation":"x".repeat(129)}),
+    )
+    .unwrap();
+    assert_eq!(run(&["--json", "request"], &oversized).0, 2);
 }

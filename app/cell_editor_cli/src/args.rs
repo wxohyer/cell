@@ -32,6 +32,7 @@ Commands:
   entrypoint                 Alias for project entrypoint
   operation get ID           Observe one original operation receipt
   operation wait ID          Wait for the original operation receipt
+  operation ack ID           Explicitly release a completed receipt payload
   command prepare            Prepare a checked project command (JSON input)
   command apply [HANDLE]     Apply an opaque plan with its original context (JSON input)
   project save               Save through the selected session (JSON input)
@@ -39,6 +40,7 @@ Commands:
   document save              Save one document through the session (JSON input)
   history undo               Undo through the selected session (JSON input)
   history redo               Redo through the selected session (JSON input)
+  batch                      Run bounded steps from explicit --file PATH (or -)
   request                    Read one typed read/checked-author Request
   help, --help, -h           Show help without connecting
   version, --version, -V     Show version without connecting
@@ -70,7 +72,14 @@ Serve stdout is lifecycle JSONL with --json: session_started (session metadata),
 session_close_refused (error, continues serving), session_stopped (clean release).
 Each event uses the normal cell.automation_cli_reply envelope.
 --session requires an exact ID from session list/startup output; GUI discovery never
-selects a headless Host. Batch, preview perform and MCP are unavailable.
+selects a headless Host. Batch connects one existing GUI/session; --project is
+unsupported. Its cell.automation_cli_batch/version 1 input uses steps with id,
+request and optional bind (destination pointer -> {step,pointer}). References copy
+complete prior successful results into missing object keys only; no baseline is
+overwritten. The first nonzero result stops; earlier edits are not rolled back,
+and saving requires an explicit step. Batch limits: 4 MiB input/resolved request,
+64 steps, 256 bindings, 64 MiB total output. SessionClose must be last.
+Preview perform and MCP are unavailable.
 Session close/discard and settings save require the complete original
 expected_context and expected_revision. Recovery restore/reconcile require the
 complete original expected_context and explicit candidate/original operation. Discard is project-wide: unpublished
@@ -88,7 +97,10 @@ Prepare/save/history retain the original expected_revision field. Apply takes
 {expected_context} with HANDLE, or {prepared,expected_context} without HANDLE.
 The CLI never supplies a missing context or falls back to legacy writes.
 Pending/Unknown receipts are not completed edits; query the original operation,
-never replay it or acknowledge it automatically. A wait timeout or --no-wait
+never replay it or acknowledge it automatically. Use operation ack ID only after
+retaining the complete result; Pending/Unknown cannot be acknowledged. Ack is
+explicit (also raw/batch operation_ack), needs no Checked context. The named ack
+command has no wait/no-wait controls. A wait timeout or --no-wait
 with a pending receipt returns the undetermined-result exit code (7).
 ";
 
@@ -147,7 +159,9 @@ pub enum Command {
     HistoryRedo,
     OperationGet { operation: String },
     OperationWait { operation: String },
+    OperationAck { operation: String },
     Request,
+    Batch,
 }
 
 impl Command {
@@ -159,6 +173,7 @@ impl Command {
                 | Self::DocumentDiscover
                 | Self::Entrypoint
                 | Self::Request
+                | Self::Batch
                 | Self::CommandPrepare
                 | Self::CommandApply { .. }
                 | Self::ProjectSave
@@ -356,6 +371,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         command = Command::Help;
     }
 
+    if matches!(command, Command::Batch) {
+        if project.is_some() {
+            return Err(ParseError::unavailable(
+                "batch only connects an existing GUI/headless session; --project remains read-only",
+            ));
+        }
+        if input.is_none() {
+            return Err(ParseError::invalid(
+                "batch requires explicit --file PATH (or --file -)",
+            ));
+        }
+    }
     if input.is_some() && !command.accepts_input() {
         return Err(ParseError::invalid(
             "--file is only available for JSON-input commands",
@@ -495,7 +522,11 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["operation", "wait", operation] => Command::OperationWait {
             operation: (*operation).to_owned(),
         },
+        ["operation", "ack", operation] => Command::OperationAck {
+            operation: (*operation).to_owned(),
+        },
         ["request"] => Command::Request,
+        ["batch"] => Command::Batch,
         ["command", "prepare"] => Command::CommandPrepare,
         ["command", "apply"] => Command::CommandApply { prepared: None },
         ["command", "apply", prepared] => Command::CommandApply {
@@ -526,14 +557,14 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
             "create" | "delete" | "rename" | "move" | "import" | "export",
             ..,
         ]
-        | ["operation", "ack" | "cancel", ..]
+        | ["operation", "cancel", ..]
         | ["batch", ..] => {
             return Err(ParseError::unavailable(
                 "this command is unavailable; use project reads or connected checked authoring commands",
             ));
         }
-        ["operation", "get" | "wait"] => {
-            return Err(ParseError::invalid("operation get/wait requires an ID"));
+        ["operation", "get" | "wait" | "ack"] => {
+            return Err(ParseError::invalid("operation get/wait/ack requires an ID"));
         }
         _ => {
             return Err(ParseError::invalid(
@@ -791,6 +822,68 @@ mod tests {
             vec!["recovery", "list", "--no-wait"],
         ] {
             assert!(arguments(&input).is_err(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn batch_requires_explicit_input_and_only_existing_session_selectors() {
+        let parsed =
+            arguments(&["--session", "startup", "batch", "--file", "-", "--no-wait"]).unwrap();
+        assert_eq!(parsed.command, Command::Batch);
+        assert!(parsed.no_wait);
+        assert_eq!(
+            arguments(&["batch", "--file", "batch.json", "--timeout-ms", "0"])
+                .unwrap()
+                .timeout_ms,
+            0
+        );
+        for input in [
+            vec!["batch"],
+            vec!["batch", "--file"],
+            vec!["batch", "--file", "-", "--write"],
+            vec!["batch", "--file", "-", "--no-wait", "--timeout-ms", "0"],
+        ] {
+            assert_eq!(
+                arguments(&input).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{input:?}"
+            );
+        }
+        assert_eq!(
+            arguments(&[
+                "--project",
+                "Project.cell",
+                "batch",
+                "--file",
+                "absent.json"
+            ])
+            .unwrap_err()
+            .kind,
+            ParseErrorKind::Unavailable
+        );
+    }
+
+    #[test]
+    fn explicit_ack_is_a_bounded_id_command_without_input_or_wait_controls() {
+        let parsed = arguments(&["--session", "startup", "operation", "ack", "original"]).unwrap();
+        assert_eq!(
+            parsed.command,
+            Command::OperationAck {
+                operation: "original".into()
+            }
+        );
+        assert!(!parsed.command.accepts_input());
+        for input in [
+            vec!["operation", "ack"],
+            vec!["operation", "ack", "original", "--file", "-"],
+            vec!["operation", "ack", "original", "--no-wait"],
+            vec!["operation", "ack", "original", "--timeout-ms", "0"],
+        ] {
+            assert_eq!(
+                arguments(&input).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{input:?}"
+            );
         }
     }
 

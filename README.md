@@ -18,6 +18,9 @@ C3 已完成独立只读项目与 author/saved 来源，本轮 macOS 验收与�
 [CLI 实施记录](docs/development/cell-editor-cli-progress.md)。C4a 长寿命可写会话已完成本轮 macOS 验收，
 验收门禁见 [C4a 记录](docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价分别在 C4b/C4c 验收。
 C4b 关闭、恢复与失败结果已完成本轮 macOS 验收，当前结果见 [C4b 记录](docs/development/cell-editor-cli-c4b-evidence.md)。
+C4c 已完成本轮macOS batch/Blueprint/UI/Scene作者等价、五视图Inspector重开与新受控GUI
+正常退出，证据及UI Canvas/空Scene/旧exit未知限制见 [C4c记录](docs/development/cell-editor-cli-c4c-evidence.md)。
+本轮不声称RuntimeUI文字、mesh或声音渲染通过，代码与记录按同一C4c独立提交交付。
 
 运行 EUI 验证程序：
 

@@ -2,6 +2,7 @@
 //! Every raw/convenience request crosses the same strict typed facade.
 pub mod args;
 pub mod backend;
+pub mod batch;
 pub mod local;
 pub mod output;
 
@@ -21,6 +22,9 @@ pub fn run_with_transport(
     stdin: &mut dyn Read,
     transport: &mut impl Transport,
 ) -> CliOutcome {
+    if matches!(args.command, Command::Batch) {
+        return batch::run(args, stdin, transport);
+    }
     match run(args, stdin, transport) {
         Ok(value) => CliOutcome::value(value),
         Err(error) => CliOutcome::error(error),
@@ -54,7 +58,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             "timeout must be in 0..=30000 milliseconds",
         ));
     }
-    let (request, operation, wait_only, get_only) = match &args.command {
+    let (request, _operation, wait_only, get_only) = match &args.command {
         Command::Attach => (Request::Attach, None, false, false),
         Command::ProjectInfo => (Request::State, None, false, false),
         Command::Capabilities => (Request::Capabilities, None, false, false),
@@ -64,6 +68,17 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             validate_operation(operation)?;
             (
                 Request::Operation {
+                    operation: operation.clone(),
+                },
+                Some(operation.clone()),
+                false,
+                true,
+            )
+        }
+        Command::OperationAck { operation } => {
+            validate_operation(operation)?;
+            (
+                Request::OperationAck {
                     operation: operation.clone(),
                 },
                 Some(operation.clone()),
@@ -96,30 +111,62 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         }
     };
     let request = ReadRequest::try_from(request)?;
-    let reconciliation_target = match request.as_request() {
-        Request::Checked { request, .. } => match request.as_ref() {
-            Request::RecoveryReconcile { operation } => Some(operation.clone()),
-            _ => None,
-        },
-        _ => None,
-    };
-    // A reconciliation request receives its own operation receipt. Before that
-    // receipt exists, retain the exact original write ID on connection errors
-    // so callers can still observe it; do not bind the new receipt to the old ID.
-    let error_operation = operation.as_deref().or(reconciliation_target.as_deref());
     if args.project.is_some() {
         request.require_local_read()?;
     }
-    let instance = match args.session.as_deref() {
+    let instance = select_target(&args, transport)
+        .map_err(|error| retain_operation(error, request_operation_hint(request.as_request())))?;
+    execute_request(
+        &args, &instance, request, wait_only, get_only, transport, &mut false,
+    )
+}
+
+pub(crate) fn select_target(
+    args: &CliArgs,
+    transport: &mut impl Transport,
+) -> Result<cell_editor::automation::Instance, BridgeError> {
+    match args.session.as_deref() {
         Some(session) => transport.select_session(session),
         None => transport.select_instance(args.instance.as_deref()),
     }
-    .map_err(|error| retain_operation(error, error_operation))?;
+}
+
+pub(crate) fn request_operation_hint(request: &Request) -> Option<&str> {
+    match request {
+        Request::Operation { operation } | Request::OperationAck { operation } => Some(operation),
+        Request::Checked { request, .. } => match request.as_ref() {
+            Request::RecoveryReconcile { operation } => Some(operation),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The one request/receipt execution path shared by ordinary and batch commands.
+/// `dispatched` records only the requested operation, not capability negotiation.
+pub(crate) fn execute_request(
+    args: &CliArgs,
+    instance: &cell_editor::automation::Instance,
+    request: ReadRequest,
+    wait_only: bool,
+    get_only: bool,
+    transport: &mut impl Transport,
+    dispatched: &mut bool,
+) -> Reply {
+    let ack_only = matches!(request.as_request(), Request::OperationAck { .. });
+    let operation = match request.as_request() {
+        Request::Operation { operation } | Request::OperationAck { operation } => {
+            Some(operation.clone())
+        }
+        _ => None,
+    };
+    let error_operation = request_operation_hint(request.as_request()).map(str::to_owned);
+    let error_operation = error_operation.as_deref();
     if request.requires_checked_host() {
         // This is capability negotiation only. The supplied source baseline is
         // never read again or replaced by a client-side "latest" snapshot.
         let capability = transport
-            .request(&instance, ReadRequest::try_from(Request::Capabilities)?)
+            .request(instance, ReadRequest::try_from(Request::Capabilities)?)
             .map_err(|error| retain_operation(error, error_operation))?;
         if capability
             .get("strict_author_context")
@@ -139,9 +186,10 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         }
     }
     if wait_only {
+        *dispatched = true;
         return transport
             .wait_operation(
-                &instance,
+                instance,
                 operation.as_deref().expect("operation wait"),
                 args.timeout_ms,
             )
@@ -150,9 +198,13 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
                 bind_operation(value, operation.as_deref().expect("operation wait"))
             });
     }
+    *dispatched = true;
     let value = transport
-        .request(&instance, request)
+        .request(instance, request)
         .map_err(|error| retain_operation(error, error_operation))?;
+    if ack_only {
+        return bind_acknowledgement(value, operation.as_deref().expect("ack operation"));
+    }
     let value = match operation.as_deref() {
         Some(operation) => bind_operation(value, operation)?,
         None => value,
@@ -194,7 +246,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         )
     })?;
     transport
-        .wait_operation(&instance, operation, args.timeout_ms)
+        .wait_operation(instance, operation, args.timeout_ms)
         .map_err(|error| error.with_operation(operation.into()))
         .and_then(|value| bind_operation(value, operation))
 }
@@ -204,6 +256,23 @@ fn retain_operation(error: BridgeError, operation: Option<&str>) -> BridgeError 
         Some(operation) => error.with_operation(operation.into()),
         None => error,
     }
+}
+
+fn bind_acknowledgement(value: Value, operation: &str) -> Reply {
+    let valid = value.as_object().is_some_and(|object| {
+        object.len() == 3
+            && object.get("operation").and_then(Value::as_str) == Some(operation)
+            && object.get("acknowledged").and_then(Value::as_bool) == Some(true)
+            && object
+                .get("session_generation")
+                .and_then(Value::as_u64)
+                .is_some()
+    });
+    if !valid {
+        return Err(BridgeError::new("unknown", "Host returned an incomplete or different acknowledgement; retain the original operation and do not replay its write")
+            .with_operation(operation.into()));
+    }
+    Ok(value)
 }
 
 fn bind_operation(mut value: Value, operation: &str) -> Reply {
@@ -257,6 +326,10 @@ fn decode_input(
     source: &InputSource,
     stdin: &mut dyn Read,
 ) -> Result<Request, BridgeError> {
+    decode_value(command, read_input(source, stdin)?)
+}
+
+pub(crate) fn read_input(source: &InputSource, stdin: &mut dyn Read) -> Result<Value, BridgeError> {
     let mut bytes = Vec::new();
     match source {
         InputSource::Stdin => stdin
@@ -279,16 +352,22 @@ fn decode_input(
             "request input exceeds the 4 MiB protocol budget",
         ));
     }
-    let mut value = cell_editor::automation::editor_ui_protocol::transport_json_value(&bytes)
-        .map_err(|error| {
-            // A local syntax/depth budget is invalid CLI input. Host resource
-            // budget errors retain their separate definite-failure meaning.
-            if error.code == "budget_exceeded" {
-                BridgeError::new("invalid_request", error.message)
-            } else {
-                error
-            }
-        })?;
+    cell_editor::automation::editor_ui_protocol::transport_json_value(&bytes).map_err(|error| {
+        // A local syntax/depth budget is invalid CLI input. Host resource
+        // budget errors retain their separate definite-failure meaning.
+        if error.code == "budget_exceeded" {
+            BridgeError::new("invalid_request", error.message)
+        } else {
+            error
+        }
+    })
+}
+
+pub(crate) fn decode_request_value(value: Value) -> Result<Request, BridgeError> {
+    decode_value(&Command::Request, value)
+}
+
+fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeError> {
     let object = value.as_object_mut().ok_or_else(|| {
         BridgeError::new("invalid_request", "request input must be a JSON object")
     })?;
@@ -374,6 +453,9 @@ fn decode_input(
     let request = cell_editor::automation::protocol::checked_request_value(value.clone())?;
     normalize_checked_shape(&mut value);
     ReadRequest::try_from(request.clone())?;
+    if let Request::Operation { operation } | Request::OperationAck { operation } = &request {
+        validate_operation(operation)?;
+    }
     if let Request::Checked { request: inner, .. } = &request {
         match inner.as_ref() {
             Request::Apply { prepared } => validate_handle(prepared)?,

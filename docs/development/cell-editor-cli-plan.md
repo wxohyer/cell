@@ -1,6 +1,6 @@
 # Cell Editor CLI 分阶段实施计划
 
-版本：V2，2026-10-19；C4b 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a 已完成本轮 macOS 验收；C4b 已完成本轮 macOS 验收**。
+版本：V2，2026-10-19；C4b/C4c 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价、五视图Inspector重开与受控正常退出范围**。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -170,9 +170,16 @@ C4b/C4c 的结果不并入 C4a 历史交付结论。
 
 ### C4c 批处理与端到端等价
 
+本轮作者/Inspector重开验收已完成，证据见 [C4c记录](cell-editor-cli-c4c-evidence.md)：
+新候选五图、受控Popen冷开/正常exit0，不复用旧GUI。UI Canvas无文字/Scene空实体/旧
+exit未知严格保留，不宣称RuntimeUI渲染；代码与记录按同一C4c独立提交交付。
+
 - `batch --file` 只连接已存在的 GUI/headless session；输入有界，每步明确基线与结果依赖。
   前一步结果可作为后一步新查询/构造的来源，禁止改写一份旧请求的基线来强行继续。
 - 默认首错停止并报告成功前缀；没有整批原子承诺。显式保存步骤决定发布时点。
+- 实际三域验收达到原 128 个完整回执容量后，C4c 窄接显式 `operation ack ID` / raw/batch
+  `OperationAck`，复用原 engine 的确认/tombstone；不自动确认、不增加容量，不确认 Pending/
+  Unknown。完整结果先归档，后续摘要不冒充完整 Diff 或重试授权。
 - Blueprint/UI/Scene 各至少完成一次结构操作和一次字段修改；内嵌 Blueprint 使用原 owning asset。
 - 覆盖 Undo/Redo、保存、关闭、新进程重开，再用真实 GUI 打开 headless 生成的作品核对。
 
@@ -298,6 +305,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1/C2/C3/C4a/C4b 已完成各自记录的范围，C4c 和 C5–C7 仍须按阶段完成；
+C1/C2/C3/C4a/C4b/C4c 已完成各自记录的范围，C5–C7 仍须按阶段完成；
 “已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
 完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

@@ -53,6 +53,13 @@ Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，
 
 ## 保持的作品合同
 
+CLI 批处理输入 `cell.automation_cli_batch` v1 是独立的前端编排信封，正式 owner 为
+`app/cell_editor_cli/src/batch.rs`，由手动严格 codec 校验完整 schema_id/schema_version 与
+steps/bindings，不新增作者文档格式或执行权威。每个构造后的 Request 仍经原严格 Request
+codec；输出继续使用 `cell.automation_cli_reply` v1。大小、顺序依赖、完整结果预算和本阶段
+验收见 [CLI batch](../../app/cell_editor_cli/README.md#批处理c4c-实施中)与
+[C4c 记录](../development/cell-editor-cli-c4c-evidence.md)。
+
 Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentation` 持久保存按稳定
 NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 1，
 Prefab 外层与内嵌 Scene 的版本必须同时为 1；此前的版本 2 不再是当前读取格式。

@@ -153,14 +153,9 @@ fn unknown_is_never_replayed_or_acked() {
 
 #[test]
 fn readonly_guard_exists_at_dispatch_boundary() {
-    for request in [
-        Request::Apply {
-            prepared: "opaque".into(),
-        },
-        Request::OperationAck {
-            operation: "op".into(),
-        },
-    ] {
+    for request in [Request::Apply {
+        prepared: "opaque".into(),
+    }] {
         assert!(ReadRequest::try_from(request).is_err());
     }
     let mut fake = Fake::new(json!({}), Ok(json!({})));
@@ -783,4 +778,118 @@ fn known_core_outcome_with_omitted_diff_is_delivery_failure_and_is_never_replaye
         ),
         7
     );
+}
+
+#[test]
+fn explicit_ack_uses_original_request_and_returns_exact_acknowledgement_without_receipt() {
+    let reply =
+        json!({"operation":"original-operation","acknowledged":true,"session_generation":4});
+    for raw in [false, true] {
+        let mut fake = Fake::new(
+            reply.clone(),
+            Err(BridgeError::new("unexpected", "ack must not wait")),
+        );
+        let args = if raw {
+            parsed(&["request"])
+        } else {
+            parsed(&["operation", "ack", "original-operation"])
+        };
+        let input = br#"{"method":"operation_ack","operation":"original-operation"}"#;
+        let outcome = run_with_transport(args, &mut input.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.value, reply);
+        assert!(outcome.value.get("receipt").is_none());
+        assert_eq!(
+            fake.requests,
+            vec![json!({"method":"operation_ack","operation":"original-operation"})]
+        );
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn malformed_or_replaced_acknowledgements_keep_original_id_without_replay() {
+    for reply in [
+        json!(null),
+        json!({}),
+        json!({"operation":"other-operation","acknowledged":true,"session_generation":4}),
+        json!({"operation":"original-operation","acknowledged":false,"session_generation":4}),
+        json!({"operation":"original-operation","acknowledged":true}),
+        json!({"operation":"original-operation","acknowledged":true,"session_generation":"4"}),
+        json!({"operation":"original-operation","acknowledged":true,"session_generation":-1}),
+        json!({"operation":"original-operation","acknowledged":true,"session_generation":4,"receipt":{"state":"completed","result":{}}}),
+    ] {
+        let mut fake = Fake::new(
+            reply,
+            Err(BridgeError::new("unexpected", "ack cannot wait or replay")),
+        );
+        let outcome = run_with_transport(
+            parsed(&["operation", "ack", "original-operation"]),
+            &mut &b""[..],
+            &mut fake,
+        );
+        assert_eq!(outcome.exit_code, 7, "{}", outcome.value);
+        assert_eq!(outcome.value["error"]["operation"], "original-operation");
+        assert_eq!(fake.requests.len(), 1);
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn ack_selection_or_transport_loss_retains_the_original_operation() {
+    for selection_fails in [false, true] {
+        let mut fake = Fake::new(
+            json!({}),
+            Err(BridgeError::new("unexpected", "ack cannot wait")),
+        );
+        fake.replies = VecDeque::from([Err(BridgeError::new("transport", "lost ack reply"))]);
+        let args = if selection_fails {
+            parsed(&[
+                "--session",
+                "missing",
+                "operation",
+                "ack",
+                "original-operation",
+            ])
+        } else {
+            parsed(&["operation", "ack", "original-operation"])
+        };
+        let outcome = run_with_transport(args, &mut &b""[..], &mut fake);
+        assert_eq!(outcome.exit_code, 7);
+        assert_eq!(outcome.value["error"]["operation"], "original-operation");
+        assert_eq!(fake.requests.len(), if selection_fails { 0 } else { 1 });
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn ack_cannot_escalate_c3_and_raw_ack_id_is_validated_before_selection() {
+    for raw in [false, true] {
+        let mut fake = Fake::new(json!({}), Ok(json!({})));
+        let args = if raw {
+            parsed(&["--project", "missing.cell", "request"])
+        } else {
+            parsed(&[
+                "--project",
+                "missing.cell",
+                "operation",
+                "ack",
+                "original-operation",
+            ])
+        };
+        let input = br#"{"method":"operation_ack","operation":"original-operation"}"#;
+        let outcome = run_with_transport(args, &mut input.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 5);
+        assert_eq!(fake.selections, 0);
+        assert!(fake.requests.is_empty());
+    }
+    for operation in [String::new(), "x".repeat(129)] {
+        let mut fake = Fake::new(json!({}), Ok(json!({})));
+        let bytes =
+            serde_json::to_vec(&json!({"method":"operation_ack","operation":operation})).unwrap();
+        let outcome = run_with_transport(parsed(&["request"]), &mut bytes.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 2);
+        assert_eq!(fake.selections, 0);
+        assert!(fake.requests.is_empty());
+    }
 }

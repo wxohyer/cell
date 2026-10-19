@@ -10,9 +10,10 @@ fn main() -> std::process::ExitCode {
     // Keep parse failures machine-readable when JSON output was requested, even
     // if another argument is invalid. This scan does not execute any command.
     let json_requested = arguments.iter().any(|arg| arg == "--json");
-    let (outcome, json_output) = match args::parse(arguments) {
+    let (outcome, json_output, compact_output) = match args::parse(arguments) {
         Ok(args) => {
             let json_output = args.json;
+            let compact_output = args.command == args::Command::Batch;
             let outcome = match args.project.clone() {
                 Some(_) if args.command == args::Command::SessionServe => serve::run(&args),
                 Some(path) => {
@@ -23,7 +24,7 @@ fn main() -> std::process::ExitCode {
                     run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)
                 }
             };
-            (outcome, json_output)
+            (outcome, json_output, compact_output)
         }
         Err(error) => {
             let exit_code = error.kind.exit_code() as u8;
@@ -36,7 +37,7 @@ fn main() -> std::process::ExitCode {
                 error.to_string(),
             ));
             outcome.exit_code = exit_code;
-            (outcome, json_requested)
+            (outcome, json_requested, false)
         }
     };
     if let Some(error) = outcome.value.get("error") {
@@ -44,7 +45,12 @@ fn main() -> std::process::ExitCode {
             eprintln!("{code}: {message}");
         }
     }
-    if let Err(error) = output::write(&outcome, json_output, &mut std::io::stdout().lock()) {
+    if let Err(error) = output::write_formatted(
+        &outcome,
+        json_output,
+        compact_output,
+        &mut std::io::stdout().lock(),
+    ) {
         eprintln!("output_failed: {error}");
         return std::process::ExitCode::from(output::FAILURE);
     }

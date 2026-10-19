@@ -14,6 +14,9 @@ C4a 已接入长期独立可写会话，本轮 macOS 实现与验收见
 分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；完整 MCP 和运行控制尚未开放。
 C4b 的状态/关闭/放弃与明确恢复选择已完成本轮 macOS 验收，范围及限制见
 [C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)；其候选与结果单独登记，不能复用 C4a 运行结论。
+C4c 已完成本轮macOS batch/三域GUI与Headless作者等价、完整Diff/分页/保存重开、五视图
+Inspector与新受控GUI正常退出；范围及UI Canvas/空Scene/旧exit未知限制见
+[C4c记录](../../docs/development/cell-editor-cli-c4c-evidence.md)。不称RuntimeUI/mesh/声音渲染通过。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -173,6 +176,87 @@ receipt，成功结果中的 `reconciled_operation` 指向被恢复的原 operat
 close 在原 pump 内暂停准入，同一轮后续尚未执行的队列请求明确 Busy；已交接作者任务继续
 消费原结果，socket 的终态响应交付排空后才释放。不能把 Busy 与已接受写入被取消混为一谈。
 
+## 批处理（C4c）
+
+C4c 的 `batch --file PATH` 只编排既有 typed Request/回执，不新增作品写入路径；本阶段
+完整测试、GUI/Headless 三域与新 GUI 重开门禁见
+[C4c 记录](../../docs/development/cell-editor-cli-c4c-evidence.md)，尚不由命令示例推导通过。
+
+```bash
+cell_editor_cli --session SESSION_STARTUP_ID --json batch --file /Volumes/App/codex/Cell-editor-cli/c4/c4c/requests/status-save.json
+cell_editor_cli --instance GUI_STARTUP_ID --json batch --file -
+```
+
+`--file` 必须明确给出，`-` 表示 stdin；`--project` 在打开文件/Provider 前返回 Unsupported/5。
+默认选择继续只发现 GUI，`--session` 精确选择已有 headless。整批只选择一次 Instance，
+不会重发现、换 Host、启动 writer 或连接失败后回退另一模式。第一个 literal expected_context
+或正式 context-bearing 结果固定 ProjectId/session_generation；合法 discard/restore 可改变
+作者 epoch，后续请求仍必须使用其真实新来源。
+
+输入格式为 `cell.automation_cli_batch` v1。下面明确读取原状态，再明确保存，没有隐式步骤：
+
+```json
+{
+  "schema_id": "cell.automation_cli_batch",
+  "schema_version": 1,
+  "steps": [
+    {"id": "observe", "request": {"method": "session_status"}},
+    {
+      "id": "save",
+      "request": {"method": "save_all"},
+      "bind": {
+        "/expected_context": {"step": "observe", "pointer": "/receipt/result/context"},
+        "/expected_revision": {"step": "observe", "pointer": "/receipt/result/context/published_revision"}
+      }
+    }
+  ]
+}
+```
+
+每步仅含 `id`、`request`、可选 `bind`，各层拒绝未知/重复键。id 是大小写敏感、唯一的
+1..64 字符 ASCII 标识，以字母开头，其余只允许字母/数字/下划线/连字符。bind 的 key 是
+destination JSON Pointer，值为 `{step,pointer}`，只引用更早完整成功步骤的原
+`CliOutcome.value`，不针对外层 reply envelope，也不隐式展开 receipt。
+
+Pointer 使用 `/`、`~0`、`~1` 规则，source 可用明确的规范数组下标，不能搜索、排序、追加
+或自动选最新；空 source pointer 表示整个原 value。destination 只能填已有父对象中的
+缺失属性，连 null 都不能覆盖；禁止根替换、数组插入、重叠目标、method/request 容器替换
+及 expected_context 片段拼装。expected_context 必须整份复制；apply 的 prepared/context
+分别引用同一次原 prepare。绑定从不修改原结果、刷新旧基线或拼出新的 Principal。
+
+无 binding 的完整 literal Request 在发现 Host 前即走原严格 codec。含 binding 的模板仅能
+预检不依赖结果的 method/引用结构；构造完整后才走同一 codec/Closed facade，不复制领域
+schema 来假装预知动态参数类型。后续模板错误可以出现在成功前缀之后，该步不派发，也不
+自动撤销、保存或丢弃此前已接受修改。
+
+| 预算 | 上限 |
+| --- | --- |
+| 输入、单步完整构造请求 | 各 4 MiB，JSON 深度沿用 128 |
+| 步骤 | 1..64 |
+| bindings | 总 256，每步最多 64 |
+| source/destination Pointer | 各 512 UTF-8 字节、32 tokens |
+| 原单步 transport 结果 | 16 MiB |
+| batch 结果/stdout | 按 compact JSON 计费，两种展示的实际 stdout 均不超过 64 MiB，`--json` 含原信封；每步前预留完整最大原结果与元数据，另留 128 KiB 摘要空间 |
+
+引用值先计费后复制；结果空间不足时在下一步派发前停止，保留全部已收回执，不截断成功
+Diff。batch 的 human 输出也使用 compact JSON 表示同一 value，普通单命令的 pretty 展示
+保持原行为；机器消费者使用 `--json` 获得原信封。`--timeout-ms`/`--no-wait` 沿用原单步 operation 等待规则，Pending/Unknown/超时立即
+停止且保留原 ID，不重发、不自动 ack。SessionClose 只能为最后一步。保存、discard、restore
+都须在文件中明确出现，没有整批原子或自动保存承诺。
+这里约束 batch 自己发出的请求；选定 Host 已明确配置的既有自动保存策略仍独立运行，
+batch 不暗改该策略。接受、恢复同步和 Published 的实际状态仍以原 Session 回执为准。
+
+stdout 仍是一个原 `cell.automation_cli_reply` v1，`value.batch` 包含
+`status,target,total_steps,successful_prefix,stopped_at,not_started,exit_code,steps`；每个
+step 保留 `index,id,dispatched,exit_code,value` 和必要的 error。status 为 completed/
+stopped/rejected；`stopped_at` 使用从 0 开始的 index。进程退出码为首个非零步骤退出码，
+全部完整完成为 0；静态拒绝时 target 为 null、steps 为空。
+
+`dispatched` 仅表示已交给原 Transport.request，不证明 Core 接受/未接受。一个退出 1 的
+步骤仍可能保留 `known_core_outcome:true,status:applied` 的原证明；它不属于完整成功前缀，
+却不能被改写成 NotApplied 或自动重放。逐步摘要也不能替代原 Diff 或 accepted/saved/
+recovery-synced 证据。
+
 ## 读取与回执命令
 
 | 命令 | 请求与结果 |
@@ -187,14 +271,27 @@ close 在原 pump 内暂停准入，同一轮后续尚未执行的队列请求�
 | `project entrypoint` | JSON 输入 `{"query": ...}`，使用原入口查询；`entrypoint` 是同义入口 |
 | `operation get OPERATION_ID` | 单次读取原 operation，不自动等待或 ack |
 | `operation wait OPERATION_ID` | 在给定期限内等待原 operation，不重发原请求 |
+| `operation ack OPERATION_ID` | C4c 显式确认已归档完整结果的原 receipt，转为原 tombstone 摘要，不改变作品 |
 | `request` | 接收原 typed Request JSON，仅接纳读取或严格 checked 作者请求 |
 
 连接模式的 `capabilities` 描述选定 Host 的能力，其中可能包括写入和运行工具；独立模式只声明
 本地只读 Host 实际可用的集合。
 读取集合为 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
-`Entrypoint`、`Operation`；C4b 接入的 `SessionStatus` / `RecoveryCandidates` 与生命周期 checked
+`Entrypoint`、`Operation`；C4c 另接显式 `OperationAck`，C4b 接入的 `SessionStatus` / `RecoveryCandidates` 与生命周期 checked
 请求见上节。写入仍只接纳本 README 列出的 checked 作者请求，Host 声明其它能力不代表 CLI 已开放它。
 权限仍由原 Host/Session 决定，查询结果不会绕过当前项目权限。
+
+C4c 的 `operation ack ID` 仅确认原已终结、可确认 receipt，不需要 Checked 或作者 context。
+命名命令不接收 JSON、等待或 `--no-wait` 参数；raw/batch 可明确使用
+`{"method":"operation_ack","operation":"ID"}`，ID 长度须为 1..128 字节。
+服务端原 `acknowledge` 拒绝 Pending/Unknown/仍不确定结果，客户端不自动 ack、重放或提高
+原 128 个完整 receipt 容量。成功形状为 `{operation:原ID,acknowledged:true,session_generation}`，
+要求确切三个字段、原 ID、acknowledged=true 与整数 generation；不包含完整 receipt。
+断连、替换 ID 或不完整 ack 回复保留原 ID 为结果未知，先查询同一 operation，不重放确认。
+确定 ack 成功后，get 只能读取原 tombstone 摘要。它证明回执生命周期确认，不能
+冒充原作者写入成功、完整 Diff 或 retry 授权。调用者应先归档完整结果再明确确认。
+C3 `--project` 继续在 Provider open 前拒绝 ack；同一 batch 中只有明确 ack 步骤才会发出。
+
 raw Request 的未知 method/不合法 schema 返回输入错误（退出码 2）；符合原 schema 但超出
 当前读取/checked 作者集合的请求返回当前阶段不支持（退出码 5），两者均在实例选择和连接前拒绝。
 
@@ -252,11 +349,12 @@ discard、close、restore/reconcile。checked 不得嵌套或包装读取。
 Host 校验原 startup、Session generation、ProjectId、published revision、author cursor，
 并在原 opaque plan 应用时再次核对来源、权限与当前 Host 准入；旧 context 返回来源或版本冲突。
 
-查询、prepare 不改作者权威；确认后 `AcceptedInSession` 表示原会话接受修改，显式 save
-才发布。Undo/Redo 使用同一项目历史。GUI Draft、未决作者操作或权限变化导致明确拒绝，
+查询、prepare 不改作者权威；确认后 `AcceptedInSession` 表示原会话接受修改，不表示已保存；
+发布仍经正式 save 路径，可能来自显式请求或 Host 既有自动保存策略。Undo/Redo 使用同一项目历史。
+GUI Draft、未决作者操作或权限变化导致明确拒绝，
 CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果。
 
-项目打开/创建、运行/视图控制、operation ack，以及完整 MCP 仍在连接前拒绝，raw `request`
+项目打开/创建、运行/视图控制，以及完整 MCP 仍在连接前拒绝，raw `request`
 无法绕过。`--project` 仅提供上节 C3 的单次只读入口；独立 writer 必须显式
 `session serve --project PATH --write` 并通过精确 `--session` 连接，不隐式创建或接管可写会话。
 

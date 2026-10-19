@@ -173,6 +173,17 @@ fn result_exit_code(value: &Value) -> u8 {
 /// foreground serving emits a sequence of lifecycle replies with this same envelope.
 /// human output uses readable formatting without replacing any Host result fields.
 pub fn write(outcome: &CliOutcome, json_output: bool, writer: &mut impl Write) -> io::Result<()> {
+    write_formatted(outcome, json_output, false, writer)
+}
+
+/// Batch selects compact presentation explicitly; author fields never select a
+/// renderer. Both presentations retain exactly the same original values.
+pub fn write_formatted(
+    outcome: &CliOutcome,
+    json_output: bool,
+    compact: bool,
+    writer: &mut impl Write,
+) -> io::Result<()> {
     if json_output {
         serde_json::to_writer(
             &mut *writer,
@@ -187,8 +198,46 @@ pub fn write(outcome: &CliOutcome, json_output: bool, writer: &mut impl Write) -
     } else if let Some(version) = outcome.value.get("version").and_then(Value::as_str) {
         writeln!(writer, "cell_editor_cli {version}")?;
     } else {
-        serde_json::to_writer_pretty(&mut *writer, &outcome.value)?;
+        if compact {
+            serde_json::to_writer(&mut *writer, &outcome.value)?;
+        } else {
+            serde_json::to_writer_pretty(&mut *writer, &outcome.value)?;
+        }
         writer.write_all(b"\n")?;
     }
     writer.flush()
+}
+
+#[cfg(test)]
+mod batch_presentation_tests {
+    use super::*;
+    #[test]
+    fn batch_compact_presentation_is_explicit_and_retains_the_original_value() {
+        let outcome = CliOutcome::value(
+            json!({"batch":{"status":"completed","steps":[{"value":{"original":{"nested":[1,2,3]}}}]}}),
+        );
+        let mut compact = Vec::new();
+        write_formatted(&outcome, false, true, &mut compact).unwrap();
+        assert_eq!(compact.iter().filter(|byte| **byte == b'\n').count(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&compact).unwrap(),
+            outcome.value
+        );
+        assert_eq!(
+            compact.len(),
+            serde_json::to_vec(&outcome.value).unwrap().len() + 1
+        );
+        let mut ordinary = Vec::new();
+        write(&outcome, false, &mut ordinary).unwrap();
+        assert!(
+            ordinary.iter().filter(|byte| **byte == b'\n').count() > 1,
+            "ordinary author property named batch cannot change presentation"
+        );
+        let mut envelope = Vec::new();
+        write_formatted(&outcome, true, true, &mut envelope).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&envelope).unwrap()["value"],
+            outcome.value
+        );
+    }
 }

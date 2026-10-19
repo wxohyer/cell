@@ -9,6 +9,9 @@ C2 已完成最小接入：产品会话出口、严格作者 context 与共享 t
 [C3 记录](cell-editor-cli-c3-evidence.md)。C4a 长寿命可写会话已完成本轮 macOS 验收，当前结果见
 [C4a 记录](cell-editor-cli-c4a-evidence.md)；C4b 关闭/恢复已完成本轮 macOS 验收，C4c batch/三域等价继续按阶段完成，
 各阶段独立验证与提交。C4b 实现、验收与限制见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；
+C4c 本轮macOS作者等价与Inspector重开门已完成：完整parity、解锁后五图、新受控GUI
+冷开/正常exit0及端点退休均已核；UI Canvas/空Scene/旧exit未知限制见
+[C4c记录](cell-editor-cli-c4c-evidence.md)，代码与记录同批独立提交；
 C5–C7 尚未实现。C1–C3 不等于双模式作者编辑完成。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
@@ -170,7 +173,7 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 - C2 已完成最小 D1–D3 接入，见 [C2 记录](cell-editor-cli-c2-evidence.md)；其结果不回写 C1 历史。
 - C3 已完成独立 ReadOnly Host、author/saved 来源与受当前权限过滤的查询；本轮 macOS 实施与验收见 [C3 记录](cell-editor-cli-c3-evidence.md)。
 - C4a 已完成：长期可写 Session、统一 Command、保存与 Undo/Redo；实施/验收见 [C4a 记录](cell-editor-cli-c4a-evidence.md)。
-- C4b 已完成本轮范围：完整关闭/恢复与失败结果，见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；C4c：batch 与三域端到端等价继续按已批准范围推进。
+- C4b 已完成本轮范围：完整关闭/恢复与失败结果，见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；C4c已完成本轮batch/三域作者等价、五图Inspector重开与受控正常退出，见 [C4c记录](cell-editor-cli-c4c-evidence.md)。
 - C5：已有 `.cellapp` 发布、资源导入/`.cellpack` 交换与 recipe 能力接入。
 - C6：已有 Run 控制、作者冻结到 Player 的来源/授权与机器观察接入。
 - C7：CLI 安装/平台与首版完整验收。

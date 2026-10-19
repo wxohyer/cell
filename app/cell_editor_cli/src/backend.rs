@@ -55,6 +55,7 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
             | Request::Operation { .. }
+            | Request::OperationAck { .. }
             | Request::SessionStatus
             | Request::RecoveryCandidates => Ok(Self(request)),
             Request::Checked {

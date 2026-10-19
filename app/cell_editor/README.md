@@ -34,6 +34,9 @@ GUI 与独立 CLI 的产品 Session 装配统一由 `session_api` 提供；长�
 `headless`，使用原 automation engine、共享授权适配与 `session_recovery_host` 调度，作品
 正文/历史/恢复权威仍在 ProjectSession。C4a 的实现和实际验收状态见
 [阶段记录](../../docs/development/cell-editor-cli-c4a-evidence.md)，完整关闭/恢复与三域等价分别在 C4b/C4c 验收。
+C4c 的batch仅在CLI前端编排原请求；本轮已由新GUI打开headless保存作品，核五张作者/
+Inspector视图并以新受控冷开/exit0补正常退出；源码/三域owner及UI Canvas无文字、空Scene/
+旧exit未知限制见 [C4c记录](../../docs/development/cell-editor-cli-c4c-evidence.md)。不声称RuntimeUI/mesh/声音渲染通过。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。

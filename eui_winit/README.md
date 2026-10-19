@@ -84,6 +84,20 @@ OS receipt最多保留64项。批次内复用事件index、Widget/Run/Owner身�
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
 
+## 字体准备故障
+
+共享Host把FontAtlas容量/字体准备错误作为整候选失败处理：不上传部分mesh，不发布未呈现的
+新AX/IME/clipboard资格，退休内容输入但保留真实OS焦点事实。默认应用保持窗口故障门，
+已有服务任务、GPU完成、原生菜单及关闭保护继续处理；不是可以每帧Busy重试的临时背压。
+应用可通过显式hook提供一次完整、无输入的恢复候选，只有其实际queue.present成功后解除门。
+macOS故障提示使用原窗口的原生标题；Overlay窗口临时显示原生标题并使用不透明标题栏背景，
+不依赖已失败的EUI字体图集。首次故障保存原titleVisibility和透明属性，重复故障不覆盖；只有
+既有完整恢复候选实际呈现成功后才恢复原chrome。窗口未恢复时保持提示可见，关闭时不额外访问
+或重建原生窗口。该适配不激活应用、不改变Input、不创建阻塞alert或新窗口。
+不以take_error清空诊断当作恢复成功，也不销毁在途旧GPU帧。Cell使用该hook停止失败Run并呈现状态；
+Editor的已接受项目命令和保存回执仍通过原服务入口消费。实现及验收见
+[运行资源与启动性能实施记录](../docs/development/cell-runtime-performance-progress.md)。
+
 ## 剪贴板
 
 Desktop 与 Web 共用 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。

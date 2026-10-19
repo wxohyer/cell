@@ -7,8 +7,8 @@
 
 | 阶段 | 当前状态 | 交付与证据 |
 | --- | --- | --- |
-| A 交互可靠性 | 完成，中文阶段提交见Git历史 | A2最终前台10/后台10首击及生命周期、Editor/真实原生多窗调用方通过；A1回归与修复证据保留 |
-| B 字体工作集 | 核心r2及Host候选已冻结并经独立审查 | 先准入再栅格化、同帧失败短路、真实焦点和错误恢复接线；尚未整合或执行测试 |
+| A 交互可靠性 | 完成，提交 `92681369` | A2最终前台10/后台10首击及生命周期、Editor/真实原生多窗调用方通过；A1回归与修复证据保留 |
+| B 字体工作集 | 实现与验收完成 | 最终同源包60秒932.0 MB，较A2下降约54%；原生提示实机可见，成功状态页后还原标题栏 |
 | C 准备与退休 | C1与C3候选已冻结并经独立源码审查 | CPU准备进入原worker及raw parts最小收敛；待B稳定后整合验证，不声称已减少主线程峰值 |
 | D 无变化复用 | D1与D2候选已冻结并经独立源码审查 | 两层合成缓存、兼容AX提示；完整树精确比较后再减少转换，尚未整合或测试 |
 | E 整体验收 | 待前序完成 | 同源Release、EngineLesson/Editor调用方、平台验证、文档收尾 |
@@ -37,10 +37,10 @@ B第一段在任务目录保存候选源码，附原始及新字节摘要；A提
 
 | 指标 | 已有基线 | 本轮阶段结果 |
 | --- | ---: | --- |
-| 独立平台默认字体footprint | 1,462,257,224 B、20 faces、887 ms | 待B最终源码同口径复测 |
-| 空通用Cell footprint | 1,598,523,528 B | 待各阶段测量 |
-| EngineLesson GUI稳态footprint | 约1,918 MB | 待各阶段同窗口/模式测量 |
-| EngineLesson headless footprint | 1,605,961,600 B | 待B测量 |
+| 独立平台默认字体footprint | 1,462,257,224 B、20 faces、887 ms | B Release目录2,933,240 B、20 faces／parsed=0、53 ms；不是实际文本工作集 |
+| 空通用Cell footprint | 1,598,523,528 B | B本轮5/15秒377,259,304／377,193,768 B；正常退出，视觉待验 |
+| EngineLesson GUI稳态footprint | 历史约1,918 MB；本轮A2同口径60秒2,036.7 MB | 旧B同口径60秒917.3 MB；最终同源B 932.0 MB，较A2下降约54%，高于900 MB争取目标 |
+| EngineLesson headless footprint | 1,605,961,600 B | B约501,171,304 B，同12000ticks正常退出；与GUI口径分列 |
 | 首完整课件App CPU更新 | 276.032 ms | 待A/后序阶段测量 |
 | 真实启动至可交互/输入延迟 | 上轮工具前台变化干扰，未获得可靠产品基线 | 本轮独立记录产品事件时间与工具耗时 |
 
@@ -159,3 +159,209 @@ A交付的结论是已验收窗口与首次真实输入可靠性，不将最初�
 启动/输入P95或内存目标已达成。B/C/D的候选与源码审查尚未替代各自编译、测试和实际运行。
 D3额外审查发现公开active_time时钟可观察：即使无行为也不能据空队列直接停tick；本轮不改变
 该时钟合同或增加无消费方hint。D1/D2仍按既定边界验证复用收益，静态休眠目标单独保留未达项。
+
+
+## B 已整合范围与待验证边界
+
+以A提交 `92681369` 为基线，按冻结base/candidate摘要进行三方重定位，保留A2的共享启动配置。
+整合字体核心7文件、Host接线11文件、全局依赖/导出4文件及真实Session回归1文件。未更新第三方版本：
+workspace集中声明现已锁定的ttf-parser 0.20，关闭默认feature，EUI继承；A诊断导出保留。
+源码整合收据在 `B/rebase-receipt.json`、`B/integration-receipt.json` 和
+`B/session-test-integration-receipt.json`。目前是待验证实现，不宣称性能目标达成。
+
+目录只登记轻量元数据与覆盖，实际使用face才解析；稳定FontId与本次布局dense index显式映射。
+共享parsed cache保持短租约、单flight与软工作集，不按face复制TTC，不新增全局字形bitmap副本。
+总ready face数在miss完成后向4的软目标收敛，只淘汰无活跃租约项；显式trim可清全部空闲轮廓。
+活跃引用可超目标，第三方完整outline另计，不是硬字节预算。
+图集保留像素默认16MiB，先metrics/placement/容量准入再栅格化，失败帧不继续无效准备。
+
+字体错误整候选拒绝，不发布部分mesh或新的命中/AX/IME/clipboard资格。Cell停止失败Run后只允许
+一次完整无输入状态页恢复；Editor保持故障门，继续原项目服务、保存与关闭保护。
+真实会话回归分别检查编辑AcceptedInSession和正式保存Head/不可变正文，不把内存接受当耐久发布；
+已有barrier只暂停作者tasks，不冒称它同时阻断session_saves底层存储提交。实际窗口/菜单另验。
+
+测试agent按冻结树执行Native/Wasm、相关调用方、显式硬件GPU和真实Editor故障/EngineLesson。
+原empty/new/platform字体探针将重新链接到本次Release；目录构造内存与实际文本工作集分列，
+不能用无文本的目录收益替代EngineLesson运行结果。未进行无意义的每阶段20次重复矩阵。
+
+
+### B 首轮自动门及字体目录实测
+
+EUI普通测试685通过、1项ignored不计执行；Input57、Host61、Cell38、Player hosts输入相关9项通过。
+显式字体容量GPU回归在Apple M4／Metal实际执行通过，不把ignored当通过。
+真实Session单例最终通过：手动Save默认Checkpoint会新增UndoSave，测试在会话编辑严格+1之外，
+另核保存仅+1检查点；正式只读Undo准备核精确Scene版本／dirty变化，丢弃不apply，再核重复service
+不增长Head/history/cursor。该断言修正不改变生产保存语义。
+
+B正式EngineLesson包总62,313,170字节，签后主程序SHA256为
+`3b9ef5949f540454b4f16caab4b3261661ce196995b964eaf608ad72da013560`，严格签名及inspect/verify通过。
+新探针已绑定本次Release EUI rlib，旧rlib误选的编译错误单列，不纳入实测。
+empty/new/platform三个独立进程footprint分别1,966,560／1,982,944／2,933,240字节，目录face数0／5／20，
+parsed ready/parses均0；构造耗时按整毫秒分别小于1／小于1／53 ms。
+原件在 `B/font-probe-results/results.json`；该无文本目录口径不能替代EngineLesson运行占用。
+
+独立审查发现F-B2-02：真实焦点仍true时，低层PointerCancel不足以退休App作者Draft。
+修复已按14文件清单整合，覆盖可证明未提交的Scene/UI/Blueprint、Material、Recipe、UIResource、
+Effect、Toolbar、Hierarchy和成员表单。复用正式取消body，刷新既有hint/gate，不重放普通内容帧。
+F-B2-03另以实际App Draft身份保护preview，blocked本身不导致清已确认提交。
+修后真实Input的未确认Scene、确认barrier/lateSave、Material/Recipe四项针对性回归均通过；
+Toolbar1、Blueprint Inspector46及成员submitted保护1、Effect Inspector5和Scene提交保持1均通过。
+受影响调用方平台检查与实际窗口仍须完成，不能把CPU回归当真实故障窗口验收。
+
+保护例外是现行边界：Settings保留dirty/writing/confirmation及原关闭保护；旧Behavior/Slot缺少
+精确逐操作提交标记的模型、staged source和来源保留，只退休输入组合态。不能用pending=false
+推断Unknown已解决，也不新增作者结果状态机。实际gate可能仍为DraftActive或Pending，不强制Ready。
+运行器Cell依赖闭包未受这些Editor私有修复影响，已签包保持不变。
+
+
+同一B Release进程经公开run_headless入口连续运行同课件两轮各120ticks，首次总parses从0到2，
+第二次仍为2，ready均2、hits从40到70、累计parse_us=181045不再增加。首轮896 ms、第二轮639 ms
+为该窄headless工作负载耗时，不冒充GUI启动时间。原件 `B/logs/font-repeat/` 证明该文本字体复用，
+不证明所有资源无重复或长期无泄漏。
+
+实际GUI遇到Mac再次锁屏（工具明确locked、前台loginwindow），未注入输入；该轮正常退出。
+其5/15/60秒518,882,744／518,423,992／518,522,296字节仅为锁屏背景观察，不能作为同条件前台
+性能或900 MB目标达成。手动解锁请求已发出；需新进程完成前台内存、真实首击与Editor故障窗口。
+
+
+B的Editor修后调用方门已通过：新增字体故障4项、Toolbar1、Blueprint Inspector46／成员保护1、
+Effect Inspector5、Scene submitted保持1、UIResource9、EffectBinding取消1，以及正确模块过滤的
+MaterialDefinition19／Recipe19。受影响Editor与三个frontend的Native all-targets、同四包Wasm lib均通过。
+误用文件名／别名造成的零过滤与一次错误可执行猜测均保留为harness记录，不计通过或产品失败。
+原件分别在 `B/logs/draft-fix3/`、`B/logs/frontend-independent/`、`B/logs/editor-callers/`、
+`B/logs/material-recipe-final/`。
+
+文档／源码差异另记：输入与作品契约第26–30行的历史迁移条件句未完整反映当前Editor默认
+memory-first配置；本次按实际AcceptedInSession与正式保存Head分开验证，未修改作者协议或
+把会话接受重命名为耐久Applied。具体Source对照和影响见任务的Session回归HANDOFF。
+
+
+### B 解锁后的前台实测与故障提示缺口
+
+手动解锁后新进程46040运行正式B包，默认诊断关闭，无并发构建；同原生窗口1280×832、
+backing 2560×1664（含标题栏）、同课件与画质。首次真实物理点击从0°到360°／做功，
+中文、换行、按钮和课件画面已按实际截图复核。5／15／60秒footprint分别为919,733,760、
+931,694,104、917,292,568字节，均为真实前台观察；60秒即917.29 MB／874.80 MiB。
+对照A2同口径60秒2,036,713,752字节，下降约55%；未达到争取的十进制900 MB目标。
+历史P5约1.918 GB与本轮P5 60秒1,929,283,840字节另保留，不混用为同一快照。
+原件为 `B/gui/resumed-foreground-01/performance.json` 和对应footprint／vmmap／前台记录。
+
+60秒互不重叠的OS分类如下；它们是进程物理归属分类，并非逐资源缓存账单：
+
+| 分类 | A2 60秒 | B 60秒 |
+| --- | ---: | ---: |
+| Malloc Small/Large/Metadata/Tiny合计 | 1,646,428,160 B | 543,309,824 B |
+| Graphics owned／IOAccelerator／IOSurface合计 | 346,161,152 B | 346,193,920 B |
+| 其余 | 44,124,440 B | 27,788,824 B |
+| 总footprint | 2,036,713,752 B | 917,292,568 B |
+
+本轮主要收益来自CPU分配，图形分类基本未变。资源缓存已经包含在这些分类中，不再与总数
+相加；RSS、wired、虚拟地址也不能再次相加。单轮峰值945,079,808字节，对照A2峰值
+2,056,833,304字节；没有据单轮稳定观察宣称长期无泄漏。按glyph后端与逐资源内账仍待独立评估。
+
+同一B进程实际播放角度推进、暂停保持、恢复推进；原生菜单停止后回空壳，再经原生打开面板
+选择同包内Project.cellapp，从0°再次首击至360°，正常退出0。另一个后台新进程47189保持
+Finder前台，正常激活后一次首次物理点击生效并正常退出0。CUA恢复操作曾触发状态变化保护，
+后续只读状态与实体Pause／Play已证实恢复；该次投递时序仍不确定，不归因为用户操作或产品重置。
+收据 `B/gui/resumed-foreground-01/lifecycle.json`。未新增本阶段人工听声结论，音频实现未改，
+此前用户对同课件的声音／冲程验收单独保留；AX调用的等待时间不作为启动或输入产品延迟。
+
+Editor使用独立QA副本，经正式Project Command创建Label A／4097逻辑像素，保存Applied rev11
+后激活Design，真实触发AtlasCapacity。故障期间Bridge新建目录AcceptedInSession后正式保存
+Applied rev12；另一目录Accepted后，实际原生“保存项目”先发布rev13。随后Bridge Save返回
+validated且rev13/history不增长，证明不是后一次Bridge补救。原生关闭正常退出0；新进程重开
+确认rev13、document rev2、dirty=false及原文字／字号完整，同名目录查询证明菜单保存内容存在。
+原件为 `B/gui/resumed-editor-fault/acceptance.json` 与 `B/gui/resumed-editor-reopen/`。
+这验证故障后服务与保存，不把它冒充精确的底层存储barrier时序或实际IME负面测试。
+
+实机同时暴露一个必须修复的可见性缺口：错误虽写入CGWindow标题和日志，Editor Overlay隐藏
+原生标题，截图仍像停住。窄macOS Adapter已整合：在原同一NSWindow首次故障保存titleVisibility
+及透明属性，显示可读原生错误标题；不新建窗口、不激活、不依赖失败的字体图集。
+只在既有完整恢复候选实际呈现成功后恢复原chrome，无恢复则保持提示，关闭不晚访问AppKit。
+独立审查及纯CPU状态回归不代替肉眼截图；最终同源Cell／Editor新包与可见提示仍待专职tester复验。
+普通Overlay和系统标题栏是本轮目标，全屏自动隐藏标题栏的行为尚未实测。
+
+
+标题窄修的targetfmt、新macOS Chrome备份状态1项及原UiFontPreparation3项通过；Cell／Host／Editor
+Native all-targets和Cell／Host／Player hosts／Editor Wasm lib检查均通过，未重复无变化大套。
+原件 `B/logs/fault-title/gates.json`；格式后源指纹 `B/logs/fault-title/formatted-source.json`。
+最终新包另存 `B/final-app-bundles/EngineLesson.app`，签后主程序
+`56620c2cedd1843c76a803b21e7ace82f1453598013d8dada65cb955e12d9196`，总62,313,262字节；
+严格签名／inspect／verify均通过。Editor最终QA Debug＋Bridge包主程序
+`8e052641c78426052f750611f4bc0a88beccd518a436d348f5d1b7e160b923e8`，严格签名通过，
+仅作故障验收，不拿这个QA配方体积与历史正式Editor包比较。
+`B/final-artifacts.json`保存精确文件尺寸／摘要；原包与其917MB测量对应关系继续保留。
+
+最终Editor PID48564实际截图已验证：正常Overlay仍为原自绘栏；激活已保存的相同4097字号Label后，
+原生标题栏显示不透明浅灰背景，错误文字完整可读。总控静态打开截图复核同一结果，未用AX或标题
+metadata替代视觉门。原件 `B/gui/final-editor-fault/normal-overlay.png` 与 `visible-font-fault.png`。
+该最终包的后续保存／关闭／重开、最终Engine前台运行及Cell状态页恢复的实测结果见下节。
+
+
+最终Cell主程序56620c2c…的新进程49444，默认关闭诊断、同1280×832／2×前台条件，固定360°（课件内暂停，与A2对照状态一致），
+5／15／60秒footprint为918,865,408／929,908,224／931,956,224字节。
+**最终同源包的60秒932.0 MB作为本阶段交付值**，对照A2同口径2,036,713,752字节下降约54.2%。
+此前3b9ef594…包的917.3 MB快照另列，不择低点代表最终包，也不将两轮约15 MB差值归因为
+未执行的字体故障分支或宣称严格等价的性能因果。十进制900 MB争取目标仍未达成。
+
+同轮正式Mach-O GUI启动日志由外部单调时间逐行收取，首次CELL_LOADED在0.891482秒，
+表示CPU／Host安装完成；首次观察到真实原生窗口约1.060秒。该方式与Finder／LaunchServices
+启动不同，两个时间均不是首次扫描输出、可交互或P95，AX调用等待也不计产品延迟。
+实体首次点击0°到360°已确认，随后播放后角度393°。最终分类、后续生命周期及同窗合法故障包
+恢复收据待专职tester归档后补齐，未据启动单轮值宣称2秒P95门达成。
+
+
+### B 最终故障恢复与交付边界
+
+最终Cell显式参数加载通过正式Native发布器生成的独立QA FontFault.cellapp（2,312字节），
+inspect／verify均通过。来源为QA项目SetEntrypoint、正式保存PR16与原生发布／保存面板，
+未修改原EngineLesson、未改容器字节、未绕校验。最初保存面板需额外一次空白输入才出现，
+该普通UI晚交接缺口已独立记录，窄修留在E候选，不混入B字体实现。
+
+新进程50120、同正式56620c2c…主程序，首次观察窗口时（约0.606秒）原生标题为字体准备失败；
+随后**同一Window2924**显示完整“无法运行发布项目／字体准备失败／可从文件→打开重新选择”
+中文状态页，标题回到Cell，白色原生chrome与traffic lights恢复。
+`B/gui/final-cell-fault-recovery/recovered-shell.png`经测试agent及总控静态像素复核，
+stderr字体容量错误仅一条。此项验证了实际恢复分支，未拿清空诊断或CPU资格测试替代完整呈现。
+
+最终Engine实体Pause两次截图保持574°，恢复后为253°／压缩；全树AX读取再次超时但没有重投输入。
+工具回合间曾变为ChatGPT前台，菜单执行器因真实几何／前台不符拒绝动作；未选择文件，
+不归因用户操作或产品冻结。最终Engine运行与Cell恢复各自完成，补充同窗再打开的结果按实际收据分列，
+不为工具干扰无限重跑已通过的60秒或首击。全屏标题栏、实际IME／粘贴负面交互、启动／输入P95及
+长期泄漏证明未新增结论；Native／Wasm编译、CPU／真实GPU回归与实际窗口分别报告。
+
+
+最终Editor在同一可见故障PID48564中，新目录经Bridge接受后保存Applied rev14；另一目录接受后，
+实际原生保存先发布rev15，后续Bridge Save仅validated rev15、历史不增。正常关闭退出0。
+新进程48994重开后正常Overlay及保存的UI值已确认，再在独立QA上完成上述PR16发布，正常退出0。
+这组最终包回归与旧68e92…包的rev13／docrev2记录分列，没有将旧源验收冒充新包重跑。
+
+
+B最终60秒互斥分类以正式包为准：
+
+| 分类 | A2对照 | 最终B |
+| --- | ---: | ---: |
+| Malloc四类 | 1,646,428,160 B | 541,671,424 B |
+| 图形三类 | 346,161,152 B | 346,161,152 B |
+| 其余 | 44,124,440 B | 44,123,648 B |
+| 总footprint | 2,036,713,752 B | 931,956,224 B |
+
+各组来自同一footprint表的互斥Dirty分类，和为总值；两次60秒均固定360°／课件内暂停、
+同内容／前台窗口／backing。A2为LaunchServices启动，最终B为带外部stdout计时的直接正式
+Mach-O GUI启动后正常激活，启动方式不同，属于单轮工程对照，不称严格控制实验或P95。
+主要变化集中在CPU malloc；图形分类相同，且没有换出，未以降画质或停止运行语义换取降幅。
+少用1,104,757,528字节，约54.24%；脚本计费与OS计费仍不混加。
+
+最终证据索引 `B/final-matrix.json`、`B/acceptance.json`、`B/performance.json`、
+`B/editor-acceptance.json` 与 `B/cell-fault-recovery-acceptance.json`；所有本任务App／probe
+正常退出，最终签包所有文件、P5／A2／旧B包和A的52文件QA摘要保持。
+原作者EngineLesson工程未打开或写入，不声称重新扫描了全部源工程。
+临时caffeinate断言仅为当前已授权验收保持显示点亮，按PID45895跟踪跨后续阶段保留，结束后清理，
+未修改锁屏或安全设置。清理事实见 `B/cleanup.json`。
+
+最终错误窗口恢复后补充打开Engine的动作受工具菜单／前台状态限制，未观测到菜单popup，
+仅一次有界尝试后正常退出0；**此最终包的故障后同窗重入未验证**。旧B包的Stop/Open、
+最终包独立Engine运行和最终包同窗错误页／chrome恢复分别有原件，不相互冒充。
+后续C正式生命周期继续验证Open/Stop和重入，不重复B已完成的整套窗口循环。
+本阶段达成内存下降至少50%的第一轮目标，900 MB、输入/启动P95、完整CPU/GPU缓存内账与
+长期泄漏证明继续列为未达或尚未测项。字体后端未替换，必要大face展开仍可能占用较多内存。

@@ -64,6 +64,7 @@ pub struct NativePlayer {
         package::LoadedPackage<package::FileRangeSource>,
     )>,
     loading_pending: bool,
+    font_status_recovery: bool,
 }
 impl NativePlayer {
     fn show_status(&mut self, text: impl Into<String>) {
@@ -436,6 +437,7 @@ impl EuiApplication for NativePlayer {
             loading_wake,
             preparing: None,
             loading_pending: false,
+            font_status_recovery: false,
         };
         let initial = INITIAL.with(|slot| slot.borrow_mut().take());
         if let Some((path, profile)) = initial {
@@ -527,6 +529,26 @@ impl EuiApplication for NativePlayer {
         }
         *self.loading_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
         self.waker = Some(wake);
+    }
+    fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
+        self.fail(format!("字体准备失败：{error}"));
+        self.runtime.retire_display_input();
+        // Stop retired all old Run input. Only CPU glyph coordinates reset here;
+        // the Host retains its old GPU atlas/mesh until this complete shell replaces it.
+        self.runtime.font_atlas().borrow_mut().trim_glyph_cache();
+        self.font_status_recovery = true;
+    }
+    fn ui_preparation_recovery_frame(&mut self, size: Vec2) -> Option<FrameOutput> {
+        if !std::mem::take(&mut self.font_status_recovery) {
+            return None;
+        }
+        Some(FrameOutput::new(self.runtime.render(size), true))
+    }
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.last_window_focus = Some(focused);
+        self.runtime
+            .scene_mut()
+            .observe_suspended_window_focus(focused);
     }
     fn service_host_work(&mut self) -> bool {
         if self.loading_pending {
@@ -1069,6 +1091,37 @@ mod tests {
         std::fs::write(&path, crate::package::tests::native_runtime_fixture(fault)).unwrap();
         path
     }
+    #[test]
+    fn font_failure_stops_real_run_revokes_installation_and_offers_only_one_input_free_status() {
+        let path = artifact(false, "font-failure");
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        let mut app = NativePlayer::init();
+        app.install_package(&path, package).unwrap();
+        let input = app.host.as_ref().unwrap().prepared_input().clone();
+        let installation = input.installation.as_ref().unwrap().clone();
+        assert!(installation.is_active());
+        app.ui_preparation_failed(eui::FontLoadError::AtlasCapacity);
+        assert!(app.run.is_none());
+        assert!(app.host.is_none());
+        assert!(!installation.is_active());
+        assert!(app.error.as_ref().unwrap().contains("字体准备失败"));
+        let status = app
+            .ui_preparation_recovery_frame(Vec2::new(640., 480.))
+            .unwrap();
+        assert!(!status.mesh.glyphs.is_empty());
+        assert!(app.runtime.font_atlas().borrow().last_error().is_none());
+        assert!(
+            app.ui_preparation_recovery_frame(Vec2::new(640., 480.))
+                .is_none()
+        );
+        app.suspended_ui_window_focus(false);
+        assert_eq!(app.last_window_focus, Some(false));
+        assert!(
+            app.run.is_none(),
+            "status recovery never revives the failed Run"
+        );
+    }
+
     #[test]
     fn real_vm_fault_is_visible_in_native_feedback_without_changing_instance_fault_policy() {
         let path = artifact(true, "gui");

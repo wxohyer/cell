@@ -5,7 +5,7 @@ use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     DeclarativeUi, SelectOption, TextInput, Theme, TreeNode, TreeView, UiAction, UiActionKind,
-    UiActionValue, UiSelectionKey, WidgetRef,
+    UiActionValue, UiSelectionKey, Widget, WidgetRef,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -873,6 +873,83 @@ impl BlueprintAuthorForm {
                         .unwrap_or(false)
                 })
     }
+    /// Input composition is not part of a dispatched semantic request. Retire
+    /// only that view buffer while retaining every model/submitted source.
+    pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
+        for id in ["member-name", "member-capacity", "member-initial"]
+            .into_iter()
+            .filter_map(|key| self.template.id(key))
+            .chain(
+                self.rows
+                    .iter()
+                    .filter_map(|(_, _, row)| row.id("row-name")),
+            )
+        {
+            ui.runtime_mut()
+                .scene_mut()
+                .retire_widget_edit_session(id, true);
+        }
+        if let Some(complex) = self.complex.as_mut() {
+            complex.retire_input_composition(ui);
+        }
+    }
+    fn cancel_draft_model(&mut self) {
+        self.draft = if self.selected == 0 {
+            Draft::default()
+        } else {
+            self.choices[self.selected - 1].1.clone()
+        };
+        self.dirty = false;
+        self.complex = None;
+        self.complex_error = None;
+    }
+    /// Cancel only a disposable declaration buffer. A sent request and its
+    /// matched acceptance/unknown result keep the exact original Draft.
+    pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if self.submitted.is_some() || !self.has_draft(ui.runtime().scene()) {
+            return false;
+        }
+        self.retire_input_composition(ui);
+        self.cancel_draft_model();
+        // Cancel can restore a different input/output count. Recreate only the
+        // retained form's local rows; no author reread or whole-Workbench rebuild.
+        for key in ["member-inputs", "member-outputs"] {
+            if let Some(id) = self.template.id(key) {
+                ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                    let Some(container) = widget.as_any_mut().downcast_mut::<eui::VBox>() else {
+                        return;
+                    };
+                    let old = container
+                        .children()
+                        .iter()
+                        .map(|child| child.id())
+                        .collect::<Vec<_>>();
+                    for child in old {
+                        container.remove_child(child);
+                    }
+                });
+            }
+        }
+        if let Some(id) = self.template.id("member-complex-editor") {
+            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+                let Some(container) = widget.as_any_mut().downcast_mut::<eui::OverlayPanel>()
+                else {
+                    return;
+                };
+                let old = container
+                    .children()
+                    .map(|child| child.id())
+                    .collect::<Vec<_>>();
+                for child in old {
+                    container.remove_child(child);
+                }
+            });
+        }
+        self.rows.clear();
+        self.install_rows(ui);
+        self.sync(ui, false, "未确认声明草稿已取消");
+        true
+    }
     pub fn context(&self) -> DeclarationContext {
         self.context
     }
@@ -1707,14 +1784,7 @@ impl BlueprintAuthorForm {
             return Ok(None);
         }
         if self.template.id("member-cancel") == Some(action.source) {
-            self.draft = if self.selected == 0 {
-                Draft::default()
-            } else {
-                self.choices[self.selected - 1].1.clone()
-            };
-            self.dirty = false;
-            self.complex = None;
-            self.complex_error = None;
+            self.cancel_draft_model();
             return Ok(Some(MemberFormEvent::Rebuild));
         }
         for (key, output) in [("member-add-input", false), ("member-add-output", true)] {
@@ -2953,6 +3023,55 @@ mod tests {
         );
     }
     #[test]
+    fn display_retirement_cancels_only_unsubmitted_member_drafts() {
+        let (_, _, mut form, _) = fixture();
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<OverlayPanel id="host"/>"#,
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        form.category = MemberCategory::Struct;
+        form.refresh_choices();
+        form.draft.name = "PendingPair".into();
+        form.draft.inputs.push(RowDraft {
+            name: "count".into(),
+            ty: PinType::Integer,
+            reference: None,
+        });
+        form.dirty = true;
+        let request = form.request(false).unwrap();
+        form.mark_submitted(&request);
+        let pending_draft = form.draft.clone();
+        assert!(!form.cancel_unconfirmed_draft(&mut ui));
+        assert!(
+            form.draft == pending_draft,
+            "submitted draft must be retained"
+        );
+        assert_eq!(
+            form.submitted.as_ref().unwrap().request.operation,
+            request.operation
+        );
+        assert_eq!(
+            form.submitted.as_ref().unwrap().request.target,
+            request.target
+        );
+        assert!(form.dirty);
+        // A fresh local form without a sent request may discard the same shape.
+        let (_, _, mut local, _) = fixture();
+        local.category = MemberCategory::Struct;
+        local.refresh_choices();
+        local.draft = pending_draft;
+        local.dirty = true;
+        assert!(local.cancel_unconfirmed_draft(&mut ui));
+        assert!(!local.has_draft(ui.runtime().scene()));
+        assert!(local.submitted.is_none());
+    }
+
+    #[test]
     fn typed_members_emit_full_refs_and_cancel_retires_the_old_form_ids() {
         let (_, _, mut form, _) = fixture();
         form.category = MemberCategory::Struct;
@@ -3230,10 +3349,16 @@ impl BlueprintAuthorForm {
     pub fn source_has_composition(&self, scene: &eui::UiScene) -> bool {
         source_has_composition(&self.template, scene)
     }
+    pub fn retire_source_composition(&self, scene: &mut eui::UiScene) {
+        retire_source_composition(&self.template, scene);
+    }
 }
 impl LibrarySourceView {
     pub fn source_has_composition(&self, scene: &eui::UiScene) -> bool {
         source_has_composition(&self.template, scene)
+    }
+    pub fn retire_source_composition(&self, scene: &mut eui::UiScene) {
+        retire_source_composition(&self.template, scene);
     }
 }
 fn source_has_composition(template: &TemplateInstance, scene: &eui::UiScene) -> bool {
@@ -3244,4 +3369,10 @@ fn source_has_composition(template: &TemplateInstance, scene: &eui::UiScene) -> 
                 .is_some_and(|input| !input.preedit().is_empty())
         })
         .unwrap_or(false)
+}
+
+fn retire_source_composition(template: &TemplateInstance, scene: &mut eui::UiScene) {
+    if let Some(id) = template.id("library-name") {
+        scene.retire_widget_edit_session(id, true);
+    }
 }

@@ -1976,6 +1976,7 @@ dependencies = [
  "quick-xml",
  "serde_json",
  "thiserror 2.0.20",
+ "ttf-parser 0.20.0",
  "unicode-segmentation",
  "uuid",
  "web-time",

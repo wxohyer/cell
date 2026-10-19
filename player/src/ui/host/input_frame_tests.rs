@@ -458,3 +458,118 @@ fn inactive_os_focus_observation_cannot_dispatch_or_reactivate_ui_on_resume() {
     );
     run.stop(&mut host);
 }
+
+#[test]
+fn running_display_suspension_observes_real_blur_retires_old_input_and_true_does_not_replay() {
+    let (mut host, mut run, node) = super::gate_tests::fixture();
+    let owner = run.root_owner();
+    let mut collector = input::UiInputCollector::default();
+    focus_input(&mut host, &mut run, node, &mut collector);
+    let target = host.driver(owner).unwrap().widget_for(node).unwrap();
+    let point = host
+        .driver(owner)
+        .unwrap()
+        .scene()
+        .with_widget(target, |widget| {
+            let bounds = widget.bounds();
+            (bounds.min + bounds.max) * 0.5
+        })
+        .unwrap();
+    collector.pointer_moved(point);
+    collector.primary_pressed();
+    host.update_input_frame(
+        run.session_mut(),
+        owner,
+        Vec2::new(480., 160.),
+        &collector.next_frame_with_delta(None, 0.),
+    )
+    .unwrap();
+    assert!(
+        !host.input_captures().is_empty(),
+        "real pointer down owns a held input lease"
+    );
+    collector.command(input::UiInputCommand::Paste);
+    let batch = host
+        .update_input_frame(
+            run.session_mut(),
+            owner,
+            Vec2::new(480., 160.),
+            &collector.next_frame_with_delta(None, 0.),
+        )
+        .unwrap();
+    // Keep one AX and one real clipboard reply pending at the display boundary.
+    host.queue_accessibility_action_after_input(
+        SemanticsActionRequest {
+            target,
+            action: SemanticsAction::SetValue("must not replay".into()),
+        },
+        0,
+    )
+    .unwrap();
+    let paste = batch
+        .frame
+        .clipboard_requests
+        .iter()
+        .find(|request| request.operation == eui::ClipboardOperation::Paste)
+        .unwrap()
+        .clone();
+    host.complete_clipboard(paste.completion(Ok(Some("stale paste".into()))))
+        .unwrap();
+    let before = host.input_lease(owner).unwrap();
+    let text = host.driver(owner).unwrap().get_text(node).unwrap();
+    let state = run.observe().state;
+    let queued = run.observe().queued_events;
+    let clock = run.observe().active_time;
+    assert_eq!(state, RunState::Running);
+    assert_eq!(host.canonical_accessibility_actions.len(), 1);
+    assert_eq!(host.canonical_clipboard_completions.len(), 1);
+    host.observe_display_suspended_window_focus(false).unwrap();
+    assert!(!host.canonical_window_focused);
+    assert!(!host.driver(owner).unwrap().scene().is_window_focused());
+    assert_ne!(host.input_lease(owner).unwrap(), before);
+    assert!(host.canonical_accessibility_actions.is_empty());
+    assert!(host.canonical_clipboard_completions.is_empty());
+    assert!(host.input_captures().is_empty());
+    assert!(host.last_pointers.is_empty());
+    assert!(host.take_focus_intents().is_empty());
+    let retired = host.input_lease(owner).unwrap();
+    host.observe_display_suspended_window_focus(true).unwrap();
+    assert!(host.canonical_window_focused);
+    assert!(
+        !host.driver(owner).unwrap().scene().is_window_focused(),
+        "activation observation grants no content focus"
+    );
+    assert_eq!(
+        host.input_lease(owner).unwrap(),
+        retired,
+        "true observation cannot mint an input lease"
+    );
+    assert_eq!(host.driver(owner).unwrap().get_text(node).unwrap(), text);
+    assert_eq!(run.observe().state, state);
+    assert_eq!(run.observe().queued_events, queued);
+    assert_eq!(run.observe().active_time, clock);
+    assert_eq!(host.current_input_gate(), RuntimeInputGate::Running);
+    assert_eq!(
+        host.observe_inactive_window_focus(&input::UiInputFrame::default()),
+        Err(RuntimeUiHostError::NotReady)
+    );
+    // Observing real OS activation does not restore the retired content-focus
+    // qualification required by the legacy focused-owner input entry point.
+    assert!(matches!(
+        host.update_input_frame(
+            run.session_mut(),
+            owner,
+            Vec2::new(480., 160.),
+            &collector.next_frame_with_delta(None, 0.),
+        ),
+        Err(RuntimeUiHostError::InvalidHandle)
+    ));
+    assert!(host.canonical_accessibility_actions.is_empty());
+    assert!(host.canonical_clipboard_completions.is_empty());
+    assert_eq!(
+        host.driver(owner).unwrap().get_text(node).unwrap(),
+        text,
+        "old AX/paste were not replayed"
+    );
+    run.stop(&mut host);
+}

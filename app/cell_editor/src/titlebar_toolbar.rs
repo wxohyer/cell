@@ -385,6 +385,23 @@ impl TitlebarToolbar {
                 })
         })
     }
+    /// Same local reset as Escape, without an input event or content focus handoff.
+    pub fn cancel_unconfirmed_draft(&mut self) {
+        self.zoom_editing = false;
+        if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
+            input.update_interaction(eui::EventState {
+                focus: input.is_focused(),
+                focus_visible: input.is_focus_visible(),
+                text_edit: Some(eui::TextEditState {
+                    preedit: Some(String::new()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            input.set_text(zoom_text(zoom.factor));
+        }
+        self.dirty = true;
+    }
     /// Generic UI actions carry no device identity. Each button ID belongs to this owner only.
     pub fn action(&mut self, action: &UiAction) -> Option<(ToolbarCommand, ToolbarOwner)> {
         if Some(action.source) == self.zoom_id() {
@@ -695,20 +712,7 @@ impl Widget for TitlebarToolbar {
                 self.dirty = true;
             }
             if matches!(&event.kind, UiEventKind::Key(key) if key.key == eui::UiKey::Escape) {
-                self.zoom_editing = false;
-                if let (Some(input), Some(zoom)) = (&mut self.zoom_input, self.model.zoom) {
-                    input.update_interaction(eui::EventState {
-                        focus: input.is_focused(),
-                        focus_visible: input.is_focus_visible(),
-                        text_edit: Some(eui::TextEditState {
-                            preedit: Some(String::new()),
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    });
-                    input.set_text(zoom_text(zoom.factor));
-                }
-                self.dirty = true;
+                self.cancel_unconfirmed_draft();
                 ctx.request_paint();
                 ctx.stop_propagation();
                 return;
@@ -1207,6 +1211,30 @@ mod tests {
         );
         assert!(commands(&mut runtime, id, &frame.actions).is_empty());
         assert!(!has_draft(&runtime));
+    }
+
+    #[test]
+    fn display_retirement_restores_zoom_without_a_command_or_focus_change() {
+        let (mut runtime, id, zoom) = zoom_runtime();
+        semantic_zoom_text(&mut runtime, id, zoom, "175");
+        let focused = runtime.scene().focused_widget();
+        let window_focused = runtime.scene().is_window_focused();
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let toolbar = widget
+                    .as_any_mut()
+                    .downcast_mut::<TitlebarToolbar>()
+                    .unwrap();
+                assert!(toolbar.has_unconfirmed_draft());
+                toolbar.cancel_unconfirmed_draft();
+                assert!(!toolbar.has_unconfirmed_draft());
+            });
+        assert_eq!(text(&runtime, zoom), "100%");
+        assert_eq!(runtime.scene().focused_widget(), focused);
+        assert_eq!(runtime.scene().is_window_focused(), window_focused);
+        let frame = runtime.update(Vec2::new(720., 35.));
+        assert!(commands(&mut runtime, id, &frame.actions).is_empty());
     }
 
     #[test]

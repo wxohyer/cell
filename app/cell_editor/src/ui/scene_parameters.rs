@@ -193,6 +193,17 @@ impl CellEditor {
         }
     }
 
+    /// Discard the local, unconfirmed parameter interaction without a Command.
+    /// Callers retiring a display must first distinguish it from a submitted preview.
+    pub(super) fn cancel_scene_parameter_draft(&mut self) {
+        self.scene_parameter_draft = None;
+        self.scene_parameter_blocked = false;
+        self.scene_ui.cancel_parameter_interaction();
+        self.editor_documents.set_scene_parameter_preview(None);
+        self.scene_ui
+            .cancel_parameter_widgets(&mut self.declarative);
+    }
+
     pub(super) fn scene_parameter_action(&mut self, ui_action: &eui::UiAction) -> bool {
         let Some(action) = self.scene_ui.parameter_action(ui_action) else {
             return false;
@@ -288,12 +299,7 @@ impl CellEditor {
                 return true;
             }
             ParameterIntent::CancelEdit => {
-                self.scene_parameter_draft = None;
-                self.scene_parameter_blocked = false;
-                self.scene_ui.cancel_parameter_interaction();
-                self.editor_documents.set_scene_parameter_preview(None);
-                self.scene_ui
-                    .cancel_parameter_widgets(&mut self.declarative);
+                self.cancel_scene_parameter_draft();
                 return true;
             }
             _ => {}

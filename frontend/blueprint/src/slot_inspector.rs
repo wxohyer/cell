@@ -480,6 +480,15 @@ impl SlotInspector {
                 })
                 .unwrap_or(false)
     }
+    /// End only local IME/edit qualification; an outer Host may still own the
+    /// exact source/model of a submitted or unknown request.
+    pub fn retire_input_composition(&mut self, ui: &mut DeclarativeUi) {
+        if let Some(id) = self.template.id("slot-value") {
+            ui.runtime_mut()
+                .scene_mut()
+                .retire_widget_edit_session(id, true);
+        }
+    }
     fn select(&mut self, index: usize) -> Result<(), String> {
         self.selected = index;
         self.rebuild = true;

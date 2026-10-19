@@ -133,19 +133,29 @@ impl RuntimeUiHost {
             let input::UiInputEventKind::WindowFocus(focused) = event.kind else {
                 continue;
             };
-            if self.canonical_window_focused != focused && !focused {
-                self.retire_unconsumed_input();
-                let roots = self
-                    .ui
-                    .iter()
-                    .filter_map(|(owner, record)| record.region.is_some().then_some(*owner))
-                    .collect::<Vec<_>>();
-                for root in roots {
-                    self.blur_owner(root)?;
-                }
-            }
-            self.canonical_window_focused = focused;
+            self.observe_window_focus_without_content(focused)?;
         }
+        Ok(())
+    }
+    /// The display Host has suspended content after a failed complete frame.
+    /// Observe only a real activation fact: no input, clock, focus acquisition,
+    /// mounting or execution authorization is performed, even for a Running Run.
+    pub fn observe_display_suspended_window_focus(&mut self, focused: bool) -> Result<()> {
+        self.observe_window_focus_without_content(focused)
+    }
+    fn observe_window_focus_without_content(&mut self, focused: bool) -> Result<()> {
+        if self.canonical_window_focused != focused && !focused {
+            self.retire_unconsumed_input();
+            let roots = self
+                .ui
+                .iter()
+                .filter_map(|(owner, record)| record.region.is_some().then_some(*owner))
+                .collect::<Vec<_>>();
+            for root in roots {
+                self.blur_owner(root)?;
+            }
+        }
+        self.canonical_window_focused = focused;
         Ok(())
     }
     pub fn clipboard_context(

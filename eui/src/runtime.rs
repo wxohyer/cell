@@ -96,6 +96,22 @@ impl UiRuntime {
         Ok(ticket)
     }
 
+    /// Retire unpublished interaction; accepted author Commands are not owned here.
+    pub fn retire_display_input(&mut self) {
+        for transaction in self.events.drain(..) {
+            if let Some(action) = transaction.accessibility {
+                action.reject(crate::SemanticsRejection::TargetUnavailable);
+            }
+        }
+        for (_, action) in self.platform_actions.drain(..) {
+            action.reject(crate::SemanticsRejection::TargetUnavailable);
+        }
+        self.pointer_position = None;
+        self.pointer_down = false;
+        self.delta_seconds = 0.0;
+        self.scene.retire_display_input();
+    }
+
     /// 访问场景以读取布局或层级信息。
     pub fn scene(&self) -> &UiScene {
         &self.scene

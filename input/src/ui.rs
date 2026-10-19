@@ -353,6 +353,23 @@ impl UiInputCollector {
         self.events.len()
     }
 
+    /// Retire content held/queued state without inventing an OS focus event.
+    pub fn retire_content_input(&mut self) {
+        let modifiers = self.modifiers;
+        let window_focused = self.window_focused;
+        let events = self
+            .events
+            .drain(..)
+            .filter(|event| matches!(event.kind, UiInputEventKind::WindowFocus(_)))
+            .collect();
+        *self = Self {
+            modifiers,
+            window_focused,
+            events,
+            ..Self::default()
+        };
+    }
+
     fn emit(&mut self, kind: UiInputEventKind) {
         self.events.push(UiInputEvent {
             kind,
@@ -1085,5 +1102,36 @@ mod tests {
         assert!(!next.redo_requested());
         assert!(!next.rename_requested());
         assert!(!next.duplicate_requested());
+    }
+}
+
+#[cfg(test)]
+mod display_retirement_tests {
+    use super::*;
+    #[test]
+    fn retirement_discards_pointer_text_ime_and_commands_but_keeps_real_focus_order() {
+        let mut collector = UiInputCollector::default();
+        collector.focus_gained();
+        collector.primary_pressed();
+        collector.push_text("must not replay");
+        collector.command(UiInputCommand::Paste);
+        collector.preedit_text("draft", None);
+        collector.focus_lost();
+        collector.retire_content_input();
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.events().len(), 2);
+        assert!(matches!(
+            frame.events()[0].kind,
+            UiInputEventKind::WindowFocus(true)
+        ));
+        assert!(matches!(
+            frame.events()[1].kind,
+            UiInputEventKind::WindowFocus(false)
+        ));
+        assert!(!frame.pointer_down());
+        assert!(!frame.pointer_pressed());
+        assert!(!frame.pointer_released());
+        assert!(frame.inserted_text().is_empty());
+        assert!(frame.ime_preedit().is_none());
     }
 }

@@ -1013,6 +1013,18 @@ Native 和 Web 共用工具层、现有入口走查与 WebMCP 的待审阅范围
 [共用工具与 WebMCP 实施方案](../../docs/development/native-web-tools-webmcp-plan-2026-10-12.md)；
 方案不表示作品级 WebMCP 已接通。
 
+## 字体显示准备故障
+
+共享窗口Host拒绝无法完整准备的字体／图集候选，保留上一完整GPU帧并退休内容输入资格；
+不会以部分mesh继续命中或发布新的AX／IME／剪贴板上下文。Editor继续通过原服务入口消费
+项目任务、编辑接受和正式保存回执，原生菜单及关闭保护保持有效。
+
+故障取消仅处理可证明尚未提交的局部作者Draft，复用Scene、UI、Blueprint、Material、Recipe、
+资源与表单既有取消入口，不伪造窗口失焦或重放普通内容帧。已提交、Pending／Unknown及无法证明
+提交状态的旧Behavior／Slot来源保留；ProjectSettings的dirty／writing／confirmation仍遵守原保护。
+运行门按真实状态重新投影，不强制Ready，不新增写结果状态机或自动重试。
+实现、针对性回归和实际验收边界见[性能实施记录](../../docs/development/cell-runtime-performance-progress.md)。
+
 ## UI 逻辑与独立应用运行
 
 UI 作者文档的 Layout/Logic 独立于 Design/Preview。App 中 `UiEditorDocument` 组合

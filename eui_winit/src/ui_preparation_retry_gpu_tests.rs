@@ -880,3 +880,56 @@ fn deferred_surface_configuration_preserves_old_pixels_when_new_mesh_is_rejected
         assert!(validation.pop().await.is_none());
     });
 }
+
+#[test]
+#[ignore = "requires a real GPU: font failure must preserve the coherent GPU atlas/mesh"]
+fn font_capacity_failure_keeps_previous_complete_gpu_pixels_and_does_not_publish_empty_mesh() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let font = Rc::new(RefCell::new(FontAtlas::with_manager(
+            eui::FontManager::new(),
+        )));
+        let images = Rc::new(RefCell::new(UiTextureAtlas::new(1, 1)));
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        renderer.update_viewport(&ctx, WIDTH, HEIGHT);
+        let red = {
+            let mut atlas = font.borrow_mut();
+            let mut paint = Renderer::new(&mut atlas, None);
+            paint.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(WIDTH as f32, HEIGHT as f32)),
+                Some(Color32::from_rgb(255, 0, 0)),
+                None,
+            );
+            paint.draw_text(Vec2::ZERO, "A", Color32::white(), 18., None);
+            paint.into_mesh()
+        };
+        renderer
+            .prepare_frame(&ctx, &font, &images, Some(&red))
+            .unwrap();
+        retire_gpu(&ctx);
+        assert_eq!(center(&pixels(&ctx, &renderer, || {})), [255, 0, 0, 255]);
+        let mut limits = font.borrow().limits();
+        limits.max_glyphs = 1;
+        font.borrow_mut().set_limits(limits).unwrap();
+        let rejected = {
+            let mut atlas = font.borrow_mut();
+            let mut paint = Renderer::new(&mut atlas, None);
+            paint.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(WIDTH as f32, HEIGHT as f32)),
+                Some(Color32::from_rgb(0, 255, 0)),
+                None,
+            );
+            paint.draw_text(Vec2::ZERO, "B", Color32::white(), 18., None);
+            paint.into_mesh()
+        };
+        assert!(rejected.vertices.is_empty());
+        let mut qualification = super::ui_font_preparation::UiFontPreparation::default();
+        assert!(qualification.reject(font.borrow_mut().take_error().unwrap()));
+        assert!(!qualification.can_render());
+        // The Host skips prepare_frame for this rejected candidate. Real GPU readback
+        // proves the previous complete frame, not the new green background or blank UI.
+        assert_eq!(center(&pixels(&ctx, &renderer, || {})), [255, 0, 0, 255]);
+        assert!(!qualification.recovered());
+        retire_gpu(&ctx);
+    });
+}

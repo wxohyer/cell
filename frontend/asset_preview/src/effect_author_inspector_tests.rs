@@ -203,6 +203,12 @@ fn effect_unknown_result_offers_verification_without_resubmitting() {
         lease,
         EffectSubmissionResult::Unknown("transport interruption".into()),
     );
+    let unknown_draft = view.draft.clone();
+    assert!(!view.cancel_unconfirmed_draft(&mut ui));
+    assert!(view.submitted && view.unknown);
+    assert_eq!(view.draft, unknown_draft);
+    assert_eq!(view.baseline.as_ref().unwrap().version, version);
+    assert_eq!(view.baseline.as_ref().unwrap().lease, lease);
     assert!(matches!(
         view.action(
             &mut ui,

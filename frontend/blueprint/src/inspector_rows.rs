@@ -432,6 +432,24 @@ impl BlueprintInspectorRows {
     /// Cancel only the focused text buffer. A dispatched author command keeps its
     /// pending presentation and receipt ownership in BlueprintViews / ProjectSession.
     pub fn cancel_focused_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) -> bool {
+        self.cancel_focused_draft_inner(ui, views, true)
+    }
+
+    /// Retire the local buffer without moving content focus or cancelling a sent Command.
+    pub fn cancel_focused_draft_for_transition(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &BlueprintViews,
+    ) -> bool {
+        self.cancel_focused_draft_inner(ui, views, false)
+    }
+
+    fn cancel_focused_draft_inner(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &BlueprintViews,
+        move_focus: bool,
+    ) -> bool {
         if self.cancel_error_mode_draft() {
             // Escape/navigation cancellation must project the author value back
             // into the retained row, just like its explicit Cancel button.
@@ -502,7 +520,7 @@ impl BlueprintInspectorRows {
                 input.set_submit_on_blur(false);
             });
         self.cancelled_blurs.insert(source);
-        if let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
+        if move_focus && let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
             ui.runtime_mut().scene_mut().request_focus(canvas);
         }
         true
@@ -1235,6 +1253,52 @@ mod tests {
             !rows.has_unconfirmed_draft(ui.runtime().scene()),
             "unknown confirmed submission is not an unconfirmed buffer"
         );
+    }
+
+    #[test]
+    fn display_transition_cancels_unconfirmed_text_without_requesting_content_focus() {
+        let (views, mut ui, mut rows, graph, node, _) = fixture_for(NodeTemplate::Float);
+        let title = control(&mut rows, "title", "blueprint-row-text");
+        ui.runtime_mut().scene_mut().request_focus(title);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(400., 600.), Default::default());
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(title, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("Unconfirmed");
+            });
+        rows.handle_action(
+            &UiAction::new(title, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("Unconfirmed".into())),
+            &views,
+            &mut ui,
+        );
+        assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+        let focused = ui.runtime().scene().focused_widget();
+        let window_focused = ui.runtime().scene().is_window_focused();
+        let author_title = graph.node(node).unwrap().title.clone();
+        assert!(rows.cancel_focused_draft_for_transition(&mut ui, &views));
+        assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
+        assert_eq!(ui.runtime().scene().focused_widget(), focused);
+        assert_eq!(ui.runtime().scene().is_window_focused(), window_focused);
+        assert_eq!(
+            ui.runtime().scene().with_widget(title, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            }),
+            Some(author_title),
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(rows.draft_leases.is_empty());
     }
 
     #[test]

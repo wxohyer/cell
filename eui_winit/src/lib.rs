@@ -8,10 +8,13 @@ mod accessibility;
 mod clipboard;
 mod input_trace;
 #[cfg(target_os = "macos")]
+mod macos_font_fault_title;
+#[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
+mod ui_font_preparation;
 mod ui_preparation_retry;
 
 pub use platform::{
@@ -423,6 +426,26 @@ pub trait EuiApplication: 'static {
         false
     }
 
+    /// A whole UI/font candidate failed. The Host suspends content input and
+    /// publication, but continues accepted control work and GPU retirement.
+    /// The default does not stop an editor Project or discard accepted writes.
+    fn ui_preparation_failed(&mut self, _error: eui::FontLoadError) {}
+
+    /// Optional one-shot, input-free replacement after application failure cleanup.
+    /// A complete replacement must pass the same font and GPU preparation gates.
+    /// Returning None keeps the failed content suspended without polling retries.
+    fn ui_preparation_recovery_frame(&mut self, _size: Vec2) -> Option<FrameOutput> {
+        None
+    }
+
+    /// The Host still observes actual OS focus while content dispatch is suspended.
+    /// This is a platform fact, not a request to focus the window or a content action.
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.runtime_mut()
+            .scene_mut()
+            .observe_suspended_window_focus(focused);
+    }
+
     /// Consume only GPU completion receipts after the Host polls its device.
     /// Maps may finish later than the submission callback. This hook also runs
     /// while drawing is unavailable; it must not start sampling or author work.
@@ -728,6 +751,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 scheduler.set_frame_policy(state.app.frame_policy());
                                 scheduler.set_continuous_redraw(state.animations_active);
                             }
+                            Err(HostRenderError::Font) => {
+                                scheduler.set_frame_policy(FramePolicy::Dirty);
+                                scheduler.set_continuous_redraw(false);
+                            }
                             Err(HostRenderError::Resources(error)) => {
                                 log::error!("GPU frame submission rejected: {error}");
                             }
@@ -944,6 +971,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                         .set_frame_policy(host.state.app.frame_policy());
                                     host.scheduler
                                         .set_continuous_redraw(host.state.animations_active);
+                                }
+                                Err(HostRenderError::Font) => {
+                                    host.scheduler.set_frame_policy(FramePolicy::Dirty);
+                                    host.scheduler.set_continuous_redraw(false);
                                 }
                                 Err(HostRenderError::Resources(error)) => {
                                     log::error!("GPU frame submission rejected: {error}");
@@ -1268,6 +1299,16 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn service_host_work(&mut self) -> bool {
         self.app.service_host_work()
+    }
+
+    fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
+        self.app.ui_preparation_failed(error);
+    }
+    fn ui_preparation_recovery_frame(&mut self, size: Vec2) -> Option<FrameOutput> {
+        self.app.ui_preparation_recovery_frame(size)
+    }
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.app.suspended_ui_window_focus(focused);
     }
 
     fn retire_gpu_receipts(&mut self) -> bool {
@@ -1739,6 +1780,10 @@ mod web {
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
                             }
+                            Err(HostRenderError::Font) => {
+                                self.scheduler.set_frame_policy(FramePolicy::Dirty);
+                                self.scheduler.set_continuous_redraw(false);
+                            }
                             Err(HostRenderError::Resources(error)) => {
                                 if state.gpu_submission_deferred {
                                     // A tracked in-flight frame owns the retry wake. This is
@@ -1903,7 +1948,7 @@ mod web {
         }
     }
 
-    fn set_startup_status(message: &str) {
+    pub(super) fn set_startup_status(message: &str) {
         if GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Failed) {
             return;
         }
@@ -1916,6 +1961,11 @@ mod web {
                     ("wasm", "正在点亮思维引擎")
                 } else if message.starts_with("Initializing graphics") {
                     ("graphics", "正在铺开星图")
+                } else if message.starts_with("UI 字体准备失败") {
+                    if let Some(body) = document.body() {
+                        let _ = body.remove_attribute("data-eui-ready");
+                    }
+                    ("font-error", "字体准备失败")
                 } else if message.starts_with("GPU ready") {
                     ("workspace", "正在打开你的小天地")
                 } else {
@@ -1933,7 +1983,7 @@ mod web {
         }
     }
 
-    fn clear_startup_status() {
+    pub(super) fn clear_startup_status() {
         if !GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Ready) {
             return;
         }
@@ -2082,6 +2132,7 @@ impl OverlayTitleBarInteraction {
 #[derive(Debug)]
 enum HostRenderError {
     Surface(CurrentSurfaceTexture),
+    Font,
     Resources(render::core::resource_budget::ResourceBudgetError),
 }
 
@@ -2247,6 +2298,10 @@ struct HostState<'a, U: EuiApplication> {
     animations_active: bool,
     gpu_submission_deferred: bool,
     ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
+    ui_font_preparation: ui_font_preparation::UiFontPreparation,
+    ui_font_previous_title: Option<String>,
+    #[cfg(target_os = "macos")]
+    ui_font_native_title: macos_font_fault_title::FontFaultTitle,
     viewport_preparation: HostViewportPreparation,
     #[cfg(target_arch = "wasm32")]
     deferred_surface_configuration: DeferredSurfaceConfiguration,
@@ -2352,6 +2407,18 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
 
         // Keep CPU atlas growth within the actual device limit before any upload.
+        let font_limits = {
+            let shared = app.runtime().font_atlas();
+            let mut font = shared.borrow_mut();
+            let mut limits = font.limits();
+            limits.max_dimension = limits
+                .max_dimension
+                .min(bootstrap.context.caps().max_texture_dimension_2d);
+            font.set_limits(limits)
+        };
+        if let Err(error) = font_limits {
+            return Err((error.into(), app));
+        }
         let image_limits = {
             let images = app.runtime().image_atlas();
             let mut images = images.borrow_mut();
@@ -2362,6 +2429,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             images.set_limits(limits)
         };
         if let Err(error) = image_limits {
+            return Err((error.into(), app));
+        }
+        let initial_font_error = {
+            let atlas = app.runtime().font_atlas();
+            let error = atlas.borrow_mut().take_error();
+            error
+        };
+        if let Some(error) = initial_font_error {
             return Err((error.into(), app));
         }
         app.runtime_mut().set_scale_factor(scale);
@@ -2412,6 +2487,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             animations_active: false,
             gpu_submission_deferred: false,
             ui_preparation_retry: Default::default(),
+            ui_font_preparation: Default::default(),
+            ui_font_previous_title: None,
+            #[cfg(target_os = "macos")]
+            ui_font_native_title: Default::default(),
             viewport_preparation: HostViewportPreparation {
                 target: Some(host_viewport_target(logical_size)),
                 ..Default::default()
@@ -2573,6 +2652,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn route_pending_accessibility(&mut self) {
+        if self.ui_font_preparation.error().is_some() {
+            drop(self.accessibility.take_actions());
+            return;
+        }
         let requests = self.accessibility.take_actions();
         let position = self.input.pending_ui_event_count();
         for request in requests.iter().take(if input_trace::InputTrace::enabled() {
@@ -2593,6 +2676,23 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn update_ui(&mut self, input: &InputFrame) {
+        if self.ui_font_preparation.error().is_some() {
+            ui_font_preparation::forward_actual_focus(
+                &mut self.app,
+                Some(input.ui()),
+                self.input.observed_window_focus(),
+            );
+            self.input.retire_content_input();
+            for completion in self.clipboard.take_completions() {
+                self.app.complete_clipboard(completion);
+            }
+            self.try_font_recovery();
+            return;
+        }
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
         for completion in self.clipboard.take_completions() {
             self.app.complete_clipboard(completion);
         }
@@ -2609,6 +2709,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
             .then(frame_time_seconds);
         let frame = self.app.update(input.ui(), self.logical_size);
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
         if input_trace::InputTrace::enabled()
             && (!input.ui().events().is_empty() || !frame.actions.is_empty())
         {
@@ -2652,18 +2756,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 );
             }
         }
-        // Cursor feedback must not wait for author-command processing or mesh uploads.
-        // None means this frame did not evaluate a cursor; preserve the previous one.
-        if let Some(cursor) = frame.cursor_icon {
-            self.apply_cursor(cursor);
-        }
+        let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
         let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
+        let output = self.app.process_frame(frame, self.logical_size);
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
+        // Requests already accepted by this coherent CPU frame retain their
+        // one-shot completion path even if subsequent GPU admission is Busy.
         for request in requests {
             self.clipboard.execute(request, &self.window);
         }
-        let output = self.app.process_frame(frame, self.logical_size);
         #[cfg(target_os = "macos")]
         if let Some(guard) = &self.title_bar_zoom_guard {
             guard.update_regions(
@@ -2679,10 +2785,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui_timings.layout.as_secs_f64() * 1000., ui_timings.interaction.as_secs_f64() * 1000.,
             ui_timings.mesh.as_secs_f64() * 1000.);
 
-        self.clipboard.publish(self.app.clipboard_context());
-        let app = &self.app;
-        self.accessibility
-            .publish(output.mesh_changed, || app.accessibility_tree());
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
@@ -2715,6 +2817,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     self.mesh_provenance.preparation_succeeded();
                 }
                 self.ui_preparation_retry.prepared();
+                if let Some(cursor) = cursor {
+                    self.apply_cursor(cursor);
+                }
+                self.clipboard.publish(self.app.clipboard_context());
+                let app = &self.app;
+                self.accessibility
+                    .publish(output.mesh_changed, || app.accessibility_tree());
+                self.apply_ime(ime);
             }
             Err(error) => {
                 // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
@@ -2737,7 +2847,97 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
         }
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
-        self.apply_ime(ime);
+    }
+
+    fn take_font_error(&mut self, input: Option<&InputFrame>) -> Option<eui::FontLoadError> {
+        ui_font_preparation::take_font_error(
+            &mut self.app,
+            input.map(InputFrame::ui),
+            self.input.observed_window_focus(),
+        )
+    }
+
+    fn reject_font_candidate(&mut self, error: eui::FontLoadError) {
+        let first = self.ui_font_preparation.reject(error);
+        self.input.retire_content_input();
+        self.app.runtime_mut().retire_display_input();
+        self.clipboard.publish(None);
+        self.accessibility.publish(true, || None);
+        drop(self.accessibility.take_actions());
+        self.apply_ime(None);
+        self.animations_active = false;
+        self.ui_preparation_retry.prepared();
+        if first {
+            self.ui_font_previous_title = Some(self.window.title());
+            self.window.set_title(&format!("UI 字体准备失败：{error}"));
+            #[cfg(target_os = "macos")]
+            if let Err(chrome_error) = self.ui_font_native_title.reveal(&self.window) {
+                log::error!("font failure native title could not be revealed: {chrome_error}");
+            }
+            log::error!("UI candidate rejected; content input suspended: {error}");
+            #[cfg(target_arch = "wasm32")]
+            web::set_startup_status(&format!("UI 字体准备失败：{error}"));
+            self.app.ui_preparation_failed(error);
+            // One possible explicit application cleanup frame. No unchanged-content retry.
+            self.window.request_redraw();
+        }
+    }
+
+    fn try_font_recovery(&mut self) {
+        if !self.ui_font_preparation.begin_recovery() {
+            return;
+        }
+        let Some(output) = self.app.ui_preparation_recovery_frame(self.logical_size) else {
+            return;
+        };
+        if let Some(error) = self.take_font_error(None) {
+            self.reject_font_candidate(error);
+            return;
+        }
+        self.renderer.begin_frame();
+        match self.renderer.prepare_frame(
+            &self.bootstrap.context,
+            &self.app.runtime().font_atlas(),
+            &self.app.runtime().image_atlas(),
+            Some(output.mesh.as_ref()),
+        ) {
+            Ok(()) => {
+                self.has_uploaded_mesh = true;
+                self.mesh_provenance.observe_cpu(true, None);
+                self.mesh_provenance.preparation_succeeded();
+                self.ui_font_preparation.replacement_prepared();
+            }
+            Err(error) => {
+                // This is not an ordinary content retry: input remains suspended.
+                log::error!("UI failure status frame could not be prepared: {error}");
+            }
+        }
+    }
+
+    fn complete_font_recovery(&mut self) {
+        if self.ui_font_preparation.error().is_none() {
+            return;
+        }
+        if !self.ui_font_preparation.recovered() {
+            return;
+        }
+        self.input.retire_content_input();
+        self.clipboard.publish(self.app.clipboard_context());
+        let app = &self.app;
+        self.accessibility
+            .publish(true, || app.accessibility_tree());
+        if let Some(title) = self.ui_font_previous_title.take() {
+            self.window.set_title(&title);
+        }
+        #[cfg(target_os = "macos")]
+        if let Err(error) = self
+            .ui_font_native_title
+            .restore_after_recovery(&self.window)
+        {
+            log::error!("recovered UI native title chrome could not be restored: {error}");
+        }
+        #[cfg(target_arch = "wasm32")]
+        web::clear_startup_status();
     }
 
     fn apply_cursor(&mut self, cursor: CursorIcon) {
@@ -2973,6 +3173,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        if !self.ui_font_preparation.can_render() {
+            return Err(HostRenderError::Font);
+        }
         self.gpu_submission_deferred = false;
         self.resource_ready_pending = false;
         if let Some(error) = host_submission_admission(self.bootstrap.context.device_resources()) {
@@ -3219,6 +3422,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.readback_was_pending |= self.submitted_readback_pending();
         context.queue().present(output);
+        self.complete_font_recovery();
         if input_trace::InputTrace::enabled() {
             log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
         }

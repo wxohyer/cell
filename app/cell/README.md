@@ -65,6 +65,11 @@ CPU worker 读取/核验不可变运行数据，再用一个 Preparing 帧显示
 暂停期间仍向共享 Host 交付 OS 焦点变化；失焦后仅继续运行不会恢复窗口输入权，须等真实焦点取得。
 无 Host 和 Loading 期间观测到的 OS 焦点事实也跨 Stop/换包保留，用于新 Host 创建时初始化共享
 输入门。尚未观测到焦点时按未聚焦处理；后续事件仍按原始顺序进入共享 Host，Native 不另行批准 AX。
+Native Host 的一次性窗口显示在事件处理器安装之后执行，真实初始焦点经 Input 补入；Loading、
+Stop/Open 和后续失焦仍遵守相同有序输入门。可用
+`RUST_LOG=cell_host_trace=debug,cell_input_trace=debug` 追踪一次实际交互，从平台接收、门与命中、
+控件动作、运行事件队列接纳到UI/Scene投影及帧提交。诊断默认关闭、有界且不记录业务文本/值；
+队列接纳、投影变化和present各自报告，不能将工具返回或某一阶段成功替代真实可见结果验收。
 发布场景主相机带启用的相机控制器时，Native 复用 Player 的相机输入 Adapter。Orbit 的主键拖动
 旋转、滚轮缩放、Shift 加次键拖动平移；PlanarMove/Fly 的按键规则同编辑器运行视图。控件、滚动
 容器、覆盖层与实际 UI 捕获优先，经同一个有序 Input 批次仲裁，已由相机消费的事件不再次派给

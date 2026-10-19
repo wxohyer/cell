@@ -38,6 +38,8 @@ pub mod frame;
 pub mod icon_resources;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
+/// Bounded, disabled-by-default observation of existing input dispatch.
+pub mod input_diagnostics;
 pub use cell_icons::{IconKey, IconRef, IconSize};
 pub use icon_resources::{
     IconPaintStamp, IconRequestCollector, IconResourceContext, IconResourceStats,

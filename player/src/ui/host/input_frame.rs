@@ -242,6 +242,19 @@ impl RuntimeUiHost {
             return Err(RuntimeUiHostError::Budget);
         }
         self.synchronize_gate(session.observe().state)?;
+        if eui::input_diagnostics::enabled() && !input.events().is_empty() {
+            eui::input_diagnostics::emit(
+                "runtime_gate",
+                format_args!(
+                    "run={:?} state={:?} window_focused={} gate={:?} input_events={}",
+                    session.observe().run,
+                    session.observe().state,
+                    self.canonical_window_focused,
+                    self.host_gate,
+                    input.events().len()
+                ),
+            );
+        }
         let roots = regions.iter().map(|r| r.root).collect::<Vec<_>>();
         let mut selected = regions.iter().rev().find(|r| r.focused).map(|r| r.root);
         let result = (|| {
@@ -260,6 +273,7 @@ impl RuntimeUiHost {
                 .peekable();
             let mut suppress_pointer = false;
             for index in 0..=input.events().len() {
+                eui::input_diagnostics::event_index(index);
                 while accessibility
                     .peek()
                     .is_some_and(|action| action.at <= index)
@@ -349,6 +363,22 @@ impl RuntimeUiHost {
                     ui_keyboard_blocked: keyboard_blocked,
                     ui_pointer_captured: captured,
                 });
+                if eui::input_diagnostics::enabled() && raw.is_some() {
+                    eui::input_diagnostics::emit(
+                        "runtime_route",
+                        format_args!(
+                            "run={:?} window_focused={} pointer_blocked={} wheel_blocked={} keyboard_blocked={} captured={} consumed={} blur_ui={}",
+                            session.observe().run,
+                            self.canonical_window_focused,
+                            pointer_blocked,
+                            wheel_blocked,
+                            keyboard_blocked,
+                            captured,
+                            decision.consumed,
+                            decision.blur_ui
+                        ),
+                    );
+                }
                 if raw.is_some_and(|e| {
                     matches!(
                         e.kind,

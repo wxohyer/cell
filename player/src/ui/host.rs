@@ -886,9 +886,19 @@ impl RuntimeUiHost {
                 values.insert(parameter.id, value);
             }
         }
-        session
-            .emit_host_event(instance, name, Some(target), values)
-            .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        let emitted = session.emit_host_event(instance, name, Some(target), values);
+        if eui::input_diagnostics::enabled() {
+            eui::input_diagnostics::emit(
+                "vm_event",
+                format_args!(
+                    "run={:?} instance={instance:?} source={:?} event={name} accepted={} claim=runtime_queue_not_business_result",
+                    session.observe().run,
+                    event.source,
+                    emitted.is_ok()
+                ),
+            );
+        }
+        emitted.map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
         Ok(())
     }
     pub fn arrange(&mut self, owner: OwnerHandle, size: Vec2) -> Result<RuntimeUiFrame> {

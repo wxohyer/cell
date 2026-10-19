@@ -99,6 +99,7 @@ pub struct UiInputEvent {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
     events: Vec<UiInputEvent>,
+    diagnostic_batch: Option<u64>,
     pub pointer_position: Option<Vec2>,
     delta_seconds: f32,
     pointer_left: bool,
@@ -137,6 +138,15 @@ pub struct UiInputFrame {
 }
 
 impl UiInputFrame {
+    /// Optional host-local diagnostic correlation, never an input/authority ID.
+    pub fn diagnostic_batch(&self) -> Option<u64> {
+        self.diagnostic_batch
+    }
+
+    /// Attaches observation-only correlation without modifying ordered events.
+    pub fn set_diagnostic_batch(&mut self, batch: Option<u64>) {
+        self.diagnostic_batch = batch;
+    }
     /// Interactions in arrival order. Aggregate getters are query projections.
     pub fn events(&self) -> &[UiInputEvent] {
         &self.events
@@ -684,6 +694,7 @@ impl UiInputCollector {
     ) -> UiInputFrame {
         let frame = UiInputFrame {
             events: std::mem::take(&mut self.events),
+            diagnostic_batch: None,
             pointer_position: cursor.or(self.pointer_position),
             delta_seconds: if delta_seconds.is_finite() && delta_seconds >= 0.0 {
                 delta_seconds

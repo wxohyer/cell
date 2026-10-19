@@ -6,6 +6,14 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
+macOS 的初始窗口保持隐藏，直到事件处理器已安装、AccessKit 和 Host waker 已接入后，才在
+首次 Resumed 中显示；辅助窗口在已安装的处理器内执行同一一次性显示步骤。显示后读取实际
+`has_focus()`，仅在 Input 尚未收到平台焦点事实时播种；后续平台事件保持原顺序。重复 Resumed
+不会再次显示或激活窗口，也不会把未聚焦窗口默认当作聚焦。此措施封闭启动顺序风险，不代表
+所有“切出再切回恢复”的症状已被归因于焦点丢失。
+单/多窗口共用的macOS事件循环构造显式设置`with_activate_ignoring_other_apps(false)`，不请求忽略
+其他活动应用。初显仍使用原生显示步骤；最终激活由系统决定，这项配置是否足以保持后台状态
+须由真实`open -g`对照验证，不能用源码配方替代系统验收。
 
 应用实现 `EuiApplication`，通过语义输入快照和 EUI `UiFrame` 驱动界面。原始
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
@@ -60,6 +68,17 @@ CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 `update_ui` 同时报告 App 更新／处理总 CPU 毫秒和 UiFrame 的布局次数、基础网格复用、
 布局／交互／网格阶段耗时；分阶段数据来自 App update，处理阶段追加的工作包含在总耗时中。
 这些数值不包含 GPU 执行时间，`mesh_changed` 也不等同于实际 GPU 上传字节数。
+
+需要追踪一次交互时，另加 `RUST_LOG=cell_host_trace=debug,cell_input_trace=debug`。
+诊断默认关闭；每个同步 Input 批次最多输出63条阶段记录及1条截断摘要，窗口等待下个批次的
+OS receipt最多保留64项。批次内复用事件index、Widget/Run/Owner身份，记录平台接收、输入门、
+真实指针命中/捕获路径、Widget动作、VM事件队列接纳和投影版本；不记录文本、剪贴板、动作值或
+密码。低层命中与动作日志来自实际执行点，不重新命中或重放动作。异步结果与最近输入的关联
+只是观测线索，`latest_input_hint`不能单独证明因果关系。提交日志分别给出当前CPU批次与实际成功
+准备的UI mesh批次；准备失败/延期不会把旧mesh重标成新输入结果，另标保留旧UI的可能性。
+`frame_submitted`记录真实队列present，并明确`input_to_visible=unproven`，不等于显示器扫描完成或课件业务成功；真实可见结果仍需
+由运行验收确认。Native日志使用毫秒时间戳，阶段耗时使用单调时钟；AX的Dispatched/Rejected
+沿原SemanticsDispatchTicket，分发成功不代表作品动作结果成功。
 
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交

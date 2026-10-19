@@ -1970,6 +1970,7 @@ dependencies = [
  "fontdue",
  "image",
  "input",
+ "log",
  "lru",
  "math",
  "quick-xml",

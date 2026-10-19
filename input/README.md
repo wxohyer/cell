@@ -19,6 +19,11 @@
   Tab / Shift+Tab 焦点导航、四方向键和主/次鼠标键边沿在内的 EUI 输入收集；
 - RON 解析、完整校验，以及可选的 `ecs` 集成。
 
+平台Host可用`seed_window_focus`为首次接入补入真实采样的焦点事实；一旦已收到平台事件，
+后续采样不会覆盖或重排该事实。`observe_window_focus`是非winit Host接入真实激活/失焦的
+相同Input边界，失焦继续清理键鼠状态与租约；这些API均不激活窗口或批准运行权限。
+`UiInputFrame::diagnostic_batch`仅是可选诊断关联，默认None，不改变事件顺序、消费或作品身份。
+
 ## 快速开始
 
 配置只读写 `schema_id = cell.input_config`、`schema_version = 1`，两个头字段必填；

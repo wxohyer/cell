@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+log = { workspace = true }
 cell_graphics = { workspace = true }
 cell_icons = { workspace = true }
 animation = { path = "../animation", default-features = false }

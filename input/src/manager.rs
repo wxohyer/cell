@@ -27,6 +27,7 @@ pub struct InputManager {
     previous_trigger_states: HashMap<ActionId, TriggerState>,
     ui: UiInputCollector,
     pointer_scale_factor: f32,
+    window_focus: Option<bool>,
 }
 
 impl Default for InputManager {
@@ -44,11 +45,39 @@ impl Default for InputManager {
             previous_trigger_states: HashMap::new(),
             ui: UiInputCollector::default(),
             pointer_scale_factor: 1.0,
+            window_focus: None,
         }
     }
 }
 
 impl InputManager {
+    /// Seeds a newly attached host from an actual platform focus sample. An
+    /// already delivered focus event always wins; sampling never reorders it.
+    /// This only queues the ordinary Input fact and does not focus a window.
+    pub fn seed_window_focus(&mut self, focused: bool) -> bool {
+        if self.window_focus.is_some() {
+            return false;
+        }
+        self.observe_window_focus(focused);
+        true
+    }
+
+    /// Last platform focus fact, retained across ordinary input frame drains.
+    pub fn observed_window_focus(&self) -> Option<bool> {
+        self.window_focus
+    }
+
+    /// Records a platform-reported activation fact in the ordered Input stream.
+    /// Non-winit hosts use this same boundary; it never activates a window.
+    pub fn observe_window_focus(&mut self, focused: bool) {
+        self.window_focus = Some(focused);
+        if focused {
+            self.ui.focus_gained();
+        } else {
+            self.focus_lost();
+        }
+    }
+
     /// Number of ordered UI events collected since the previous frame.
     pub fn pending_ui_event_count(&self) -> usize {
         self.ui.pending_event_count()
@@ -353,8 +382,7 @@ impl InputManager {
                     return self.handle_input_event(InputEvent::TouchpadSwipe(delta));
                 }
             }
-            WindowEvent::Focused(false) => self.focus_lost(),
-            WindowEvent::Focused(true) => self.ui.focus_gained(),
+            WindowEvent::Focused(focused) => self.observe_window_focus(*focused),
             _ => {}
         }
         false

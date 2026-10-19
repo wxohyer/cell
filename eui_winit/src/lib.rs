@@ -6,9 +6,12 @@
 
 mod accessibility;
 mod clipboard;
+mod input_trace;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
 mod platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod startup_visibility;
 mod ui_preparation_retry;
 
 pub use platform::{
@@ -37,7 +40,7 @@ pub use render::{FramePolicy, UiDebugMode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{Color, CurrentSurfaceTexture};
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-use winit::platform::macos::WindowAttributesExtMacOS;
+use winit::platform::macos::{EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::WindowEvent,
@@ -639,16 +642,29 @@ fn trace_window_event(window: &Window, event: &WindowEvent, scheduler: &FrameSch
         WindowEvent::ModifiersChanged(_) => "ModifiersChanged".into(),
         WindowEvent::MouseInput { .. } => "MouseInput".into(),
         WindowEvent::CursorMoved { .. } => "CursorMoved".into(),
+        WindowEvent::CloseRequested => "CloseRequested".into(),
         _ => return,
     };
     log::debug!(target: "cell_host_trace", "window={:?} event={} scheduler={:?}", window.id(), kind, scheduler);
 }
 
+/// Shared desktop recipe: do not request ignoring other active applications.
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_event_loop_builder() -> winit::event_loop::EventLoopBuilder<HostUserEvent> {
+    #[allow(unused_mut)]
+    let mut builder = EventLoop::<HostUserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    builder.with_activate_ignoring_other_apps(false);
+    builder
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
-    let _ = env_logger::try_init();
-    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    let _ = env_logger::Builder::from_env(env_logger::Env::default())
+        .format_timestamp_millis()
+        .try_init();
+    let event_loop = desktop_event_loop_builder().build()?;
     install_native_menu_event_handler(&event_loop);
     let accessibility_proxy = event_loop.create_proxy();
     let attributes = desktop_window_attributes(&spec);
@@ -739,6 +755,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
+            if let Some(focused) = state.publish_startup_visibility() {
+                scheduler.handle_window_event(&WindowEvent::Focused(focused));
+            }
             #[cfg(target_os = "macos")]
             if native_menu.is_none() && !native_menu_groups.is_empty() {
                 match install_macos_menu(&native_menu_groups) {
@@ -753,6 +772,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            log::debug!(target: "cell_host_trace", "window={:?} native_menu command={} mono_ms={:.3}", window.id(), command, frame_time_seconds() * 1000.0);
             if command == "cell.host.quit" {
                 if state.app.can_close_host_window() { target.exit(); }
                 else { state.advance_frame(); window.request_redraw(); }
@@ -823,8 +843,10 @@ struct DesktopWindowHost<U: MultiWindowEuiApplication> {
 /// Launches a desktop EUI application with independently rendered auxiliary windows.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
-    let _ = env_logger::try_init();
-    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    let _ = env_logger::Builder::from_env(env_logger::Env::default())
+        .format_timestamp_millis()
+        .try_init();
+    let event_loop = desktop_event_loop_builder().build()?;
     install_native_menu_event_handler(&event_loop);
     let accessibility_proxy = event_loop.create_proxy();
     #[allow(deprecated)]
@@ -993,13 +1015,17 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                         state
                             .accessibility
                             .set_event_loop_proxy(accessibility_proxy.clone());
+                        let mut scheduler = FrameScheduler::default();
+                        if let Some(focused) = state.publish_startup_visibility() {
+                            scheduler.handle_window_event(&WindowEvent::Focused(focused));
+                        }
                         window.request_redraw();
                         windows.insert(
                             window_id,
                             DesktopWindowHost {
                                 host_id,
                                 state,
-                                scheduler: FrameScheduler::default(),
+                                scheduler,
                             },
                         );
                     }
@@ -1027,6 +1053,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             }
             for host in windows.values_mut() {
+                if let Some(focused) = host.state.publish_startup_visibility() {
+                    host.scheduler.handle_window_event(&WindowEvent::Focused(focused));
+                }
                 if request_redraw_on_resume(host.scheduler.set_suspended(false), || {
                     host.state.window.request_redraw()
                 }) {
@@ -1036,6 +1065,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            log::debug!(target: "cell_host_trace", "native_menu primary={:?} command={} mono_ms={:.3}", primary_window, command, frame_time_seconds() * 1000.0);
             if command == "cell.host.quit" {
                 let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
                 if allowed { target.exit(); }
@@ -2196,6 +2226,10 @@ fn host_viewport_target(logical_size: Vec2) -> Vec2 {
 }
 
 struct HostState<'a, U: EuiApplication> {
+    input_trace: input_trace::InputTrace,
+    mesh_provenance: input_trace::MeshProvenance,
+    #[cfg(not(target_arch = "wasm32"))]
+    startup_visibility: startup_visibility::StartupVisibility,
     #[cfg(not(target_arch = "wasm32"))]
     _gpu_completion: GpuCompletionGuard,
     window: Arc<Window>,
@@ -2357,6 +2391,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Err(error) => return Err((error.into(), app)),
         };
         let mut state = Self {
+            input_trace: Default::default(),
+            mesh_provenance: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            startup_visibility: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             _gpu_completion: gpu_completion,
             window,
@@ -2397,9 +2435,27 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             accessibility,
         };
         state.update_ui(&InputFrame::default());
-        #[cfg(target_os = "macos")]
-        state.window.set_visible(true);
         Ok(state)
+    }
+
+    /// Called only inside the installed desktop event handler, after AX and the
+    /// host waker attach. Repeated Resumed events never reactivate the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn publish_startup_visibility(&mut self) -> Option<bool> {
+        let window = &self.window;
+        let focused = self.startup_visibility.publish(
+            || {
+                #[cfg(target_os = "macos")]
+                window.set_visible(true);
+            },
+            || window.has_focus(),
+            &mut self.input,
+        );
+        if let Some(focused) = focused {
+            log::debug!(target: "cell_host_trace", "window={:?} startup handler_ready=true visible={:?} actual_focus={} input_focus={:?} mono_ms={:.3}", window.id(), window.is_visible(), focused, self.input.observed_window_focus(), frame_time_seconds() * 1000.0);
+            window.request_redraw();
+        }
+        focused
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2408,11 +2464,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
-        route_accessibility_actions(
-            &mut self.app,
-            self.accessibility.take_actions(),
-            self.input.pending_ui_event_count(),
-        );
+        let before = self.input.pending_ui_event_count();
+        self.route_pending_accessibility();
         self.clipboard.collect_commands(&mut self.input);
         self.clipboard.observe_input(event);
         self.accessibility.observe_input(event);
@@ -2421,6 +2474,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         self.input.handle_window_event(event);
+        if input_trace::InputTrace::enabled()
+            && let Some(kind) = input_trace::kind(event)
+        {
+            self.input_trace.received(
+                kind,
+                frame_time_seconds() * 1000.0,
+                before,
+                self.input.pending_ui_event_count(),
+                self.window.has_focus(),
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2495,14 +2559,37 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        route_accessibility_actions(
-            &mut self.app,
-            self.accessibility.take_actions(),
-            self.input.pending_ui_event_count(),
-        );
+        self.route_pending_accessibility();
         self.clipboard.collect_commands(&mut self.input);
-        let input = self.input.next_frame_with_delta(delta);
+        let mut input = self.input.next_frame_with_delta(delta);
+        self.input_trace.begin(input.ui_mut());
+        let _trace_scope = eui::input_diagnostics::scoped_batch(input.ui().diagnostic_batch());
+        self.input_trace.log_received(
+            self.window.id(),
+            input.ui().events().len(),
+            frame_time_seconds() * 1000.0,
+        );
         self.update_ui(&input);
+    }
+
+    fn route_pending_accessibility(&mut self) {
+        let requests = self.accessibility.take_actions();
+        let position = self.input.pending_ui_event_count();
+        for request in requests.iter().take(if input_trace::InputTrace::enabled() {
+            64
+        } else {
+            0
+        }) {
+            self.input_trace.received(
+                "accessibility",
+                frame_time_seconds() * 1000.0,
+                position,
+                position,
+                self.window.has_focus(),
+            );
+            log::debug!(target: "cell_host_trace", "window={:?} AX received target={:?} kind={:?} at_input={} actual_focus={} mono_ms={:.3}", self.window.id(), request.target, request.action.kind(), position, self.window.has_focus(), frame_time_seconds() * 1000.0);
+        }
+        route_accessibility_actions(&mut self.app, requests, position);
     }
 
     fn update_ui(&mut self, input: &InputFrame) {
@@ -2522,6 +2609,35 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
             .then(frame_time_seconds);
         let frame = self.app.update(input.ui(), self.logical_size);
+        if input_trace::InputTrace::enabled()
+            && (!input.ui().events().is_empty() || !frame.actions.is_empty())
+        {
+            eui::input_diagnostics::emit(
+                "app_result",
+                format_args!(
+                    "window={:?} mono_ms={:.3} actual_focus={} input_focus={:?} actions={} ui_events={} mesh_changed={}",
+                    self.window.id(),
+                    frame_time_seconds() * 1000.0,
+                    self.window.has_focus(),
+                    self.input.observed_window_focus(),
+                    frame.actions.len(),
+                    frame.ui_events.len(),
+                    frame.mesh_changed
+                ),
+            );
+            for action in frame.actions.iter().take(64) {
+                eui::input_diagnostics::emit(
+                    "ui_action",
+                    format_args!(
+                        "window={:?} source={:?} kind={:?} sensitive={}",
+                        self.window.id(),
+                        action.source,
+                        action.kind,
+                        action.sensitive
+                    ),
+                );
+            }
+        }
         let ui_timings = frame.timings;
         for report in &frame.clipboard_reports {
             if matches!(
@@ -2578,6 +2694,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
         self.renderer.begin_frame();
 
+        self.mesh_provenance
+            .observe_cpu(output.mesh_changed, self.input_trace.batch);
         let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
         let had_pending_frames = self
             .bootstrap
@@ -2592,6 +2710,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         ) {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
+                if mesh.is_some() {
+                    // Retries preserve the batch that actually produced this CPU mesh.
+                    self.mesh_provenance.preparation_succeeded();
+                }
                 self.ui_preparation_retry.prepared();
             }
             Err(error) => {
@@ -3097,6 +3219,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.readback_was_pending |= self.submitted_readback_pending();
         context.queue().present(output);
+        if input_trace::InputTrace::enabled() {
+            log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
+        }
         self.upload_completion_generation = completed_generation;
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {

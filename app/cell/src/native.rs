@@ -790,6 +790,45 @@ impl EuiApplication for NativePlayer {
         }) {
             self.last_window_focus = Some(focused);
         }
+        if eui::input_diagnostics::enabled() {
+            eui::input_diagnostics::emit(
+                "native_projection",
+                format_args!(
+                    "run_state={:?} input_focus={:?} loading={} mesh_changed={} claim=projection_not_business_value",
+                    self.run.as_ref().map(|run| run.observe().state),
+                    self.last_window_focus,
+                    self.loading_pending,
+                    frame.mesh_changed
+                ),
+            );
+            if let Some(host) = &self.host {
+                for entry in host.renderables().iter().take(64) {
+                    if let Ok(driver) = host.driver(entry.owner) {
+                        eui::input_diagnostics::emit(
+                            "ui_projection",
+                            format_args!(
+                                "owner={:?} paint_revision={}",
+                                entry.owner,
+                                driver.paint_revision()
+                            ),
+                        );
+                    }
+                }
+                if let Some(owner) = host.scene_host.active_scene()
+                    && let Ok(source) = host.scene_host.render_source(owner)
+                    && let Some(snapshot) =
+                        cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
+                {
+                    eui::input_diagnostics::emit(
+                        "scene_projection",
+                        format_args!(
+                            "owner={owner:?} run={:?} sample_epoch={}",
+                            snapshot.run, snapshot.sample_epoch
+                        ),
+                    );
+                }
+            }
+        }
         frame
     }
     fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
@@ -1204,6 +1243,50 @@ mod paused_input_tests {
             },
             0,
         );
+    }
+    #[test]
+    fn initial_platform_focus_sample_reaches_loading_host_without_refocusing_after_stop() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "cell-native-initial-focus-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("initial-focus-input.cellapp");
+        std::fs::write(&path, crate::package::tests::native_text_input_fixture()).unwrap();
+        let mut app = NativePlayer::init();
+        let size = Vec2::new(640., 360.);
+        let mut platform_input = input::InputManager::new();
+        assert!(platform_input.seed_window_focus(true));
+        app.update(platform_input.next_frame().ui(), size);
+        assert_eq!(app.last_window_focus, Some(true));
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        app.update(&input::UiInputFrame::default(), size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "seeded platform fact");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "seeded platform fact");
+        platform_input.observe_window_focus(false);
+        app.update(platform_input.next_frame().ui(), size);
+        app.stop();
+        assert!(
+            !platform_input.seed_window_focus(true),
+            "Stop cannot turn a stale sample into activation"
+        );
+        let package = package::open_file(&path, "", &capabilities()).unwrap();
+        app.install_package(&path, package).unwrap();
+        app.update(&input::UiInputFrame::default(), size);
+        let target = text_input(&app.accessibility_tree().unwrap()).unwrap().id;
+        set(&mut app, target, "must remain blocked");
+        app.update(&input::UiInputFrame::default(), size);
+        assert_eq!(value(&app), "initial");
+        app.stop();
+        drop(app);
+        std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
     fn focus_lost_without_a_host_is_inherited_by_new_and_replacement_hosts() {

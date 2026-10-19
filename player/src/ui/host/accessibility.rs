@@ -78,6 +78,14 @@ impl RuntimeUiHost {
         if self.host_gate != RuntimeInputGate::Running
             || self.canonical_accessibility_actions.len() >= 64
         {
+            eui::input_diagnostics::emit(
+                "ax_rejected",
+                format_args!(
+                    "target={:?} action={:?} reason=gate_or_queue_limit",
+                    request.target,
+                    request.action.kind()
+                ),
+            );
             return Err(RuntimeUiHostError::NotReady);
         }
         if matches!(&request.action, SemanticsAction::SetValue(value) if value.len() > 64 * 1024) {
@@ -145,12 +153,34 @@ impl RuntimeUiHost {
         queued: QueuedAccessibilityAction,
         size: Vec2,
     ) -> Result<Option<RuntimeUiFrame>> {
+        if eui::input_diagnostics::enabled() {
+            eui::input_diagnostics::emit(
+                "ax_apply",
+                format_args!(
+                    "run={:?} owner={:?} target={:?} action={:?} window_focused={} state={:?} region_generation={}",
+                    session.observe().run,
+                    queued.root,
+                    queued.request.target,
+                    queued.request.action.kind(),
+                    self.canonical_window_focused,
+                    session.observe().state,
+                    queued.source.region_generation
+                ),
+            );
+        }
         if !self.canonical_window_focused
             || session.observe().state != RunState::Running
             || session
                 .validate_handle(RuntimeHandle::Owner(queued.root))
                 .is_err()
         {
+            eui::input_diagnostics::emit(
+                "ax_rejected",
+                format_args!(
+                    "owner={:?} target={:?} reason=focus_state_or_owner",
+                    queued.root, queued.request.target
+                ),
+            );
             return Ok(None);
         }
         let Ok(record) = self.record(queued.root) else {
@@ -164,6 +194,13 @@ impl RuntimeUiHost {
             || record.mount_generation() != Some(queued.source.region_generation)
             || !lease.same_view_generation(queued.source.driver)
         {
+            eui::input_diagnostics::emit(
+                "ax_rejected",
+                format_args!(
+                    "owner={:?} target={:?} reason=retired_or_stale_view",
+                    queued.root, queued.request.target
+                ),
+            );
             return Ok(None);
         }
         if self.focus_intents.len() >= self.limits.pending {
@@ -182,6 +219,14 @@ impl RuntimeUiHost {
             )
             .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
         self.route_frame_events(session, queued.root, &frame)?;
+        eui::input_diagnostics::emit(
+            "ax_dispatched",
+            format_args!(
+                "owner={:?} action_events={} claim=dispatch_not_business_result",
+                queued.root,
+                frame.events.len()
+            ),
+        );
         // A virtual resource target queues a Proxy intent. Drain it before the
         // next canonical event so that text/focus order matches native arrival.
         let lease = self.input_lease(queued.root)?;

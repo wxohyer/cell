@@ -42,6 +42,8 @@ pub mod material_draft_input;
 mod output_service;
 mod player_function_helper;
 mod player_input;
+pub mod publication_delivery;
+pub mod publication_service;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
 pub mod recipe_render_cli;
 #[cfg(feature = "pathtrace")]

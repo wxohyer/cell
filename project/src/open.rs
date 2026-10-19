@@ -149,6 +149,30 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         })?;
         resource.authorize_asset_views(&self.principal, project, assets, expected_revision)
     }
+    fn authorize_saved_publication_asset_views(
+        &self,
+        project: db::ProjectId,
+        assets: &[db::AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "authorize saved publication asset views",
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "authorize saved publication asset views",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
+        resource.authorize_saved_publication_asset_views(
+            &self.principal,
+            project,
+            assets,
+            expected_revision,
+        )
+    }
     #[cfg(feature = "memory-first-authoring")]
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
         self.edit_cursor().map(Some)

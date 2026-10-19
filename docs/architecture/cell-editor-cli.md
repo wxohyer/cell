@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围（提交f75fe4ba）；C5a本轮macOS Saved/D5/GUI发布交付验收完成**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -170,6 +170,39 @@ C4c 的实际长会话达到原完整 receipt 容量后，CLI 另窄接显式 Op
 入口均交给原 engine acknowledge，原 tombstone、容量与 Pending/Unknown 拒绝不变。
 该请求属于回执生命周期，不是作者 Command，不自动确认或重放；完整结果归档与显式确认
 分开，后续摘要不能作为完整语义比较或重试授权。C3 单次只读入口仍在 Provider open 前拒绝。
+
+## C5a 保存制作与交付接入（本轮macOS验收完成，2026-10-20）
+
+本节记录隔离实现与本轮macOS验收；正确资源新App真实菜单空闲交付、连接Checked与
+LocalSaved完整包相等及受控退出见 [C5a记录](../development/cell-editor-cli-c5a-evidence.md)。
+C4c已真实提交f75fe4ba；本私有snapshot不作为验收commit，不回填任何旧exit/失败。
+
+App `publication_service` 统一 GUI、连接 Host 与单次 CurrentSaved 的 profile/真实 EUI/
+builtin/Player 函数合同，调用唯一 `cell_publish::build::publish_saved_main`。Native/Web
+raster 标签只选择制作目标，不启动运行或创建授权。标题也来自同 PR Saved Catalog，绑定
+开始 cursor 与 builder evidence cursor，不能从 dirty Settings 或 cached Manifest 补值。
+
+`RuntimePublication.source` 是 actual Frozen Saved closure 的 private non-wire metadata。
+短同步 `verify_current` 不走阻塞 Explorer snapshot，经当前 manifest/cursor 与 Project
+Saved 专用同步验权口，先核 project.view、再核 Saved 存在性及当前 asset.view/PR/recovery；
+旧 CurrentAuthor 口不放宽。异步 `verify_saved_head` 只核原 Saved snapshot/Head 与 exact
+pinned metadata/blob inventory，不读正文、不重新 freeze/compile。构造 Evidence 不是
+grant，也不要求所有旧 builder caller 默认具有延迟交付能力；真正交付必须显式 fail-closed。
+
+连接模式 ValidateSaved/PublishSaved 沿原 Checked context、SourceLease 与 operation；大包
+字节不经 JSON，worker build/stage/sync 后由原 Host 安全点检查 pointer/generation/来源与
+当前权限并安装，Busy 保原 candidate/Pending。原 source token 换绑取消与 close drain
+继续消费已交接任务，CLI timeout 不当取消，没有第二回执 registry 或重放路径。
+
+可信 `--project validate/publish` 只捕获该次 ReadOnly CurrentSaved，不接受客户端旧context/
+body，仍委托相同 D5/交付，不新增 wire CurrentSaved。Native no-clobber 用原子安装保证，
+显式 overwrite 才替换；result 保留 build report 与独立 delivery code/error/receipt，已安装
+后 cleanup/fsync 失败不能写成未交付。GUI Web 下载不获得 Native filesystem 保证。
+
+PublicationProfile、NativeOutput、DeliveryError/Receipt 与 phase result 都是原协议内部
+DTO，原 PublicationReport 的 family/version 不变；SourceEvidence/新同步 Rust Port 不登记
+为wire格式。本轮编译/自动/Native实际/GUI保存交付已分别取得证据；Canvas文字、
+Web浏览器与声音未计通过。旧17产物/862调用/192测试保持旧窗口，不借新GUI证明回填。
 
 ## 1. 结论与范围
 

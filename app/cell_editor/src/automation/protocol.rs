@@ -72,7 +72,8 @@ pub struct AuthorContext {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    /// Strict author request. A nested Checked or a read request is not accepted here.
+    /// Exact caller context for declared author or saved-publication requests.
+    /// A nested Checked or an ordinary query is not accepted here.
     Checked {
         expected_context: AuthorContext,
         request: Box<Request>,
@@ -157,6 +158,15 @@ pub enum Request {
     },
     Entrypoint {
         query: cell_project::ProjectEntrypointQuery,
+    },
+    ValidateSaved {
+        profile: crate::publication_service::PublicationProfile,
+        expected_revision: ProjectRevision,
+    },
+    PublishSaved {
+        profile: crate::publication_service::PublicationProfile,
+        expected_revision: ProjectRevision,
+        output: crate::publication_delivery::NativeOutput,
     },
     SessionStatus,
     RecoveryCandidates,
@@ -600,6 +610,8 @@ pub enum OperationState {
 pub fn capabilities() -> Value {
     let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.diagnostics.revoke","run.ui_value.revoke","run.scene_animator.revoke","run.public_number.revoke","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
+        features.push(serde_json::json!("publication.validate_saved"));
+        features.push(serde_json::json!("publication.publish_saved"));
         for (name, ..) in super::editor_ui_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
@@ -866,5 +878,81 @@ mod strict_context_tests {
         assert!(serde_json::from_value::<AuthorContext>(value.clone()).is_ok());
         value["extra"] = Value::Bool(true);
         assert!(serde_json::from_value::<AuthorContext>(value).is_err());
+    }
+}
+
+#[cfg(test)]
+mod publication_codec_tests {
+    use super::*;
+    use serde_json::json;
+    fn native_publication_envelope() -> Value {
+        let project: db::ProjectId =
+            cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+        json!({"schema_id":REQUEST_SCHEMA_ID,"version":PROTOCOL_VERSION,"request_id":uuid::Uuid::new_v4().to_string(),"instance":uuid::Uuid::new_v4().to_string(),"grant":null,"request":{"method":"checked","expected_context":{"host_startup":"original","session_generation":1,"project":project,"published_revision":1,"author_cursor":null},"request":{"method":"publish_saved","profile":"native.raster","expected_revision":1,"output":{"path":"/tmp/NativeShape.cellapp","overwrite":false}}}})
+    }
+    fn native_decode(value: Value) -> Result<Envelope, BridgeError> {
+        super::super::editor_ui_protocol::decode_envelope(&serde_json::to_vec(&value).unwrap())
+    }
+    #[test]
+    fn native_publication_string_profile_and_object_output_are_accepted() {
+        assert!(native_decode(native_publication_envelope()).is_ok());
+    }
+    #[test]
+    fn native_publication_rejects_map_profile() {
+        let mut value = native_publication_envelope();
+        value["request"]["request"]["profile"] = json!({"native.raster":null});
+        assert!(
+            native_decode(value).is_err(),
+            "Native decoder must require the canonical string profile"
+        );
+    }
+    #[test]
+    fn native_publication_rejects_duplicate_output_fields() {
+        let canonical = serde_json::to_string(&native_publication_envelope()).unwrap();
+        let duplicate_path = canonical.replace(
+            "\"path\":\"/tmp/NativeShape.cellapp\"",
+            "\"path\":\"/tmp/NativeShape.cellapp\",\"path\":\"/tmp/Other.cellapp\"",
+        );
+        let duplicate_overwrite = canonical.replace(
+            "\"overwrite\":false",
+            "\"overwrite\":false,\"overwrite\":true",
+        );
+        for duplicate in [duplicate_path, duplicate_overwrite] {
+            assert_ne!(
+                duplicate, canonical,
+                "test must insert duplicate fields before decode"
+            );
+            assert!(
+                super::super::editor_ui_protocol::decode_envelope(duplicate.as_bytes()).is_err(),
+                "Native output duplicates must fail instead of last-wins"
+            );
+        }
+    }
+    #[test]
+    fn native_publication_rejects_sequence_output() {
+        let mut value = native_publication_envelope();
+        value["request"]["request"]["output"] = json!(["/tmp/NativeShape.cellapp", false]);
+        assert!(
+            native_decode(value).is_err(),
+            "Native decoder must require an output object"
+        );
+    }
+    #[test]
+    fn publication_profiles_and_output_are_closed_typed_inputs() {
+        let value = json!({"method":"publish_saved","profile":"native.raster","expected_revision":1,"output":{"path":"/tmp/Cell.cellapp","overwrite":false}});
+        let request: Request = serde_json::from_value(value.clone()).unwrap();
+        assert!(matches!(request, Request::PublishSaved { .. }));
+        let mut unknown = value.clone();
+        unknown["profile"] = json!("custom.profile");
+        assert!(serde_json::from_value::<Request>(unknown).is_err());
+        let mut extra = value.clone();
+        extra["output"]["permission"] = json!("write");
+        assert!(serde_json::from_value::<Request>(extra).is_err());
+        let mut absent = value;
+        absent["output"]
+            .as_object_mut()
+            .unwrap()
+            .remove("overwrite");
+        assert!(serde_json::from_value::<Request>(absent).is_err());
     }
 }

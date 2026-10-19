@@ -5,6 +5,7 @@
 //! request field admits only reads and context-bound author requests, including
 //! requests decoded from the raw `request` command. Legacy writes cannot cross it.
 use cell_editor::automation::{self, BridgeError, Instance, Reply, Request};
+use cell_editor::{publication_delivery::NativeOutput, publication_service::PublicationProfile};
 
 #[derive(Clone, Debug)]
 pub struct CheckedRequest(Request);
@@ -72,6 +73,8 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::SessionClose { .. }
                     | Request::RecoveryRestore { .. }
                     | Request::RecoveryReconcile { .. }
+                    | Request::ValidateSaved { .. }
+                    | Request::PublishSaved { .. }
             ) =>
             {
                 Ok(Self(request))
@@ -96,6 +99,17 @@ pub trait Transport {
     fn select_session(&mut self, _selected: &str) -> Result<Instance, BridgeError> {
         Err(BridgeError::unsupported(
             "this transport does not connect headless sessions",
+        ))
+    }
+    /// Trusted one-shot read-only adapter. Never a Native wire request and
+    /// never a fallback for an explicitly supplied connected source baseline.
+    fn local_publication(
+        &mut self,
+        _profile: PublicationProfile,
+        _output: Option<NativeOutput>,
+    ) -> Reply {
+        Err(BridgeError::unsupported(
+            "this transport has no trusted CurrentSaved publication binding",
         ))
     }
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply;

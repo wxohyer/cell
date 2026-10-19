@@ -152,7 +152,7 @@ impl HeadlessHost {
                     author_write: gate,
                     save_history: gate,
                     author_freeze: AdmissionGate::Pending,
-                    saved_publication: AdmissionGate::Pending,
+                    saved_publication: gate,
                 },
                 runtime_access: None,
                 authorize: &authorize,
@@ -302,7 +302,9 @@ impl HeadlessHost {
 fn supported_operation(operation: &str) -> bool {
     matches!(
         operation,
-        "session.status"
+        "publication.validate_saved"
+            | "publication.publish_saved"
+            | "session.status"
             | "recovery.candidates"
             | "project.save_settings"
             | "session.discard"

@@ -109,6 +109,7 @@ fn actual_saved_run_result_after_project_switch_does_not_offer_old_package() {
     let (_old_directory, mut controller, _) = saved_main("SavedRunOldProject");
     let old_session = controller.session.as_ref().unwrap().clone();
     let old_project = old_session.manifest().project_id;
+    let generation = controller.session_binding_generation;
     let release = actual_release(&old_session);
     assert_eq!(&release.cellapp[..8], b"CELLAPP\0");
     let new_directory = tempfile::tempdir().unwrap();
@@ -131,6 +132,7 @@ fn actual_saved_run_result_after_project_switch_does_not_offer_old_package() {
     let outcome = controller.apply_task_event(ProjectTaskEvent::SavedRunExported {
         project: old_project,
         session: old_session,
+        generation,
         result: Ok(release),
     });
     assert!(outcome.status.contains("项目已切换"), "{outcome:?}");
@@ -151,6 +153,7 @@ fn actual_saved_run_result_after_same_project_session_replacement_does_not_offer
     let (directory, mut controller, _) = saved_main("SavedRunNewSession");
     let old_session = controller.session.as_ref().unwrap().clone();
     let project = old_session.manifest().project_id;
+    let generation = controller.session_binding_generation;
     let release = actual_release(&old_session);
     // A real independent read-only Session can coexist with the original write
     // lease. Install it through the normal ProjectOpened consumer, with the
@@ -187,6 +190,7 @@ fn actual_saved_run_result_after_same_project_session_replacement_does_not_offer
     let outcome = controller.apply_task_event(ProjectTaskEvent::SavedRunExported {
         project,
         session: old_session,
+        generation,
         result: Ok(release),
     });
     assert!(outcome.status.contains("项目已切换"), "{outcome:?}");
@@ -207,10 +211,12 @@ fn queued_runtime_publication_is_not_offered_after_project_switch() {
     let (_old_directory, mut controller, _) = saved_main("QueuedRuntimeProject");
     let session = controller.session.as_ref().unwrap().clone();
     let project = session.manifest().project_id;
+    let generation = controller.session_binding_generation;
     let release = actual_release(&session);
     let delivered = controller.apply_task_event(ProjectTaskEvent::SavedRunExported {
         project,
         session,
+        generation,
         result: Ok(release),
     });
     assert!(delivered.error_code.is_none(), "{delivered:?}");
@@ -226,4 +232,126 @@ fn queued_runtime_publication_is_not_offered_after_project_switch() {
     assert_ne!(controller.current_project_id(), Some(project));
     assert!(controller.take_runtime_export().is_none());
     assert!(controller.take_package_export().is_none());
+}
+
+#[test]
+fn saved_product_title_ignores_dirty_settings_then_updates_after_save_without_reopen() {
+    let (_directory, controller, _) = saved_main("SavedProductTitle");
+    let session = controller.session.as_ref().unwrap().clone();
+    let project = session.manifest().project_id;
+    let revision = scene_revision(&controller);
+    let view = pollster::block_on(session.query_project_settings(
+        cell_project::ProjectSettingsQuery {
+            project,
+            expected_revision: revision,
+        },
+    ))
+    .unwrap();
+    let original_title = view.settings.name.clone();
+    let mut settings = view.settings;
+    settings.name = "Saved title through the real settings command".into();
+    let expected_title = settings.name.clone();
+    let accepted = pollster::block_on(session.accept_session_edit(
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+        ProjectCommand::UpdateProjectSettings {
+            settings,
+            expected_manifest: view.manifest_hash,
+        },
+        "Accept a different author title".into(),
+        revision,
+        session.edit_cursor().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        accepted.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession
+    );
+    let title = |publication: &cell_publish::build::RuntimePublication| {
+        cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap()
+        .index()
+        .manifest
+        .application
+        .title
+        .clone()
+    };
+    let before_save = actual_release(&session);
+    assert_eq!(title(&before_save), original_title);
+    assert_eq!(session.edit_cursor().unwrap(), accepted.to);
+    let saved = pollster::block_on(session.save_settings_session_edits(
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+        "Save the author title".into(),
+        revision,
+        accepted.to,
+    ))
+    .unwrap();
+    assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+    let after_save = actual_release(&session);
+    assert_eq!(title(&after_save), expected_title);
+    assert_ne!(
+        session.manifest().name,
+        expected_title,
+        "the opening Manifest must not be the new saved title source"
+    );
+    assert_eq!(session.edit_cursor().unwrap(), accepted.to);
+}
+
+#[test]
+fn failed_saved_publication_does_not_emit_an_author_submission_discard() {
+    let (_directory, mut controller, _) = saved_main("SavedPublicationReadonlyFailure");
+    let session = controller.session.as_ref().unwrap().clone();
+    let revision = scene_revision(&controller);
+    let accepted = pollster::block_on(session.accept_session_edit(
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+        ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: None,
+        },
+        "Remove main through the formal author command".into(),
+        revision,
+        session.edit_cursor().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        accepted.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession
+    );
+    let saved = pollster::block_on(session.save_all_session_edits(
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+        "Save a project without main".into(),
+        revision,
+        accepted.to,
+    ))
+    .unwrap();
+    assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+    let before = (
+        session.edit_cursor().unwrap(),
+        session.history_state().unwrap(),
+        session.current_catalog().unwrap(),
+    );
+    let requested = controller.export_saved_run_package(LibraryTarget::Native);
+    let outcomes = drain_scene_tasks(&mut controller, requested);
+    let failure = outcomes
+        .iter()
+        .find(|result| result.error_code.is_some())
+        .expect("missing Saved main must reject publication");
+    assert!(
+        !failure.discard_submitted_edit,
+        "a failed readonly export must never discard an unrelated GUI author draft/submission"
+    );
+    assert!(controller.take_runtime_export().is_none());
+    assert_eq!(
+        (
+            session.edit_cursor().unwrap(),
+            session.history_state().unwrap(),
+            session.current_catalog().unwrap()
+        ),
+        before
+    );
 }

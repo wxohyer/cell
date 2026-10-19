@@ -182,12 +182,24 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
         let before = baseline(&session);
         ProjectSessionQueryPort::authorize_asset_views(&session, project, &assets, revision)
             .unwrap();
+        ProjectSessionQueryPort::authorize_saved_publication_asset_views(
+            &session, project, &assets, revision,
+        )
+        .unwrap();
         assert_eq!(baseline(&session), before);
         {
             let _guard = session.resource.lock().unwrap();
             assert_eq!(
                 ProjectSessionQueryPort::authorize_asset_views(
                     &session, project, &assets, revision
+                )
+                .unwrap_err()
+                .code(),
+                ProjectSessionErrorCode::Busy
+            );
+            assert_eq!(
+                ProjectSessionQueryPort::authorize_saved_publication_asset_views(
+                    &session, project, &assets, revision,
                 )
                 .unwrap_err()
                 .code(),
@@ -228,6 +240,17 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
             ProjectSessionErrorCode::PermissionDenied
         );
         assert_eq!(baseline(&session), before);
+        assert_eq!(
+            ProjectSessionQueryPort::authorize_saved_publication_asset_views(
+                &session,
+                project,
+                &assets,
+                session.revision(),
+            )
+            .unwrap_err()
+            .code(),
+            ProjectSessionErrorCode::PermissionDenied
+        );
         drop(session);
         let reopened = DesktopProjectSession::open(
             temp.path().join("AuthorizeViews.cell"),

@@ -11,6 +11,8 @@ mod function_package_source;
 mod import_engine;
 #[path = "lifecycle_engine.rs"]
 mod lifecycle_engine;
+#[path = "publication_engine.rs"]
+mod publication_engine;
 #[path = "session_engine.rs"]
 mod session_engine;
 use cell_id::IdGeneratorExt;
@@ -92,6 +94,9 @@ impl HostAdmission {
 }
 fn operation_class(operation: &str) -> OperationClass {
     match operation {
+        "publication.validate_saved" | "publication.publish_saved" => {
+            OperationClass::SavedPublication
+        }
         "project.catalog"
         | "document.query"
         | "capabilities.discover"
@@ -127,6 +132,8 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::SaveAll { .. }
         | Request::SaveDocument { .. }
         | Request::History { .. }
+        | Request::ValidateSaved { .. }
+        | Request::PublishSaved { .. }
         | Request::SessionStatus
         | Request::RecoveryCandidates
         | Request::SaveSettings { .. }
@@ -140,7 +147,9 @@ fn headless_request_supported(request: &Request) -> bool {
 fn requires_author_context(request: &Request) -> bool {
     matches!(
         request,
-        Request::Prepare { .. }
+        Request::ValidateSaved { .. }
+            | Request::PublishSaved { .. }
+            | Request::Prepare { .. }
             | Request::Apply { .. }
             | Request::SaveAll { .. }
             | Request::SaveDocument { .. }
@@ -213,7 +222,7 @@ impl SourceLease {
         source.check_state()?;
         Ok(source)
     }
-    fn check(&self, ctx: &HostContext<'_>) -> Result<(), BridgeError> {
+    fn check_binding(&self, ctx: &HostContext<'_>) -> Result<(), BridgeError> {
         if self.generation != ctx.session_generation
             || ctx.session.as_ref().is_none_or(|session| {
                 session.manifest().project_id != self.project
@@ -225,6 +234,10 @@ impl SourceLease {
                 "prepared source is no longer bound",
             ));
         }
+        Ok(())
+    }
+    fn check(&self, ctx: &HostContext<'_>) -> Result<(), BridgeError> {
+        self.check_binding(ctx)?;
         self.check_state()
     }
     fn context(&self, startup: &str) -> AuthorContext {
@@ -449,6 +462,10 @@ enum Finished {
         source: SourceLease,
         result: Result<CompletedProjectOutcome, BridgeError>,
     },
+    Publication {
+        source: SourceLease,
+        result: Result<publication_engine::BuiltPublication, BridgeError>,
+    },
     ContextValue {
         source: SourceLease,
         result: Reply,
@@ -588,6 +605,10 @@ pub struct Automation {
     private_editor_ui_receipts: HashMap<String, editor_ui_engine::EditorUiPrivateReceipt>,
     editor_ui_lane: Option<editor_ui_engine::EditorUiLane>,
     private_reads_in_flight: usize,
+    publication_pending: Option<Completion>,
+    #[cfg(test)]
+    publication_delivery_held: bool,
+    publication_active: Option<(SourceLease, cell_storage::OperationContext)>,
     tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
     tx: SyncSender<Completion>,
@@ -645,6 +666,10 @@ impl Automation {
             private_editor_ui_receipts: HashMap::new(),
             editor_ui_lane: None,
             private_reads_in_flight: 0,
+            publication_pending: None,
+            #[cfg(test)]
+            publication_delivery_held: false,
+            publication_active: None,
             tombstones: HashMap::new(),
             prepared: HashMap::new(),
             tx,
@@ -662,12 +687,19 @@ impl Automation {
             import_cleanup_receipts: HashMap::new(),
         })
     }
+    #[cfg(test)]
+    pub(crate) fn hold_publication_delivery_for_test(&mut self, hold: bool) {
+        self.publication_delivery_held = hold;
+        if !hold {
+            (self.wake)();
+        }
+    }
     pub fn instance(&self) -> &Instance {
         self.server.instance()
     }
     /// Include this in Host wake scheduling. An active write also gates GUI author commands.
     pub fn has_work(&self) -> bool {
-        self.in_flight || self.editor_ui_lane.is_some()
+        self.in_flight || self.editor_ui_lane.is_some() || self.publication_pending.is_some()
     }
     pub fn is_mutating(&self) -> bool {
         self.mutating
@@ -726,6 +758,16 @@ impl Automation {
             .retain(|id, _| self.receipts.contains_key(id));
         self.tombstones
             .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
+        if let Some((source, context)) = &self.publication_active {
+            if source.generation != ctx.session_generation
+                || ctx
+                    .session
+                    .as_ref()
+                    .is_none_or(|session| !ProjectSessionHandle::ptr_eq(session, &source.session))
+            {
+                context.cancellation.cancel();
+            }
+        }
         self.poll_lifecycle(&ctx, view);
         self.poll_editor_ui(&ctx, view);
         for (operation, (generation, sequence)) in self.runtime_pending.clone() {
@@ -765,7 +807,14 @@ impl Automation {
                 );
             }
         }
+        if let Some(completion) = self.publication_pending.take() {
+            self.finish_publication(completion, &ctx);
+        }
         while let Ok(completion) = self.rx.try_recv() {
+            if matches!(completion.result, Finished::Publication { .. }) {
+                self.finish_publication(completion, &ctx);
+                continue;
+            }
             #[cfg(feature = "memory-authoring-test")]
             if matches!(completion.result, Finished::Reconciled { .. }) {
                 self.finish_session_reconciliation(completion);
@@ -786,6 +835,7 @@ impl Automation {
             self.runtime_preflights.remove(&completion.id);
             self.in_flight = false;
             self.mutating = false;
+            self.publication_active = None;
             if let Finished::ImportCleaned { handle, result } = &completion.result {
                 self.complete_import_cleanup(handle.clone(), result.clone());
                 continue;
@@ -794,6 +844,9 @@ impl Automation {
                 self.finish_import_apply(&completion.id, result);
             }
             let state = match completion.result {
+                Finished::Publication { .. } => {
+                    unreachable!("publication uses retained original completion")
+                }
                 #[cfg(feature = "memory-authoring-test")]
                 Finished::Reconciled { .. } => {
                     unreachable!("session reconciliation has its original receipt path")
@@ -1212,7 +1265,7 @@ impl Automation {
             if !requires_author_context(&request) {
                 return Err(BridgeError::new(
                     "invalid_request",
-                    "checked accepts one declared author write only",
+                    "checked accepts one declared context-bound operation only",
                 ));
             }
             if self.closing {
@@ -1262,7 +1315,7 @@ impl Automation {
         if requires_author_context(&envelope.request) && checked_context.is_none() {
             return Err(BridgeError::new(
                 "context_required",
-                "author writes require checked and the original query context; upgrade the client",
+                "context-bound operations require checked and the original query context; upgrade the client",
             ));
         }
         if self.editor_ui_lane.is_some()
@@ -1668,6 +1721,8 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let (operation, mutating) = match &request {
+            Request::ValidateSaved { .. } => ("publication.validate_saved", false),
+            Request::PublishSaved { .. } => ("publication.publish_saved", false),
             Request::Catalog { .. } => ("project.catalog", false),
             Request::SessionStatus => ("session.status", false),
             Request::RecoveryCandidates => ("recovery.candidates", false),
@@ -1705,6 +1760,11 @@ impl Automation {
         }
         if !(ctx.authorize)(operation, &[]) {
             return denied();
+        }
+        if let Request::PublishSaved { output, .. } = &request {
+            output
+                .validate()
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
         }
         let prepared = if let Request::Apply { prepared } = &request {
             let plan = self.prepared.get(prepared).ok_or_else(|| {
@@ -1802,6 +1862,15 @@ impl Automation {
                 ));
             }
         }
+        let publication_context = matches!(
+            request,
+            Request::ValidateSaved { .. } | Request::PublishSaved { .. }
+        )
+        .then(cell_storage::OperationContext::default);
+        if let Some(context) = &publication_context {
+            self.publication_active =
+                Some((source.clone().expect("publication source"), context.clone()));
+        }
         let query_context = (!requires_author_context(&request)).then(|| {
             source
                 .as_ref()
@@ -1839,7 +1908,30 @@ impl Automation {
                         };
                     }
                 }
-                let finished = run(session, request, prepared, source.clone());
+                let finished = match request {
+                    Request::ValidateSaved {
+                        profile,
+                        expected_revision,
+                    } => publication_engine::build(
+                        source.clone().expect("publication source"),
+                        profile,
+                        expected_revision,
+                        None,
+                        publication_context.expect("publication context"),
+                    ),
+                    Request::PublishSaved {
+                        profile,
+                        expected_revision,
+                        output,
+                    } => publication_engine::build(
+                        source.clone().expect("publication source"),
+                        profile,
+                        expected_revision,
+                        Some(output),
+                        publication_context.expect("publication context"),
+                    ),
+                    request => run(session, request, prepared, source.clone()),
+                };
                 if let (Some(context), Finished::Value(result)) = (&query_context, &finished) {
                     let result = result.clone().and_then(|mut value| {
                         source
@@ -2027,6 +2119,15 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     capabilities["write_enabled"] = json!((ctx.authorize)("command.apply", &[]));
+    capabilities["saved_publication"] = json!({
+        "validate": (ctx.authorize)("publication.validate_saved", &[]),
+        "publish": (ctx.authorize)("publication.publish_saved", &[]),
+        "checked_context_required": true,
+        "source": "saved_published",
+        "profiles": ["native.raster", "web.raster"],
+        "output_bytes_in_wire": false,
+        "output_default": "no_clobber",
+    });
     capabilities["session_lifecycle"] = json!({
         "status": (ctx.authorize)("session.status", &[]),
         "save_settings": (ctx.authorize)("project.save_settings", &[]),
@@ -2252,6 +2353,12 @@ fn run(
     source: Option<SourceLease>,
 ) -> Finished {
     let result: Reply = match request {
+        Request::ValidateSaved { profile, expected_revision } => {
+            return publication_engine::build(source.expect("publication retains exact source"), profile, expected_revision, None, cell_storage::OperationContext::default());
+        }
+        Request::PublishSaved { profile, expected_revision, output } => {
+            return publication_engine::build(source.expect("publication retains exact source"), profile, expected_revision, Some(output), cell_storage::OperationContext::default());
+        }
         #[cfg(feature = "memory-authoring-test")]
         Request::SessionStatus => {
             let source = source.expect("lifecycle status captures its exact read source");
@@ -2912,6 +3019,328 @@ mod tests {
             assert!(Instant::now() < deadline, "operation timeout");
             std::thread::yield_now();
         }
+    }
+    #[test]
+    fn saved_publication_uses_checked_read_lane_and_retains_failed_original_receipt() {
+        let (_temp, session, mut app) = fixture();
+        let before = (
+            session.current_catalog().unwrap(),
+            session.author_cursor().unwrap(),
+            session.history_state().unwrap(),
+        );
+        let request = Request::ValidateSaved {
+            profile: crate::publication_service::PublicationProfile::NativeRaster,
+            expected_revision: revision(&session),
+        };
+        assert_eq!(
+            operation_class("publication.validate_saved"),
+            OperationClass::SavedPublication
+        );
+        assert_eq!(
+            raw_dispatch(&mut app, &session, request.clone())
+                .unwrap_err()
+                .code,
+            "context_required"
+        );
+        let request = checked_test_request(&app, &session, 0, request);
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let scope = "project"
+            .parse::<cell_permission::ScopePath>()
+            .unwrap()
+            .child(session.manifest().project_id.to_string())
+            .unwrap();
+        let authorize = |operation: &str, requirements: &[AuthorizationRequirement]| {
+            super::super::authorization::authorize_host_operation(
+                operation,
+                requirements,
+                Some(&scope),
+                false,
+                false,
+            )
+        };
+        let ctx = HostContext {
+            admission: HostAdmission {
+                author_write: AdmissionGate::DraftActive,
+                ..HostAdmission::default()
+            },
+            authorize: &authorize,
+            ..context(&session, 0)
+        };
+        let started = app
+            .dispatch(envelope, &ctx, &mut |_| panic!("no GUI"))
+            .unwrap();
+        assert!(app.has_work());
+        assert!(!app.is_mutating());
+        assert!(!app.close_is_drained());
+        // An empty project cannot validate a saved main. The original operation
+        // still resolves once, without a save, author transaction or GUI callback.
+        let result = finish(&mut app, &session, started["operation"].as_str().unwrap());
+        assert_eq!(result["receipt"]["state"], "failed");
+        assert_eq!(
+            result["receipt"]["error"]["code"],
+            "publication_validation_failed"
+        );
+        assert!(!app.has_work());
+        assert!(app.close_is_drained());
+        assert_eq!(
+            (
+                session.current_catalog().unwrap(),
+                session.author_cursor().unwrap(),
+                session.history_state().unwrap()
+            ),
+            before
+        );
+    }
+    #[test]
+    fn saved_publication_gate_denies_before_worker_or_receipt() {
+        let (_temp, session, mut app) = fixture();
+        let request = checked_test_request(
+            &app,
+            &session,
+            0,
+            Request::ValidateSaved {
+                profile: crate::publication_service::PublicationProfile::WebRaster,
+                expected_revision: revision(&session),
+            },
+        );
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let ctx = HostContext {
+            admission: HostAdmission {
+                saved_publication: AdmissionGate::Pending,
+                ..HostAdmission::default()
+            },
+            ..context(&session, 0)
+        };
+        assert_eq!(
+            app.dispatch(envelope, &ctx, &mut |_| panic!("no GUI"))
+                .unwrap_err()
+                .code,
+            "busy"
+        );
+        assert!(!app.has_work());
+        assert!(app.receipts.is_empty());
+    }
+    fn saved_publication_fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
+        let (temporary, session, app) = fixture();
+        crate::session_api::configure_product_session(session.as_ref()).unwrap();
+        let execute = |command| {
+            let result = pollster::block_on(session.execute_command_at_revision(
+                command,
+                "publication fixture".into(),
+                revision(&session),
+            ))
+            .unwrap();
+            assert_eq!(
+                result.status,
+                cell_project::ProjectCommandStatus::Applied,
+                "{result:?}"
+            );
+        };
+        execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: session.manifest().project_id,
+            },
+            name: "Main".into(),
+            kind: db::AssetKind::Custom("ui".into()),
+        });
+        let assets = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap();
+        let asset = assets.assets[0].asset;
+        let before =
+            pollster::block_on(session.query_domain(cell_project::ProjectDomainQuery::new(asset)))
+                .unwrap();
+        let root = ui_editor::UiProjectAdapter::initial_root(asset);
+        execute(ProjectCommand::ApplySemanticAction {
+            asset,
+            request: cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: cell_semantics::SemanticRef::document_path(
+                    "ui.widget".parse().unwrap(),
+                    asset.into_raw(),
+                    cell_semantics::SemanticPath::new(format!("ui/widget/{root}")).unwrap(),
+                ),
+                operation: "ui.widget_create".parse().unwrap(),
+                arguments: std::collections::BTreeMap::from([(
+                    "ui.widget_kind".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("button".into()),
+                )]),
+                expected_revision: Some(before.document_revision),
+                dry_run: false,
+            },
+        });
+        execute(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(asset),
+        });
+        execute(ProjectCommand::SaveAll);
+        (temporary, session, app)
+    }
+    #[test]
+    fn completed_publication_busy_retains_original_candidate_then_rebind_prevents_delivery() {
+        let (temporary, session, mut app) = saved_publication_fixture();
+        let output = temporary.path().join("old-source.cellapp");
+        let before = (
+            session.current_catalog().unwrap(),
+            session.author_cursor().unwrap(),
+            session.history_state().unwrap(),
+        );
+        let started = dispatch(
+            &mut app,
+            &session,
+            Request::PublishSaved {
+                profile: crate::publication_service::PublicationProfile::NativeRaster,
+                expected_revision: revision(&session),
+                output: crate::publication_delivery::NativeOutput {
+                    path: output.to_str().unwrap().into(),
+                    overwrite: false,
+                },
+            },
+        )
+        .unwrap();
+        let id = started["operation"].as_str().unwrap().to_owned();
+        let completion = app.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            &completion.result,
+            Finished::Publication { result: Ok(_), .. }
+        ));
+        let busy = HostContext {
+            busy: true,
+            ..context(&session, 0)
+        };
+        app.finish_publication(completion, &busy);
+        assert!(app.publication_pending.is_some());
+        assert!(app.has_work());
+        assert!(!app.close_is_drained());
+        assert!(!output.exists());
+        assert!(matches!(app.receipts[&id].state, OperationState::Pending));
+        let completion = app.publication_pending.take().unwrap();
+        app.finish_publication(completion, &context(&session, 1));
+        let OperationState::Completed { result } = &app.receipts[&id].state else {
+            panic!("bounded stage proof must remain")
+        };
+        assert_eq!(result["status"], "failed");
+        assert_eq!(result["build"]["status"], "completed");
+        assert_eq!(result["delivery"]["error"]["delivered"], false);
+        assert!(!output.exists());
+        assert!(!app.has_work());
+        assert_eq!(
+            (
+                session.current_catalog().unwrap(),
+                session.author_cursor().unwrap(),
+                session.history_state().unwrap()
+            ),
+            before
+        );
+    }
+    #[test]
+    fn late_publication_denial_and_conflict_keep_completed_build_proof_and_typed_status() {
+        for deny in [true, false] {
+            let (temporary, session, mut app) = saved_publication_fixture();
+            let output = temporary.path().join("refused.cellapp");
+            let started = dispatch(
+                &mut app,
+                &session,
+                Request::PublishSaved {
+                    profile: crate::publication_service::PublicationProfile::NativeRaster,
+                    expected_revision: revision(&session),
+                    output: crate::publication_delivery::NativeOutput {
+                        path: output.to_str().unwrap().into(),
+                        overwrite: false,
+                    },
+                },
+            )
+            .unwrap();
+            let id = started["operation"].as_str().unwrap().to_owned();
+            let completion = app.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if !deny {
+                let changed = pollster::block_on(session.execute_command_at_revision(
+                    ProjectCommand::CreateFolder {
+                        parent: ProjectEntryRef::Project {
+                            id: session.manifest().project_id,
+                        },
+                        name: "changed after build".into(),
+                    },
+                    "late formal source change".into(),
+                    revision(&session),
+                ))
+                .unwrap();
+                assert_eq!(changed.status, cell_project::ProjectCommandStatus::Applied);
+            }
+            let authorize = |_: &str, _: &[AuthorizationRequirement]| !deny;
+            let ctx = HostContext {
+                authorize: &authorize,
+                ..context(&session, 0)
+            };
+            app.finish_publication(completion, &ctx);
+            let OperationState::Completed { result } = &app.receipts[&id].state else {
+                panic!("known build proof retained")
+            };
+            assert_eq!(result["status"], "failed");
+            assert_eq!(result["build"]["status"], "completed");
+            assert_eq!(
+                result["diagnostics"][0]["code"],
+                if deny {
+                    "permission_denied"
+                } else {
+                    "revision_conflict"
+                }
+            );
+            assert_eq!(result["delivery"]["error"]["delivered"], false);
+            assert!(!output.exists());
+        }
+    }
+    #[test]
+    fn admitted_publication_delivers_and_drains_after_close_admission_is_paused() {
+        let (temporary, session, mut app) = saved_publication_fixture();
+        let output = temporary.path().join("drained.cellapp");
+        let started = dispatch(
+            &mut app,
+            &session,
+            Request::PublishSaved {
+                profile: crate::publication_service::PublicationProfile::NativeRaster,
+                expected_revision: revision(&session),
+                output: crate::publication_delivery::NativeOutput {
+                    path: output.to_str().unwrap().into(),
+                    overwrite: false,
+                },
+            },
+        )
+        .unwrap();
+        let id = started["operation"].as_str().unwrap().to_owned();
+        let completion = app.rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.set_accepting_requests(false);
+        let closing = HostContext {
+            admission: HostAdmission {
+                saved_publication: AdmissionGate::Pending,
+                ..HostAdmission::default()
+            },
+            ..context(&session, 0)
+        };
+        app.finish_publication(completion, &closing);
+        let OperationState::Completed { result } = &app.receipts[&id].state else {
+            panic!("original task must terminate")
+        };
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["delivery"]["receipt"]["delivered"], true);
+        let bytes = std::fs::read(&output).unwrap();
+        assert_eq!(&bytes[..8], b"CELLAPP\0");
+        assert!(app.close_is_drained());
     }
     fn create_request(
         session: &ProjectSessionHandle,

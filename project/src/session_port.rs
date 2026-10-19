@@ -149,6 +149,23 @@ pub trait ProjectSessionQueryPort {
             "provider has no synchronous bound asset authorization",
         ))
     }
+    /// Current Principal/policy project.view and asset.view, with asset existence
+    /// from the last Published root. Project permission precedes existence checks.
+    /// Dirty author deletion does not retire an otherwise authorized Saved source.
+    /// No storage reads; external Head freshness remains a separate saved read.
+    fn authorize_saved_publication_asset_views(
+        &self,
+        _project: db::ProjectId,
+        _assets: &[db::AssetId],
+        _expected_revision: crate::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "authorize saved publication asset views",
+            "provider has no synchronous Saved source authorization",
+        ))
+    }
+
     /// Capability-neutral read cursor. Published-only providers return None;
     /// memory-first providers bind complete author reads to their session cursor.
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {

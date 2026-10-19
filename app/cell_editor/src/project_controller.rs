@@ -129,7 +129,7 @@ struct ProjectAccessPresentation {
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
-    runtime_export: Option<(ProjectId, ProjectSessionHandle, Vec<u8>)>,
+    runtime_export: Option<run_release_export::RuntimeExport>,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
@@ -402,7 +402,16 @@ enum ProjectTaskEvent {
     SavedRunExported {
         project: ProjectId,
         session: cell_project::ProjectSessionHandle,
+        generation: u64,
         result: Result<cell_publish::build::RuntimePublication, String>,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    RuntimeExportStaged {
+        publication: Arc<cell_publish::build::RuntimePublication>,
+        result: Result<
+            crate::publication_delivery::StagedFile,
+            crate::publication_delivery::DeliveryError,
+        >,
     },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
@@ -1031,6 +1040,7 @@ impl ProjectController {
         #[cfg(not(feature = "memory-authoring-test"))]
         let activation_retry = false;
         self.tasks.is_pending()
+            || self.runtime_export_work_pending()
             || activation_retry
             || self.session_save_pending()
             || self.material_author_read_requested()
@@ -3950,29 +3960,14 @@ impl ProjectController {
             ProjectTaskEvent::SavedRunExported {
                 project,
                 session,
+                generation,
                 result,
-            } => {
-                if self.current_project_id() != Some(project)
-                    || !self.session.as_ref().is_some_and(|bound| {
-                        cell_project::ProjectSessionHandle::ptr_eq(bound, &session)
-                    })
-                {
-                    return outcome("原项目的运行包核验已结束；项目已切换，未打开保存窗口");
-                }
-                match result {
-                    Ok(release) => {
-                        let target = &release.report.target_profile;
-                        self.runtime_export = Some((project, session, release.cellapp));
-                        outcome(format!(
-                            "已核验 {target} 已保存版本 PR{}，共 {} 项资源及依赖；未保存的正文草稿不包含，请选择保存位置",
-                            release.report.project_revision, release.report.resources
-                        ))
-                    }
-                    Err(message) => {
-                        scene_controller_error(ProjectSessionErrorCode::InvalidRequest, message)
-                    }
-                }
-            }
+            } => self.accept_runtime_export(project, session, generation, result),
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::RuntimeExportStaged {
+                publication,
+                result,
+            } => self.accept_runtime_export_stage(publication, result),
             ProjectTaskEvent::PackageExported(result) => match result {
                 Ok(export) => {
                     self.package_export = Some(export.bytes);

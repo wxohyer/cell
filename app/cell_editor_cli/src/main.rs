@@ -1,5 +1,7 @@
 mod serve;
 
+use std::io::IsTerminal;
+
 use cell_editor::automation::BridgeError;
 use cell_editor_cli::{
     args, backend::NativeTransport, local::LocalTransport, output, run_with_transport,
@@ -18,7 +20,17 @@ fn main() -> std::process::ExitCode {
                 Some(_) if args.command == args::Command::SessionServe => serve::run(&args),
                 Some(path) => {
                     let mut local = LocalTransport::new(path, args.source);
-                    run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
+                    if matches!(
+                        args.command,
+                        args::Command::Validate | args::Command::Publish
+                    ) && std::io::stdin().is_terminal()
+                    {
+                        // CurrentSaved has no input body. A terminal is empty
+                        // input; a selected pipe is checked and must be empty.
+                        run_with_transport(args, &mut std::io::empty(), &mut local)
+                    } else {
+                        run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
+                    }
                 }
                 None => {
                     run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)

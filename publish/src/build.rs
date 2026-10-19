@@ -23,6 +23,10 @@ use crate::{
     input::{self, FrozenAssetKey, FrozenRunAsset, FrozenRunInput, RunInputLimits, RunReadPolicy},
 };
 
+#[path = "publication_source.rs"]
+mod source;
+pub use source::PublicationSourceEvidence;
+
 pub const PUBLICATION_REPORT_SCHEMA: &str = "cell.runtime_publication_report";
 pub const PUBLICATION_REPORT_VERSION: u32 = 1;
 
@@ -43,6 +47,8 @@ pub struct PublishOptions<'a> {
 pub struct RuntimePublication {
     pub cellapp: Vec<u8>,
     pub report: PublicationReport,
+    /// Original in-process source identity; never serialized into the report/package.
+    pub source: PublicationSourceEvidence,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct PublicationReport {
@@ -829,7 +835,12 @@ pub(crate) async fn build_from_compiled_with_dynamic(
     };
     report.json()?;
     drop(reader);
-    Ok(RuntimePublication { cellapp, report })
+    let source = PublicationSourceEvidence::from_frozen(input)?;
+    Ok(RuntimePublication {
+        cellapp,
+        report,
+        source,
+    })
 }
 
 async fn read_function_archive(

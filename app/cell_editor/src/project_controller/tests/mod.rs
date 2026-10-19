@@ -1801,6 +1801,7 @@ impl ProjectController {
             ("recent", self.recent_projects.is_pending()),
             ("tasks", self.tasks.is_pending()),
             ("publication", self.session_save_pending()),
+            ("runtime_export", self.runtime_export_work_pending()),
             ("author_material", self.material_author_read_requested()),
             ("author_recipe", self.render_recipe_author_read_requested()),
             ("author_effect", self.effect_author_read_requested()),

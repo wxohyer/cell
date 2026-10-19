@@ -204,6 +204,8 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
             | "session_close"
             | "recovery_restore"
             | "recovery_reconcile"
+            | "validate_saved"
+            | "publish_saved"
     );
     if (checked && !author) || (!read && !author) {
         // The formal codec still distinguishes malformed/unknown methods from

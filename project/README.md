@@ -4,6 +4,16 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+同步 `ProjectSessionQueryPort::authorize_saved_publication_asset_views` 为延迟发布交付提供
+窄 Saved 验权：先核当前 project.view，资产存在性来自最后 Published Catalog，asset.view 来自
+当前 Principal/policy，
+同时核完整 Project/PR/recovery；已有未保存删除不使仍授权的 Saved 资源消失。Desktop/Web
+转发同一 Core，默认 Unsupported；不读取 Storage/正文、不扩大原 CurrentAuthor 授权。
+调用方仍须在交付前经 Saved snapshot 核 Head 与确切 inventory，不能拿此短授权替代来源
+新鲜度或运行许可。Saved 策略预算包含去重资产与额外 project.view 的检查项，原 CurrentAuthor
+asset-only API 保持不变。4 MiB 编码策略预算只属于新 Saved 分支；CurrentAuthor 不新增策略
+序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)。
+
 `ProjectSessionQueryPort::supports_local_paths` 只表示定位能力；默认false，Web／Remote不提供
 本机目录。Desktop的`query_local_project_root(project, expected_revision)`核实project.view、
 完整项目身份、精确PR、recovery与settled Head，返回绑定Session的真实根。该查询不读取main、

@@ -397,3 +397,36 @@ fn batch_explicit_ack_can_reference_prior_operation_without_replacing_its_comple
     );
     assert!(fake.requests.is_empty());
 }
+
+#[test]
+fn batch_publication_uses_explicit_original_context_and_stops_on_delivery_failure() {
+    let report = json!({"status":"failed","source_policy":"saved_published","build":{"status":"completed","report":{"content_id":"built"}},"delivery":{"status":"failed"}});
+    let mut fake = Fake::new(vec![
+        complete("source", json!({"context":context()})),
+        complete("publication", report.clone()),
+    ]);
+    let input = spec(vec![
+        status("source"),
+        json!({"id":"publish","request":{"method":"publish_saved","profile":"web.raster","output":{"path":"/Volumes/App/codex/Cell-editor-cli/c5a/batch.cellapp","overwrite":false}},"bind":{"/expected_context":{"step":"source","pointer":"/receipt/result/context"},"/expected_revision":{"step":"source","pointer":"/receipt/result/context/published_revision"}}}),
+        save("do_not_save", "source"),
+    ]);
+    let outcome = run(input, &[], &mut fake);
+    assert_eq!(outcome.exit_code, 1, "{}", outcome.value);
+    assert_eq!(outcome.value["batch"]["successful_prefix"], 1);
+    assert_eq!(
+        outcome.value["batch"]["steps"][1]["value"]["receipt"]["result"],
+        report
+    );
+    assert_eq!(fake.requests.last().unwrap()["expected_context"], context());
+    assert_eq!(
+        fake.requests.last().unwrap()["request"]["method"],
+        "publish_saved"
+    );
+    assert_eq!(
+        fake.requests
+            .iter()
+            .filter(|request| request["method"] == "checked")
+            .count(),
+        1
+    );
+}

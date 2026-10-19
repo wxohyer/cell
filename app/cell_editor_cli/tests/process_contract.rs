@@ -131,7 +131,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c3/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5a/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -376,7 +376,7 @@ fn batch_never_opens_an_independent_writer_and_requires_explicit_file() {
 
 #[test]
 fn batch_file_input_keeps_the_same_four_mib_limit() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4c/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5a/batch-test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("oversized-batch-{}.json", std::process::id()));
     std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
@@ -448,4 +448,83 @@ fn explicit_ack_process_keeps_id_and_c3_policy_without_wait_controls() {
     )
     .unwrap();
     assert_eq!(run(&["--json", "request"], &oversized).0, 2);
+}
+
+#[test]
+fn publication_process_rejects_invalid_flags_and_source_before_any_project_open() {
+    for args in [
+        vec!["--json", "publish"],
+        vec!["--json", "publish", "--output", "relative.cellapp"],
+        vec!["--json", "validate", "--profile", "unsupported"],
+        vec!["--json", "validate", "--overwrite"],
+        vec![
+            "--json",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5a/no-project/Project.cell",
+            "validate",
+            "--file",
+            "-",
+        ],
+        vec![
+            "--json",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5a/no-project/Project.cell",
+            "validate",
+            "--no-wait",
+        ],
+    ] {
+        assert_eq!(run(&args, b"").0, 2, "{args:?}");
+    }
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c5a/no-project/Project.cell",
+                "--source",
+                "author",
+                "validate"
+            ],
+            b""
+        )
+        .0,
+        5
+    );
+    let (exit, value, _) = run(
+        &[
+            "--json",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5a/no-project/Project.cell",
+            "validate",
+        ],
+        br#"{"expected_revision":0}"#,
+    );
+    assert_eq!(exit, 2);
+    assert_eq!(value["error"]["code"], "invalid_request");
+}
+
+#[test]
+fn publication_process_preserves_closed_checked_and_fixed_profile_contract() {
+    for args in [
+        vec!["--json", "validate"],
+        vec![
+            "--json",
+            "publish",
+            "--output",
+            "/Volumes/App/codex/Cell-editor-cli/c5a/source-test.cellapp",
+        ],
+    ] {
+        assert_eq!(run(&args, br#"{}"#).0, 2);
+    }
+    for input in [br#"{"method":"validate_saved","profile":"native.raster","expected_revision":0}"#.as_slice(),br#"{"method":"publish_saved","profile":"native.raster","expected_revision":0,"output":{"path":"/Volumes/App/codex/Cell-editor-cli/c5a/raw.cellapp","overwrite":false}}"#] {
+        assert_eq!(run(&["--json","request"],input).0,5);
+    }
+    assert_eq!(
+        run(
+            &["--json", "request"],
+            br#"{"method":"validate_saved","profile":"arbitrary.label","expected_revision":0}"#
+        )
+        .0,
+        2
+    );
 }

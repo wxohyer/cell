@@ -609,7 +609,9 @@
       "version_constant": "PROTOCOL_VERSION",
       "constant_source": "app/cell_editor/src/automation/protocol.rs",
       "codec_sources": [
-        "app/cell_editor/src/automation/protocol.rs"
+        "app/cell_editor/src/automation/protocol.rs",
+        "app/cell_editor/src/publication_service.rs",
+        "app/cell_editor/src/publication_delivery.rs"
       ]
     },
     {
@@ -623,7 +625,9 @@
       "version_constant": "PROTOCOL_VERSION",
       "constant_source": "app/cell_editor/src/automation/protocol.rs",
       "codec_sources": [
-        "app/cell_editor/src/automation/protocol.rs"
+        "app/cell_editor/src/automation/protocol.rs",
+        "app/cell_editor/src/automation/publication_engine.rs",
+        "app/cell_editor/src/publication_delivery.rs"
       ]
     },
     {
@@ -1390,7 +1394,8 @@
       "version_constant": "PUBLICATION_REPORT_VERSION",
       "constant_source": "publish/src/build.rs",
       "codec_sources": [
-        "publish/src/build.rs"
+        "publish/src/build.rs",
+        "app/cell_editor/src/publication_delivery.rs"
       ],
       "decode_policy": "encode_only_derived_scalar_runtime_publication_report_exact_saved_baseline_fingerprint_content_id_target_counts_no_author_paths_cursor_documents_permissions_or_grants"
     },
@@ -1679,12 +1684,12 @@
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.automation_request",
-      "policy": "fixed_role_decode_and_validate; C2 nested AuthorContext and single Checked request bind original host_startup/session_generation/project/published_revision/required nullable author_cursor; missing/old context is fail_closed; strict_author_context capability advertises input contract change within current baseline_1"
+      "policy": "fixed_role_decode_and_validate; C2 nested AuthorContext and single Checked request bind original host_startup/session_generation/project/published_revision/required nullable author_cursor; missing/old context is fail_closed; strict_author_context capability advertises input contract change within current baseline_1; C5a ValidateSaved/PublishSaved remain single Checked requests with explicit profile enum native.raster/web.raster and expected_revision; nested NativeOutput requires path/overwrite, denies unknown fields, validates absolute bounded UTF8 cellapp output; CurrentSaved is an internal trusted adapter, never a wire variant; post-shape Native decoding uses the two publication DTO manual serde trait entrypoints: PublicationProfile string-only and NativeOutput map-only with duplicate/unknown/missing rejection; canonical Serialize shape unchanged"
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.automation_reply",
-      "policy": "fixed_role_decode_and_validate"
+      "policy": "fixed_role_decode_and_validate; C5a nested publication result_value preserves original scalar PublicationReport and separate build/delivery phases, Native DeliveryReceipt and bounded DeliveryError including known delivered/durability_unknown; no package bytes, private SourceEvidence, execution approval or second operation registry cross IPC"
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
@@ -1924,7 +1929,7 @@
     {
       "owner": "publish/src/build.rs",
       "format": "cell.runtime_publication_report",
-      "policy": "PublicationReport::json requires current explicit schema identity/version and serializes only fixed_scalar_fields; build_from_compiled performs formal_program_binding_UI_Scene_function_archive_and_asset_codec_validation_then_cell_release_writer_full_readback; integrity_and_reports_never_grant_execution"
+      "policy": "PublicationReport::json requires current explicit schema identity/version and serializes only fixed_scalar_fields; build_from_compiled performs formal_program_binding_UI_Scene_function_archive_and_asset_codec_validation_then_cell_release_writer_full_readback; integrity_and_reports_never_grant_execution; app publication_delivery::result_value embeds this same builder-owned report in original automation reply phase projections without changing report fields/family/version; NativeOutput/profile/delivery error/receipt are nested protocol DTOs, PublicationSourceEvidence is in-process metadata with no Serialize/decoder"
     },
     {
       "owner": "resources/src/runtime_source.rs",
@@ -1940,6 +1945,16 @@
       "owner": "app/cell_editor_cli/src/batch.rs",
       "format": "cell.automation_cli_batch",
       "policy": "input_only; parse_batch_value requires exact schema_id and u32 version1 constant with explicit fields; shared read_input enforces duplicate-key/depth/4MiB budget before Value; complete literals use original decode_request_value before Host selection, bound templates validate static method/pointer/backward-reference structure then materialize and use same Request codec before dispatch. Bounded sequential run pins original Instance/project/session generation, charges before cloning and reserves complete16MiB results within64MiB output; first nonzero retains original complete receipts and successful prefix without replay, new author schema or implicit save"
+    },
+    {
+      "owner": "app/cell_editor/src/publication_service.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_profile_codec; PublicationProfile::deserialize calls Deserializer::deserialize_str(ProfileString), whose visit_str reuses the one FromStr native.raster/web.raster allowlist. No map/unit-enum alternative, numeric coercion or wire default; Serialize labels and CLI Default remain unchanged. This serde trait method is manually audited because free serde_json/ron inventory does not observe it; no new format family."
+    },
+    {
+      "owner": "app/cell_editor/src/publication_delivery.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_output_codec; NativeOutput::deserialize calls Deserializer::deserialize_map(OutputVisitor) only, with no sequence visitor or Value intermediate. OutputVisitor::visit_map reads typed String path/bool overwrite, rejects duplicate path/overwrite via duplicate_field, rejects unknown_field and missing_field. Native raw Envelope and CLI therefore use the same object-only DTO before bounded absolute UTF8 cellapp/path validation; no last-key-wins and no new file format."
     }
   ],
   "serialization_boundary_audit": [
@@ -5518,6 +5533,16 @@
       "families": [
         "cell.automation_cli_batch",
         "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/publication_engine.rs",
+      "function": "finish_publication",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_original_context_projection; adds the exact original SourceLease AuthorContext to completed publication phase result after same Session pointer/generation/project/revision/cursor and current Saved-closure authorization survive the Host safe install check; Busy retains the original candidate, never serializes cellapp bytes/private SourceEvidence or rebases/replays publication",
+      "families": [
+        "cell.automation_reply"
       ]
     }
   ]

@@ -138,6 +138,33 @@ impl ProjectSessionQueryPort for WebProjectSession {
         }
         resource.authorize_asset_views(&self.principal, project, assets, expected_revision)
     }
+    fn authorize_saved_publication_asset_views(
+        &self,
+        project: db::ProjectId,
+        assets: &[db::AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "authorize saved publication asset views",
+                "another operation owns the project session",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "authorize saved publication asset views",
+                "external project generation changed",
+            ));
+        }
+        resource.authorize_saved_publication_asset_views(
+            &self.principal,
+            project,
+            assets,
+            expected_revision,
+        )
+    }
     #[cfg(feature = "memory-first-authoring")]
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
         self.edit_cursor().map(Some)

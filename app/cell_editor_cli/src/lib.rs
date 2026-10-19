@@ -11,6 +11,7 @@ use backend::{ReadRequest, Transport};
 use cell_editor::automation::{
     BridgeError, OperationState, Reply, Request, protocol::MAX_MESSAGE_BYTES,
 };
+use cell_editor::publication_delivery::NativeOutput;
 use output::CliOutcome;
 use serde_json::{Value, json};
 use std::io::Read;
@@ -58,12 +59,43 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             "timeout must be in 0..=30000 milliseconds",
         ));
     }
+    if matches!(args.command, Command::Validate | Command::Publish) && args.project.is_some() {
+        if args.source != args::ProjectSource::Saved {
+            return Err(BridgeError::unsupported(
+                "CurrentSaved publication does not accept the author source",
+            ));
+        }
+        if !matches!(args.input, InputSource::Stdin) || args.no_wait {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "CurrentSaved publication accepts no file/context or async receipt controls",
+            ));
+        }
+        let mut supplied = [0u8; 1];
+        if stdin.read(&mut supplied).map_err(|error| {
+            BridgeError::new(
+                "invalid_request",
+                format!("cannot inspect local publication input: {error}"),
+            )
+        })? != 0
+        {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "CurrentSaved publication accepts no JSON/body or historical source context",
+            ));
+        }
+        let output = publication_output(&args)?;
+        return transport.local_publication(args.profile, output);
+    }
     let (request, _operation, wait_only, get_only) = match &args.command {
         Command::Attach => (Request::Attach, None, false, false),
         Command::ProjectInfo => (Request::State, None, false, false),
         Command::Capabilities => (Request::Capabilities, None, false, false),
         Command::SessionStatus => (Request::SessionStatus, None, false, false),
         Command::RecoveryList => (Request::RecoveryCandidates, None, false, false),
+        Command::Validate | Command::Publish => {
+            (decode_publication_input(&args, stdin)?, None, false, false)
+        }
         Command::OperationGet { operation } => {
             validate_operation(operation)?;
             (
@@ -119,6 +151,68 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     execute_request(
         &args, &instance, request, wait_only, get_only, transport, &mut false,
     )
+}
+
+fn publication_output(args: &CliArgs) -> Result<Option<NativeOutput>, BridgeError> {
+    if args.command != Command::Publish {
+        return Ok(None);
+    }
+    let path = args
+        .output
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .ok_or_else(|| {
+            BridgeError::new(
+                "invalid_request",
+                "publish requires an absolute lossless UTF-8 --output path",
+            )
+        })?;
+    let output = NativeOutput {
+        path: path.into(),
+        overwrite: args.overwrite,
+    };
+    output
+        .validate()
+        .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+    Ok(Some(output))
+}
+fn decode_publication_input(args: &CliArgs, stdin: &mut dyn Read) -> Result<Request, BridgeError> {
+    let output = publication_output(args)?;
+    let mut value = read_input(&args.input, stdin)?;
+    let object = value.as_object_mut().ok_or_else(|| {
+        BridgeError::new(
+            "invalid_request",
+            "publication source input must be an object",
+        )
+    })?;
+    if object.contains_key("method")
+        || object.contains_key("profile")
+        || object.contains_key("output")
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "named publication input contains source context/revision only; profile/output come from flags",
+        ));
+    }
+    if !object.contains_key("expected_context") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "connected publication requires the complete original expected_context",
+        ));
+    }
+    object.insert(
+        "method".into(),
+        json!(if output.is_some() {
+            "publish_saved"
+        } else {
+            "validate_saved"
+        }),
+    );
+    object.insert("profile".into(), json!(args.profile));
+    if let Some(output) = output {
+        object.insert("output".into(), json!(output));
+    }
+    decode_request_value(value)
 }
 
 pub(crate) fn select_target(
@@ -460,6 +554,11 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
         match inner.as_ref() {
             Request::Apply { prepared } => validate_handle(prepared)?,
             Request::RecoveryReconcile { operation } => validate_operation(operation)?,
+            Request::PublishSaved { output, .. } => {
+                output
+                    .validate()
+                    .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+            }
             Request::RecoveryRestore { candidate } => {
                 candidate.validate().map_err(|error| {
                     if error.code == "budget_exceeded" {

@@ -103,10 +103,12 @@ impl Fixture {
         let principal = PrincipalContext::new(ids.generate());
         let mut catalog = db::ResourceCatalog::new(ids.generate(), "asset views");
         for capability in [
+            "project.view",
             "asset.view",
             "project.resource.delete",
             "project.resource.rename",
             "project.domain.edit",
+            "project.domain.commit",
             "project.checkpoint",
         ] {
             catalog
@@ -252,6 +254,206 @@ impl Fixture {
         let result = self.session.execute(&request).await;
         assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
     }
+}
+
+#[test]
+#[cfg(feature = "memory-first-authoring")]
+fn saved_asset_authorization_keeps_unsaved_deleted_source_then_rejects_published_deletion() {
+    pollster::block_on(async {
+        use crate::ProjectSessionErrorCode as Code;
+        let mut f = Fixture::new().await;
+        let project = f.session.state().catalog.project_id;
+        let asset = f.assets[0];
+        let revision = f.session.revision();
+        let request = crate::ProjectSessionEditRequest {
+            expected: f.session.edit_cursor(),
+            command: ProjectCommandRequest {
+                command_id: f.ids.generate(),
+                expected_revision: revision,
+                principal: f.principal.clone(),
+                label: "unsaved retirement".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::DeleteEntries {
+                    targets: vec![crate::ProjectEntryRef::Asset { id: asset }],
+                },
+            },
+        };
+        let result = f.session.accept_in_session(&request).await;
+        assert_eq!(
+            result.status,
+            crate::ProjectSessionEditStatus::AcceptedInSession,
+            "{result:?}"
+        );
+        assert_eq!(f.session.revision(), revision);
+        let before = f.baseline();
+        f.session.storage().io.store(0, Ordering::SeqCst);
+        assert_eq!(
+            f.check(&[asset], revision).unwrap_err().code(),
+            Code::NotFound
+        );
+        f.session
+            .authorize_saved_publication_asset_views(
+                &f.principal,
+                project,
+                &[asset, asset],
+                revision,
+            )
+            .unwrap();
+        assert_eq!(f.session.storage().io.load(Ordering::SeqCst), 0);
+        assert_eq!(f.baseline(), before);
+        let save = ProjectCommandRequest {
+            command_id: f.ids.generate(),
+            expected_revision: revision,
+            principal: f.principal.clone(),
+            label: "save retirement".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::SaveAll,
+        };
+        let cursor = f.session.edit_cursor();
+        let saved = f.session.save_all_in_session(&save, cursor).await;
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{saved:?}"
+        );
+        assert_eq!(
+            f.session
+                .authorize_saved_publication_asset_views(
+                    &f.principal,
+                    project,
+                    &[asset],
+                    f.session.revision()
+                )
+                .unwrap_err()
+                .code(),
+            Code::NotFound
+        );
+    });
+}
+
+#[test]
+fn saved_asset_authorization_uses_current_policy_and_preserves_all_group_guards() {
+    pollster::block_on(async {
+        use crate::ProjectSessionErrorCode as Code;
+        let mut f = Fixture::new().await;
+        let project = f.session.state().catalog.project_id;
+        let mut policies = f.session.state().catalog.policies.clone();
+        policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&f.session.state().catalog, f.assets[0]).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        f.session
+            .replace_policies_from_trusted_host(policies)
+            .await
+            .unwrap();
+        let revision = f.session.revision();
+        let before = f.baseline();
+        f.session.storage().io.store(0, Ordering::SeqCst);
+        for (assets, expected, code) in [
+            (f.assets.clone(), revision, Code::PermissionDenied),
+            (vec![], revision, Code::InvalidRequest),
+            (vec![f.assets[1]; 4097], revision, Code::BudgetExceeded),
+            (vec![f.ids.generate()], revision, Code::NotFound),
+            (
+                vec![f.assets[1]],
+                ProjectRevision::new(revision.value() + 1),
+                Code::RevisionConflict,
+            ),
+        ] {
+            assert_eq!(
+                f.session
+                    .authorize_saved_publication_asset_views(
+                        &f.principal,
+                        project,
+                        &assets,
+                        expected
+                    )
+                    .unwrap_err()
+                    .code(),
+                code
+            );
+        }
+        assert_eq!(
+            f.session
+                .authorize_saved_publication_asset_views(
+                    &f.principal,
+                    f.ids.generate(),
+                    &[f.assets[1]],
+                    revision
+                )
+                .unwrap_err()
+                .code(),
+            Code::InvalidTarget
+        );
+        assert_eq!(f.session.storage().io.load(Ordering::SeqCst), 0);
+        assert_eq!(f.baseline(), before);
+        f.session.recovery_required = true;
+        assert_eq!(
+            f.session
+                .authorize_saved_publication_asset_views(
+                    &f.principal,
+                    project,
+                    &[f.assets[1]],
+                    revision
+                )
+                .unwrap_err()
+                .code(),
+            Code::RecoveryRequired
+        );
+    });
+}
+
+#[test]
+fn saved_asset_authorization_rechecks_project_view_before_source_existence_without_changing_author_views()
+ {
+    pollster::block_on(async {
+        use crate::ProjectSessionErrorCode as Code;
+        let mut f = Fixture::new().await;
+        let project = f.session.state().catalog.project_id;
+        let mut policies = f.session.state().catalog.policies.clone();
+        policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "project.view".parse().unwrap(),
+                db::project_scope(&f.session.state().catalog).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        f.session
+            .replace_policies_from_trusted_host(policies)
+            .await
+            .unwrap();
+        let revision = f.session.revision();
+        let before = f.baseline();
+        f.session.storage().io.store(0, Ordering::SeqCst);
+        // Existing author-view capability stays asset-only. Saved publication
+        // must retain the stronger Project metadata permission at final delivery.
+        f.check(&f.assets, revision).unwrap();
+        for assets in [f.assets.clone(), vec![f.ids.generate()]] {
+            assert_eq!(
+                f.session
+                    .authorize_saved_publication_asset_views(
+                        &f.principal,
+                        project,
+                        &assets,
+                        revision,
+                    )
+                    .unwrap_err()
+                    .code(),
+                Code::PermissionDenied
+            );
+        }
+        assert_eq!(f.session.storage().io.load(Ordering::SeqCst), 0);
+        assert_eq!(f.baseline(), before);
+    });
 }
 
 #[test]

@@ -17,6 +17,11 @@ C4b 的状态/关闭/放弃与明确恢复选择已完成本轮 macOS 验收，�
 C4c 已完成本轮macOS batch/三域GUI与Headless作者等价、完整Diff/分页/保存重开、五视图
 Inspector与新受控GUI正常退出；范围及UI Canvas/空Scene/旧exit未知限制见
 [C4c记录](../../docs/development/cell-editor-cli-c4c-evidence.md)。不称RuntimeUI/mesh/声音渲染通过。
+C4c实际提交为f75fe4ba，旧退出/Canvas限制保留。
+C5a已完成本轮macOS validate/publish、真实GUI Native空闲交付、连接Checked与LocalSaved
+同字节对照及受控退出；范围/旧panic与资源候选限制见
+[C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)。不称Canvas文字/Web浏览器/听觉通过，
+代码与记录同批独立提交，隔离snapshot不作验收identity。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -176,6 +181,62 @@ receipt，成功结果中的 `reconciled_operation` 指向被恢复的原 operat
 close 在原 pump 内暂停准入，同一轮后续尚未执行的队列请求明确 Busy；已交接作者任务继续
 消费原结果，socket 的终态响应交付排空后才释放。不能把 Busy 与已接受写入被取消混为一谈。
 
+## 保存来源校验与发布（C5a）
+
+这两个命名入口使用同一产品 D5 装配与 `cell_publish::build::publish_saved_main`，保存
+main 的完整依赖闭包经正式构建及读回，不是只查项目 header。固定 profile 为
+`native.raster`（默认）或 `web.raster`；不接 pathtrace、任意 target 或隐式动态集合。
+本轮已核Native/GUI空闲交付与同源结果见 [C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)；
+UI Canvas文字/Web浏览器/听觉不在本轮通过范围，实际提交身份见Git。
+
+连接已有 GUI/headless 时，flags 决定 profile/输出，JSON 只提供原读取的完整 context 和 PR：
+
+```bash
+cell_editor_cli --session SESSION_STARTUP_ID --json validate --profile native.raster --file /Volumes/App/codex/Cell-editor-cli/c5a/requests/source.json
+cell_editor_cli --instance GUI_STARTUP_ID --json publish --profile web.raster --output /Volumes/App/codex/Cell-editor-cli/c5a/output/demo.cellapp --file /Volumes/App/codex/Cell-editor-cli/c5a/requests/source.json
+```
+
+body 为 `{ "expected_context": ..., "expected_revision": ... }`，不另带 method/profile/output。
+这两个命名命令经同一 Checked codec；raw/batch 使用正式单层 Checked 内的
+`validate_saved {profile,expected_revision}` / `publish_saved {profile,expected_revision,output}`，
+output 是 `{path,overwrite}`，包括明确的 false。Native 与 CLI 均要求 profile 为字符串、
+output 为对象；profile 单键 map、output array 与重复/未知/缺失输出字段拒绝，不经 Value
+last-wins。未知 profile/字段、坏路径和缺 context 拒绝；
+不会查询最新 baseline 修复旧输入，原 operation 等待、Pending/Unknown 与不重放规则保持。
+
+单次本地命名调用有意使用可信 CurrentSaved adapter：
+
+```bash
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5a/qa/Saved.cell --json validate
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5a/qa/Saved.cell --json publish --output /Volumes/App/codex/Cell-editor-cli/c5a/output/local.cellapp
+```
+
+它默认 `--source saved`，只惰性打开一次 ReadOnly Provider，在该调用中捕获当前已保存基线，
+使用相同 D5/交付服务；不接受旧 CLI startup context、`--source author`、`--file`/JSON/非空
+pipe body或异步等待参数。Terminal 不等待不存在的 body。CurrentSaved 没有 wire variant、
+新 writer lease 或回执 registry；`--project request`/batch 不能把 Checked 请求降级到它。
+其它 C3 `--project` 命令默认 author 的行为保持。
+
+允许当前已确认作者状态 dirty，但包的标题、metadata、入口与正文来自原 Saved root；标题
+也使用同 PR 的 Saved Catalog，而非 opening Manifest 或 dirty Settings。原 author cursor
+在读取/构建/交付之间改变、Head 或当前权限失效时拒绝，不自动重建/重基线。它不调用 Save、
+Undo、discard 或 Run，不创建执行批准；GUI 既有 autosave 策略仍独立，不能因此绕过旧 context。
+
+Native 输出必须为项目外、4096 UTF-8 字节以内的绝对 `.cellapp` 路径，不用 lossy 字符串
+替换原生非法字节。默认 no-clobber 在原子安装时保证；只有显式 `--overwrite` 才替换已有
+外部文件；输出父目录须已存在。包字节不走 JSON，worker 只暂存并同步文件，最终核原 Session/source 后在 Host
+安全点安装；Busy 保留原 candidate/Pending，不重建。GUI Native picker 只选新文件，Web
+下载适配也不继承 Native filesystem 的原子/目录同步保证。
+
+结果单独报告 `build` 与 `delivery`：validate 成功的 delivery 为 `not_requested`；构建完成
+而交付失败仍保留原 report。文件已安装后 cleanup 或目录 fsync 失败，保留
+`delivered:true`、必要的 `durability_unknown:true` 与 receipt 的 output/bytes/sha256，不能
+冒充文件未写入。`retry_safe:false` 不是自动覆盖/重试授权。早期构建错误保持原 BridgeError，
+不虚构 report。profile 只选制作目标，不代表浏览器/播放器实际运行已通过。
+来源核验的已知 permission_denied/revision_conflict/recovery_required/cancelled 等 code
+按原 Port→BridgeError 映射进入 delivery error/diagnostics，沿用原退出分类；普通交付 I/O
+使用 publication_delivery_failed。不能用单个“发布失败”抹去已知错误类别或已安装事实。
+
 ## 批处理（C4c）
 
 C4c 的 `batch --file PATH` 只编排既有 typed Request/回执，不新增作品写入路径；本阶段
@@ -279,6 +340,8 @@ recovery-synced 证据。
 读取集合为 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
 `Entrypoint`、`Operation`；C4c 另接显式 `OperationAck`，C4b 接入的 `SessionStatus` / `RecoveryCandidates` 与生命周期 checked
 请求见上节。写入仍只接纳本 README 列出的 checked 作者请求，Host 声明其它能力不代表 CLI 已开放它。
+C5a 的 validate_saved/publish_saved 同样要求原 Checked 来源，但属于保存来源制作/外部交付，
+不成为作者写入，也不放宽 raw CurrentSaved 或其它生命周期入口。
 权限仍由原 Host/Session 决定，查询结果不会绕过当前项目权限。
 
 C4c 的 `operation ack ID` 仅确认原已终结、可确认 receipt，不需要 Checked 或作者 context。

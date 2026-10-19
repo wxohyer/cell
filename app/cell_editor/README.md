@@ -37,6 +37,11 @@ GUI 与独立 CLI 的产品 Session 装配统一由 `session_api` 提供；长�
 C4c 的batch仅在CLI前端编排原请求；本轮已由新GUI打开headless保存作品，核五张作者/
 Inspector视图并以新受控冷开/exit0补正常退出；源码/三域owner及UI Canvas无文字、空Scene/
 旧exit未知限制见 [C4c记录](../../docs/development/cell-editor-cli-c4c-evidence.md)。不声称RuntimeUI/mesh/声音渲染通过。
+C5a 把 GUI、连接与单次只读 CLI 的保存发布装配统一到 `publication_service`，Native 外部
+文件交付经 `publication_delivery`；原 Publish/Core 仍拥有冻结/编译/校验，App 不新建作者
+保存或运行授权。本轮真实GUI菜单/保存弹窗后空闲交付、连接Checked与LocalSaved包全字节
+相等及受控退出已通过，正确资源候选/旧panic/Canvas文字未显示等限制见
+[C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)，不借作者Inspector称RuntimeUI渲染通过。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。

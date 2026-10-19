@@ -53,6 +53,26 @@ Revision 与辅助载荷库存都来自这个保存根；正文和原始载荷�
 不因作者变化重试成另一版本。每块服从容器 16 MiB 上限，制作侧累计保留载荷另限 128 MiB，
 并服从更紧的宿主文件/块数预算；格式理论最大文件 2 GiB 不代表内存发布器可无界分配。
 当前 API 返回完整验证的字节，不写输出路径。目的文件暂存、取消清理与原子替换由应用交付层负责。
+`RuntimePublication.source` 新增进程内 `PublicationSourceEvidence`，来自本次实际 Frozen
+Saved closure，私有 metadata 保存原 Project/PR/author cursor、fingerprint、asset 与 exact
+pinned key/kind/path/blob inventory；它不保存正文、不 Serialize、没有 wire decoder，也不是
+执行或读取 grant。构造该 evidence 本身不要求既有 builder caller 支持新的同步授权口。
+
+延迟交付的 App 必须在原 Session pointer/generation 上复核：typed `verify_current` 通过
+原 manifest/cursor 与 `authorize_saved_publication_asset_views` 检查 Project/PR/recovery
+和当前 Principal/policy；在 Saved 存在性前检查 project.view，再核实际 asset.view，允许
+未保存的作者删除；不放宽 CurrentAuthor
+授权，也不调用可能阻塞 Native mutex 的 Explorer snapshot。该短同步口不做 Storage/正文
+读取；Busy/Unsupported 不是允许交付的证明。异步 `verify_saved_head` 在 staging 后使用
+原 Saved snapshot/Head 和 exact pinned metadata/blob inventory 再核来源，不重读正文、
+不重新 freeze/compile，不改成最新来源。最终安装仍由原 Host 安全点完成。
+
+App 的同一产品装配 `publication_service` 将标题也绑定到同 expected PR 的 Saved Catalog
+`project_name`，不使用 cached opening Manifest 或 dirty 作者 Settings，并核开始 cursor 与
+builder source cursor 一致。CLI/GUI 新接入与当前验证限制见
+[C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)；本轮 Native 实际交付/Cell
+读回与headless120、共享wasm/自动及真实GUI保存后空闲交付、连接Checked/LocalSaved同字节
+已记录；Canvas文字、声音/浏览器运行未计通过，旧资源错误不靠UI业务修复掩盖。
 `publish_saved_main_with_dynamic` 接收有名字的显式资源集合，逐根复用同一保存读取器；
 合并时核对同 Project/Revision/cursor、重复确切键的完整字节/引用/块以及全局累计预算。
 显式集合与其完整传递闭包进入目录，startup v1 保守全部急加载。未声明来源不能在运行时

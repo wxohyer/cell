@@ -1,5 +1,6 @@
 //! CLI syntax only. Parsing never opens a file, connects to a Host, or executes a request.
 
+use cell_editor::{publication_delivery::NativeOutput, publication_service::PublicationProfile};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -25,6 +26,8 @@ Commands:
   attach                     Inspect the selected connection
   project info               Read current project state
   capabilities               Discover the selected Host's capabilities
+  validate                   Validate the saved main closure for a fixed profile
+  publish                    Build/deliver saved main; requires --output ABS_PATH
   asset list                 Query authorized assets (JSON input)
   document query             Query a domain document (JSON input)
   document discover          Discover domain operations (JSON input)
@@ -52,6 +55,9 @@ Options (separate option and value with a space):
   --write                    Required explicit access for session serve
   --project PATH             Open a native project read-only, without a GUI
   --source author|saved      Project source (default: author); requires --project
+  --profile PROFILE          native.raster (default) or web.raster; publication only
+  --output PATH              Absolute UTF-8 output path; publish only
+  --overwrite                Explicitly allow replacement; publish only
   --file PATH                JSON input file; '-' means stdin (default)
   --timeout-ms N             Wait budget, 0..30000 ms (default: 30000)
   --no-wait                  Return the original operation receipt without waiting
@@ -60,6 +66,17 @@ Options (separate option and value with a space):
 --no-wait are available only for JSON-input commands. --timeout-ms is available
 for those commands or operation wait, and cannot be combined with --no-wait.
 Project and input paths retain the operating system's native path encoding.
+Publication output paths must be UTF-8; invalid native bytes are rejected, not replaced.
+
+Connected validate/publish require JSON expected_context and expected_revision,
+unchanged from the original read; flags select profile/output. They use Checked
+and the original operation receipts, never Save or Run. validate builds and fully
+reads back the saved-main closure but does not deliver a file. publish reports
+build and delivery separately; default no-clobber requires explicit --overwrite.
+--project validate/publish instead mean CurrentSaved: one lazy ReadOnly binding,
+one captured current published baseline, and the same product service/delivery.
+They default to --source saved, reject author/file/JSON/wait controls, and never
+reuse a previous CLI startup context. Old explicit source failures are not refreshed.
 
 C3 --project reads only: attach, project info, capabilities, asset list, domain
 query/discover (query validates the selected document), and entrypoint. It opens a ReadOnly
@@ -115,6 +132,9 @@ pub struct CliArgs {
     pub input: InputSource,
     pub timeout_ms: u64,
     pub no_wait: bool,
+    pub profile: PublicationProfile,
+    pub output: Option<PathBuf>,
+    pub overwrite: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -146,6 +166,8 @@ pub enum Command {
     Attach,
     ProjectInfo,
     Capabilities,
+    Validate,
+    Publish,
     AssetList,
     DocumentQuery,
     DocumentDiscover,
@@ -168,7 +190,9 @@ impl Command {
     pub fn accepts_input(&self) -> bool {
         matches!(
             self,
-            Self::AssetList
+            Self::Validate
+                | Self::Publish
+                | Self::AssetList
                 | Self::DocumentQuery
                 | Self::DocumentDiscover
                 | Self::Entrypoint
@@ -254,6 +278,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut input = None;
     let mut timeout_ms = None;
     let mut no_wait = false;
+    let mut profile = None;
+    let mut output = None;
+    let mut overwrite = false;
     let mut help = false;
     let mut version = false;
     let mut words = Vec::new();
@@ -283,6 +310,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                     _ => return Err(ParseError::invalid("--source requires author or saved")),
                 });
             }
+            Some("--profile") => {
+                if profile.is_some() {
+                    return Err(ParseError::invalid("--profile may be specified only once"));
+                }
+                profile = Some(
+                    text_value(&mut args, "--profile")?
+                        .parse::<PublicationProfile>()
+                        .map_err(ParseError::invalid)?,
+                );
+            }
+            Some("--output") => {
+                if output.is_some() {
+                    return Err(ParseError::invalid("--output may be specified only once"));
+                }
+                output = Some(PathBuf::from(option_value(&mut args, "--output", false)?));
+            }
+            Some("--overwrite") => set_flag(&mut overwrite, "--overwrite")?,
             Some("--file") => {
                 if input.is_some() {
                     return Err(ParseError::invalid("--file may be specified only once"));
@@ -371,6 +415,44 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         command = Command::Help;
     }
 
+    let publication = matches!(command, Command::Validate | Command::Publish);
+    if profile.is_some() && !publication && !matches!(command, Command::Help) {
+        return Err(ParseError::invalid(
+            "--profile is only available for validate/publish",
+        ));
+    }
+    if (output.is_some() || overwrite) && !matches!(command, Command::Publish | Command::Help) {
+        return Err(ParseError::invalid(
+            "--output/--overwrite are only available for publish",
+        ));
+    }
+    if matches!(command, Command::Publish) {
+        let path = output
+            .as_ref()
+            .ok_or_else(|| ParseError::invalid("publish requires --output ABS_PATH"))?;
+        let text = path.to_str().ok_or_else(|| {
+            ParseError::invalid("publication output requires a lossless UTF-8 native path")
+        })?;
+        NativeOutput {
+            path: text.into(),
+            overwrite,
+        }
+        .validate()
+        .map_err(|error| ParseError::invalid(error.to_string()))?;
+    }
+    if publication && project.is_some() {
+        if source == Some(ProjectSource::Author) {
+            return Err(ParseError::unavailable(
+                "independent publication supports CurrentSaved only; --source author is unavailable",
+            ));
+        }
+        if input.is_some() || no_wait || timeout_ms.is_some() {
+            return Err(ParseError::invalid(
+                "CurrentSaved publication accepts no --file/JSON or wait controls; it completes on this read-only binding",
+            ));
+        }
+        source = Some(ProjectSource::Saved);
+    }
     if matches!(command, Command::Batch) {
         if project.is_some() {
             return Err(ParseError::unavailable(
@@ -458,6 +540,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         input: input.unwrap_or(InputSource::Stdin),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         no_wait,
+        profile: profile.unwrap_or_default(),
+        output,
+        overwrite,
     })
 }
 
@@ -512,6 +597,8 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["attach"] => Command::Attach,
         ["project", "info"] => Command::ProjectInfo,
         ["capabilities"] => Command::Capabilities,
+        ["validate"] => Command::Validate,
+        ["publish"] => Command::Publish,
         ["asset", "list"] => Command::AssetList,
         ["document", "query"] => Command::DocumentQuery,
         ["document", "discover"] => Command::DocumentDiscover,
@@ -885,6 +972,88 @@ mod tests {
                 "{input:?}"
             );
         }
+    }
+
+    #[test]
+    fn publication_flags_are_fixed_and_source_modes_are_explicit() {
+        let local = arguments(&["--project", "Saved.cell", "validate"]).unwrap();
+        assert_eq!(local.source, ProjectSource::Saved);
+        assert_eq!(local.profile, PublicationProfile::NativeRaster);
+        let connected = arguments(&[
+            "publish",
+            "--profile",
+            "web.raster",
+            "--output",
+            "/Volumes/App/codex/Cell-editor-cli/c5a/test.cellapp",
+            "--overwrite",
+        ])
+        .unwrap();
+        assert_eq!(connected.command, Command::Publish);
+        assert_eq!(connected.profile, PublicationProfile::WebRaster);
+        assert!(connected.overwrite);
+        for input in [
+            vec!["publish"],
+            vec!["validate", "--output", "/tmp/no.cellapp"],
+            vec!["validate", "--overwrite"],
+            vec!["project", "info", "--profile", "native.raster"],
+            vec!["validate", "--profile", "pathtrace"],
+            vec![
+                "validate",
+                "--profile",
+                "web.raster",
+                "--profile",
+                "native.raster",
+            ],
+            vec!["publish", "--output", "relative.cellapp"],
+            vec![
+                "publish",
+                "--output",
+                "/tmp/a.cellapp",
+                "--output",
+                "/tmp/b.cellapp",
+            ],
+            vec![
+                "publish",
+                "--output",
+                "/tmp/a.cellapp",
+                "--overwrite",
+                "--overwrite",
+            ],
+            vec!["--project", "Saved.cell", "validate", "--file", "-"],
+            vec!["--project", "Saved.cell", "validate", "--no-wait"],
+            vec!["--project", "Saved.cell", "validate", "--timeout-ms", "0"],
+        ] {
+            assert_eq!(
+                arguments(&input).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{input:?}"
+            );
+        }
+        assert_eq!(
+            arguments(&["--project", "Saved.cell", "--source", "author", "validate"])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Unavailable
+        );
+        assert_eq!(
+            arguments(&["--project", "Saved.cell", "project", "info"])
+                .unwrap()
+                .source,
+            ProjectSource::Author,
+            "C3 read default is unchanged"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publication_output_rejects_native_non_utf8_instead_of_lossy_conversion() {
+        use std::os::unix::ffi::OsStringExt;
+        let path =
+            OsString::from_vec(b"/Volumes/App/codex/Cell-editor-cli/c5a/\xff.cellapp".to_vec());
+        let error =
+            parse([OsString::from("publish"), OsString::from("--output"), path]).unwrap_err();
+        assert_eq!(error.kind, ParseErrorKind::InvalidArguments);
+        assert!(error.message.contains("UTF-8"));
     }
 
     #[test]

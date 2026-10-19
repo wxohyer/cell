@@ -12,6 +12,14 @@ restore/reconcile 已接入原 Request/engine/receipt；语法及本阶段门禁
 [CLI C4b](../../cell_editor_cli/README.md#关闭状态与恢复选择c4b)和
 [C4b 记录](../../../docs/development/cell-editor-cli-c4b-evidence.md)。这些新增 Request 不使旧
 Bridge 子命令或 MCP 自动获得相同入口；以实际 frontend/Host 准入和原 Session 授权为准。
+C5a 增加同一 Checked Request 内的 ValidateSaved/PublishSaved，profile 与 NativeOutput
+是现有协议的 nested DTO，完整 context/PR 沿用原 engine/operation；阶段结果分别说明
+build/report 与 delivery/error/receipt，不传包字节或 private SourceEvidence。可信本地
+CurrentSaved没有wire variant。本轮真实GUI/Connected/LocalSaved包同字节与正式状态不变、
+空闲交付和旧资源候选/endpoint失败分别见
+[C5a 记录](../../../docs/development/cell-editor-cli-c5a-evidence.md)与
+[CLI 保存发布](../../cell_editor_cli/README.md#保存来源校验与发布c5a)。旧 Bridge/MCP
+工具不因 Request 增加就自动开放相同命名入口。
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
 `blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。

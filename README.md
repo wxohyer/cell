@@ -21,6 +21,10 @@ C4b 关闭、恢复与失败结果已完成本轮 macOS 验收，当前结果见
 C4c 已完成本轮macOS batch/Blueprint/UI/Scene作者等价、五视图Inspector重开与新受控GUI
 正常退出，证据及UI Canvas/空Scene/旧exit未知限制见 [C4c记录](docs/development/cell-editor-cli-c4c-evidence.md)。
 本轮不声称RuntimeUI文字、mesh或声音渲染通过，代码与记录按同一C4c独立提交交付。
+C4c实际提交为 `f75fe4baf4734e23ed059bc7c8683f1b26e5ac1b`。
+C5a已完成本轮macOS Saved-main校验、GUI空闲发布/连接Checked/LocalSaved同字节交付与
+受控正常退出，证据见 [C5a记录](docs/development/cell-editor-cli-c5a-evidence.md)。Canvas文字、
+Web浏览器与听觉未计通过；私有snapshot非验收提交，代码与记录按同C5a独立提交交付。
 
 运行 EUI 验证程序：
 

@@ -79,6 +79,7 @@
 - [Cell Editor CLI C4a 长寿命可写会话实施与验收记录](development/cell-editor-cli-c4a-evidence.md)
 - [Cell Editor CLI C4b 关闭、恢复与失败结果实施记录](development/cell-editor-cli-c4b-evidence.md)
 - [Cell Editor CLI C4c batch 与三域作者等价验收记录](development/cell-editor-cli-c4c-evidence.md)
+- [Cell Editor CLI C5a 保存来源校验与发布交付验收记录（本轮macOS完成）](development/cell-editor-cli-c5a-evidence.md)
 - [Cell Editor CLI V2 源码重审（2026-10-19）](development/cell-editor-cli-review-2026-10-19.md)
 - [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)

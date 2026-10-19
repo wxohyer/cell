@@ -18,14 +18,7 @@ use std::{
 };
 
 pub(crate) fn publication_contracts() -> cell_publish::PublishContracts<'static> {
-    cell_publish::PublishContracts {
-        builtin_catalog: crate::builtin_function_libraries::catalog(),
-        supports_function_profile:
-            crate::application_runtime_host::supports_function_release_profile,
-        authorize_builtin: |catalog, call| {
-            crate::builtin_function_libraries::authorize(catalog, call).map_err(|e| e.to_string())
-        },
-    }
+    crate::publication_service::publication_contracts()
 }
 pub(crate) async fn publish_saved_main(
     session: &dyn ProjectSessionPort,

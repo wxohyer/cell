@@ -7,12 +7,16 @@
 C2 已完成最小接入：产品会话出口、严格作者 context 与共享 transport；状态和证据单列于
 [C2 记录](cell-editor-cli-c2-evidence.md)。C3 独立只读实现与本轮 macOS 验收已完成，证据单列于
 [C3 记录](cell-editor-cli-c3-evidence.md)。C4a 长寿命可写会话已完成本轮 macOS 验收，当前结果见
-[C4a 记录](cell-editor-cli-c4a-evidence.md)；C4b 关闭/恢复已完成本轮 macOS 验收，C4c batch/三域等价继续按阶段完成，
+[C4a 记录](cell-editor-cli-c4a-evidence.md)；C4b 关闭/恢复已完成本轮 macOS 验收，
 各阶段独立验证与提交。C4b 实现、验收与限制见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；
 C4c 本轮macOS作者等价与Inspector重开门已完成：完整parity、解锁后五图、新受控GUI
 冷开/正常exit0及端点退休均已核；UI Canvas/空Scene/旧exit未知限制见
-[C4c记录](cell-editor-cli-c4c-evidence.md)，代码与记录同批独立提交；
-C5–C7 尚未实现。C1–C3 不等于双模式作者编辑完成。
+[C4c记录](cell-editor-cli-c4c-evidence.md)，已提交f75fe4ba；
+C5a在独立隔离source已完成本轮macOS Saved-main发布交付范围：原非视觉门、正确资源
+App真实GUI空闲交付/连接Checked/LocalSaved同字节与受控退出均已核，见
+[C5a记录](cell-editor-cli-c5a-evidence.md)。旧失败/计数/未知exit保留，Canvas文字/Web/听觉
+不计通过；代码与记录同批独立提交，实际身份见Git。C4c已提交f75fe4ba，私有snapshot
+非验收commit；C5b/C6仍独立进行，后续范围不在此提前标完成。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`。开始时保留已有 V2 plan、重审记录和导航改动。
@@ -174,8 +178,9 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 - C3 已完成独立 ReadOnly Host、author/saved 来源与受当前权限过滤的查询；本轮 macOS 实施与验收见 [C3 记录](cell-editor-cli-c3-evidence.md)。
 - C4a 已完成：长期可写 Session、统一 Command、保存与 Undo/Redo；实施/验收见 [C4a 记录](cell-editor-cli-c4a-evidence.md)。
 - C4b 已完成本轮范围：完整关闭/恢复与失败结果，见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；C4c已完成本轮batch/三域作者等价、五图Inspector重开与受控正常退出，见 [C4c记录](cell-editor-cli-c4c-evidence.md)。
-- C5：已有 `.cellapp` 发布、资源导入/`.cellpack` 交换与 recipe 能力接入。
-- C6：已有 Run 控制、作者冻结到 Player 的来源/授权与机器观察接入。
-- C7：CLI 安装/平台与首版完整验收。
+- C5a：本轮macOS Saved来源/GUI空闲与Connected/LocalSaved交付验收完成，旧失败及Canvas/Web/听觉限制见 [C5a记录](cell-editor-cli-c5a-evidence.md)；代码与记录独立提交，C5b/C6不因此完成。
+- C5b/C5c：资源导入/交换与Recipe按各自阶段继续，未在本C5a交付范围验收完成。
+- C6：后续接入已有Run控制、作者冻结到Player的来源/授权与机器观察，本正式树尚未完成该阶段。
+- C7：CLI安装/平台与首版完整验收仍待完成。
 
 原共享编译器、Publish、Player 的已有实现仅是依赖基础，未计入本阶段新 CLI 验收结果。

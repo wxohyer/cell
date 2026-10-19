@@ -1,6 +1,6 @@
 # Cell Editor CLI 分阶段实施计划
 
-版本：V2，2026-10-19；C4b/C4c 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价、五视图Inspector重开与受控正常退出范围**。
+版本：V2，2026-10-19；C4b/C4c 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价、五视图Inspector重开与受控正常退出范围（提交f75fe4ba）；C5a已完成本轮macOS Saved/D5/GUI交付范围，记录与代码同批独立提交**。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -188,6 +188,12 @@ prepare 不改作者权威；确认一次事务。验证一次命令失败不能
 实际保存失败、未知发布、租约冲突、恢复重开必须有回归，不能只有 happy path。
 
 ## 7. C5：资源操作、运行包与配方
+
+2026-10-20：C5a按可从C3独立推进的边界完成本轮macOS Saved-main validate/publish；
+正确资源新GUI菜单空闲交付、Connected/LocalSaved同字节与受控退出，连同原非视觉门见
+[C5a记录](cell-editor-cli-c5a-evidence.md)。旧资源panic/endpoint路径失败保留，Canvas文字/
+Web浏览器/声音不计通过；代码与记录同批独立提交，身份见Git。C4c已提交f75fe4ba，
+私有snapshot不冒充其验收commit；C5b/C6按独立范围继续，不提前标完成。
 
 只接已有产品能力，分三个子阶段，无需互相等待：
 

@@ -6,6 +6,10 @@ use cell_editor::automation::protocol::{
     AuthorContext, INSTANCE_SCHEMA_ID, MAX_RESULT_BYTES, PROTOCOL_VERSION, encode_bounded,
 };
 use cell_editor::automation::{BridgeError, Instance, Reply, Request};
+use cell_editor::{
+    publication_delivery::{self, NativeOutput},
+    publication_service::PublicationProfile,
+};
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectRevision, ProjectSessionHandle,
     ProjectStoreError, ProjectStoreProvider,
@@ -112,7 +116,7 @@ impl LocalTransport {
         let session = &binding.session;
         let mut value = match request {
             Request::Attach | Request::State => project_info(&context, &binding.canonical_path),
-            Request::Capabilities => capabilities(session)?,
+            Request::Capabilities => capabilities(session, source)?,
             Request::Catalog { query } => {
                 let page = pollster::block_on(match source {
                     ProjectSource::Author => session.query_assets(query),
@@ -175,6 +179,30 @@ impl Transport for LocalTransport {
         }
         // A token only. Admission still precedes Provider I/O in request().
         Ok(self.instance.clone())
+    }
+
+    fn local_publication(
+        &mut self,
+        profile: PublicationProfile,
+        output: Option<NativeOutput>,
+    ) -> Reply {
+        if self.source != ProjectSource::Saved {
+            return Err(BridgeError::unsupported(
+                "trusted one-shot publication requires CurrentSaved, not an author source",
+            ));
+        }
+        if let Some(output) = &output {
+            output
+                .validate()
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+        }
+        let binding = self.open()?;
+        require_read_only(&binding.session)?;
+        // The shared trusted driver captures once and owns the complete D5 /
+        // delivery lifecycle. It cannot accept a client-supplied old context.
+        let value = publication_delivery::run_current_saved(&binding.session, profile, output)?;
+        encode_bounded(&value, MAX_RESULT_BYTES)?;
+        Ok(value)
     }
 
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply {
@@ -274,7 +302,7 @@ fn check_result_source(
     Ok(())
 }
 
-fn capabilities(session: &ProjectSessionHandle) -> Reply {
+fn capabilities(session: &ProjectSessionHandle, source: ProjectSource) -> Reply {
     // These describe the actual assembled Host. Domain operation schemas and
     // validation stay owned by each registered Adapter's query/discover API.
     Ok(json!({
@@ -286,6 +314,13 @@ fn capabilities(session: &ProjectSessionHandle) -> Reply {
         "write_enabled":false,
         "strict_author_context":false,
         "query_sources":["author","saved"],
+        "current_saved_publication":{
+            "available":source==ProjectSource::Saved,
+            "profiles":["native.raster","web.raster"],
+            "project_write_enabled":false,
+            "artifact_output_enabled":source==ProjectSource::Saved,
+            "accepts_historical_context":false,
+        },
         "limits":{
             "response_bytes":MAX_RESULT_BYTES,
             "asset_query_bytes":cell_project::ASSET_QUERY_MAX_BYTES,
@@ -335,6 +370,33 @@ mod tests {
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn local_publication_rejects_author_source_and_bad_output_before_provider_open() {
+        let missing = "/Volumes/App/codex/Cell-editor-cli/c5a/no-such-local/Project.cell";
+        let mut author = LocalTransport::new(missing, ProjectSource::Author);
+        assert_eq!(
+            author
+                .local_publication(PublicationProfile::NativeRaster, None)
+                .unwrap_err()
+                .code,
+            "unsupported"
+        );
+        assert!(author.binding.is_none());
+        let mut saved = LocalTransport::new(missing, ProjectSource::Saved);
+        let output = NativeOutput {
+            path: "relative.cellapp".into(),
+            overwrite: false,
+        };
+        assert_eq!(
+            saved
+                .local_publication(PublicationProfile::NativeRaster, Some(output))
+                .unwrap_err()
+                .code,
+            "invalid_request"
+        );
+        assert!(saved.binding.is_none());
+    }
 
     /// A retained Provider binding, not a second document implementation. The
     /// fake supplies deliberately different current/saved DTOs and rejects every

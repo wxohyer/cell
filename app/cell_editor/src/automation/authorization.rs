@@ -32,6 +32,17 @@ pub(crate) fn authorize_delegation(
     project_scope: Option<&cell_permission::ScopePath>,
     writable: bool,
 ) -> bool {
+    if matches!(
+        operation,
+        "publication.validate_saved" | "publication.publish_saved"
+    ) {
+        return project_scope.is_some_and(|scope| {
+            requirements.iter().all(|requirement| {
+                scope.is_ancestor_of(&requirement.scope)
+                    && requirement.capability.as_str() == "asset.view"
+            })
+        });
+    }
     if matches!(operation, "editor.ui.observe" | "editor.ui.select_node") {
         return project_scope.is_some_and(|scope| {
             requirements.iter().all(|requirement| {

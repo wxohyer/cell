@@ -288,9 +288,36 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         assets: &[AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<(), crate::ProjectSessionPortError> {
+        self.authorize_asset_views_from(principal, project, assets, expected_revision, false)
+    }
+
+    /// Current-principal/policy project.view plus the same asset authorization as
+    /// author views, with existence from this Session's last-published root.
+    pub fn authorize_saved_publication_asset_views(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        assets: &[AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        self.authorize_asset_views_from(principal, project, assets, expected_revision, true)
+    }
+
+    fn authorize_asset_views_from(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        assets: &[AssetId],
+        expected_revision: ProjectRevision,
+        saved: bool,
+    ) -> Result<(), crate::ProjectSessionPortError> {
         use crate::{ProjectSessionErrorCode as Code, ProjectSessionPortError};
-        let fail =
-            |code, message| ProjectSessionPortError::new(code, "authorize asset views", message);
+        let operation = if saved {
+            "authorize saved publication asset views"
+        } else {
+            "authorize asset views"
+        };
+        let fail = |code, message| ProjectSessionPortError::new(code, operation, message);
         if project != self.state.catalog.project_id {
             return Err(fail(
                 Code::InvalidTarget,
@@ -325,33 +352,53 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
+        let check_policy_budget = || {
+            if assets
+                .len()
+                .checked_add(usize::from(saved))
+                .and_then(|checks| checks.checked_mul(self.state.catalog.policies.rules().count()))
+                .is_none_or(|checks| checks > MAX_POLICY_CHECKS)
+            {
+                return Err(fail(
+                    Code::BudgetExceeded,
+                    "asset authorization policy evaluation exceeds budget",
+                ));
+            }
+            Ok(())
+        };
+        if saved {
+            check_policy_budget()?;
+            bounded_json(&self.state.catalog.policies, MAX_POLICY_BYTES).map_err(|error| {
+                ProjectSessionPortError::from_command(operation, error.code, error.message)
+            })?;
+            // Saved publication includes Project metadata as well as asset bodies.
+            // Match its authoritative snapshot requirement before disclosing even
+            // the existence of a source, using CURRENT policy rather than Saved grants.
+            crate::external_plan::authorize(&self.state, principal, "project.view", None).map_err(
+                |error| ProjectSessionPortError::from_command(operation, error.code, error.message),
+            )?;
+        }
+        let catalog = if saved {
+            &self.saved_publication_state().catalog
+        } else {
+            &self.state.catalog
+        };
         if assets
             .iter()
-            .any(|asset| !self.state.catalog.assets.contains_key(asset))
+            .any(|asset| !catalog.assets.contains_key(asset))
         {
             return Err(fail(
                 Code::NotFound,
                 "asset authorization group contains an unknown or retired asset",
             ));
         }
-        if assets
-            .len()
-            .checked_mul(self.state.catalog.policies.rules().count())
-            .is_none_or(|checks| checks > MAX_POLICY_CHECKS)
-        {
-            return Err(fail(
-                Code::BudgetExceeded,
-                "asset authorization policy evaluation exceeds budget",
-            ));
+        if !saved {
+            check_policy_budget()?;
         }
         for asset in assets {
             crate::external_plan::authorize(&self.state, principal, "asset.view", Some(asset))
                 .map_err(|error| {
-                    ProjectSessionPortError::from_command(
-                        "authorize asset views",
-                        error.code,
-                        error.message,
-                    )
+                    ProjectSessionPortError::from_command(operation, error.code, error.message)
                 })?;
         }
         Ok(())

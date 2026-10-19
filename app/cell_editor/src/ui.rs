@@ -3564,20 +3564,41 @@ impl EuiApplication for CellEditor {
     }
 
     fn can_close_host_window(&mut self) -> bool {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        if let Some(automation) = &mut self.automation {
+            automation.set_accepting_requests(false);
+        }
         self.pump_automation();
-        if self.project_controller.has_pending_operation()
+        self.project_controller.cancel_runtime_export_for_close();
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        let engine_drained = self.automation.as_ref().is_none_or(|automation| {
+            automation.close_is_drained() && !automation.has_unresolved_project_results()
+        });
+        #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+        let engine_drained = true;
+        let ready = if !engine_drained
+            || self.project_controller.has_pending_operation()
             || self.project_controller.recent_projects_pending()
         {
             self.apply_project_outcome(crate::scene_ui::status(
-                "项目操作或最近项目记录仍在保存，请完成后再退出",
+                "项目操作、发布交付或原请求回执仍未完成，请完成后再退出",
             ));
-            return false;
-        }
-        if self.project_settings.dirty() {
+            false
+        } else if self.project_settings.dirty() {
             self.protect_settings_exit();
-            return false;
+            false
+        } else {
+            true
+        };
+        if !ready {
+            // A refused close is not a persistent pause. Original work continues,
+            // and clients can resolve/save/query it through the same service.
+            #[cfg(all(unix, not(target_arch = "wasm32")))]
+            if let Some(automation) = &mut self.automation {
+                automation.set_accepting_requests(true);
+            }
         }
-        true
+        ready
     }
 
     fn service_host_work(&mut self) -> bool {
@@ -3586,6 +3607,7 @@ impl EuiApplication for CellEditor {
         #[cfg(not(feature = "pathtrace"))]
         let trace_changed = false;
         let project_changed = self.pump_automation();
+        let publication_changed = self.service_export_files();
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
         let prepared = self.service_application_run_preparation();
@@ -3598,6 +3620,7 @@ impl EuiApplication for CellEditor {
         // An accepted, due diagnostic projection can separately request a normal
         // UI frame; ordinary Console traffic keeps its previous scheduling.
         project_changed
+            || publication_changed
             || prepared
             || breakpoints_changed
             || breakpoint_canvas_changed
@@ -4146,34 +4169,7 @@ impl EuiApplication for CellEditor {
             };
             self.apply_project_outcome(outcome);
         }
-        if let Some(result) = self.package_picker.poll() {
-            use crate::resource_package_picker::PackageFileResult;
-            let outcome = match result {
-                Ok(PackageFileResult::Import(Some(selected))) => {
-                    self.project_controller.import_resource_package(selected)
-                }
-                Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
-                Ok(PackageFileResult::Saved(true)) => {
-                    crate::scene_ui::status(if cfg!(target_arch = "wasm32") {
-                        "已请求浏览器下载资源包"
-                    } else {
-                        "资源包已保存到项目外"
-                    })
-                }
-                Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
-                Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
-                    if cfg!(target_arch = "wasm32") {
-                        "已请求浏览器下载 .cellapp 已发布项目"
-                    } else {
-                        ".cellapp 已发布项目已保存，可使用 Cell 运行器打开"
-                    }
-                } else {
-                    "已取消保存已发布项目"
-                }),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
+        self.poll_package_file_result();
         if let Some(result) = self.gaussian_picker.poll() {
             let outcome = match result {
                 Ok(Some(mut selected)) => {
@@ -5050,7 +5046,7 @@ impl EuiApplication for CellEditor {
         // This turn can receive a completed export after update's earlier poll.
         // Handoff only after the final normal-frame receipt consumer, without
         // keeping an extra redraw/pending gate alive while content is suspended.
-        self.handoff_ready_exports();
+        changed |= self.service_export_files();
         changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
@@ -5141,17 +5137,91 @@ impl EuiApplication for CellEditor {
 }
 
 impl CellEditor {
-    fn handoff_ready_exports(&mut self) {
+    fn poll_package_file_result(&mut self) -> bool {
+        if let Some(result) = self.package_picker.poll() {
+            use crate::resource_package_picker::PackageFileResult;
+            let outcome = match result {
+                Ok(PackageFileResult::Import(Some(selected))) => {
+                    self.project_controller.import_resource_package(selected)
+                }
+                Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
+                Ok(PackageFileResult::Saved(true)) => {
+                    crate::scene_ui::status(if cfg!(target_arch = "wasm32") {
+                        "已请求浏览器下载资源包"
+                    } else {
+                        "资源包已保存到项目外"
+                    })
+                }
+                Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
+                #[cfg(not(target_arch = "wasm32"))]
+                Ok(PackageFileResult::RuntimeSelected(selected)) => self
+                    .project_controller
+                    .select_runtime_export_output(selected),
+                Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
+                    if cfg!(target_arch = "wasm32") {
+                        "已请求浏览器下载 .cellapp 已发布项目"
+                    } else {
+                        ".cellapp 已发布项目已保存，可使用 Cell 运行器打开"
+                    }
+                } else {
+                    "已取消保存已发布项目"
+                }),
+                Err(error) => {
+                    self.project_controller.cancel_runtime_export_selection();
+                    crate::scene_ui::status(error)
+                }
+            };
+            self.apply_project_outcome(outcome);
+            return true;
+        }
+        false
+    }
+
+    fn service_export_files(&mut self) -> bool {
+        let mut changed = false;
+        // A synchronous Native choice can finish in this same service turn;
+        // consume it and start the original write without requiring a UI frame.
+        for _ in 0..2 {
+            changed |= self.poll_package_file_result();
+            changed |= self.handoff_ready_exports();
+        }
+        changed
+    }
+    fn handoff_ready_exports(&mut self) -> bool {
+        let mut changed = false;
         if !self.package_picker.is_pending()
             && let Some(bytes) = self.project_controller.take_package_export()
         {
             self.package_picker.save(bytes);
+            changed = true;
         }
-        if !self.package_picker.is_pending()
-            && let Some(bytes) = self.project_controller.take_runtime_export()
-        {
-            self.package_picker.save_runtime(bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(outcome) = self.project_controller.service_runtime_export_delivery() {
+            self.apply_project_outcome(outcome);
+            changed = true;
         }
+        if !self.package_picker.is_pending() {
+            match self.project_controller.runtime_export_needs_selection() {
+                Ok(true) => {
+                    changed = true;
+                    self.project_controller.runtime_export_selection_started();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.package_picker.choose_runtime_output();
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(bytes) = self.project_controller.take_runtime_export_for_browser() {
+                        self.package_picker.save_runtime(bytes);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    changed = true;
+                    self.apply_project_outcome(crate::scene_ui::status(format!(
+                        "运行包已构建；原来源已失效，未交付：{error}"
+                    )));
+                }
+            }
+        }
+        changed
     }
 }
 

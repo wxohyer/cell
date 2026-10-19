@@ -7,10 +7,14 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
-C2 连接写包括 prepare/apply、保存与 Undo/Redo；独立项目会话、完整 MCP 和运行控制尚未开放。
-CLI 复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine。
+C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
+[C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+C2 连接写包括 prepare/apply、保存与 Undo/Redo；独立可写会话、完整 MCP 和运行控制尚未开放。
+连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
+经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
-当前依赖会包含 Editor 的 GUI/渲染依赖，但执行本阶段查询不会启动 Editor 窗口或另开项目。
+当前依赖会包含 Editor 的 GUI/渲染依赖。连接查询使用已有项目；独立查询只读打开明确项目，
+两者均不启动 Editor 窗口、GPU device 或音频设备。
 
 ## 构建与连接
 
@@ -36,6 +40,50 @@ cell_editor_cli --instance INSTANCE_ID --json capabilities
 当前连接传输依赖 Native Unix 平台；缺少该传输的平台返回不支持。`--help` 和 `--version`
 不连接 Host。
 
+## 独立只读项目（C3）
+
+`--project PATH` 经 `DesktopProjectStoreProvider` 以 ReadOnly 打开项目，并复用
+`cell_editor::session_api::configure_product_session` 的领域 Adapter 和 main 入口政策。
+每次 CLI 调用独立打开、读取完整有界结果并释放 Session；无需运行 GUI。
+
+```bash
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c3/qa/Saved.cell --json project info
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c3/qa/Saved.cell --json capabilities
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c3/qa/Saved.cell --source saved --json asset list --file /Volumes/App/codex/Cell-editor-cli/c3/requests/catalog.json
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c3/qa/Saved.cell --source author --json document query --file /Volumes/App/codex/Cell-editor-cli/c3/requests/query.json
+```
+
+`--project` 与 `--instance` 互斥；`--source author|saved` 仅用于 `--project`，默认 `author`。
+不提供 `--access`、`--author-mode` 或自报 Principal 的参数。Host 查询成功对象增加
+`host_kind:"headless_read_only"`、`access:"read_only"`、`author_mode:"read_only"`、
+`source:"author"|"saved"` 和同形 `context`；后者绑定本次 Host/Session 身份、项目、
+Published Revision 与可空 author cursor，不能跨 CLI 调用当作仍存活的会话使用。
+`project info` 返回本次项目身份/Revision、授权后规范化路径及来源，不返回 GUI 状态或完整内部 Manifest/Catalog。
+UTF-8 路径的 `canonical_path` 为字符串；Native 非 UTF-8 路径返回 `canonical_path:null`、
+`canonical_path_display` 和 `canonical_path_display_only:true`。后两项仅供显示，不能作为无损
+路径输入；Host 始终用原生 PathBuf 选择并复核真实项目。
+
+| 来源 | 读取语义 |
+| --- | --- |
+| `author` | 独立 Session 当前确认的作者视图，可包含正式 Provider 保留/恢复的 retained author root；看不到另一 GUI 尚未落盘的内存尾部或交互 Draft |
+| `saved` | 最后 Published 根的 metadata、main 和确切资源版本；未保存的改名、移动、新建、删除和入口变化不进入结果 |
+
+资产列表、document query/discover 与 entrypoint 复用原 typed 查询格式；document query
+读取所选文档时执行原 Adapter 的正文、引用、领域关系及存储对象完整性校验，范围限于该读取，
+不代表整个项目或发布包已通过验证。C3 不新增 publish/validate 命令。能力以实际 Host 返回为准，ReadOnly
+不会因已装配领域写能力而授权写入；本地领域结果不公开可执行作者 operations/affordances。
+saved 投影经过当前 Principal/策略过滤与有界分页，
+领域正文也通过正式 Session/Adapter 校验，不直接解析 Content 或外露受信任 Catalog。
+每次读取前后复核同一来源、Published Revision 与 author cursor；冲突/权限变化明确失败。
+后续分页须保留原查询基线，不能把跨版本页面拼成同一次快照。
+
+独立模式的 `attach` 确认本次只读绑定，并支持状态、能力、资产/领域/入口查询；`instances`
+仍用于连接实例发现，不接受 `--project`。checked prepare/apply、保存、历史、
+operation、运行、视图和项目生命周期均返回 Unsupported（退出码 5）；CLI 在项目打开前
+拒绝不支持的请求，raw `request` 不能绕过。`--session`、`session serve` 与独立写入属于 C4。
+只读 Host 不抢占现有 writer lease，不隐式保存或丢弃 retained 作者状态；实际并行读取、来源
+隔离与文件不变证据见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+
 ## 读取与回执命令
 
 | 命令 | 请求与结果 |
@@ -52,7 +100,8 @@ cell_editor_cli --instance INSTANCE_ID --json capabilities
 | `operation wait OPERATION_ID` | 在给定期限内等待原 operation，不重发原请求 |
 | `request` | 接收原 typed Request JSON，仅接纳读取或严格 checked 作者请求 |
 
-`capabilities` 描述的是连接 Host 的能力，其中可能包括写入和运行工具。
+连接模式的 `capabilities` 描述选定 Host 的能力，其中可能包括写入和运行工具；独立模式只声明
+本地只读 Host 实际可用的集合。
 读取集合为 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
 `Entrypoint`、`Operation`；写入只接纳下节列出的 checked 作者请求。Host 声明其它能力不代表 CLI 已开放它。
 权限仍由原 Host/Session 决定，查询结果不会绕过当前项目权限。
@@ -117,8 +166,8 @@ Host 校验原 startup、Session generation、ProjectId、published revision、a
 CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果。
 
 项目打开/创建、运行/视图控制、operation ack，以及完整 MCP 仍在连接前拒绝，raw `request`
-无法绕过。`--project`、`--session`、`session serve` 和 `headless` 属于 C3/C4，当前不隐式
-创建或接管会话。
+无法绕过。`--project` 仅提供上节 C3 的单次只读入口；`--session`、`session serve` 和
+`headless` 未开放，当前不隐式创建或接管可写会话。
 
 ## 等待、输出与退出码
 
@@ -162,7 +211,8 @@ C1 需同时验证参数/输入预算/白名单、真实 binary 的 stdout/退�
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)，不以本 README 的命令示例代替验收。
 
 C2 的严格 context、分类准入与真实连接写验收见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
-C3 独立只读、C4 双模式长会话/恢复/关闭仍属后续工作。
+C3 独立只读实现与验收状态见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)，
+不以本 README 的接口说明推导已通过测试。C4 双模式长会话/恢复/关闭仍属后续工作。
 `.cellapp` 发布与作者运行复用已有 Publish/Player；已发布包仍使用
 [`cell`](../cell/README.md) 的检查和运行入口。配方渲染仍遵守
 [专用 CLI](../cell_editor/docs/render-recipe-cli.md)的 GPU、预算和输出合同。

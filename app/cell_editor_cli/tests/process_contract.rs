@@ -60,12 +60,14 @@ fn unsupported_modes_and_legacy_aliases_fail_before_connecting() {
         assert_eq!(run(&["--json", command], b"").0, 5, "{command}");
     }
     assert_eq!(run(&["--json", "session", "serve", "--write"], b"").0, 5);
-    for selector in ["--project", "--session"] {
-        assert_eq!(
-            run(&["--json", selector, "unavailable", "project", "info"], b"").0,
-            5
-        );
-    }
+    assert_eq!(
+        run(
+            &["--json", "--session", "unavailable", "project", "info"],
+            b""
+        )
+        .0,
+        5
+    );
 }
 
 #[test]
@@ -124,7 +126,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c2/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c3/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -156,4 +158,46 @@ fn strict_author_commands_require_context_before_connecting() {
     ] {
         assert_eq!(run(&args, br#"{}"#).0, 2, "{args:?}");
     }
+}
+
+#[test]
+fn independent_input_and_capability_rejections_precede_project_open() {
+    // This deliberately absent path would fail a provider open. Input/schema and
+    // unsupported capabilities must instead produce their own precise failure.
+    let missing = "/Volumes/App/codex/Cell-editor-cli/c3/no-such-project/Project.cell";
+    for (input, expected) in [
+        (r#"{"method":"state","extra":true}"#, 2),
+        (r#"{"method":"state","method":"state"}"#, 2),
+        (r#"{"method":"operation","operation":"old-operation"}"#, 5),
+        (
+            r#"{"method":"checked","expected_context":{"host_startup":"observed","session_generation":1,"project":"project:01a13a2a-0917-75e0-9d36-729bae92ca15","published_revision":0,"author_cursor":null},"request":{"method":"save_all","expected_revision":0}}"#,
+            5,
+        ),
+        (
+            r#"{"method":"preview_observe","expected_generation":null}"#,
+            5,
+        ),
+    ] {
+        let (exit, value, _) = run(
+            &["--json", "--project", missing, "request"],
+            input.as_bytes(),
+        );
+        assert_eq!(exit, expected, "{input}: {value}");
+    }
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                missing,
+                "operation",
+                "get",
+                "old-operation"
+            ],
+            b""
+        )
+        .0,
+        5
+    );
+    assert_eq!(run(&["--json", "--project", missing, "--help"], b"").0, 0);
 }

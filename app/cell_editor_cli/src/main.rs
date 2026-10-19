@@ -1,5 +1,7 @@
 use cell_editor::automation::BridgeError;
-use cell_editor_cli::{args, backend::NativeTransport, output, run_with_transport};
+use cell_editor_cli::{
+    args, backend::NativeTransport, local::LocalTransport, output, run_with_transport,
+};
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -9,10 +11,16 @@ fn main() -> std::process::ExitCode {
     let (outcome, json_output) = match args::parse(arguments) {
         Ok(args) => {
             let json_output = args.json;
-            (
-                run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport),
-                json_output,
-            )
+            let outcome = match args.project.clone() {
+                Some(path) => {
+                    let mut local = LocalTransport::new(path, args.source);
+                    run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
+                }
+                None => {
+                    run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)
+                }
+            };
+            (outcome, json_output)
         }
         Err(error) => {
             let exit_code = error.kind.exit_code() as u8;

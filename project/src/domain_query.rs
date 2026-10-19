@@ -279,6 +279,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     Ok(image)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn query<S: AsyncStorage>(
     storage: &S,
@@ -288,6 +289,73 @@ pub(crate) async fn query<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
+) -> Result<ProjectDomainView, ProjectCommandError> {
+    query_in(
+        storage, state, revision, mode, principal, adapters, request, false, None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn query_at_head<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    source_head: Option<BlobId>,
+) -> Result<ProjectDomainView, ProjectCommandError> {
+    query_in(
+        storage,
+        state,
+        revision,
+        mode,
+        principal,
+        adapters,
+        request,
+        false,
+        source_head,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn query_saved<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    source_head: Option<BlobId>,
+) -> Result<ProjectDomainView, ProjectCommandError> {
+    query_in(
+        storage,
+        state,
+        revision,
+        ProjectAccessMode::ReadOnly,
+        principal,
+        adapters,
+        request,
+        true,
+        source_head,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn query_in<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    saved: bool,
+    source_head: Option<BlobId>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     if request.schema_version != SEMANTIC_SCHEMA_VERSION {
         return Err(error(
@@ -377,11 +445,17 @@ pub(crate) async fn query<S: AsyncStorage>(
         &serde_json::to_vec(&(
             state.catalog.project_id,
             asset.id,
+            saved,
+            source_head,
             revision,
             document_revision,
             BlobId::for_bytes(&bytes),
             sources.query_fingerprint()?,
             principal,
+            BlobId::for_bytes(&crate::history::bounded_json(
+                &state.catalog.policies,
+                4 * 1024 * 1024,
+            )?),
             mode,
             &filter,
         ))

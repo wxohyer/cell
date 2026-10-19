@@ -72,9 +72,10 @@
 
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
-- [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2 已完成）](development/cell-editor-cli-plan.md)
+- [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2/C3 已完成各自范围）](development/cell-editor-cli-plan.md)
 - [Cell Editor CLI 实施记录](development/cell-editor-cli-progress.md)
 - [Cell Editor CLI C2 接入与验收记录](development/cell-editor-cli-c2-evidence.md)
+- [Cell Editor CLI C3 独立只读接入与验收记录](development/cell-editor-cli-c3-evidence.md)
 - [Cell Editor CLI V2 源码重审（2026-10-19）](development/cell-editor-cli-review-2026-10-19.md)
 - [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)

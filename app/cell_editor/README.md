@@ -1018,7 +1018,9 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 原 operation 观察。C2 已完成同一 Session 的严格 context prepare/apply、保存和 Undo/Redo 接入，
 最小共享出口、协议升级与实际结果见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
 完整历史见[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)。
-独立无窗口作者会话仍属于 C3/C4，继续共用 Command/ProjectSession 并复用
+C3 独立只读 Host 增加 author/saved 查询，经正式 Provider 和同一产品 Session 装配，不初始化
+窗口/GPU；本轮验收状态见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+独立可写会话仍属于 C4，继续共用 Command/ProjectSession 并复用
 现有 Publish/Player；本项目不扩展为 GUI/运行器整体重构。历史设计和新源码差异分别见
 [架构基线](../../docs/architecture/cell-editor-cli.md)与[重审记录](../../docs/development/cell-editor-cli-review-2026-10-19.md)。
 Native 和 Web 共用工具层、现有入口走查与 WebMCP 的待审阅范围见

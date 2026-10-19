@@ -297,16 +297,21 @@ fn asset_query_response_scan_and_policy_work_budgets_are_bounded() {
         s.state.catalog.assets.get_mut(&first).unwrap().display_name =
             "\n".repeat(ASSET_QUERY_MAX_BYTES);
         assert_eq!(
-            s.asset_page(&p, &q).unwrap_err().code,
+            s.asset_page(&p, &q, false).unwrap_err().code,
             ProjectErrorCode::BudgetExceeded
         );
         // Unauthorized oversized names never get encoded or returned.
         let stranger = PrincipalContext::new(ids.generate());
-        assert!(s.asset_page(&stranger, &q).unwrap().assets.is_empty());
+        assert!(
+            s.asset_page(&stranger, &q, false)
+                .unwrap()
+                .assets
+                .is_empty()
+        );
         for record in s.state.catalog.assets.values_mut() {
             record.display_name = "x".repeat(ASSET_QUERY_MAX_BYTES / 2 + 1);
         }
-        let first_page = s.asset_page(&p, &q).unwrap();
+        let first_page = s.asset_page(&p, &q, false).unwrap();
         assert_eq!(first_page.assets.len(), 1);
         assert!(first_page.next_cursor.is_some());
         assert!(serde_json::to_vec(&first_page).unwrap().len() <= ASSET_QUERY_MAX_BYTES);
@@ -317,6 +322,7 @@ fn asset_query_response_scan_and_policy_work_budgets_are_bounded() {
                     cursor: first_page.next_cursor,
                     ..q.clone()
                 },
+                false,
             )
             .unwrap();
         assert_eq!(second_page.assets.len(), 1);
@@ -333,7 +339,7 @@ fn asset_query_response_scan_and_policy_work_budgets_are_bounded() {
             s.state.catalog.assets.insert(id, record);
         }
         assert_eq!(
-            s.asset_page(&stranger, &q).unwrap_err().code,
+            s.asset_page(&stranger, &q, false).unwrap_err().code,
             ProjectErrorCode::BudgetExceeded
         );
         // Below the asset-count limit, the product of scan and policy work is bounded too.
@@ -354,7 +360,7 @@ fn asset_query_response_scan_and_policy_work_budgets_are_bounded() {
                 .unwrap();
         }
         assert_eq!(
-            s.asset_page(&stranger, &q).unwrap_err().code,
+            s.asset_page(&stranger, &q, false).unwrap_err().code,
             ProjectErrorCode::BudgetExceeded
         );
     });
@@ -860,5 +866,130 @@ fn metadata_batch_checks_policy_work_budget_before_evaluating_first_denied_asset
         );
         assert!(s.storage.reads.lock().unwrap().is_empty());
         assert_eq!(s.state, before);
+    });
+}
+
+#[test]
+fn readonly_asset_pages_continue_across_fresh_sessions_and_reject_cross_source_cursors() {
+    pollster::block_on(async {
+        let (s, principal, ids) = fixture(5).await;
+        let first = ProjectResourceSession::open(
+            crate::staging::BorrowedStorage(&s.storage),
+            ProjectAccessMode::ReadOnly,
+            ids.clone(),
+            db::HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        let second = ProjectResourceSession::open(
+            crate::staging::BorrowedStorage(&s.storage),
+            ProjectAccessMode::ReadOnly,
+            ids,
+            db::HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert_ne!(first.edit_session, second.edit_session);
+        for saved in [false, true] {
+            let mut query = ProjectAssetQuery::new(first.state.catalog.project_id);
+            query.limit = 2;
+            let page = if saved {
+                first.query_saved_assets(&principal, &query).await
+            } else {
+                first.query_assets(&principal, &query).await
+            }
+            .unwrap();
+            let expected = page.assets.last().unwrap().asset;
+            query.cursor = page.next_cursor;
+            assert!(query.cursor.is_some());
+            let continued = if saved {
+                second.query_saved_assets(&principal, &query).await
+            } else {
+                second.query_assets(&principal, &query).await
+            }
+            .unwrap();
+            assert_eq!(continued.assets.len(), 2);
+            assert!(continued.assets[0].asset > expected);
+            let cross = if saved {
+                second.query_assets(&principal, &query).await
+            } else {
+                second.query_saved_assets(&principal, &query).await
+            }
+            .unwrap_err();
+            assert_eq!(cross.code, ProjectErrorCode::RevisionConflict);
+        }
+    });
+}
+
+#[test]
+fn saved_asset_pages_filter_current_policy_and_expire_revoked_policy_cursors() {
+    pollster::block_on(async {
+        let (mut s, principal, mut ids) = fixture(5).await;
+        let mut query = request(&s);
+        query.limit = 1;
+        let first = s.query_saved_assets(&principal, &query).await.unwrap();
+        let denied = *s.state.catalog.assets.keys().nth(1).unwrap();
+        // Preserve a saved Allow root while current session policy is revoked.
+        s.published_state = Some(s.state.clone());
+        s.state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&s.state.catalog, denied).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        query.cursor = first.next_cursor;
+        assert_eq!(
+            s.query_saved_assets(&principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        query.cursor = None;
+        let state = s.state.clone();
+        let published = s.published_state.clone();
+        let before_head = head(&s);
+        let history = s.history_state();
+        let mut visible = Vec::new();
+        loop {
+            let page = s.query_saved_assets(&principal, &query).await.unwrap();
+            assert!(
+                !serde_json::to_string(&page)
+                    .unwrap()
+                    .contains(&denied.to_string())
+            );
+            visible.extend(page.assets.into_iter().map(|entry| entry.asset));
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(visible.len(), 4);
+        assert!(!visible.contains(&denied));
+        assert_eq!(s.state, state);
+        assert_eq!(s.published_state, published);
+        assert_eq!(s.history_state(), history);
+        assert_eq!(head(&s), before_head);
+        query.limit = 0;
+        assert_eq!(
+            s.query_saved_assets(&principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::BudgetExceeded
+        );
+        query.limit = ASSET_QUERY_MAX_LIMIT + 1;
+        assert_eq!(
+            s.query_saved_assets(&principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::BudgetExceeded
+        );
     });
 }

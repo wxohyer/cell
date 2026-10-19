@@ -152,6 +152,88 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(view)
     }
 
+    /// Published entrypoint and metadata remain stable across accepted author edits.
+    /// Current permissions are checked before exposing the saved target identity.
+    pub async fn query_saved_entrypoint(
+        &self,
+        principal: &PrincipalContext,
+        query: &ProjectEntrypointQuery,
+    ) -> Result<ProjectEntrypointView, ProjectCommandError> {
+        crate::transaction::validate_entrypoint_role(&query.role)?;
+        if query.project != self.state.catalog.project_id {
+            return Err(error(
+                ProjectErrorCode::InvalidTarget,
+                "entrypoint project mismatch",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "project.view", None)?;
+        if query.expected_revision != self.revision {
+            return Err(error(
+                ProjectErrorCode::RevisionConflict,
+                "entrypoint project revision changed",
+            ));
+        }
+        if self.recovery_required {
+            return Err(error(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before saved entrypoint query",
+            ));
+        }
+        self.authoritative_receipt(None).await.map_err(|_| {
+            error(
+                ProjectErrorCode::RevisionConflict,
+                "saved entrypoint Head changed",
+            )
+        })?;
+        let saved = self.saved_publication_state();
+        let entry = match saved.entrypoints.get(&query.role) {
+            Some(asset) => {
+                crate::external_plan::authorize(&self.state, principal, "asset.view", Some(*asset))
+                    .map_err(|cause| {
+                        error(
+                            cause.code,
+                            "entrypoint target is unavailable or not authorized",
+                        )
+                    })?;
+                let record = saved.catalog.assets.get(asset).ok_or_else(|| {
+                    error(
+                        ProjectErrorCode::TargetNotFound,
+                        "saved entrypoint target unavailable",
+                    )
+                })?;
+                // Check borrowed data before cloning potentially untrusted metadata.
+                asset_query::bounded_json(
+                    &(&record.kind, &record.display_name, &record.path),
+                    asset_query::ASSET_QUERY_MAX_BYTES - 4096,
+                )?;
+                Some(AuthorizedAssetEntry {
+                    asset: *asset,
+                    kind: record.kind.clone(),
+                    display_name: record.display_name.clone(),
+                    relative_path: record.path.clone(),
+                    saved_revision: record.current_revision,
+                })
+            }
+            None => None,
+        };
+        let view = ProjectEntrypointView {
+            project: query.project,
+            project_revision: self.revision,
+            policy_generation: self.entrypoint_policy_generation,
+            role: query.role.clone(),
+            entry,
+            policy: self.entrypoint_policies.get(&query.role).cloned(),
+        };
+        asset_query::bounded_json(&view, asset_query::ASSET_QUERY_MAX_BYTES)?;
+        self.authoritative_receipt(None).await.map_err(|_| {
+            error(
+                ProjectErrorCode::RevisionConflict,
+                "saved entrypoint Head changed",
+            )
+        })?;
+        Ok(view)
+    }
+
     pub(super) fn validate_entrypoint_target(
         &self,
         role: &str,

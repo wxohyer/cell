@@ -7,10 +7,10 @@ use std::path::PathBuf;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
-pub const HELP: &str = "Cell Editor CLI — connect to an existing GUI session
+pub const HELP: &str = "Cell Editor CLI — connect to a GUI or read an independent project
 
 Usage:
-  cell_editor_cli [--json] [--instance ID] COMMAND [OPTIONS]
+  cell_editor_cli [--json] [--instance ID | --project PATH [--source author|saved]] COMMAND [OPTIONS]
 
 Commands:
   instances                  List running Editor instances
@@ -37,17 +37,23 @@ Commands:
 Options (separate option and value with a space):
   --json                     Structured output; logs remain on stderr
   --instance ID              Select an exact Editor startup ID
+  --project PATH             Open a native project read-only, without a GUI
+  --source author|saved      Project source (default: author); requires --project
   --file PATH                JSON input file; '-' means stdin (default)
   --timeout-ms N             Wait budget, 0..30000 ms (default: 30000)
   --no-wait                  Return the original operation receipt without waiting
 
---json and --instance may appear before or after the command. --file and
+--json, --instance, --project and --source may appear before or after the command. --file and
 --no-wait are available only for JSON-input commands. --timeout-ms is available
 for those commands or operation wait, and cannot be combined with --no-wait.
-Input paths retain the operating system's native path encoding.
+Project and input paths retain the operating system's native path encoding.
 
-C2 does not open projects or start a headless service. --project, --session,
-session serve, preview perform, and MCP are not available. Authoring commands
+C3 --project reads only: attach, project info, capabilities, asset list, domain
+query/discover (query validates the selected document), and entrypoint. It opens a ReadOnly
+Session lazily, after strict input validation. --source author reads current
+author documents; saved reads the saved publication. Local authoring and operation
+commands, --session, session serve, preview perform, and MCP are unavailable.
+Connected authoring commands
 require the original query context and a Host declaring strict_author_context.
 Prepare/save/history retain the original expected_revision field. Apply takes
 {expected_context} with HANDLE, or {prepared,expected_context} without HANDLE.
@@ -61,10 +67,19 @@ with a pending receipt returns the undetermined-result exit code (7).
 pub struct CliArgs {
     pub json: bool,
     pub instance: Option<String>,
+    pub project: Option<PathBuf>,
+    pub source: ProjectSource,
     pub command: Command,
     pub input: InputSource,
     pub timeout_ms: u64,
     pub no_wait: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProjectSource {
+    #[default]
+    Author,
+    Saved,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -173,6 +188,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut args = args.into_iter();
     let mut json = false;
     let mut instance = None;
+    let mut project = None;
+    let mut source = None;
     let mut input = None;
     let mut timeout_ms = None;
     let mut no_wait = false;
@@ -188,6 +205,22 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                     return Err(ParseError::invalid("--instance may be specified only once"));
                 }
                 instance = Some(text_value(&mut args, "--instance")?);
+            }
+            Some("--project") => {
+                if project.is_some() {
+                    return Err(ParseError::invalid("--project may be specified only once"));
+                }
+                project = Some(PathBuf::from(option_value(&mut args, "--project", false)?));
+            }
+            Some("--source") => {
+                if source.is_some() {
+                    return Err(ParseError::invalid("--source may be specified only once"));
+                }
+                source = Some(match text_value(&mut args, "--source")?.as_str() {
+                    "author" => ProjectSource::Author,
+                    "saved" => ProjectSource::Saved,
+                    _ => return Err(ParseError::invalid("--source requires author or saved")),
+                });
             }
             Some("--file") => {
                 if input.is_some() {
@@ -225,14 +258,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             Some("--no-wait") => set_flag(&mut no_wait, "--no-wait")?,
             Some("--help" | "-h") => set_flag(&mut help, "--help")?,
             Some("--version" | "-V") => set_flag(&mut version, "--version")?,
-            Some("--project" | "--session") => {
+            Some("--session") => {
                 return Err(ParseError::unavailable(
-                    "C2 only connects to a running GUI with --instance; --project and --session are not available",
+                    "--session requires C4; use --instance for a GUI or --project for an independent read",
                 ));
             }
-            Some(value) if value.starts_with("--project=") || value.starts_with("--session=") => {
+            Some(value) if value.starts_with("--session=") => {
                 return Err(ParseError::unavailable(
-                    "C2 does not open projects or connect to headless sessions",
+                    "--session requires C4; headless session connections are not available",
                 ));
             }
             _ if arg.as_encoded_bytes().starts_with(b"-") => {
@@ -300,20 +333,33 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             "--no-wait and --timeout-ms cannot be combined",
         ));
     }
+    if instance.is_some() && project.is_some() {
+        return Err(ParseError::invalid(
+            "--instance and --project are mutually exclusive",
+        ));
+    }
+    if source.is_some() && project.is_none() {
+        return Err(ParseError::invalid("--source requires --project"));
+    }
+    if project.is_some() && matches!(command, Command::Instances) {
+        return Err(ParseError::invalid("instances does not accept --project"));
+    }
     if instance.is_some() && matches!(command, Command::Instances) {
         return Err(ParseError::invalid(
             "instances lists all instances and does not accept --instance",
         ));
     }
-    if words.is_empty() && !help && !version && instance.is_some() {
+    if words.is_empty() && !help && !version && (instance.is_some() || project.is_some()) {
         return Err(ParseError::invalid(
-            "a command is required after --instance",
+            "a command is required after --instance or --project",
         ));
     }
 
     Ok(CliArgs {
         json,
         instance,
+        project,
+        source: source.unwrap_or_default(),
         command,
         input: input.unwrap_or(InputSource::Stdin),
         timeout_ms: timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
@@ -407,7 +453,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         | ["operation", "ack" | "cancel", ..]
         | ["batch", ..] => {
             return Err(ParseError::unavailable(
-                "this command is not available in C2; use connection, read-only queries or checked authoring commands",
+                "this command is unavailable; use project reads or connected checked authoring commands",
             ));
         }
         ["operation", "get" | "wait"] => {
@@ -440,9 +486,82 @@ mod tests {
     }
 
     #[test]
+    fn independent_selectors_preserve_default_source_and_native_path() {
+        let default = arguments(&["--project", "Project.cell", "project", "info"]).unwrap();
+        assert_eq!(default.project, Some(PathBuf::from("Project.cell")));
+        assert_eq!(default.source, ProjectSource::Author);
+        let before = arguments(&[
+            "--source",
+            "saved",
+            "--project",
+            "Project.cell",
+            "document",
+            "query",
+        ])
+        .unwrap();
+        let after = arguments(&[
+            "document",
+            "--project",
+            "Project.cell",
+            "query",
+            "--source",
+            "saved",
+        ])
+        .unwrap();
+        assert_eq!(before, after);
+        assert_eq!(before.source, ProjectSource::Saved);
+        for input in [
+            vec![
+                "--instance",
+                "a",
+                "--project",
+                "Project.cell",
+                "project",
+                "info",
+            ],
+            vec!["--source", "author", "project", "info"],
+            vec!["--instance", "a", "--source", "saved", "project", "info"],
+            vec![
+                "--project",
+                "Project.cell",
+                "--source",
+                "other",
+                "project",
+                "info",
+            ],
+            vec![
+                "--project",
+                "Project.cell",
+                "--source",
+                "author",
+                "--source",
+                "saved",
+                "project",
+                "info",
+            ],
+            vec![
+                "--project",
+                "Project.cell",
+                "--project",
+                "Other.cell",
+                "project",
+                "info",
+            ],
+            vec!["--project", "Project.cell", "instances"],
+            vec!["--project", "Project.cell"],
+            vec!["--project"],
+        ] {
+            assert_eq!(
+                arguments(&input).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
     fn unavailable_modes_never_produce_dispatchable_arguments() {
         for input in [
-            vec!["--project", "Project.cell", "project", "info"],
             vec!["--session", "headless-a", "project", "info"],
             vec!["session", "serve", "--project", "Project.cell"],
             vec!["session", "serve", "--write"],
@@ -524,6 +643,14 @@ mod tests {
             path.clone(),
         ])
         .unwrap();
-        assert_eq!(parsed.input, InputSource::File(PathBuf::from(path)));
+        assert_eq!(parsed.input, InputSource::File(PathBuf::from(path.clone())));
+        let parsed = parse([
+            OsString::from("--project"),
+            path.clone(),
+            OsString::from("project"),
+            OsString::from("info"),
+        ])
+        .unwrap();
+        assert_eq!(parsed.project, Some(PathBuf::from(path)));
     }
 }

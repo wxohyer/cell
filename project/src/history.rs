@@ -50,6 +50,7 @@ mod import_prepare;
 mod import_staging;
 #[path = "relation_validation.rs"]
 mod relation_validation;
+pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
@@ -272,7 +273,7 @@ where
             require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
             recover_resource_state(&storage).await?;
         }
-        let stored = crate::managed::load(&storage).await?;
+        let (stored, loaded_head_image) = crate::managed::load_with_head_image(&storage).await?;
         stored.state.validate()?;
         let restored_history = if let Some(root) = &stored.retained {
             OperationHistory::from_entries::<ProjectResourceState>(
@@ -340,7 +341,17 @@ where
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
-        session.last_publication = Some(session.authoritative_receipt(None).await?.0);
+        let receipt = session.authoritative_receipt(None).await?.0;
+        if access_mode == ProjectAccessMode::ReadOnly
+            && receipt.head_storage_image != Some(loaded_head_image)
+        {
+            return Err(crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: "Head changed while opening read-only authority".into(),
+            }
+            .into());
+        }
+        session.last_publication = Some(receipt);
         Ok(session)
     }
 
@@ -367,6 +378,21 @@ where
             .load_state_with_head_image()
             .await?
             .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
+        // session_matches intentionally ignores retained_author. Read-only
+        // queries must additionally retain the complete original source identity,
+        // including same-generation changes of that pointer and its policies.
+        if candidate.is_none()
+            && self.access_mode == ProjectAccessMode::ReadOnly
+            && self.last_publication.as_ref().is_some_and(|receipt| {
+                receipt.head_storage_image != Some(db::BlobId::for_bytes(&head_bytes))
+            })
+        {
+            return Err(crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: "read-only authority Head changed; reopen the session".into(),
+            }
+            .into());
+        }
         if head.generation != revision.value()
             || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != published.catalog
             || !crate::managed::session_matches(&session, published, revision)?
@@ -707,7 +733,7 @@ where
         self.authoritative_receipt(None).await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
-        let view = crate::domain_query::query(
+        let view = crate::domain_query::query_at_head(
             &self.storage,
             &self.state,
             self.revision,
@@ -715,6 +741,50 @@ where
             principal,
             &self.domain_adapters,
             request,
+            self.last_publication
+                .as_ref()
+                .and_then(|receipt| receipt.head_storage_image),
+        )
+        .await?;
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(view)
+    }
+
+    /// Query the published document and dependency root, while authorizing against
+    /// current session policies. This internal image is never an external Catalog DTO.
+    pub async fn query_saved_domain(
+        &self,
+        principal: &PrincipalContext,
+        request: &crate::ProjectDomainQuery,
+    ) -> Result<crate::ProjectDomainView, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before saved domain query",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "asset.view", Some(request.asset))?;
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
+        let mut saved = self.saved_publication_state().clone();
+        saved.catalog.policies = self.state.catalog.policies.clone();
+        // Saved data always comes from immutable saved revisions, never retained
+        // author working copies or their session-local document revision counters.
+        saved.working_copies.clear();
+        let view = crate::domain_query::query_saved(
+            &self.storage,
+            &saved,
+            self.revision,
+            principal,
+            &self.domain_adapters,
+            request,
+            self.last_publication
+                .as_ref()
+                .and_then(|receipt| receipt.head_storage_image),
         )
         .await?;
         self.authoritative_receipt(None).await.map_err(|error| {

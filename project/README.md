@@ -97,6 +97,23 @@ metadata 时复用 `published_state`，不会把未保存的 main、改名、移
 Desktop/Web 明确实现这两个端口；未实现的 provider 返回 Unsupported，禁止回退当前 Catalog。
 作者预览与资源交换的当前 metadata 合同保持各自原有语义。
 
+面向 CLI 等外部只读调用方，`query_saved_assets(ProjectAssetQuery)`、
+`query_saved_domain(ProjectDomainQuery)` 与 `query_saved_entrypoint(ProjectEntrypointQuery)`
+提供同一保存根的资产页、领域视图与入口 DTO，不外露 `SavedPublicationSnapshot` 内部 Catalog。
+Desktop/Web 明确实现；其它 Provider 的默认行为为 Unsupported，不回退当前作者 Catalog。
+保存根只决定读取内容，授权仍使用当前 Principal/策略；入口同时要求 project.view 与 asset.view。
+已保存领域视图标记 `read_only=true, dirty=false`，正文、确切版本及依赖均从保存根读取。
+
+资产分页沿原 `ProjectAssetQuery` 的 1..4096 条限制、2 MiB 结果与 100,000 条扫描预算；
+cursor 绑定来源、访问模式、Principal、当前策略、筛选条件和 ProjectRevision，不能在 author/saved
+间混用。可写 Session 另绑定 Session epoch；ReadOnly 绑定核验后的不可变 Head，可在同一根的
+独立进程间继续分页，不因重新打开而产生随机 cursor 基线。
+领域读取沿原语义分页与正文预算，Desktop/Web 保留 Head/Revision 复核。未保存的入口、
+改名、移动、新建和删除不会混入 saved 结果；当前权限撤销仍可拒绝旧保存内容。
+ReadOnly 打开期间和读取时核对实际加载的确切 Head 字节；即使 ProjectRevision 相同，
+retained author root 或已加载权威映像变化也返回冲突，要求重新打开，不能把旧状态标为新来源。
+CLI 只读接线及本轮验收状态见 [C3 记录](../docs/development/cell-editor-cli-c3-evidence.md)。
+
 ## 当前入口
 
 - [项目设置与 Manifest 双向适配](docs/project-settings.md)：基本信息和主入口通过一条

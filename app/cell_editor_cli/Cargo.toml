@@ -2,8 +2,12 @@
 name = "cell_editor_cli"
 version = "0.1.0"
 edition = "2024"
-description = "Context-checked command-line client for the running Cell Editor"
+description = "Context-checked Editor client and independent read-only project CLI"
 
 [dependencies]
 cell_editor = { workspace = true }
 serde_json = { workspace = true }
+cell_project = { workspace = true }
+db = { workspace = true }
+pollster = { workspace = true }
+uuid = { workspace = true }

@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2 的已批准范围**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -14,7 +14,7 @@
 源码基线：`9649448fbc84302b27eb46522d8642b95018fe01`，工作树
 `/Volumes/App/worktrees/05de/Cell`，审计开始时 detached HEAD、工作树干净。
 本文历史基线部分的“现有”来自当时源码走查，不代表当前构建或运行验收。
-HeadlessHost 及独立作者能力仍为拟议接口；C2 严格 context 接入见下节，当前命令以
+独立只读 Host 的实际边界见下文 C3，独立作者能力仍属后续 C4；当前命令以
 [CLI README](../../app/cell_editor_cli/README.md)及阶段记录为准。
 
 ## C2 当前最小接入（2026-10-19）
@@ -50,7 +50,40 @@ HeadlessHost 及独立作者能力仍为拟议接口；C2 严格 context 接入�
 
 这些变化没有新增跨 crate 依赖边，没有完整搬迁 Controller，没有建立 `application/` 或
 `headless/` 全套服务。in-process 证明的是原 engine 可换传输；本阶段 engine 的 Unix cfg
-继续保留，Windows/Web IPC、独立打开项目和 serve 尚未交付。
+继续保留，Windows/Web IPC、独立打开项目和 serve 在 C2 均未交付；后续 C3 接入见下节。
+
+## C3 独立只读接入（2026-10-19）
+
+本节描述 C3 已实现的独立只读范围；本轮 macOS 测试、真实运行与限制见
+[C3 记录](../development/cell-editor-cli-c3-evidence.md)，不代表独立可写会话或所有平台已完成。
+
+独立 CLI 使用 `--project PATH [--source author|saved]`，默认 author，与 `--instance` 互斥。
+Native `LocalTransport` 延迟经 `DesktopProjectStoreProvider` 打开 ReadOnly Session，再调用
+原 `session_api::configure_product_session`；不构造 ProjectController、Browser、Widget 或
+Workbench，也不初始化窗口、GPU/音频设备。CLI 仍继承 Editor 的 GUI/渲染依赖闭包。
+查询调用原 Session ports 与领域 Adapter，不复制正文、目录、权限、Revision 或历史权威。
+
+Host 成功对象标明 `host_kind=headless_read_only`、`access=read_only`、
+`author_mode=read_only`、实际 `source` 和完整同形 AuthorContext。只读访问与作者数据来源
+分别表述：author 可见正式 Provider 打开时保留/恢复的 retained author root，不能看到另一
+GUI 尚未落盘的内存尾部；saved 从最后 Published 根读取，不混入未保存 metadata/main。
+新进程的 context 只属于该 Host/Session，不能把它当作下一进程仍持有的 prepared/operation 来源。
+本地领域 DTO 清除作者 operations/affordances；实际只读能力不因底层 Adapter 具有写 schema 而扩大。
+
+D4 在 `ProjectSessionQueryPort` 增加窄 `query_saved_assets`、`query_saved_domain` 与
+`query_saved_entrypoint`，返回已有有界 DTO。Desktop/Web 显式实现，Remote/未实现 Provider
+默认 Unsupported。保存根提供内容，当前 Principal/策略提供授权；不序列化内部 Catalog。
+资产分页绑定来源、访问模式、Principal、当前策略、筛选条件和 ProjectRevision；ReadOnly
+绑定已核验的不可变 Head，可跨新进程继续分页，可写 Session 另绑定 epoch。领域正文和依赖
+选确切保存版本；首尾核验 Published Revision/Head 和作者游标，来源变化失败，不拼接跨根结果。
+ReadOnly 从打开到读取均校验实际加载的确切 Head 字节，保证权威映像一致；同一
+ProjectRevision 下 retained author root 变化仍返回冲突并要求重开，不能用旧 Session 配新 Head。
+
+C3 只开放状态/能力/资产/领域/入口查询；原 document query 在读取所选文档时，沿
+Adapter 执行正文、引用、领域关系和存储对象完整性校验，不提供整个项目/发布包验证结论。
+checked 作者写、保存/历史、operation、runtime、view 与生命周期不在独立模式开放；CLI
+在打开项目前拒绝它们。`--session` 和 `session serve` 仍属于 C4，长期 writer、恢复 flush、
+关闭与双模式编辑等价尚未由本阶段实现。连接 GUI 的 C2 checked 合同保持原路径。
 
 ## 1. 结论与范围
 

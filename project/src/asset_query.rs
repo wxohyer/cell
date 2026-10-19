@@ -75,7 +75,7 @@ fn budget() -> ProjectCommandError {
 }
 
 // Bound before allocation, including JSON escaping of long strings and policy claims.
-pub(super) fn bounded_json<T: Serialize>(
+pub(crate) fn bounded_json<T: Serialize>(
     value: &T,
     maximum: usize,
 ) -> Result<Vec<u8>, ProjectCommandError> {
@@ -429,6 +429,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         principal: &PrincipalContext,
         request: &ProjectAssetQuery,
     ) -> Result<ProjectAssetPage, ProjectCommandError> {
+        self.query_assets_in(principal, request, false).await
+    }
+
+    /// Saved metadata with current permission filtering; never exposes the trusted Catalog.
+    pub async fn query_saved_assets(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectAssetQuery,
+    ) -> Result<ProjectAssetPage, ProjectCommandError> {
+        self.query_assets_in(principal, request, true).await
+    }
+
+    async fn query_assets_in(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectAssetQuery,
+        saved: bool,
+    ) -> Result<ProjectAssetPage, ProjectCommandError> {
         if request.schema_version != ASSET_QUERY_SCHEMA_VERSION {
             return Err(error(
                 ProjectErrorCode::Unsupported,
@@ -476,7 +494,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "asset query Head changed",
             )
         })?;
-        let result = self.asset_page(principal, request)?;
+        let result = self.asset_page(principal, request, saved)?;
         self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
@@ -490,15 +508,28 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
         principal: &PrincipalContext,
         request: &ProjectAssetQuery,
+        saved: bool,
     ) -> Result<ProjectAssetPage, ProjectCommandError> {
+        let metadata = if saved {
+            self.saved_publication_state()
+        } else {
+            &self.state
+        };
         let policy_bytes = bounded_json(&self.state.catalog.policies, MAX_POLICY_BYTES)?;
         let binding = BlobId::for_bytes(&bounded_json(
             &(
                 ASSET_QUERY_SCHEMA_VERSION,
+                saved,
                 request.project,
                 self.revision,
-                self.state_epoch,
-                self.edit_session,
+                self.last_publication
+                    .as_ref()
+                    .and_then(|receipt| receipt.paths.get(crate::publication::PROJECT_HEAD_PATH)),
+                // A ReadOnly authority is fixed to its verified Head (including
+                // a retained author root). Fresh process-local session IDs must
+                // not invalidate a page from the same immutable source.
+                (self.access_mode != ProjectAccessMode::ReadOnly)
+                    .then_some((self.state_epoch, self.edit_session)),
                 self.access_mode,
                 principal,
                 BlobId::for_bytes(&policy_bytes),
@@ -537,8 +568,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut policy_checks = 0usize;
         let rule_count = self.state.catalog.policies.rules().count().max(1);
         let mut bytes = 0usize;
-        for (id, record) in self
-            .state
+        for (id, record) in metadata
             .catalog
             .assets
             .range((start, std::ops::Bound::Unbounded))

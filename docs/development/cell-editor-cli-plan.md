@@ -1,6 +1,6 @@
 # Cell Editor CLI 分阶段实施计划
 
-版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1/C2 已完成（C2 限最小 D1–D3 接入）**。
+版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）**。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -114,6 +114,10 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
 保留已有 Native 自动化回归；共享模块 wasm 编译，GUI 实际 Draft 确认/取消/Undo/保存重开。
 
 ## 5. C3：独立只读 Host
+
+实际接入与本轮门禁状态单列于 [C3 记录](cell-editor-cli-c3-evidence.md)。
+公开语法为 `--project PATH [--source author|saved]`，默认 author；不使用 V1 示例的 `--state`。
+`--source` 仅用于独立只读项目，不改变连接 GUI 的原 Session 来源。
 
 实现：
 

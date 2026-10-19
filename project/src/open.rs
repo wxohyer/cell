@@ -457,6 +457,70 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         })
     }
 
+    fn query_saved_assets(
+        &self,
+        request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async move {
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error("query saved assets", DesktopProjectCommandError::Poisoned)
+            })?;
+            let view = pollster::block_on(resource.query_saved_assets(&self.principal, &request))
+                .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "query saved assets",
+                    error.code,
+                    error.message,
+                )
+            })?;
+            Ok(view)
+        })
+    }
+
+    fn query_saved_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async move {
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error("query saved domain", DesktopProjectCommandError::Poisoned)
+            })?;
+            let view = pollster::block_on(resource.query_saved_domain(&self.principal, &request))
+                .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "query saved domain",
+                    error.code,
+                    error.message,
+                )
+            })?;
+            Ok(view)
+        })
+    }
+
+    fn query_saved_entrypoint(
+        &self,
+        request: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async move {
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error(
+                    "query saved entrypoint",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
+            let view =
+                pollster::block_on(resource.query_saved_entrypoint(&self.principal, &request))
+                    .map_err(|error| {
+                        ProjectSessionPortError::from_command(
+                            "query saved entrypoint",
+                            error.code,
+                            error.message,
+                        )
+                    })?;
+            Ok(view)
+        })
+    }
+
     fn query_entrypoint(
         &self,
         query: crate::ProjectEntrypointQuery,

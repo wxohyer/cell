@@ -365,6 +365,49 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// Bounded saved-root metadata, filtered by the bound Principal's current permissions.
+    /// A provider must not substitute its accepted author Catalog or trusted snapshot.
+    fn query_saved_assets(
+        &self,
+        _request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query saved assets",
+                "provider has no authorized saved metadata projection",
+            ))
+        })
+    }
+
+    /// Saved domain body and sources, with current authorization and read-only semantics.
+    fn query_saved_domain(
+        &self,
+        _request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query saved domain",
+                "provider has no authorized saved domain projection",
+            ))
+        })
+    }
+
+    /// Saved entrypoint identity and metadata, checked against current permissions.
+    fn query_saved_entrypoint(
+        &self,
+        _query: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query saved entrypoint",
+                "provider has no authorized saved entrypoint projection",
+            ))
+        })
+    }
+
     /// Authorized domain discovery; raw Catalog/snapshot methods below are trusted host views.
     fn query_domain(
         &self,

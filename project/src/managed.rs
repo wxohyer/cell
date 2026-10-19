@@ -30,12 +30,21 @@ pub(crate) async fn preflight_with_read_admission<S: AsyncStorage>(
 pub(crate) async fn load<S: AsyncStorage>(
     storage: &S,
 ) -> Result<crate::history::StoredProjectResourceState, ProjectCommitError> {
+    Ok(load_with_head_image(storage).await?.0)
+}
+
+/// Carry the exact Head that selected both saved and retained author metadata.
+/// A later equivalent public record cannot prove the same retained authority.
+pub(crate) async fn load_with_head_image<S: AsyncStorage>(
+    storage: &S,
+) -> Result<(crate::history::StoredProjectResourceState, db::BlobId), ProjectCommitError> {
     let publisher = ProjectPublisher::new(BorrowedStorage(storage));
-    let (head, catalog, session) = publisher
-        .load_state()
+    let (head, head_bytes, catalog, session) = publisher
+        .load_state_with_head_image()
         .await?
         .ok_or_else(|| ProjectCommitError::InvalidPlan("current project Head missing".into()))?;
-    crate::session_refs::decode(storage, head.generation, &catalog, &session).await
+    let stored = crate::session_refs::decode(storage, head.generation, &catalog, &session).await?;
+    Ok((stored, db::BlobId::for_bytes(&head_bytes)))
 }
 pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectCommitError> {
     preflight(storage).await?;

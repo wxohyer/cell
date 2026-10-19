@@ -3805,26 +3805,26 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query",
+      "function": "query_in",
       "serde_call": "serde_json::from_str",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_cursor_decode; decodes the bounded existing semantic page cursor and rejects a binding mismatch for the original author/saved source, exact Head/revision, document/content/relations, Principal, current policy, access mode and query filter; no author codec or fallback",
       "families": []
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query",
+      "function": "query_in",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_cursor_encode; encodes only binding digest and next page offset for the existing domain query DTO; source/authorization binding is verified by the same shared query implementation",
       "families": []
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query",
+      "function": "query_in",
       "serde_call": "serde_json::to_vec",
       "count": 4,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_budget_and_cursor_binding; four encodings bind the existing author/saved semantic cursor to source, exact Head/revision, document/content/relations, Principal/current policy/mode/filter and bound schema, node and completed view response sizes; returns existing authorized ProjectDomainView without a new persistent format",
       "families": []
     },
     {
@@ -5375,6 +5375,26 @@
       "review": "nested_dto; AuthorContext requires an explicit nullable author_cursor; object input must contain exactly session and seq before decoding the canonical ProjectEditCursor, preventing nested unknown fields or array coercion; never fills a missing/latest cursor",
       "families": [
         "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "execute",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_dto_projection; converts the existing authorized bounded ProjectAssetPage, ProjectDomainView and ProjectEntrypointView from original author/saved Session ports into the existing CLI reply payload; checks original source before/after, clears author operations/affordances and adds explicit read-only Host/source/context metadata, then enforces the existing result budget; no trusted Catalog or new author codec",
+      "families": [
+        "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local.rs",
+      "function": "store_error",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_error_code; maps only the existing stable ProjectStoreErrorCode enum to its serialized string for the original BridgeError projection; no Store state, Catalog or permissions are serialized",
+      "families": [
+        "cell.automation_reply"
       ]
     }
   ]

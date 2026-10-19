@@ -438,6 +438,96 @@ impl ProjectSessionQueryPort for WebProjectSession {
         })
     }
 
+    fn query_saved_assets(
+        &self,
+        request: crate::ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAssetPage> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query saved assets", error))?;
+            let view = resource
+                .query_saved_assets(&self.principal, &request)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query saved assets",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query saved assets",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+
+    fn query_saved_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query saved domain", error))?;
+            let view = resource
+                .query_saved_domain(&self.principal, &request)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query saved domain",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query saved domain",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+
+    fn query_saved_entrypoint(
+        &self,
+        request: crate::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query saved entrypoint", error))?;
+            let view = resource
+                .query_saved_entrypoint(&self.principal, &request)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query saved entrypoint",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query saved entrypoint",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+
     fn query_entrypoint(
         &self,
         query: crate::ProjectEntrypointQuery,

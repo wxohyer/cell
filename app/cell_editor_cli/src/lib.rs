@@ -1,7 +1,8 @@
-//! The connected Cell Editor CLI. This client never opens a project or starts
-//! a Host. Every raw/convenience request crosses the same read/checked facade.
+//! GUI-connected and independent read-only Cell Editor CLI.
+//! Every raw/convenience request crosses the same strict typed facade.
 pub mod args;
 pub mod backend;
+pub mod local;
 pub mod output;
 
 use args::{CliArgs, Command, InputSource};
@@ -83,6 +84,9 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         }
     };
     let request = ReadRequest::try_from(request)?;
+    if args.project.is_some() {
+        request.require_local_read()?;
+    }
     let instance = transport
         .select_instance(args.instance.as_deref())
         .map_err(|error| retain_operation(error, operation.as_deref()))?;

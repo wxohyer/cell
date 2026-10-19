@@ -1,6 +1,7 @@
 //! A closed read/checked-author client boundary over the existing Editor transport.
 //!
-//! This module never creates a ProjectSession or starts an Editor. The private
+//! NativeTransport connects to a running Editor; LocalTransport uses the same
+//! request facade with a narrower independent read-only policy. The private
 //! request field admits only reads and context-bound author requests, including
 //! requests decoded from the raw `request` command. Legacy writes cannot cross it.
 use cell_editor::automation::{self, BridgeError, Instance, Reply, Request};
@@ -18,6 +19,22 @@ impl CheckedRequest {
 
     pub fn requires_checked_host(&self) -> bool {
         matches!(self.0, Request::Checked { .. })
+    }
+
+    /// Enforce the independent C3 capability set before opening a provider.
+    pub fn require_local_read(&self) -> Result<(), BridgeError> {
+        match self.0 {
+            Request::Attach
+            | Request::State
+            | Request::Capabilities
+            | Request::Catalog { .. }
+            | Request::Query { .. }
+            | Request::Discover { .. }
+            | Request::Entrypoint { .. } => Ok(()),
+            _ => Err(BridgeError::unsupported(
+                "independent C3 projects support reads only; authoring and long-lived operation receipts require a connected session",
+            )),
+        }
     }
 
     pub fn into_request(self) -> Request {

@@ -875,7 +875,11 @@ name = "cell_editor_cli"
 version = "0.1.0"
 dependencies = [
  "cell_editor",
+ "cell_project",
+ "db",
+ "pollster",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

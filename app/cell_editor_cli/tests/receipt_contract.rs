@@ -394,3 +394,28 @@ fn nested_checked_and_checked_reads_never_reach_transport() {
         assert!(fake.requests.is_empty());
     }
 }
+
+#[test]
+fn independent_reads_and_rejections_share_the_strict_dispatch_path() {
+    for input in [
+        br#"{"method":"state","extra":true}"#.as_slice(),
+        br#"{"method":"operation","operation":"op"}"#,
+        br#"{"method":"checked","expected_context":{"host_startup":"observed","session_generation":1,"project":"project:01a13a2a-0917-75e0-9d36-729bae92ca15","published_revision":0,"author_cursor":null},"request":{"method":"save_all","expected_revision":0}}"#,
+    ] {
+        let mut fake = Fake::new(json!({}), Ok(json!({})));
+        let outcome = run_with_transport(parsed(&["--project", "absent.cell", "request"]), &mut &input[..], &mut fake);
+        assert!(matches!(outcome.exit_code, 2 | 5));
+        assert_eq!(fake.selections, 0);
+        assert!(fake.requests.is_empty());
+        assert!(fake.waits.is_empty());
+    }
+    let mut fake = Fake::new(json!({"source":"author"}), Ok(json!({})));
+    let outcome = run_with_transport(
+        parsed(&["--project", "absent.cell", "project", "info"]),
+        &mut &b""[..],
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 0);
+    assert_eq!(fake.selections, 1);
+    assert_eq!(fake.requests, vec![json!({"method":"state"})]);
+}

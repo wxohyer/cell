@@ -59,6 +59,41 @@ impl ProjectDomainAdapter for Counter {
     fn supports(&self, kind: &AssetKind) -> bool {
         *kind == AssetKind::Binary
     }
+    fn operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::ProjectDomainSchema {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            domain: self.domain(),
+            operations: vec![],
+        })
+    }
+    fn query_snapshot_with_project(
+        &self,
+        _: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = cell_semantics::SemanticSnapshot::new(self.domain(), revision);
+        snapshot.nodes = ["first", "second"]
+            .into_iter()
+            .map(|name| cell_semantics::SemanticNode {
+                reference: SemanticRef::document_path(
+                    self.domain(),
+                    asset.into_raw(),
+                    cell_semantics::SemanticPath::new(name).unwrap(),
+                ),
+                kind: self.domain(),
+                label: format!("{name}:{}", std::str::from_utf8(bytes).unwrap()),
+                description: None,
+                state: Default::default(),
+                properties: Default::default(),
+                relations: vec![],
+                affordances: vec![],
+                origin: None,
+            })
+            .collect();
+        Ok(snapshot)
+    }
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         Ok(b"0".to_vec())
     }
@@ -726,6 +761,55 @@ fn saved_publication_metadata_and_deleted_blob_stay_on_the_published_root_until_
         let state = f.session.state.clone();
         let history = f.session.history_state();
         let cursor = f.session.edit_cursor();
+        let mut query = crate::ProjectAssetQuery::new(project);
+        query.limit = 1;
+        let mut saved_assets = Vec::new();
+        loop {
+            let page = f
+                .session
+                .query_saved_assets(&f.principal, &query)
+                .await
+                .unwrap();
+            assert!(page.assets.len() <= 1);
+            saved_assets.extend(page.assets);
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(saved_assets.len(), baseline.catalog.assets.len());
+        let entry = saved_assets
+            .iter()
+            .find(|entry| entry.asset == f.asset)
+            .unwrap();
+        assert_eq!(entry.relative_path, saved_asset.path);
+        assert_eq!(entry.display_name, saved_asset.display_name);
+        assert!(
+            !saved_assets
+                .iter()
+                .any(|entry| entry.relative_path.as_str().contains("Unsaved"))
+        );
+        let saved_main = f
+            .session
+            .query_saved_entrypoint(
+                &f.principal,
+                &crate::ProjectEntrypointQuery {
+                    project,
+                    expected_revision: expected,
+                    role: "main".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved_main.entry.unwrap().asset, f.asset);
+        let domain = f
+            .session
+            .query_saved_domain(&f.principal, &crate::ProjectDomainQuery::new(f.asset))
+            .await
+            .unwrap();
+        assert_eq!(domain.snapshot.nodes[0].label, "first:0");
+        assert!(domain.read_only);
+        assert!(!domain.dirty);
         let frozen = f
             .session
             .saved_publication_snapshot(&f.principal, project, expected)
@@ -848,6 +932,342 @@ fn saved_publication_uses_current_asset_permission_and_preserves_cancellation() 
                 .unwrap_err()
                 .code(),
             crate::ProjectSessionErrorCode::Cancelled
+        );
+    });
+}
+
+#[test]
+fn saved_domain_pages_ignore_retained_author_edits_and_bind_source_and_current_policy() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.accept(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(f.asset),
+        })
+        .await;
+        f.save().await;
+        f.edit(42).await;
+        let project = f.session.state.catalog.project_id;
+        let mut query = crate::ProjectDomainQuery::new(f.asset);
+        query.query.limit = Some(1);
+        let before = f.session.state.clone();
+        let published = f.session.saved_publication_state().clone();
+        let history = f.session.history_state();
+        let cursor = f.session.edit_cursor();
+        let head = f.head();
+        let author = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert_eq!(author.snapshot.nodes[0].label, "first:42");
+        assert!(author.dirty);
+        let first = f
+            .session
+            .query_saved_domain(&f.principal, &query)
+            .await
+            .unwrap();
+        assert_eq!(first.snapshot.nodes[0].label, "first:0");
+        assert!(!first.dirty);
+        assert!(first.read_only);
+        query.query.cursor = first.snapshot.next_cursor;
+        assert!(query.query.cursor.is_some());
+        let second = f
+            .session
+            .query_saved_domain(&f.principal, &query)
+            .await
+            .unwrap();
+        assert_eq!(second.snapshot.nodes[0].label, "second:0");
+        assert_eq!(
+            f.session
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(f.session.state, before);
+        assert_eq!(f.session.saved_publication_state(), &published);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.session.edit_cursor(), cursor);
+        assert_eq!(f.head(), head);
+        // A policy change affecting another asset also expires a continuation,
+        // even when document bytes, owner rights and published revision stay put.
+        f.session
+            .state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&f.session.state.catalog, f.other).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        assert_eq!(
+            f.session
+                .query_saved_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        f.session
+            .state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&f.session.state.catalog, f.asset).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        query.query.cursor = None;
+        assert_eq!(
+            f.session
+                .query_saved_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            f.session
+                .query_saved_entrypoint(
+                    &f.principal,
+                    &crate::ProjectEntrypointQuery {
+                        project,
+                        expected_revision: f.session.revision(),
+                        role: "main".into(),
+                    }
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert!(
+            f.session
+                .query_saved_assets(&f.principal, &crate::ProjectAssetQuery::new(project))
+                .await
+                .unwrap()
+                .assets
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn saved_and_author_domain_cursors_are_distinct_even_for_identical_readonly_images() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let mut session = ProjectResourceSession::open(
+            crate::staging::BorrowedStorage(f.session.storage()),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(99_100_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        session.register_domain_adapter(Arc::new(Counter)).unwrap();
+        let mut query = crate::ProjectDomainQuery::new(f.asset);
+        query.query.limit = Some(1);
+        let author = session.query_domain(&f.principal, &query).await.unwrap();
+        let saved = session
+            .query_saved_domain(&f.principal, &query)
+            .await
+            .unwrap();
+        assert_eq!(author.snapshot.nodes, saved.snapshot.nodes);
+        assert_eq!(author.document_revision, saved.document_revision);
+        assert_ne!(author.snapshot.next_cursor, saved.snapshot.next_cursor);
+        query.query.cursor = saved.snapshot.next_cursor;
+        assert_eq!(
+            session
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+    });
+}
+
+#[test]
+fn readonly_queries_reject_same_revision_retained_author_replacement_and_reopen_uses_new_policy() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.accept(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(f.asset),
+        })
+        .await;
+        // Settings publication freezes main while retaining the dirty domain
+        // author root. SaveAll publishes that root and does not retain it.
+        f.edit(42).await;
+        let save = f.request(ProjectCommand::SaveSettings);
+        let saved = f
+            .session
+            .save_settings_in_session(&save, f.session.edit_cursor())
+            .await;
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            saved.command.diagnostics
+        );
+        let mut reader = ProjectResourceSession::open(
+            crate::staging::BorrowedStorage(f.session.storage()),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(99_200_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reader.register_domain_adapter(Arc::new(Counter)).unwrap();
+        let project = reader.state.catalog.project_id;
+        let revision = reader.revision();
+        assert!(
+            reader
+                .query_saved_domain(&f.principal, &crate::ProjectDomainQuery::new(f.asset))
+                .await
+                .is_ok()
+        );
+        let state = reader.state.clone();
+        let history = reader.history_state();
+        let cursor = reader.edit_cursor();
+        let original_saved = reader.saved_publication_state().clone();
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            f.session.storage(),
+        ));
+        let (old_head, _, catalog, session) = publisher
+            .load_state_with_head_image()
+            .await
+            .unwrap()
+            .unwrap();
+        let mut header: serde_json::Value = serde_json::from_slice(&session).unwrap();
+        let reference = header
+            .get_mut("retained_author")
+            .expect("save retains author root");
+        let root_hash: db::BlobId = serde_json::from_value(reference["blob"].clone()).unwrap();
+        let mut retained: serde_json::Value =
+            serde_json::from_slice(&publisher.object(root_hash).await.unwrap()).unwrap();
+        let mut current: ResourceCatalog =
+            serde_json::from_value(retained["catalog"].clone()).unwrap();
+        current
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&current, f.asset).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        retained["catalog"] = serde_json::to_value(current).unwrap();
+        let root_bytes = crate::publication::readable_json_bytes(&retained).unwrap();
+        reference["blob"] =
+            serde_json::to_value(publisher.store_object(&root_bytes).await.unwrap()).unwrap();
+        reference["len"] = serde_json::json!(root_bytes.len());
+        let new_session = crate::publication::readable_json_bytes(&header).unwrap();
+        // Simulate an external same-generation metadata replacement. The
+        // formal publisher correctly requires the generation to advance, so a
+        // storage fault/external rewrite is injected directly at this boundary.
+        let mut replaced_head = old_head.clone();
+        replaced_head.session_hash = publisher.store_object(&new_session).await.unwrap();
+        assert_eq!(db::BlobId::for_bytes(&catalog), old_head.catalog_hash);
+        f.session
+            .storage()
+            .write_atomic(
+                &VirtualPath::new(
+                    StorageScheme::Project,
+                    crate::publication::PROJECT_HEAD_PATH,
+                )
+                .unwrap(),
+                &crate::publication::head_storage_bytes(&replaced_head).unwrap(),
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let new_head = publisher.head().await.unwrap().unwrap();
+        assert_eq!(new_head.generation, old_head.generation);
+        assert_eq!(new_head.catalog_hash, old_head.catalog_hash);
+        assert_ne!(new_head.session_hash, old_head.session_hash);
+        let asset_query = crate::ProjectAssetQuery::new(project);
+        assert_eq!(
+            reader
+                .query_assets(&f.principal, &asset_query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            reader
+                .query_saved_assets(&f.principal, &asset_query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            reader
+                .query_saved_domain(&f.principal, &crate::ProjectDomainQuery::new(f.asset))
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            reader
+                .query_saved_entrypoint(
+                    &f.principal,
+                    &crate::ProjectEntrypointQuery {
+                        project,
+                        expected_revision: revision,
+                        role: "main".into(),
+                    }
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            reader
+                .authorize_local_location(&f.principal, project, revision)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(reader.state, state);
+        assert_eq!(reader.history_state(), history);
+        assert_eq!(reader.edit_cursor(), cursor);
+        assert_eq!(reader.saved_publication_state(), &original_saved);
+        let mut reopened = ProjectResourceSession::open(
+            crate::staging::BorrowedStorage(f.session.storage()),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(99_300_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(Counter)).unwrap();
+        assert_eq!(reopened.revision(), revision);
+        assert_eq!(
+            reopened
+                .query_saved_domain(&f.principal, &crate::ProjectDomainQuery::new(f.asset))
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert!(
+            !reopened
+                .query_saved_assets(&f.principal, &asset_query)
+                .await
+                .unwrap()
+                .assets
+                .iter()
+                .any(|entry| entry.asset == f.asset)
         );
     });
 }

@@ -222,6 +222,8 @@ flowchart LR
     p20 -->|"normal"| p62
     p20 -->|"normal"| p63
     p21 -->|"normal"| p20
+    p21 -->|"normal"| p32
+    p21 -->|"normal"| p42
     p22 -->|"normal"| p18
     p22 -->|"normal"| p19
     p22 -->|"normal"| p26
@@ -472,7 +474,9 @@ flowchart LR
 - `cell_blueprint_function_wasm -> cell_blueprint_function`: WASM hosts reuse the strict scalar wire and validated SDK invocation contract; the adapter owns profile/package validation and bounded platform execution, without Project or Editor dependencies.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.
 - `cell_editor -> cell_blueprint_function_wasm`: The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.
-- `cell_editor_cli -> cell_editor`: Application client reuses public automation Request/schema, exact-startup discovery, Unix transport and original operation receipts; C2 admits only shared-context-checked author commands after Host capability negotiation. It never starts a GUI or opens a ProjectSession. The dependency still includes Editor GUI/render transitive dependencies.
+- `cell_editor_cli -> cell_editor`: Application composition reuses public automation Request/schema, exact-startup discovery, Unix transport and original operation receipts; connected authoring remains context-checked after capability negotiation. The independent C3 read-only Host calls the same product Session adapter/entrypoint assembly without constructing a Controller, window or devices. Editor GUI/render transitive dependencies remain.
+- `cell_editor_cli -> cell_project`: Independent read-only application Host opens through DesktopProjectStoreProvider and queries the original Session ports, including permission-filtered bounded saved DTOs. The Provider/Session retain authorization, source identity, retained author state and lease authority; no CLI-owned catalog, history or persistence path is introduced.
+- `cell_editor_cli -> db`: CLI Host uses the shared typed ProjectId in result/source verification and the existing project/asset types in Host contract fixtures; it does not open repositories, load Content, or implement resource publication.
 - `cell_player -> cell_blueprint_function`: Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.
 - `cell_player -> cell_blueprint_function_wasm`: Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.
 - `cell_player -> cell_resources`: Runtime hosts consume exact resource metadata and immutable prepared snapshots without Project author proofs or source decoders.

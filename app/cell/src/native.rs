@@ -1,4 +1,5 @@
 //! Native window/clipboard/GPU adapter around the sole shared Player.
+mod composition;
 mod diagnostics;
 mod navigation;
 mod scene_image_retirement;
@@ -64,6 +65,8 @@ pub struct NativePlayer {
     // Last observed OS fact survives Stop/Loading; shared Host owns input gates.
     last_window_focus: Option<bool>,
     last_ui_mesh: Option<eui::SharedUiMesh>,
+    composition: composition::CompositionCaches,
+    screen_output_epoch: Option<u64>,
     loading: crate::loading::LoadingController<(
         PathBuf,
         crate::prepare::CpuPreparedPackage<package::FileRangeSource>,
@@ -186,6 +189,8 @@ impl NativePlayer {
         self.host = Some(host);
         self.error = None;
         self.outputs.clear();
+        self.screen_output_epoch = Some(0);
+        self.composition.clear();
         self.scene_view.clear();
         self.show_status("");
         if let Some(started) = metrics_started
@@ -248,6 +253,8 @@ impl NativePlayer {
         self.error = None;
         self.diagnostics = DiagnosticFeedback::default();
         self.outputs.clear();
+        self.screen_output_epoch = Some(0);
+        self.composition.clear();
         self.last_ui_mesh = None;
         self.scene_view.clear();
         if let Some((started, had_run, had_host)) = run_drop_metrics
@@ -319,6 +326,9 @@ impl NativePlayer {
                 println!("{}", output.text);
             }
             if output.channel == blueprint::RuntimeMessageChannel::Screen {
+                self.screen_output_epoch = self
+                    .screen_output_epoch
+                    .and_then(|epoch| epoch.checked_add(1));
                 let message = blueprint::ScreenMessage {
                     text: output.text.clone(),
                     color: output.color,
@@ -469,75 +479,25 @@ impl NativePlayer {
         }
         true
     }
-    fn compose(&self, mut frame: UiFrame, scene: bool) -> UiFrame {
-        if !scene && self.outputs.is_empty() && self.diagnostics.lines.is_empty() {
-            return frame;
-        }
+    fn compose(&mut self, frame: UiFrame, scene: Option<blueprint::OwnerHandle>) -> UiFrame {
         let font = self.runtime.font_atlas();
         let images = self.runtime.image_atlas();
         let mut font = font.borrow_mut();
         let images = images.borrow();
-        let mut renderer = eui::Renderer::new(&mut font, Some(&images));
-        if scene {
-            renderer.draw_external_image(
-                self.image.id(),
-                Rect::from_min_max(Vec2::ZERO, self.size),
-                Color32::from_rgb(255, 255, 255),
-            );
-        }
-        if renderer.draw_mesh(&frame.mesh).is_err() {
-            return frame;
-        }
-        for (index, (message, _)) in self.outputs.iter().enumerate() {
-            let rgba = message
-                .color
-                .map(|value| (value.clamp(0., 1.) * 255.).round() as u8);
-            renderer.draw_text(
-                Vec2::new(16., 16. + index as f32 * 23.),
-                &message.text,
-                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
-                16.,
-                Some((self.size.x - 32.).max(0.)),
-            );
-        }
-        if !self.diagnostics.lines.is_empty() {
-            let shown = self
-                .diagnostics
-                .lines
-                .iter()
-                .rev()
-                .take(3)
-                .collect::<Vec<_>>();
-            let top = (self.size.y - 32. - shown.len() as f32 * 24.).max(0.);
-            renderer.draw_rect(
-                Rect::from_min_max(Vec2::new(0., top), self.size),
-                Some(Color32::from_rgba_unmultiplied(62, 15, 18, 245)),
-                None,
-            );
-            renderer.draw_text(
-                Vec2::new(12., top + 6.),
-                &format!(
-                    "项目运行诊断（{}条；其余运行内容继续保留）",
-                    self.diagnostics.watermark
-                ),
-                Color32::from_rgb(255, 190, 170),
-                14.,
-                None,
-            );
-            for (index, line) in shown.iter().enumerate() {
-                let visible = line.chars().take(150).collect::<String>();
-                renderer.draw_text(
-                    Vec2::new(12., top + 28. + index as f32 * 24.),
-                    &visible,
-                    Color32::from_rgb(255, 215, 205),
-                    13.,
-                    None,
-                );
-            }
-        }
-        frame.mesh = Arc::new(renderer.into_mesh());
-        frame.mesh_changed = true;
-        frame
+        self.composition.shell(
+            frame,
+            self.run.as_ref().map(|run| run.session().run_id()),
+            scene,
+            self.image.id(),
+            self.size,
+            self.runtime.scene().scale_factor(),
+            &self.outputs,
+            self.screen_output_epoch,
+            &self.diagnostics.lines,
+            self.diagnostics.watermark,
+            &mut font,
+            &images,
+        )
     }
 }
 impl EuiApplication for NativePlayer {
@@ -604,6 +564,8 @@ impl EuiApplication for NativePlayer {
             focused_region: None,
             last_window_focus: None,
             last_ui_mesh: None,
+            composition: Default::default(),
+            screen_output_epoch: Some(0),
             loading,
             loading_wake,
             preparing: None,
@@ -653,6 +615,10 @@ impl EuiApplication for NativePlayer {
         }
         self.diagnostic_semantics()
             .or_else(|| self.runtime.scene().semantics_tree())
+    }
+    fn accessibility_update_hint(&self) -> Option<bool> {
+        // D1 only caches paint. Semantic-only changes still require the original complete AX refresh.
+        Some(true)
     }
     fn perform_accessibility_action_after_input(
         &mut self,
@@ -746,8 +712,14 @@ impl EuiApplication for NativePlayer {
         self.poll_loading();
         self.frame_driver.begin_frame();
         let delta = Duration::from_secs_f32(input.delta_seconds().clamp(0., 0.25));
+        let output_count = self.outputs.len();
         self.outputs
             .retain(|(_, deadline)| *deadline > Instant::now());
+        if self.outputs.len() != output_count {
+            self.screen_output_epoch = self
+                .screen_output_epoch
+                .and_then(|epoch| epoch.checked_add(1));
+        }
         self.advance(delta, true);
         let mut ui_frames = Vec::new();
         let mut ui_error = None;
@@ -892,7 +864,14 @@ impl EuiApplication for NativePlayer {
                                 if let Some(position) = &mut result.frame.ime_position {
                                     *position += bounds.min;
                                 }
-                                ui_frames.push((*bounds, result.frame));
+                                ui_frames.push(composition::RegionPart {
+                                    identity: entries
+                                        .iter()
+                                        .find(|entry| entry.owner == owner)
+                                        .cloned(),
+                                    bounds: *bounds,
+                                    frame: result.frame,
+                                });
                             }
                         }
                         Err(
@@ -913,10 +892,12 @@ impl EuiApplication for NativePlayer {
             self.fail(error);
         }
         let frame = if recover_input && self.last_ui_mesh.is_some() {
+            self.composition.clear_regions();
             let mut frame = UiFrame::default();
             frame.mesh = self.last_ui_mesh.as_ref().unwrap().clone();
             frame
         } else if ui_frames.is_empty() {
+            self.composition.clear_regions();
             self.last_ui_mesh = None;
             if self.run.is_some() {
                 // Live project input has already passed the sole canonical
@@ -931,51 +912,30 @@ impl EuiApplication for NativePlayer {
             let images = self.runtime.image_atlas();
             let mut font = font.borrow_mut();
             let images = images.borrow();
-            let mut renderer = eui::Renderer::new(&mut font, Some(&images));
-            let mut combined = UiFrame::default();
-            for (bounds, mut part) in ui_frames {
-                if let Err(error) =
-                    renderer.draw_mesh_translated_clipped(&part.mesh, bounds, bounds.min)
-                {
-                    eprintln!("Cell UI frame will refresh: {error:?}");
-                }
-                combined.actions.append(&mut part.actions);
-                combined.ui_events.append(&mut part.ui_events);
-                combined
-                    .clipboard_requests
-                    .append(&mut part.clipboard_requests);
-                combined
-                    .clipboard_reports
-                    .append(&mut part.clipboard_reports);
-                if part.ime_position.is_some() {
-                    combined.ime_position = part.ime_position;
-                }
-                if part.cursor_icon.is_some() {
-                    combined.cursor_icon = part.cursor_icon;
-                }
-                if part.clipboard_text.is_some() {
-                    combined.clipboard_text = part.clipboard_text;
-                }
-                combined.animations_active |= part.animations_active;
-                combined.wheel_consumed |= part.wheel_consumed;
-            }
-            combined.mesh = Arc::new(renderer.into_mesh());
-            combined.mesh_changed = true;
+            let combined = self.composition.regions(
+                ui_frames,
+                self.run.as_ref().map(|run| run.session().run_id()),
+                size,
+                self.runtime.scene().scale_factor(),
+                &mut font,
+                &images,
+            );
             self.last_ui_mesh = Some(combined.mesh.clone());
             combined
         };
         self.frame_driver.end_frame();
-        let scene = self.error.is_none()
-            && self.host.as_ref().is_some_and(|host| {
-                host.scene_host
-                    .active_scene()
-                    .and_then(|owner| host.scene_host.render_source(owner).ok())
-                    .is_some_and(|source| {
-                        cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
-                            .is_some()
-                    })
-            });
+        let scene = if self.error.is_none() {
+            self.host.as_ref().and_then(|host| {
+                let owner = host.scene_host.active_scene()?;
+                let source = host.scene_host.render_source(owner).ok()?;
+                cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
+                    .map(|_| owner)
+            })
+        } else {
+            None
+        };
         let frame = self.compose(frame, scene);
+        let frame = self.composition.finish(frame);
         // Record only after this frame's ordered Running dispatch. Reading a
         // batch tail before that would move a later focus loss ahead of input.
         if let Some(focused) = input.events().iter().rev().find_map(|event| {
@@ -1381,7 +1341,7 @@ mod tests {
         let frame = app
             .runtime
             .update_with_input(app.size, &input::UiInputFrame::default());
-        let shown = app.compose(frame, false);
+        let shown = app.compose(frame, None);
         assert!(
             !shown.mesh.glyphs.is_empty(),
             "runtime diagnostics must contribute a visible Native frame"

@@ -140,6 +140,14 @@ TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生�
 其迟到动作不能命中新项目；应用负责校验运行 Owner、区域与来源 lease，不建立另一套输入解释。
 这些桥接回归不替代实际辅助技术的端到端验收。
 
+macOS Adapter收到当前完整语义树后，精确比较上一份`SemanticsNode`快照、窗口标题和DPI scale。
+身份、所有语义字段、边界及子节点顺序都相同时，可直接复用已转换的AccessKit节点、身份映射和
+首次激活快照，跳过重复转换/clone/publish；首次准备或完整树请求仍强制转换。None与空容器不同，
+进入None时正常退休旧映射，迟到动作不能命中新内容；窗口原生焦点通知仍独立交付。
+此缓存最多保留上一份完整来源快照；不使用paint revision、输入lease或不完整hash替代语义身份。
+既有`should_publish(changed)`调用策略保持，保守的运行器语义hint仍需提供本次完整树。
+因此它只减少macOS平台转换，并不免除EUI构建当前完整语义树，也不代表全部语义dirty迁移已完成。
+
 ## 窗口图标
 
 `WindowSpec::with_icon_rgba` 接收应用提供的非预乘 RGBA8 像素并校验尺寸，交给 winit 设置
@@ -187,6 +195,13 @@ Native平台适配可通过默认空的`attach_host_window(NativeHostWindow)`接
 系统菜单栏，并通过 winit `EventLoopProxy` 把菜单事件唤醒并送回主应用；Web 和当前其它平台
 不安装原生菜单。应用通过 `PlatformCapabilities` 在 Windows/Web 使用 EUI Quick Access 或
 其它应用内入口。菜单只承载应用命令，不把 Widget 或领域服务下沉到 Host。
+
+macOS应用菜单沿真实退出生命周期退休：单窗口主窗`Destroyed`或全局`LoopExiting`时，Host提前
+释放原muda菜单owner，复用其已有Drop取消native tracking；多窗口仅primary的`Destroyed`或全局
+退出退休应用菜单，普通辅助窗口关闭保留主菜单。退休后迟到的`Resumed`和`AboutToWait`不能重装。
+原关闭guard、项目确认与业务命令路径保持；此清理不以失焦或可见性代替退出，也不主动激活/关闭其它窗口。
+`cell_host_trace=debug`可低频记录退出事件收到、菜单owner取出及Drop完成；这些回执不等于进程已正常退出。
+普通系统终止若尚未交付`Destroyed`/`LoopExiting`不会触发该接点，真实菜单展开期间的Quit仍须以native退出码0验收。
 
 ## 多窗口
 

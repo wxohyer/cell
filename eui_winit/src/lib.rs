@@ -378,6 +378,10 @@ pub struct UiGpuFrame<'a> {
     pub scale_factor: f32,
 }
 
+fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> bool {
+    hint.unwrap_or(mesh_changed)
+}
+
 /// Application contract for the shared EUI host.
 ///
 /// Raw `WindowEvent` values intentionally do not cross this boundary. Apps
@@ -396,6 +400,13 @@ pub trait EuiApplication: 'static {
     /// scene rather than the application's status/control UiRuntime.
     fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
         self.runtime().scene().semantics_tree()
+    }
+
+    /// Optional semantic-change hint independent from paint mesh rebuilding.
+    /// None preserves the existing mesh_changed policy. A paint cache without a
+    /// complete semantics stamp must return Some(true), including on paint hits.
+    fn accessibility_update_hint(&self) -> Option<bool> {
+        None
     }
 
     /// Preserve native accessibility arrival order relative to canonical Input.
@@ -738,6 +749,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
+    #[cfg(target_os = "macos")]
+    let mut native_menu_retired = false;
     let mut scheduler = FrameScheduler::default();
     let mut application_work = PendingApplicationWork::default();
     // Keep the scheduler active until the first RedrawRequested is delivered.
@@ -749,6 +762,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     event_loop.run(move |event, target| match event {
         Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, WindowEvent::Destroyed) {
+                retire_native_menu(
+                    &mut native_menu,
+                    &mut native_menu_retired,
+                    NativeMenuExitEvent::WindowDestroyed { primary: true },
+                );
+            }
             let activity = scheduler.handle_window_event(&event);
             if activity == ActivityTransition::Paused { state.app.gpu_surface_unavailable(); }
             if request_redraw_on_resume(activity, || {
@@ -813,12 +834,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 scheduler.handle_window_event(&WindowEvent::Focused(focused));
             }
             #[cfg(target_os = "macos")]
-            if native_menu.is_none() && !native_menu_groups.is_empty() {
-                match install_macos_menu(&native_menu_groups) {
-                    Ok(menu) => native_menu = Some(menu),
-                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
+            with_live_native_menu(native_menu_retired, || {
+                if native_menu.is_none() && !native_menu_groups.is_empty() {
+                    match install_macos_menu(&native_menu_groups) {
+                        Ok(menu) => native_menu = Some(menu),
+                        Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                    }
                 }
-            }
+            });
             if request_redraw_on_resume(scheduler.set_suspended(false), || window.request_redraw())
             {
                 state.reset_frame_clock();
@@ -857,7 +880,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 }
             }
             #[cfg(target_os = "macos")]
-            {
+            with_live_native_menu(native_menu_retired, || {
                 let latest = state.app.native_menu_groups();
                 if latest != native_menu_groups {
                     native_menu_groups = latest;
@@ -873,7 +896,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                         }
                     };
                 }
-            }
+            });
             scheduler.request_redraw_if_due(&window);
             let pending = state.poll_gpu_completions(scheduler.is_active());
             target.set_control_flow(application_work.preserve_queued_turn(completion_control_flow(
@@ -882,6 +905,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 Instant::now(),
             )));
         }
+        #[cfg(target_os = "macos")]
+        Event::LoopExiting => retire_native_menu(
+            &mut native_menu,
+            &mut native_menu_retired,
+            NativeMenuExitEvent::LoopExiting,
+        ),
         _ => {}
     })?;
     Ok(())
@@ -936,6 +965,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         .native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
+    #[cfg(target_os = "macos")]
+    let mut native_menu_retired = false;
     let mut next_host_id = 1_u64;
     window.request_redraw();
 
@@ -944,6 +975,16 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     event_loop.run(move |event, target| match event {
         Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } => {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, WindowEvent::Destroyed) {
+                retire_native_menu(
+                    &mut native_menu,
+                    &mut native_menu_retired,
+                    NativeMenuExitEvent::WindowDestroyed {
+                        primary: window_id == primary_window,
+                    },
+                );
+            }
             if matches!(event, WindowEvent::CloseRequested) {
                 if window_id == primary_window {
                     let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
@@ -1104,12 +1145,14 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         Event::Resumed => {
             #[cfg(target_os = "macos")]
-            if native_menu.is_none() && !native_menu_groups.is_empty() {
-                match install_macos_menu(&native_menu_groups) {
-                    Ok(menu) => native_menu = Some(menu),
-                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
+            with_live_native_menu(native_menu_retired, || {
+                if native_menu.is_none() && !native_menu_groups.is_empty() {
+                    match install_macos_menu(&native_menu_groups) {
+                        Ok(menu) => native_menu = Some(menu),
+                        Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                    }
                 }
-            }
+            });
             for host in windows.values_mut() {
                 if let Some(focused) = host.state.publish_startup_visibility() {
                     host.scheduler.handle_window_event(&WindowEvent::Focused(focused));
@@ -1162,23 +1205,25 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             }
             #[cfg(target_os = "macos")]
-            if let Some(primary) = windows.get(&primary_window) {
-                let latest = primary.state.app.native_menu_groups();
-                if latest != native_menu_groups {
-                    native_menu_groups = latest;
-                    native_menu = if native_menu_groups.is_empty() {
-                        None
-                    } else {
-                        match install_macos_menu(&native_menu_groups) {
-                            Ok(menu) => Some(menu),
-                            Err(error) => {
-                                log::error!("failed to refresh macOS application menu: {error}");
-                                None
+            with_live_native_menu(native_menu_retired, || {
+                if let Some(primary) = windows.get(&primary_window) {
+                    let latest = primary.state.app.native_menu_groups();
+                    if latest != native_menu_groups {
+                        native_menu_groups = latest;
+                        native_menu = if native_menu_groups.is_empty() {
+                            None
+                        } else {
+                            match install_macos_menu(&native_menu_groups) {
+                                Ok(menu) => Some(menu),
+                                Err(error) => {
+                                    log::error!("failed to refresh macOS application menu: {error}");
+                                    None
+                                }
                             }
-                        }
-                    };
+                        };
+                    }
                 }
-            }
+            });
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
                 host.scheduler.request_redraw_if_due(&host.state.window);
@@ -1190,9 +1235,57 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
             target.set_control_flow(application_work.preserve_queued_turn(control_flow));
         }
+        #[cfg(target_os = "macos")]
+        Event::LoopExiting => retire_native_menu(
+            &mut native_menu,
+            &mut native_menu_retired,
+            NativeMenuExitEvent::LoopExiting,
+        ),
         _ => {}
     })?;
     Ok(())
+}
+
+/// Only the application's primary window or the whole loop retires its menu.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug)]
+enum NativeMenuExitEvent {
+    WindowDestroyed { primary: bool },
+    LoopExiting,
+}
+
+/// Drop the existing owner before returning to AppKit's nested menu loop. Muda's
+/// native menu references already cancel tracking in Drop; no native pointer is kept.
+#[cfg(any(target_os = "macos", test))]
+fn retire_native_menu<T>(menu: &mut Option<T>, retired: &mut bool, event: NativeMenuExitEvent) {
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=received retired={} has_menu={}",
+        *retired, menu.is_some());
+    if matches!(
+        event,
+        NativeMenuExitEvent::WindowDestroyed { primary: false }
+    ) {
+        return;
+    }
+    // Close installation before Drop, including any native callbacks it queues.
+    *retired = true;
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=before_take has_menu={}", menu.is_some());
+    let taken = menu.take();
+    let had_menu = taken.is_some();
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=owner_taken had_menu={had_menu}");
+    drop(taken);
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=owner_dropped had_menu={had_menu}");
+}
+
+/// Both Resumed installation and AboutToWait refresh obey the same irreversible gate.
+#[cfg(any(target_os = "macos", test))]
+fn with_live_native_menu(retired: bool, update: impl FnOnce()) {
+    if !retired {
+        update();
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1385,6 +1478,9 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
         self.app.accessibility_tree()
+    }
+    fn accessibility_update_hint(&self) -> Option<bool> {
+        self.app.accessibility_update_hint()
     }
     fn perform_accessibility_action_after_input(
         &mut self,
@@ -2829,7 +2925,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || self.accessibility.needs_frame()
             || self.app.runtime().needs_frame()
             || self.app.needs_continuous_redraw();
-        self.renderer.set_debug_mode(self.app.ui_debug_mode());
         self.renderer.begin_frame();
 
         self.mesh_provenance
@@ -2858,8 +2953,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 }
                 self.clipboard.publish(self.app.clipboard_context());
                 let app = &self.app;
-                self.accessibility
-                    .publish(output.mesh_changed, || app.accessibility_tree());
+                self.accessibility.publish(
+                    accessibility_changed(app.accessibility_update_hint(), output.mesh_changed),
+                    || app.accessibility_tree(),
+                );
                 self.apply_ime(ime);
             }
             Err(error) => {
@@ -2959,9 +3056,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.input.retire_content_input();
         self.clipboard.publish(self.app.clipboard_context());
-        let app = &self.app;
-        self.accessibility
-            .publish(true, || app.accessibility_tree());
         if let Some(title) = self.ui_font_previous_title.take() {
             self.window.set_title(&title);
         }
@@ -2972,6 +3066,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         {
             log::error!("recovered UI native title chrome could not be restored: {error}");
         }
+        let app = &self.app;
+        self.accessibility
+            .publish(true, || app.accessibility_tree());
         #[cfg(target_arch = "wasm32")]
         web::clear_startup_status();
     }
@@ -3311,6 +3408,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 return Err(HostRenderError::Resources(error));
             }
         }
+        // Debug GPU representation is created only at a real admitted render demand. The
+        // viewport above is coherent; a failure never encodes the requested mode as success.
+        // Creation uses mapped initial uniforms and adds no submission of its own.
+        if let Err(error) = self.renderer.try_set_debug_mode(self.app.ui_debug_mode()) {
+            self.defer_gpu_submission(error);
+            log::debug!(target: "cell_host_trace", "window={:?} UI debug preparation rejected: {error}", self.window.id());
+            return Err(HostRenderError::Resources(error));
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some(size) = self.deferred_surface_configuration.take_ready(
             self.has_uploaded_mesh,
@@ -3639,6 +3744,36 @@ mod ui_preparation_retry_gpu_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn semantic_hint_preserves_legacy_policy_and_can_refresh_an_unchanged_mesh() {
+        assert!(!super::accessibility_changed(None, false));
+        assert!(super::accessibility_changed(None, true));
+        assert!(super::accessibility_changed(Some(true), false));
+        assert!(super::accessibility_changed(Some(true), true));
+        assert!(!super::accessibility_changed(Some(false), true));
+    }
+
+    #[test]
+    fn legacy_app_defaults_to_the_original_mesh_driven_accessibility_policy() {
+        struct Legacy;
+        impl super::EuiApplication for Legacy {
+            fn init() -> Self {
+                Self
+            }
+            fn runtime(&self) -> &eui::UiRuntime {
+                unreachable!("no runtime needed for read-only default hint")
+            }
+            fn runtime_mut(&mut self) -> &mut eui::UiRuntime {
+                unreachable!("no runtime needed for read-only default hint")
+            }
+            fn process_frame(&mut self, frame: eui::UiFrame, _: math::Vec2) -> super::FrameOutput {
+                super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+            }
+        }
+        use super::EuiApplication;
+        assert_eq!(Legacy.accessibility_update_hint(), None);
+    }
+
     #[test]
     fn blueprint_drag_cursor_maps_to_native_grabbing() {
         assert_eq!(
@@ -4368,6 +4503,72 @@ mod tests {
             overlay.title_bar_style_for(PlatformCapabilities::for_platform(PlatformKind::Web)),
             WindowTitleBarStyle::System
         );
+    }
+
+    #[test]
+    fn auxiliary_destruction_keeps_application_menu_and_refresh_live() {
+        struct MenuOwner(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Drop for MenuOwner {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut menu = Some(MenuOwner(drops.clone()));
+        let mut retired = false;
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: false },
+        );
+        let mut refreshes = 0;
+        with_live_native_menu(retired, || refreshes += 1);
+        assert_eq!(refreshes, 1);
+        assert!(menu.is_some());
+        assert_eq!(drops.get(), 0);
+    }
+
+    #[test]
+    fn primary_destruction_retires_menu_before_late_refreshes() {
+        struct MenuOwner(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Drop for MenuOwner {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut menu = Some(MenuOwner(drops.clone()));
+        let mut retired = false;
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: true },
+        );
+        assert_eq!(drops.get(), 1);
+        with_live_native_menu(retired, || panic!("late Resumed must not install a menu"));
+        with_live_native_menu(retired, || {
+            panic!("late AboutToWait must not refresh a menu")
+        });
+        retire_native_menu(&mut menu, &mut retired, NativeMenuExitEvent::LoopExiting);
+        assert_eq!(drops.get(), 1);
+    }
+
+    #[test]
+    fn loop_exit_without_installed_menu_still_blocks_late_installation() {
+        let mut menu: Option<()> = None;
+        let mut retired = false;
+        retire_native_menu(&mut menu, &mut retired, NativeMenuExitEvent::LoopExiting);
+        with_live_native_menu(retired, || {
+            panic!("exit before Resumed cannot later install a menu")
+        });
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: true },
+        );
+        with_live_native_menu(retired, || {
+            panic!("Destroyed after LoopExiting must stay retired")
+        });
     }
 
     #[test]

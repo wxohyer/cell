@@ -9,8 +9,8 @@
 | --- | --- | --- |
 | A 交互可靠性 | 完成，提交 `92681369` | A2最终前台10/后台10首击及生命周期、Editor/真实原生多窗调用方通过；A1回归与修复证据保留 |
 | B 字体工作集 | 完成，提交 `6f3fa9b9` | 最终同源包60秒932.0 MB，较A2下降约54%；原生提示实机可见，成功状态页后还原标题栏 |
-| C 准备与退休 | 源码与实际验收完成，待最终提交门 | 单worker CPU准备、实际图像退休与非阻塞文件选择；真实面板退出修复、同进程十轮和Editor重开通过；完整性能预算仍未达 |
-| D 无变化复用 | D1与D2候选已冻结并经独立源码审查 | 两层合成缓存、兼容AX提示；完整树精确比较后再减少转换，尚未整合或测试 |
+| C 准备与退休 | 完成，提交 `273451c9` | 单worker CPU准备、实际图像退休与非阻塞文件选择；真实面板退出修复、同进程十轮和Editor重开通过；完整性能预算仍未达 |
+| D 无变化复用 | 实现与实际运行验收完成（本次提交） | 两层合成缓存、Mac精确AX转换复用、调试管线按需创建；菜单展开后退出、播放/暂停/继续、Stop/Cancel/同窗重开和Editor调用方通过；未减少模拟唤醒 |
 | E 整体验收 | 待前序完成 | 同源Release、EngineLesson/Editor调用方、平台验证、文档收尾 |
 
 ## 调度与源码所有权
@@ -482,3 +482,283 @@ Drop最大830µs不等于完整Host turn／GPU完成。未命中大型staged候�
 caffeinate按授权保留供D／E，最后清理。总索引 `C/final-matrix.json`、`C/editor-caller-acceptance.json`、
 `C/cleanup.json`。C2 descriptor复用、UI lower／函数编译迁移、完整CPU／GPU账、启动／输入P95与
 长期泄漏证明继续留为缺口；不因单次采样较低而宣布启动或全部性能目标完成。
+
+
+## D 已整合范围与验证起点
+
+C提交`273451c9`后干净工作区逐项校验9文件base／candidate以及C的11项上下文摘要，
+只整合`D/after-dialog-source`，收据`D/integration-receipt.json`。独立源码复核
+`review/D-after-dialog-review.md`确认70项保护成立；不是编译、GPU或实际窗口通过。
+C非阻塞选择器／全部Fake回归、A启动和B字体故障门继续保留。
+
+D1仅保存最后一份区域与外壳合成，强Arc键及精确Run／Owner／资源／挂载／顺序／边界／DPR／
+完整图集版本防止错误命中，保留当前turn的动作／事件／IME／剪贴板，Stop和安装时清除。
+外部Scene图像仍按当前registry绘制，移除图层也能标记最终输出变化。缓存不是第二份Widget或VM。
+D2平台仅在完整语义源树、原生窗口title和scale相等且不要求full时，省去Mac转换／克隆／publish；
+树构建和O(n)比较仍存在。可选hint缺省保持调用方行为，Cell当前仍保守请求；不虚称全AX成本消除。
+字体恢复时将原forced AX发布移到原title／chrome恢复之后，避免根caption读到临时故障标题；
+恢复资格、成功present前提、输入退休和故障清树不变。实际观察若触发新的full tree须披露自愈扰动。
+
+D3只增加三个真实Runtime时钟／Delay／ready反例回归，不改生产调度、空闲策略或60／10Hz时钟。
+空行为仍可能需要active_time推进，队列空也不能判定Delay或ready逻辑可睡眠；Idle低唤醒目标未实现。
+D4 Normal构造不再创建两套未使用的debug管线，实际调试请求沿原DeviceResources和预算门懒建，
+映射创建uniform且不追加submit；失败走原Host错误／延期，不假装切换成功或提前释放在途资源。
+计划由专职tester执行19项新增CPU与3项显式ignored实际GPU，以及受影响调用方和Native／Wasm门；
+实际启动／交互／内存／上传收益在同源正式包验收后另记，不以源码审查替代性能证据。
+
+C2独立静态审计发现重复descriptor解析，课件成功路径静态codec可258→53、Scene／Prefab另9→2，
+总共可少212次／5,683,945字节codec输入；这是CPU解析工作量，不是等额内存释放。
+geometry／mip已共享，未发现每root整份56MB副本；Model metadata仍有深clone，迁移受现有
+Versioned投影接口限制。`C/descriptor-reuse-cost-audit.md`记录最小后续迁移与未测收益，本轮未实施C2。
+
+
+### D 自动门与保留的测试失败
+
+首轮新增composition测试在两处误用不存在的CursorIcon::Text导致编译失败；只将该测试赋值和
+断言改为现有非默认Grabbing，未改生产。随后10项实际9通过／1失败：空FontManager按正式API
+返回成功空布局，不会如旧fixture预期锁存字体错误。改用B已有公开路径，以16px合法A预热，
+max_glyphs=1后由shell实际绘B触发AtlasCapacity；保留失败不缓存，并新增恢复limits／消费错误后
+真实字形成功才缓存、再严格Arc复用的回归。独立源码复核确认只有该测试变化，未弱化断言。
+失败原件`D/logs/initial/`、`D/logs/cursor-fixture-fix/`保留。
+
+修后失败单例1与完整composition10均实际通过，另Host hint2、Mac source-cache4与Runtime时钟3
+均通过，新增CPU共19项。render UI默认14通过／8ignored；新debug lazy GPU另显式3通过／0ignored，
+Apple M4／Metal，Normal／Wireframe／Overlay实际像素及line feature开／关分支均执行；
+原满队列构造和retained translation两项GPU另显式通过。没有把默认ignored算作运行通过。
+C5 Native5、C CPU候选4、Host完整71通过／7ignored（含原桥3及Bfont／title／AX），
+Cell／Host／Player hosts／Editor Native all-targets与Wasm lib检查通过。
+原件 `D/logs/independent/`、`D/logs/final-cpu-callers/`，格式后同源指纹 `D/checked-source.json`。
+正式包与双cfg任务driver继续独立构建；此处不提前给GUI／性能通过结论。
+
+
+用户随后确认所见异常来自EngineLesson／Cell独立应用。2026-10-19 17:01只读复查的唯一相关IPS
+仍为16:07:13的旧PID56240，其Mach-O UUID与旧a277包精确匹配；最终2aa、driver及Editor没有
+新增匹配报告。`C/latest-exit-triage.md`保留日志、UUID与退出时间线；无新报告不能证明不存在
+用户所见的另一条异常，未采集的driver首轮退出码仍记未知。D实际包将继续记录精确PID／UUID／
+正常退出与新增报告，以免把旧通知误认作新包或把无报告当作没有缺陷。
+
+
+### D 正式包、前台样本与退出阻塞
+
+首版D正式包62,379,986字节，main
+`1d68e0394b5185f30bb566c6f33917213f840e7341cca63a65518846a0ff8840`，Mach-O UUID
+`BBDBFEDD-DD24-3336-9507-17A895FE912F`；严格签名、inspect／verify通过，内嵌课件仍为fe183…。
+Editor QA Debug427,881,112字节，main `8d324b08b53b4e7d3a930bea0df7f952aaa2a9c747fc1b4455fe00afb5ce32d1`，
+严格签名通过，仅作调用方包，不能与正式Editor发行体积混比。源与包原件见`D/checked-source.json`及
+`D/cell-artifact.json`、`D/editor-artifact.json`。
+
+首次正式进程61919第5秒是前台，15／60秒却为Chrome；该轮784,401,944字节只算混合／后台数据，
+不进入前台收益或900MB验收。用户提供桌面时间后，新PID62289在5／15／60秒均为前台，固定360°、
+1280×832／2×、诊断关闭，footprint分别917,194,240／928,843,264／913,573,376字节，峰值929,056,256。
+60秒互斥Dirty分类为Malloc四类539,525,120、图形三类346,226,688、其它27,821,568字节。
+比旧C a277样本少1,556,480字节，图形分类相同；单轮差异不归为D优化收益。
+
+D三点的Swapped列为358,825,984／361,398,272／368,705,536字节，显著高于旧C；该列单独报告，
+不与footprint相加或相减来推算live heap。进程压缩字节未知；系统compressor与pressure数据只属全系统，
+不能推断本进程I/O或卡顿因果。严格900MB目标仍未过。有效样本见`D/foreground-performance.json`，
+独立逐行复核见`D/performance-attribution-review.md`；尚无D短上传trace，不声称GPU上传减少。
+
+65秒后的播放／暂停／恢复操作与截图保留。随后验收脚本复用旧菜单栏横坐标，按167×58外形把实际
+“暂停／继续”的运行菜单误认为文件菜单，**Stop、Open和AsyncSheet均未实际投递**。
+该脚本错误不能写为产品Stop/Open失败或通过。菜单截图116×116 pixels，缺少截图命令与同刻bounds，
+不从不同时刻的几何差异推断窗口ID重用；源证据见`D/menu-tracking-triage.md`。
+
+退出行为另有真实未闭合项：普通AppleEvent Quit超时，一次Escape未证明解除菜单，之后精确PID
+NSRunningApplication.terminate请求返回true，10秒后仍存活。三次sample都有NSMenuTrackingSession，
+但在drawable等待和正常mach_msg等待间变化，不能称永久GPU死锁。保留最后堆栈后，仅以SIGTERM
+清理这个已核对路径／SHA／UUID的只读测试进程，实际退出码**−15 / forced_cleanup**，不计正常退出0。
+本任务main／Helpers和caffeinate均已清理。`D/exit-matrix.json`、`D/checkpoint.json`与
+`D/gui/foreground-final/forced-cleanup.json`保留完整事实；D未完成、尚未提交。
+
+只读退出审计发现共享Host尚未在主窗Destroyed／LoopExiting提前退休所持macOS菜单，muda现有Drop
+已提供取消tracking能力；两类退出的事件顺序不同，仅LoopExiting接点不充分。候选需同时保护primary／
+aux窗口边界并防迟到菜单重装。此为待验证的窄修复方向，若退出事件尚未交付，接点也不会触发；
+须以低频生命周期回执和真实Quit0确认，不能仅凭源码推断根因已解决。
+
+
+### D 菜单退休候选与自动验证
+
+按`D/exit-lifecycle-audit.md`和独立`review/D-menu-exit-review.md`，严格整合两文件窄修复：
+单窗main／多窗primary收到真实Destroyed以及全局LoopExiting时，先关闭菜单安装资格，再take／drop
+现有muda owner，复用锁定muda 0.19.3现有取消tracking。辅助窗Destroyed保留主菜单；两处Resumed和
+两处AboutToWait安装／刷新经过同一退休门。关闭guard、项目确认、C5选择器、A/B/D关键函数保持，
+没有新增FFI、dispatcher或第三方升级。低频`cell_host_trace`记录收到事件、取出owner和Drop返回，
+仍须实际进程退出码0确认，不把日志当作退出成功。
+
+新增退休策略3项实际通过；Host完整74通过／7ignored，Cell C5原5项与四调用方Native／Wasm检查通过。
+Renderer算法未改，没有重复执行D已通过的GPU矩阵。源指纹`D/menu-exit-checked-source.json`，
+命令及原始结果`D/logs/menu-exit/gates.json`，整合收据`D/menu-exit-integration-receipt.json`。
+
+新D正式Cell包62,380,030字节，main
+`cfa7b39798a18b06853913691f8cadab0e245013a25a84e485bec2c8c0baa669`，UUID
+`0EBD99E1-90E3-3812-9FAB-62CD7D996C38`，严格签名及inspect／verify通过。
+新Editor QA427,883,140字节，main `49d44d399c58c4d65865a48ea206b805915db0135aec7acfb2e79b1b325e0293`，
+严格签名通过。旧包及失败记录保留；前节913,573,376字节仍绑定旧1d68包，不能改名为这份新包的重测。
+
+修正后的专项harness按当轮AX精确标签／role／bounds定位，再核真实popup语义，不按菜单栏横坐标、
+行号或弹窗尺寸猜身份。截图同时保存命令／ID／时间／尺寸与当刻窗口事实。只展开运行菜单、不选择
+业务条目，发送一次精确PID普通退出请求，以单一monotonic deadline限制收尾总预算30秒。
+脚本及正式包均准备就绪后才安排桌面时间；真实退出回归尚待完成，D仍未提交。
+
+
+### D 菜单退出实测与平台对照准备
+
+新包PID66812普通退出实际0，Destroyed／owner取出／Drop／LoopExiting回执完整；但原生标签查询
+3秒超时，任何菜单点击前已停止，该轮仅证明未展开菜单的普通退出，不能计菜单专项通过。
+随后PID67076根据当轮截图与2×scale确认“运行”，实际点击221,11，新popup3524清楚显示
+“暂停／继续”，已正确展开且未选条目。普通NSRunningApplication退出请求返回true后，仍未退出，
+也没有任何native_menu_exit回执；采样后仅清理确切自有进程，实际−15。该手工分步路径在请求后
+61.13秒才清理，超出约定30秒，作为测试控制器失守保留，不能写为达标。
+原件 `D/gui/menu-exit-final-01/receipt.json`、`D/gui/menu-exit-visual-01/`及`D/menu-exit-checkpoint.json`。
+
+这组结果说明菜单退休接点尚未触发，不能推断已经观察到Drop取消失败，也不能仅据此判定Cell缺陷。
+Apple官方terminate合同仅说明请求成功发送，RunLoop文档说明不同mode的source可能延期，尚未得到
+针对本情境“一定即时”或“一定延期”的保证。官方依据与判读范围记录于`D/menu-tracking-platform-review.md`。
+产品侧不再叠加未证实修复，先准备纯AppKit对照，分别比较普通请求、菜单取消后原请求和原生CmdQ。
+
+任务专用纯AppKit probe不含Cell／winit／muda／显式Metal，标准NSApplication.run／NSMenu／terminate:，
+delegate及tracking回调只记日志；无内置timer、cancel或退出IPC。首次Swift actor入口编译失败后，
+仅改标准@main／@MainActor同步入口并用withExtendedLifetime持有weak delegate，加入-parse-as-library；
+编译与签名通过，exe SHA `b8f6c3ebe5376c582a08a16c8960cf40900c0db91ae2a4ab1f41d0651d62c846`，尚未运行。
+
+新的task-only控制器在Popen前启动独立不可重置的全程30秒watchdog，产品信号优先于日志／AX／UUID；
+视觉等待、EOF和所有命令都在同一预算内。4项真实后台自测覆盖sleep child、阻塞命令、EOF、阻塞logger，
+全部通过。定向CG Escape／CmdQ固定postToPid到已校验目标，避免产品退出后按键落到新的前台；
+键鼠平衡短批保护与0.75秒准入保留。工具只证明事件投递，消费／菜单关闭／原生终止／进程退出分列。
+源与审查见`D/exit-controls/`、`review/D-exit-controls-review.md`；最终工具exe
+`f8891447f388e54c368dbc4bef640b7ddd7e5a615aa70e48682ae60333860be7`编译通过，旧global键版本归档且未运行。
+当前工具、对照包与固定矩阵均已准备好，等待桌面对照；没有测试App、Helpers或保活进程残留，D仍未提交。
+
+后续实际对照未取得产品结论：AppKit PID70402因工具把activation-policy请求返回值作为失败依据，
+在GUI前退出78；现已改为核对实际policy后置状态，重新编译、签名通过，main
+`468a3967590caf5be135f7f597f05bda4d105e806f6f0b4c54b27d1adb2ad8d5`。
+Cell PID70530在等待第一次菜单栏视觉判断时达到控制器截止；没有任何菜单、键鼠或普通退出操作。
+watchdog发出SIGTERM时原回执退出码为null，随后只读确认进程消失；不补写正常退出或菜单失败。
+原始归档为`D/gui/exit-controls/three-minute-checkpoint.json`。
+
+用户明确要求直接使用computer use验收。暂停扩展任务专用OCR方案，草案保留但未编译、测试，
+不能作为ready工具或产品交付。后续由独立测试agent直接观察和操作实际菜单，命令行负责启动内嵌课件、
+记录退出与崩溃证据；不再把模型读取截图的等待时间计作产品退出耗时。上述两轮无效对照不计通过，
+D仍待实际退出验证及最终提交。
+
+### D 直接computer use验证结果
+
+独立测试agent直接使用computer use，CLI只负责启动精确应用包和收集证据，无文件选择器、OCR或旧
+stdin控制器。AppKit PID71631实际CmdQ退出0，但tracking结束早于按键，不能计菜单展开时退出。
+新PID71877在同一次CUA调用内读取菜单、点击“运行对照”、确认AX条目“暂停／继续”后立即CmdQ，
+调用0.506秒，ShouldTerminate／WillTerminate及真实退出0均确认；该进程日志未出现tracking通知，
+因此保留“AX菜单状态确认、原生tracking通知未确认”的限制。
+
+正式Cell cfa7包PID72052的CUA调用在30.0207秒后返回`js execution timed out; kernel reset`，
+没有返回AX、截图或操作回执，无法确认展开菜单或按键送达。该轮不能作为菜单专项通过，亦不能
+仅凭工具超时判定Cell假死。随后1秒进程采样中681个主线程样本有542个处于nextDrawable等待，
+也存在其它执行路径；不据此推断永久GPU死锁。
+
+保留采样后，向精确自有Cell进程发送普通退出请求作收尾，确认Destroyed、菜单owner Drop、
+LoopExiting以及真实退出码0。这一退出结果与未确认的CUA CmdQ操作分列。三个PID均无新增IPS，
+本轮测试应用与固定Helpers无残留。原件见`D/cua-exit-receipt.json`及`D/gui/cua-*/`。
+没有复现新的崩溃，但Cell菜单展开时的实际CmdQ验收尚未完成；D仍未提交。
+
+### D 界面读取分步定位
+
+继续使用同一正式cfa7包，将CUA连接、界面树读取、截图与输入拆为独立调用。在确认为前台的
+PID72932、1280×832主窗上，`getApp`独立10.153秒成功返回完整课件AX，独立截图2.152秒成功，
+显示发动机、中文说明和实际控件。旧30.0207秒是整个复合工具调用的截止，不能等价为某一AX属性
+或GPU acquire连续阻塞30秒。当时考虑过多步骤累计成本，后续60秒结果见下；具体步骤须独立计时。
+
+只读源码审计未见初树等待GPU、跨GPU等待持有AX锁或D1/D2漏发：Activation发原proxy wake后直接
+clone缓存初树，首次/full请求强制绕过等值缓存，Native语义hint独立于mesh命中；AccessKit更新返回
+后才raise事件。保留主线程呈现会影响查询服务的可能，但不据短sample修改渲染或另建退出协议。
+原件见`D/interface-timeout-audit/source-audit.md`与`D/gui/cua-stepwise-01/`；后续实际门禁仍须单独确认。
+
+独立`getAXState`随后10.893秒完整返回课件与菜单。将刷新、菜单操作和确认合在60秒CUA调用仍于
+60.0228秒超时，未返回中间回执，故不能只归因旧30秒预算。超时后前台为ChatGPT PID1222，Cell无
+可见popup，sample无NSMenuTracking；调用中究竟哪一步未完成、前台何时改变仍未知。不反复重放，
+也不据此修改生产AX或渲染协议。官方/锁定源码核对还确认Cell custom Quit经muda原生key equivalent
+与winit common-mode proxy进入Host，纯AppKit同步terminate:对照不覆盖这条额外路径；详见
+`D/interface-timeout-audit/custom-menu-key-equivalent.md`。
+
+### D 原生菜单展开后退出通过
+
+使用同一正式cfa7包新进程PID73744，保持原helper的精确PID／路径／前台检查：当轮顶部截图确认
+“运行”位置，原生点击后实际出现新popup3788，先保存当刻截图，再在同一本地顺序内发送定向CmdQ。
+截图清楚显示“暂停／继续”，主控已独立复核。局部点击、取证和按键全过程0.736秒；不是从进程启动
+计的启动或退出延迟指标。Host明确收到`native_menu command=cell.host.quit`，随后Destroyed、
+owner Drop、LoopExiting完整，Popen真实退出0，无强制清理。原件见`D/gui/native-cmdq-01/`。
+
+这个用例闭合的是实际菜单展开、原生按键消费与进程正常退出；输入来自已审的定向CGEvent helper，
+不标记为CUA按键通过，也不声称所有菜单/平台/长时间运行都已覆盖。此前普通退出延迟和CUA失败
+原件保留，不改写为通过。当前没有依据继续叠加生产退出补丁，后续完成同源性能与调用方收尾。
+
+### D 同条件暖态输出与工作量复核
+
+Cfinal2aa进程73944与Dfinalcfa7进程73970分别运行8秒，均使用同一课件、初始0°、1280×832／2×、
+实际前台和相同host trace配置，无业务操作或并行构建，正常退出均0。终点PNG的SHA256完全相同
+（`bf6763c3b402b034488acb2b68d8222e8b59e554bedded1a2a41b799a9125f4d`），主控复核画面完整。
+
+取各自launch UTC后半开区间[3,7)秒，现有UI update阶段统计如下，P50/P95为nearest-rank：
+
+| 指标 | Cfinal | Dfinal |
+| --- | ---: | ---: |
+| UI update样本 | 152 | 151 |
+| UI阶段平均 | 4.407164 ms | 4.247417 ms |
+| UI阶段P50 | 4.512 ms | 4.390 ms |
+| UI阶段P95 | 5.161 ms | 5.095 ms |
+| UI阶段最大 | 5.944 ms | 5.270 ms |
+| 重复AX published日志 | 152 | 0 |
+| UI mesh／atlas上传 | 0／0 B | 0／0 B |
+| redraw／advance／成功present | 各152次 | 各152次 |
+
+D进入暖态前已发布53节点的真实AX树，省去的是未变化的重复转换／发布；完整语义源仍构建和比较。
+两版暖态UI上传都已为0，不能声称D进一步减少上传；呈现与时钟仍照常，不能声称减少唤醒。
+UI均值仅观察少0.159747毫秒，单对诊断开启样本且输入非零行分布43／11不同，不作普遍性能增益
+或启动／输入／全帧P95结论。原件及逐行复核见`D/trace-comparison-review.md`和两份`trace-compare-*`。
+
+### D 最终正式包默认配置内存
+
+新进程74090直接启动正式cfa7应用，`RUST_LOG=warn`，没有并行构建或trace；5／15／60秒均为
+实际前台、1280×832／2×、固定360°。主控复核60秒截图，做功说明、模型和火焰正常。下列Dirty
+分组互斥且精确闭合，Graphics3是OS图形类别，并非独立显存精确账单；Swapped单独保留：
+
+| 时点 | Footprint | Malloc4 | Graphics3 | 其他Dirty | Swapped列 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5秒 | 916,473,368 B | 538,935,296 B | 346,128,384 B | 31,409,688 B | 357,924,864 B |
+| 15秒 | 928,253,488 B | 539,279,360 B | 346,128,384 B | 42,845,744 B | 370,343,936 B |
+| 60秒 | 929,105,456 B | 539,443,200 B | 346,193,920 B | 43,468,336 B | 370,589,696 B |
+
+已观测峰值961,218,096字节；60秒比900MB争取值高29,105,456字节，目标未过。与旧C a277单点
+相比总量高13,975,600字节，主要差在非graphics Owned类别增加15,859,712字节；该OS类别无对象
+归属，不能命名为D新增池、泄漏或确定回归。对Bfinal总量低2,850,768字节也不构成D省内存的因果
+证据。Swapped、全系统压力及压缩状态与旧基线有差异，不与footprint相加减或推断进程I/O因果。
+原件见`D/gui/final-memory/`，逐类复核见`D/final-memory-review.md`。
+
+60秒采样后的控制前发现前台变为ChatGPT、窗口尺寸变化，守卫拒投旧坐标，未盲点。按当前新鲜
+截图和实际1024×717窗口完成Play、Pause、Resume：360°开始播放、480°暂停且一秒后仍480°，
+继续后540°及排气说明／模型变化。此后续交互与此前固定尺寸的默认配置采样分列。
+
+### D 最终Editor调用方
+
+同源Editor QA main `49d44d399c58c4d65865a48ea206b805915db0135aec7acfb2e79b1b325e0293`
+进程74990实际打开独立`D/qa/MinimalUI.cell`工作台，用户态隔离在任务目录，发送标准CmdS请求后
+普通退出，Popen真实0；新进程75122用同一QA项目／隔离用户态重开，工作台可见并再次退出0。
+保留两次工作台截图和launch回执，见`D/gui/final-editor-caller/`及`final-editor-caller-reopen/`。
+这次只作为共享Host／AX／正常渲染的调用方窗口与重开检查，不把按键注入等价为新的作者事务回执，
+也不把Debug QA包计作正式Editor体积或性能。原EngineLesson作者工程未打开或写入。
+
+### D 文件面板与同窗重开收尾
+
+早先默认关闭诊断的文件点击／快捷键只证明了投递，未确认消费，不作为Loader失败或通过。
+新短诊断进程75191明确收到`native_menu command=open`，随后`native_open_dialog created`
+记录显式父窗口和代次2。Stop命令也被Host消费，画面回到空壳；实际取消按钮之后记录
+`completed selected=false admitted=false controller_generation=3`，旧面板结果没有重启已停止的Run。
+
+第二次Open以代次3创建面板。路径输入过程中出现工具丢字符，未当作加载失败；改用原生面板
+标准AXValue一次设置完整路径并精确读回，正常确认后记录`selected=true admitted=true`。
+同一进程stdout第二次出现同一发布内容`blob:b0f056185cdbb2cd32b06574209ed45610db7a31d13c9502778e5efdb6c5b8ef`
+的`CELL_LOADED`，实际截图恢复0°、进气说明及模型。同窗Stop／旧结果废弃／有效重开闭合。
+原件见`D/gui/final-lifecycle-trace/`；路径输入失败和拒投原件保留，没有把注入返回当作加载成功。
+
+本阶段交付的是无变化投影复用、正常模式调试管线按需创建及菜单生命周期补齐。实际回归和同源
+对照已完成，900MB、减少模拟／呈现唤醒、完整启动／输入P95和CUA复合读取路径仍是明确限制，
+不因阶段验收而写为已达标。独立逻辑时钟、字体后端替换和未实施的descriptor复用继续按原方案
+后续评估；本次不迁移格式、不降画质，也不为工具失败叠加未证实的生产补丁。

@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；已按 2026-10-19 批准的 V2 计划完成 C1**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2 的已批准范围**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -9,13 +9,48 @@
 的只读查询与 operation 观察，不开放作者写入、MCP 或独立项目 Session。
 新基线已具备共享 Publish/Player/纯编译器，差异见[源码重审](../development/cell-editor-cli-review-2026-10-19.md)。
 下文保留 V1 源码审计及目标合同；其中全面抽取 application service、再次拆运行内核等旧路线
-不作为本轮任务。C2 以后仍按现行计划逐阶段实现和验收。
+不作为本轮任务。C2 的实际 API 与协议升级单列如下，后续仍按现行计划逐阶段验收。
 
 源码基线：`9649448fbc84302b27eb46522d8642b95018fe01`，工作树
 `/Volumes/App/worktrees/05de/Cell`，审计开始时 detached HEAD、工作树干净。
 本文历史基线部分的“现有”来自当时源码走查，不代表当前构建或运行验收。
-HeadlessHost、严格 context 信封及后续作者能力仍为拟议接口；C1 命令以
+HeadlessHost 及独立作者能力仍为拟议接口；C2 严格 context 接入见下节，当前命令以
 [CLI README](../../app/cell_editor_cli/README.md)及阶段记录为准。
+
+## C2 当前最小接入（2026-10-19）
+
+本节描述 C2 实现边界，验证状态见 [C2 记录](../development/cell-editor-cli-c2-evidence.md)，
+不将后文 V1 全面拆分方案当成当前目录或已验收能力。
+
+- `cell_editor::session_api::configure_product_session(&dyn ProjectSessionPort)` 共享唯一的十个
+  Adapter 和 main entrypoint policy；GUI 原注册点薄委托。`main_entrypoint_policy()` 同供 GUI
+  入口选择使用。Session/Provider 继续拥有权限、正文、作者模式、恢复与租约。
+- 默认 `memory-first-authoring`（包含 `memory-authoring-test`）下的 `inspect_authoring_capability` 返回 Session/PublishedOnly/ReadOnly
+  与真实 cursor；只有显式 Unsupported 且无 author cursor 才降为 PublishedOnly。
+  Busy、权限、恢复和未知错误保留原 Session，由原 Host 调度处理。`check_session_fully_published`
+  对确切 ProjectId/cursor 查询，只有确定 fully published 才允许原退休流程继续。
+- automation `AuthorContext` 公开 `host_startup, session_generation, project, published_revision,
+  author_cursor`；作者读取在相同 SourceLease 前后复核后将 context 放入原结果对象。
+  Prepare/Apply/SaveAll/SaveDocument/History 必须使用单层 `Request::Checked`，原 engine
+  原子校验 context 与 Session 对象、原 opaque plan 和授权。旧弱写 fail closed。
+- Host 的分类准入区分 author query、author write、save/history 与 author freeze。
+  apply 按原 opaque plan 的操作分类，Undo 等计划不额外叠加通用 AuthorWrite gate；
+  原 Run Start/TestUi 在 admission 与 preflight 完成时复核 author freeze。SavedPublication
+  仅为 HostAdmission 预留字段，本阶段没有新增发布入口。GUI 把原 Draft/未决操作条件
+  传入共享门禁，CLI 不读取 Widget、不强制结束 Draft。
+- `automation::transport::AutomationTransport: Send` 只提供 instance 与非阻塞接收；Unix Server
+  实现该 trait。trait/opaque Incoming 可参与 wasm 编译；具体 InProcessTransport/Client/
+  PendingResponse 和工厂仅 Native 提供，避免 Web Envelope 的 Rc::Weak 被误当跨线程 Send。
+  可信 Native Host 可将有界 `InProcessTransport` 注入 `Automation::with_transport`，
+  使用同一个 engine、prepared/operation registry、回执消费与预算，不复制执行器。
+  进程内 client 不提供远程认证；组合根须先认证，再允许入队。
+- 独立 CLI 保留 C1 读命令，增加能力协商后的 checked prepare/apply/save/history。
+  原 Bridge/MCP 名称和 reply v1 保留，作者输入新增 expected_context；旧脚本需按
+  [自动化接口](../../app/cell_editor/docs/automation.md)升级。当前格式基线仍为 1。
+
+这些变化没有新增跨 crate 依赖边，没有完整搬迁 Controller，没有建立 `application/` 或
+`headless/` 全套服务。in-process 证明的是原 engine 可换传输；本阶段 engine 的 Unix cfg
+继续保留，Windows/Web IPC、独立打开项目和 serve 尚未交付。
 
 ## 1. 结论与范围
 
@@ -240,8 +275,8 @@ cell_editor_cli session serve --project <project.cell> --write
 # 另一个终端连接刚返回的 session ID；文件内带原 expected_context
 cell_editor_cli --session <session-id> command prepare --file request.json --json
 cell_editor_cli --session <session-id> operation wait <operation-id> --json
-cell_editor_cli --session <session-id> command apply <prepared-id> --json
-cell_editor_cli --session <session-id> project save --context-file context.json --json
+cell_editor_cli --session <session-id> command apply <prepared-id> --file context.json --json
+cell_editor_cli --session <session-id> project save --file save.json --json
 ```
 
 JSON 模式 stdout 只输出有版本的结构化结果，日志和进度走 stderr。保留底层类型化结果，

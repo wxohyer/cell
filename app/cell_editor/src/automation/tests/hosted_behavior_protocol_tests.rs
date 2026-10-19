@@ -8,6 +8,7 @@ pub(super) fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
         session_generation: 0,
         state: json!({}),
         busy: false,
+        admission: Default::default(),
         runtime_access: None,
         authorize: &|_, _| true,
     }
@@ -27,6 +28,21 @@ fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Reque
     )
 }
 pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Value {
+    let request = if requires_author_context(&request) {
+        let source = run(
+            app,
+            session,
+            Request::Catalog {
+                query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+            },
+        );
+        Request::Checked {
+            expected_context: serde_json::from_value(source["context"].clone()).unwrap(),
+            request: Box::new(request),
+        }
+    } else {
+        request
+    };
     let start = dispatch(app, session, request).unwrap();
     let id = start["operation"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -420,5 +436,215 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
         assert_eq!(saved["command"]["status"], "applied");
         assert!(!query(&mut app, &session, asset).dirty);
         app.take_completed_results();
+    }
+}
+
+#[test]
+fn inprocess_transport_reuses_engine_plans_receipts_and_authorization() {
+    use crate::automation::transport::{InProcessClient, InProcessTransport};
+    fn send(
+        app: &mut Automation,
+        client: &InProcessClient,
+        session: &ProjectSessionHandle,
+        request: Request,
+        grant: Option<String>,
+    ) -> Reply {
+        let pending = client
+            .enqueue(Envelope {
+                schema_id: REQUEST_SCHEMA_ID.into(),
+                version: PROTOCOL_VERSION,
+                request_id: uuid::Uuid::new_v4().to_string(),
+                instance: app.instance().instance.clone(),
+                grant,
+                request,
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.pump(context(session), &mut |_| Ok(json!({})));
+            match pending.try_recv() {
+                Ok(reply) => return reply,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(error) => panic!("response disconnected: {error}"),
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+    fn complete(
+        app: &mut Automation,
+        client: &InProcessClient,
+        session: &ProjectSessionHandle,
+        request: Request,
+    ) -> (String, Value) {
+        let grant = Some(app.grant.clone());
+        let started = send(app, client, session, request, grant.clone()).unwrap();
+        let id = started["operation"].as_str().unwrap().to_string();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let value = send(
+                app,
+                client,
+                session,
+                Request::Operation {
+                    operation: id.clone(),
+                },
+                grant.clone(),
+            )
+            .unwrap();
+            if value["receipt"]["state"] != "pending" {
+                assert_eq!(value["receipt"]["state"], "completed", "{value}");
+                return (id, value["receipt"]["result"].clone());
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let session = pollster::block_on(
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
+            .create_project(cell_project::ProjectCreateRequest {
+                name: "InProcess".into(),
+                locator: Some(cell_project::ProjectLocator::DesktopPath(
+                    temp.path().join("InProcess.cell"),
+                )),
+            }),
+    )
+    .unwrap();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    let (transport, client) = InProcessTransport::new(wake.clone());
+    let mut app = Automation::with_transport(transport, wake).unwrap();
+    let (_, page) = complete(
+        &mut app,
+        &client,
+        &session,
+        Request::Catalog {
+            query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        },
+    );
+    let source: AuthorContext = serde_json::from_value(page["context"].clone()).unwrap();
+    let wrap = |request| Request::Checked {
+        expected_context: source.clone(),
+        request: Box::new(request),
+    };
+    let denied = send(
+        &mut app,
+        &client,
+        &session,
+        wrap(Request::Apply {
+            prepared: "unknown".into(),
+        }),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(denied.code, "authentication_required");
+    let (_, plan) = complete(
+        &mut app,
+        &client,
+        &session,
+        wrap(Request::Prepare {
+            command: ProjectCommand::CreateFolder {
+                parent: cell_project::ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Shared plan".into(),
+            },
+            label: "Inprocess same engine".into(),
+            expected_revision: serde_json::from_value(page["project_revision"].clone()).unwrap(),
+        }),
+    );
+    let handle = plan["prepared"].as_str().unwrap().to_string();
+    let (operation, result) = complete(
+        &mut app,
+        &client,
+        &session,
+        wrap(Request::Apply {
+            prepared: handle.clone(),
+        }),
+    );
+    assert!(
+        matches!(
+            result["status"].as_str(),
+            Some("accepted_in_session" | "applied")
+        ),
+        "{result}"
+    );
+    assert!(
+        !app.prepared.contains_key(&handle),
+        "original opaque plan is consumed once"
+    );
+    let grant = Some(app.grant.clone());
+    let ack = send(
+        &mut app,
+        &client,
+        &session,
+        Request::OperationAck {
+            operation: operation.clone(),
+        },
+        grant.clone(),
+    )
+    .unwrap();
+    assert_eq!(ack["acknowledged"], true);
+    let tomb = send(
+        &mut app,
+        &client,
+        &session,
+        Request::Operation {
+            operation: operation.clone(),
+        },
+        grant,
+    )
+    .unwrap();
+    assert_eq!(tomb["operation"], operation);
+    assert_eq!(tomb["receipt"]["state"], "acknowledged");
+    let (_, latest) = complete(
+        &mut app,
+        &client,
+        &session,
+        Request::Catalog {
+            query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        },
+    );
+    let abandoned_id = uuid::Uuid::new_v4().to_string();
+    let abandoned = client
+        .enqueue(Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: abandoned_id.clone(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request: Request::Checked {
+                expected_context: serde_json::from_value(latest["context"].clone()).unwrap(),
+                request: Box::new(Request::SaveAll {
+                    expected_revision: serde_json::from_value(latest["project_revision"].clone())
+                        .unwrap(),
+                }),
+            },
+        })
+        .unwrap();
+    drop(abandoned);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.pump(context(&session), &mut |_| Ok(json!({})));
+        let grant = Some(app.grant.clone());
+        let observed = send(
+            &mut app,
+            &client,
+            &session,
+            Request::Operation {
+                operation: abandoned_id.clone(),
+            },
+            grant,
+        )
+        .unwrap();
+        if observed["receipt"]["state"] == "completed" {
+            assert!(observed["receipt"]["result"].is_object());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "write receipt must survive dropped delivery: {observed}"
+        );
+        std::thread::yield_now();
     }
 }

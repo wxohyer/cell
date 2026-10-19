@@ -18,6 +18,7 @@ use import_engine::ImportLease;
 mod private_readback;
 #[path = "runtime_engine.rs"]
 mod runtime_engine;
+use super::transport::AutomationTransport;
 use cell_project::{AuthorizationRequirement, ProjectPreparedCommand, ProjectSessionHandle};
 use serde_json::{Value, json};
 use std::{
@@ -37,8 +38,76 @@ pub struct HostContext<'a> {
     /// Workbench observations only. Author content must use authorized query ports.
     pub state: Value,
     pub busy: bool,
+    pub admission: HostAdmission,
     pub runtime_access: Option<RuntimeAccess>,
     pub authorize: &'a dyn Fn(&str, &[AuthorizationRequirement]) -> bool,
+}
+/// Trusted, device-independent product facts supplied by GUI or a future headless Host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AdmissionGate {
+    #[default]
+    Ready,
+    Pending,
+    DraftActive,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationClass {
+    AuthorQuery,
+    AuthorWrite,
+    SaveHistory,
+    AuthorFreeze,
+    SavedPublication,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostAdmission {
+    pub author_query: AdmissionGate,
+    pub author_write: AdmissionGate,
+    pub save_history: AdmissionGate,
+    pub author_freeze: AdmissionGate,
+    pub saved_publication: AdmissionGate,
+}
+impl HostAdmission {
+    pub fn check(self, class: OperationClass) -> Result<(), BridgeError> {
+        let gate = match class {
+            OperationClass::AuthorQuery => self.author_query,
+            OperationClass::AuthorWrite => self.author_write,
+            OperationClass::SaveHistory => self.save_history,
+            OperationClass::AuthorFreeze => self.author_freeze,
+            OperationClass::SavedPublication => self.saved_publication,
+        };
+        match gate {
+            AdmissionGate::Ready => Ok(()),
+            AdmissionGate::Pending => Err(BridgeError::new(
+                "busy",
+                "Host has a pending author operation",
+            )),
+            AdmissionGate::DraftActive => Err(BridgeError::new(
+                "draft_active",
+                "confirm or cancel the active author draft first",
+            )),
+        }
+    }
+}
+fn operation_class(operation: &str) -> OperationClass {
+    match operation {
+        "project.catalog" | "document.query" | "capabilities.discover" | "project.entrypoint" => {
+            OperationClass::AuthorQuery
+        }
+        "project.save_all" | "document.save" | "history.undo" | "history.redo" => {
+            OperationClass::SaveHistory
+        }
+        _ => OperationClass::AuthorWrite,
+    }
+}
+fn requires_author_context(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Prepare { .. }
+            | Request::Apply { .. }
+            | Request::SaveAll { .. }
+            | Request::SaveDocument { .. }
+            | Request::History { .. }
+    )
 }
 #[derive(Clone, Copy)]
 struct PrivateDebugReceipt {
@@ -67,7 +136,7 @@ struct SourceLease {
 }
 impl SourceLease {
     fn capture(session: ProjectSessionHandle, generation: u64) -> Result<Self, BridgeError> {
-        Ok(Self {
+        let source = Self {
             project: session.manifest().project_id,
             generation,
             published_revision: cell_project::ProjectRevision::new(
@@ -78,7 +147,9 @@ impl SourceLease {
             ),
             author_cursor: session.author_cursor().map_err(BridgeError::from)?,
             session,
-        })
+        };
+        source.check_state()?;
+        Ok(source)
     }
     fn check(&self, ctx: &HostContext<'_>) -> Result<(), BridgeError> {
         if self.generation != ctx.session_generation
@@ -92,20 +163,57 @@ impl SourceLease {
                 "prepared source is no longer bound",
             ));
         }
-        if self.session.author_cursor().map_err(BridgeError::from)? != self.author_cursor
-            || self
-                .session
-                .current_explorer_snapshot()
-                .map_err(BridgeError::from)?
-                .generation
+        self.check_state()
+    }
+    fn context(&self, startup: &str) -> AuthorContext {
+        AuthorContext {
+            host_startup: startup.to_owned(),
+            session_generation: self.generation,
+            project: self.project,
+            published_revision: self.published_revision,
+            author_cursor: self.author_cursor,
+        }
+    }
+    fn check_state(&self) -> Result<(), BridgeError> {
+        self.check_state_port().map_err(Into::into)
+    }
+    fn check_state_port(&self) -> Result<(), cell_project::ProjectSessionPortError> {
+        if self.session.author_cursor()? != self.author_cursor
+            || self.session.current_explorer_snapshot()?.generation
                 != self.published_revision.value()
         {
-            return Err(BridgeError::new(
-                "revision_conflict",
+            return Err(cell_project::ProjectSessionPortError::new(
+                cell_project::ProjectSessionErrorCode::RevisionConflict,
+                "check original automation source",
                 "original author lease changed",
             ));
         }
         Ok(())
+    }
+    /// Only immutable validation of this exact original source may wait for a short
+    /// GUI snapshot critical section. Never captures a replacement cursor or reruns
+    /// the data read, preparation, or a write; main-thread admission stays nonblocking.
+    fn check_state_on_worker(
+        &self,
+        context: &cell_storage::OperationContext,
+        deadline: Instant,
+    ) -> Result<(), BridgeError> {
+        pollster::block_on(cell_project::retry_immutable_session_read(
+            context,
+            "check original automation source",
+            || {
+                std::future::ready(if Instant::now() >= deadline {
+                    Err(cell_project::ProjectSessionPortError::new(
+                        cell_project::ProjectSessionErrorCode::Cancelled,
+                        "check original automation source",
+                        "original query source-validation deadline elapsed",
+                    ))
+                } else {
+                    self.check_state_port()
+                })
+            },
+        ))
+        .map_err(Into::into)
     }
 }
 enum PreparedPlan {
@@ -257,6 +365,10 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
+    ContextValue {
+        source: SourceLease,
+        result: Reply,
+    },
     Value(Reply),
     Project {
         source: SourceLease,
@@ -315,7 +427,7 @@ impl CompletedProjectOutcome {
     }
 }
 pub struct Automation {
-    server: Server,
+    server: Box<dyn AutomationTransport>,
     grant: String,
     generation: u64,
     receipts: HashMap<String, Receipt>,
@@ -350,9 +462,17 @@ pub struct Automation {
 impl Automation {
     pub fn start(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, BridgeError> {
         let server = Server::start(wake.clone())?;
+        Self::with_transport(server, wake)
+    }
+    /// The execution/receipt owner is independent of its ingress transport.
+    pub fn with_transport(
+        transport: impl AutomationTransport + 'static,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, BridgeError> {
+        transport.instance().validate()?;
         let (tx, rx) = mpsc::sync_channel(32);
         Ok(Self {
-            server,
+            server: Box::new(transport),
             grant: uuid::Uuid::new_v4().to_string(),
             generation: 0,
             receipts: HashMap::new(),
@@ -377,7 +497,7 @@ impl Automation {
         })
     }
     pub fn instance(&self) -> &Instance {
-        &self.server.instance
+        self.server.instance()
     }
     /// Include this in Host wake scheduling. An active write also gates GUI author commands.
     pub fn has_work(&self) -> bool {
@@ -533,6 +653,12 @@ impl Automation {
                             "run or project changed during runtime authorization",
                         ));
                     }
+                    if matches!(
+                        intent,
+                        RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+                    ) {
+                        ctx.admission.check(OperationClass::AuthorFreeze)?;
+                    }
                     if ctx.busy {
                         return Err(BridgeError::new(
                             "busy",
@@ -565,6 +691,16 @@ impl Automation {
                         operation: completion.id.clone(),
                         control: Box::new(intent),
                     })
+                })),
+                Finished::ContextValue { source, result } => terminal(result.and_then(|value| {
+                    ctx.admission.check(OperationClass::AuthorQuery)?;
+                    source
+                        .check(&ctx)
+                        .map_err(|error| query_source_error("delivery source check", error))?;
+                    if !(ctx.authorize)(&completion.operation, &[]) {
+                        return denied();
+                    }
+                    Ok(value)
                 })),
                 Finished::Value(result) => terminal(result),
                 Finished::Project { source, result } => {
@@ -648,13 +784,12 @@ impl Automation {
                 } => match result {
                     Err(error) => OperationState::Failed { error },
                     Ok(plan) => {
-                        if ctx.busy {
-                            OperationState::Failed {
-                                error: BridgeError::new(
-                                    "busy",
-                                    "Host became busy during command review",
-                                ),
-                            }
+                        if let Err(error) = if ctx.busy {
+                            Err(BridgeError::new("busy", "Host became busy during review"))
+                        } else {
+                            ctx.admission.check(operation_class(&completion.operation))
+                        } {
+                            OperationState::Failed { error }
                         } else if let Err(error) = source.check(&ctx) {
                             OperationState::Failed { error }
                         } else if !apply_after && self.prepared.len() >= MAX_PREPARED {
@@ -732,6 +867,7 @@ impl Automation {
                                 }
                             } else {
                                 let handle = uuid::Uuid::new_v4().to_string();
+                                let context = source.context(&self.instance().instance);
                                 self.prepared.insert(
                                     handle.clone(),
                                     Prepared {
@@ -744,7 +880,7 @@ impl Automation {
                                     },
                                 );
                                 OperationState::Completed {
-                                    result: json!({"prepared":handle,"review":review,"expires_in_seconds":300}),
+                                    result: json!({"prepared":handle,"review":review,"context":context,"expires_in_seconds":300}),
                                 }
                             }
                         }
@@ -784,7 +920,7 @@ impl Automation {
         }
         self.maintain_imports(ctx.session_generation, ctx.busy);
         for _ in 0..8 {
-            let Ok(incoming) = self.server.incoming.try_recv() else {
+            let Ok(incoming) = self.server.try_recv() else {
                 break;
             };
             if let Request::Operation { operation } = &incoming.envelope.request {
@@ -835,6 +971,60 @@ impl Automation {
                 "attach grant missing or expired",
             ));
         }
+        if (requires_author_context(&envelope.request)
+            || matches!(envelope.request, Request::Checked { .. }))
+            && (self.receipts.contains_key(&request_id)
+                || self.tombstones.contains_key(&request_id))
+        {
+            return Err(BridgeError::new(
+                "already_submitted",
+                "query the original operation instead of replaying",
+            )
+            .with_operation(request_id));
+        }
+        let mut envelope = envelope;
+        let checked_context = if let Request::Checked {
+            expected_context,
+            request,
+        } = envelope.request
+        {
+            if !requires_author_context(&request) {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "checked accepts one declared author write only",
+                ));
+            }
+            let session = ctx
+                .session
+                .clone()
+                .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
+            let current = SourceLease::capture(session, ctx.session_generation)?;
+            if expected_context.host_startup != self.instance().instance
+                || expected_context.session_generation != ctx.session_generation
+                || expected_context.project != current.project
+            {
+                return Err(BridgeError::new(
+                    "instance_changed",
+                    "expected_context belongs to a retired Host/session source",
+                ));
+            }
+            if expected_context != current.context(&self.instance().instance) {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "author state changed since the authorized query",
+                ));
+            }
+            envelope.request = *request;
+            Some(expected_context)
+        } else {
+            None
+        };
+        if requires_author_context(&envelope.request) && checked_context.is_none() {
+            return Err(BridgeError::new(
+                "context_required",
+                "author writes require checked and the original query context; upgrade the client",
+            ));
+        }
         if self.editor_ui_lane.is_some()
             && !matches!(
                 &envelope.request,
@@ -882,7 +1072,7 @@ impl Automation {
                 request_id,
                 ctx,
             ),
-            Request::Attach => unreachable!(),
+            Request::Attach | Request::Checked { .. } => unreachable!(),
             Request::Breakpoints { intent } => {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
             }
@@ -1020,7 +1210,7 @@ impl Automation {
                     ctx,
                 )
             }
-            request => self.start_project(request, request_id, ctx),
+            request => self.start_project(request, request_id, ctx, checked_context),
         }
     }
     fn acknowledge(&mut self, operation: &str, generation: u64) -> Reply {
@@ -1197,7 +1387,14 @@ impl Automation {
         request: Request,
         request_id: String,
         ctx: &HostContext<'_>,
+        expected_context: Option<AuthorContext>,
     ) -> Reply {
+        if requires_author_context(&request) && expected_context.is_none() {
+            return Err(BridgeError::new(
+                "context_required",
+                "author request is missing its original query context",
+            ));
+        }
         if self.receipts.contains_key(&request_id) || self.tombstones.contains_key(&request_id) {
             return Err(BridgeError::new(
                 "already_submitted",
@@ -1205,7 +1402,7 @@ impl Automation {
             )
             .with_operation(request_id));
         }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
+        if self.in_flight || !self.lifecycle_pending.is_empty() {
             return Err(BridgeError::new(
                 "busy",
                 "host has an active project operation",
@@ -1244,6 +1441,17 @@ impl Automation {
             ),
             _ => return Err(BridgeError::unsupported("request has no project handler")),
         };
+        if ctx.busy && operation_class(operation) != OperationClass::AuthorQuery {
+            return Err(BridgeError::new(
+                "busy",
+                "Host has an active local project operation",
+            ));
+        }
+        // Apply inherits the reviewed plan's category; a save/history plan must not
+        // accidentally require the unrelated AuthorWrite gate as well.
+        if !matches!(request, Request::Apply { .. }) {
+            ctx.admission.check(operation_class(operation))?;
+        }
         if !(ctx.authorize)(operation, &[]) {
             return denied();
         }
@@ -1266,7 +1474,17 @@ impl Automation {
                     "prepared handle belongs to a retired project",
                 ));
             }
+            ctx.admission.check(operation_class(&plan.operation))?;
             plan.source.check(ctx)?;
+            if expected_context
+                .as_ref()
+                .is_some_and(|expected| *expected != plan.source.context(&self.instance().instance))
+            {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "apply context differs from the reviewed plan",
+                ));
+            }
             plan.plan.authorization_requirements()?;
             if !plan
                 .plan
@@ -1297,17 +1515,28 @@ impl Automation {
         let project = session.manifest().project_id;
         let source = if let Some(prepared) = &prepared {
             Some(prepared.source.clone())
-        } else if matches!(
-            &request,
-            Request::Prepare { .. }
-                | Request::SaveAll { .. }
-                | Request::SaveDocument { .. }
-                | Request::History { .. }
-        ) {
-            Some(SourceLease::capture(session.clone(), generation)?)
         } else {
-            None
+            Some(SourceLease::capture(session.clone(), generation)?)
         };
+        if let Some(expected) = expected_context {
+            if source
+                .as_ref()
+                .expect("write source")
+                .context(&self.instance().instance)
+                != expected
+            {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "author source changed before preparation admission",
+                ));
+            }
+        }
+        let query_context = (!requires_author_context(&request)).then(|| {
+            source
+                .as_ref()
+                .expect("source captured")
+                .context(&self.instance().instance)
+        });
         self.receipts.insert(
             id.clone(),
             Receipt {
@@ -1321,11 +1550,50 @@ impl Automation {
         self.mutating = mutating;
         let (tx, wake, completion_id) = (self.tx.clone(), self.wake.clone(), id.clone());
         let operation = operation.to_owned();
+        let query_read_context = cell_storage::OperationContext::default();
+        let query_read_deadline = Instant::now() + Duration::from_secs(30);
         std::thread::spawn(move || {
             // Future is constructed and driven on this worker; the GUI never blocks on I/O.
             // Catching a provider panic preserves Unknown instead of encouraging a replay.
             let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(session, request, prepared, source.clone())
+                if query_context.is_some() {
+                    if let Err(error) = source
+                        .as_ref()
+                        .expect("query source")
+                        .check_state_on_worker(&query_read_context, query_read_deadline)
+                    {
+                        return Finished::ContextValue {
+                            source: source.clone().unwrap(),
+                            result: Err(query_source_error("before read", error)),
+                        };
+                    }
+                }
+                let finished = run(session, request, prepared, source.clone());
+                if let (Some(context), Finished::Value(result)) = (&query_context, &finished) {
+                    let result = result.clone().and_then(|mut value| {
+                        source
+                            .as_ref()
+                            .expect("query source")
+                            .check_state_on_worker(&query_read_context, query_read_deadline)
+                            .map_err(|error| query_source_error("after read", error))?;
+                        value
+                            .as_object_mut()
+                            .ok_or_else(|| {
+                                BridgeError::new("internal", "author query must return an object")
+                            })?
+                            .insert(
+                                "context".into(),
+                                serde_json::to_value(context).expect("context JSON"),
+                            );
+                        Ok(value)
+                    });
+                    Finished::ContextValue {
+                        source: source.clone().unwrap(),
+                        result,
+                    }
+                } else {
+                    finished
+                }
             }));
             let result = completed.unwrap_or_else(|_| {
                 let error =
@@ -1352,6 +1620,10 @@ impl Automation {
             json!({"operation":id,"receipt":OperationState::Pending,"session_generation":generation}),
         )
     }
+}
+fn query_source_error(stage: &str, mut error: BridgeError) -> BridgeError {
+    error.message = format!("author query {stage}: {}", error.message);
+    error
 }
 fn canonical_operation_id(value: &str) -> String {
     uuid::Uuid::parse_str(value)
@@ -1436,6 +1708,15 @@ fn observation_asset(state: &Value) -> Option<db::AssetId> {
 }
 fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     let mut capabilities = capabilities();
+    capabilities["strict_author_context"] = json!(true);
+    capabilities["checked_request_method"] = json!("checked");
+    capabilities["author_context_fields"] = json!([
+        "host_startup",
+        "session_generation",
+        "project",
+        "published_revision",
+        "author_cursor"
+    ]);
     capabilities["operation_grants"] = json!(
         super::lifecycle_protocol::inputs()
             .into_iter()
@@ -1769,6 +2050,31 @@ fn run(
 }
 
 #[cfg(test)]
+fn test_author_context(app: &Automation, session: &ProjectSessionHandle) -> AuthorContext {
+    SourceLease::capture(session.clone(), 0)
+        .unwrap()
+        .context(&app.instance().instance)
+}
+#[cfg(test)]
+fn checked_test_request(
+    app: &Automation,
+    session: &ProjectSessionHandle,
+    generation: u64,
+    request: Request,
+) -> Request {
+    if requires_author_context(&request) {
+        Request::Checked {
+            expected_context: SourceLease::capture(session.clone(), generation)
+                .unwrap()
+                .context(&app.instance().instance),
+            request: Box::new(request),
+        }
+    } else {
+        request
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cell_project::{
@@ -1789,6 +2095,446 @@ mod tests {
         .unwrap();
         (temp, session, Automation::start(Arc::new(|| {})).unwrap())
     }
+    struct CursorContention {
+        inner: ProjectSessionHandle,
+        busy_reads: std::sync::atomic::AtomicUsize,
+        catalog_reads: std::sync::atomic::AtomicUsize,
+        forced_cursor: std::sync::Mutex<Option<Option<cell_project::ProjectEditCursor>>>,
+    }
+    impl cell_project::ProjectSessionQueryPort for CursorContention {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.inner.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<cell_project::ProjectExplorerSnapshot, cell_project::ProjectSessionPortError>
+        {
+            self.inner.current_explorer_snapshot()
+        }
+        fn history_state(
+            &self,
+        ) -> Result<cell_project::ProjectHistoryState, cell_project::ProjectSessionPortError>
+        {
+            self.inner.history_state()
+        }
+        fn current_catalog(
+            &self,
+        ) -> Result<db::ResourceCatalog, cell_project::ProjectSessionPortError> {
+            self.inner.current_catalog()
+        }
+        fn author_cursor(
+            &self,
+        ) -> Result<Option<cell_project::ProjectEditCursor>, cell_project::ProjectSessionPortError>
+        {
+            use std::sync::atomic::Ordering;
+            if self
+                .busy_reads
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
+                    remaining.checked_sub(1)
+                })
+                .is_ok()
+            {
+                return Err(cell_project::ProjectSessionPortError::new(
+                    cell_project::ProjectSessionErrorCode::Busy,
+                    "edit cursor",
+                    "resource session is busy",
+                ));
+            }
+            if let Some(cursor) = *self.forced_cursor.lock().unwrap() {
+                return Ok(cursor);
+            }
+            self.inner.author_cursor()
+        }
+        fn query_assets(
+            &self,
+            query: cell_project::ProjectAssetQuery,
+        ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectAssetPage> {
+            Box::pin(async move {
+                let result = self.inner.query_assets(query).await;
+                self.catalog_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                self.busy_reads
+                    .store(2, std::sync::atomic::Ordering::Release);
+                result
+            })
+        }
+    }
+    impl cell_project::ProjectSessionAdapterPort for CursorContention {
+        fn register_domain_adapter(
+            &self,
+            adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+        ) -> Result<(), cell_project::ProjectSessionPortError> {
+            self.inner.register_domain_adapter(adapter)
+        }
+        fn registered_domain_adapter_count(
+            &self,
+        ) -> Result<usize, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_adapter_count()
+        }
+        fn registered_domain_names(
+            &self,
+        ) -> Result<Vec<String>, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_names()
+        }
+    }
+    impl cell_project::ProjectSessionCommandPort for CursorContention {
+        fn execute_command(
+            &self,
+            command: ProjectCommand,
+            label: String,
+        ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectCommandResult> {
+            self.inner.execute_command(command, label)
+        }
+    }
+    impl cell_project::ProjectSessionExternalPort for CursorContention {
+        fn reload_external_changes(&self) -> cell_project::ProjectSessionFuture<'_, ()> {
+            self.inner.reload_external_changes()
+        }
+    }
+    #[test]
+    fn query_source_validation_retries_busy_without_replaying_successful_catalog() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (_temp, inner, mut app) = fixture();
+        let gate = Arc::new(CursorContention {
+            inner,
+            busy_reads: AtomicUsize::new(0),
+            catalog_reads: AtomicUsize::new(0),
+            forced_cursor: std::sync::Mutex::new(None),
+        });
+        let session: ProjectSessionHandle = gate.clone();
+        let context = query_context(&mut app, &session);
+        assert_eq!(context.author_cursor, session.author_cursor().unwrap());
+        assert_eq!(
+            gate.catalog_reads.load(Ordering::Acquire),
+            1,
+            "completed data read must never replay"
+        );
+        assert_eq!(gate.busy_reads.load(Ordering::Acquire), 0);
+        let source = SourceLease::capture(session, 0).unwrap();
+        gate.busy_reads.store(2, Ordering::Release);
+        *gate.forced_cursor.lock().unwrap() = Some(source.author_cursor.map(|mut cursor| {
+            cursor.seq += 1;
+            cursor
+        }));
+        // Published-only providers need a different cursor shape to model the change.
+        if source.author_cursor.is_none() {
+            *gate.forced_cursor.lock().unwrap() = Some(Some(cell_project::ProjectEditCursor {
+                session: cell_id::SystemIdGenerator.generate(),
+                seq: 1,
+            }));
+        }
+        assert_eq!(
+            source
+                .check_state_on_worker(
+                    &cell_storage::OperationContext::default(),
+                    Instant::now() + Duration::from_secs(1)
+                )
+                .unwrap_err()
+                .code,
+            "revision_conflict"
+        );
+        assert_eq!(gate.catalog_reads.load(Ordering::Acquire), 1);
+        assert_ne!(
+            cell_project::ProjectSessionQueryPort::author_cursor(gate.as_ref()).unwrap(),
+            source.author_cursor
+        );
+    }
+    fn raw_dispatch(
+        app: &mut Automation,
+        session: &ProjectSessionHandle,
+        request: Request,
+    ) -> Reply {
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        app.dispatch(envelope, &context(session, 0), &mut |_| {
+            panic!("no GUI needed")
+        })
+    }
+    fn query_context(app: &mut Automation, session: &ProjectSessionHandle) -> AuthorContext {
+        let started = raw_dispatch(
+            app,
+            session,
+            Request::Catalog {
+                query: cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+            },
+        )
+        .unwrap();
+        let result = finish(app, session, started["operation"].as_str().unwrap());
+        serde_json::from_value(result["receipt"]["result"]["context"].clone()).unwrap()
+    }
+    #[test]
+    fn strict_author_context_is_from_query_and_bare_writes_fail_closed() {
+        let (_temp, session, mut app) = fixture();
+        let expected = query_context(&mut app, &session);
+        assert_eq!(expected.host_startup, app.instance().instance);
+        assert_eq!(expected.project, session.manifest().project_id);
+        assert_eq!(expected.published_revision, revision(&session));
+        assert_eq!(expected.author_cursor, session.author_cursor().unwrap());
+        let request = create_request(&session, "Strict", expected.published_revision);
+        assert_eq!(
+            raw_dispatch(&mut app, &session, request.clone())
+                .unwrap_err()
+                .code,
+            "context_required"
+        );
+        for mutate in [0, 1, 2] {
+            let mut foreign = expected.clone();
+            match mutate {
+                0 => foreign.host_startup = uuid::Uuid::new_v4().to_string(),
+                1 => foreign.session_generation += 1,
+                _ => {
+                    foreign.published_revision =
+                        ProjectRevision::new(foreign.published_revision.value() + 1)
+                }
+            }
+            let error = raw_dispatch(
+                &mut app,
+                &session,
+                Request::Checked {
+                    expected_context: foreign,
+                    request: Box::new(request.clone()),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code,
+                if mutate == 2 {
+                    "revision_conflict"
+                } else {
+                    "instance_changed"
+                }
+            );
+        }
+        for inner in [
+            Request::State,
+            Request::Checked {
+                expected_context: expected.clone(),
+                request: Box::new(request.clone()),
+            },
+        ] {
+            assert_eq!(
+                raw_dispatch(
+                    &mut app,
+                    &session,
+                    Request::Checked {
+                        expected_context: expected.clone(),
+                        request: Box::new(inner)
+                    }
+                )
+                .unwrap_err()
+                .code,
+                "invalid_request"
+            );
+        }
+        let start = raw_dispatch(
+            &mut app,
+            &session,
+            Request::Checked {
+                expected_context: expected.clone(),
+                request: Box::new(request),
+            },
+        )
+        .unwrap();
+        let review = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(
+            review["receipt"]["result"]["context"],
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+    #[test]
+    fn classified_admission_keeps_author_queries_readable_during_drafts() {
+        let blocked = HostAdmission {
+            author_write: AdmissionGate::DraftActive,
+            save_history: AdmissionGate::DraftActive,
+            author_freeze: AdmissionGate::DraftActive,
+            ..HostAdmission::default()
+        };
+        assert!(blocked.check(OperationClass::AuthorQuery).is_ok());
+        assert!(blocked.check(OperationClass::SavedPublication).is_ok());
+        for class in [
+            OperationClass::AuthorWrite,
+            OperationClass::SaveHistory,
+            OperationClass::AuthorFreeze,
+        ] {
+            assert_eq!(blocked.check(class).unwrap_err().code, "draft_active");
+        }
+        let (_temp, session, mut app) = fixture();
+        let request = checked_test_request(
+            &app,
+            &session,
+            0,
+            create_request(&session, "DraftReject", revision(&session)),
+        );
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let ctx = HostContext {
+            admission: blocked,
+            ..context(&session, 0)
+        };
+        assert_eq!(
+            app.dispatch(envelope, &ctx, &mut |_| panic!("no view"))
+                .unwrap_err()
+                .code,
+            "draft_active"
+        );
+        assert!(app.prepared.is_empty());
+        assert!(app.receipts.is_empty());
+    }
+    #[test]
+    fn apply_rechecks_original_save_history_class_without_consuming_plan() {
+        let (_temp, session, mut app) = fixture();
+        let start = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "HistoryGate", revision(&session)),
+        )
+        .unwrap();
+        let reviewed = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: reviewed["receipt"]["result"]["prepared"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+            },
+        )
+        .unwrap();
+        let applied = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(applied["receipt"]["state"], "completed");
+        let expected = query_context(&mut app, &session);
+        let start = raw_dispatch(
+            &mut app,
+            &session,
+            Request::Checked {
+                expected_context: expected.clone(),
+                request: Box::new(Request::Prepare {
+                    command: cell_project::ProjectCommand::Undo,
+                    label: "历史审阅".into(),
+                    expected_revision: expected.published_revision,
+                }),
+            },
+        )
+        .unwrap();
+        let reviewed = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let handle = reviewed["receipt"]["result"]["prepared"]
+            .as_str()
+            .expect("valid real Undo plan")
+            .to_owned();
+        let request = Request::Checked {
+            expected_context: expected,
+            request: Box::new(Request::Apply {
+                prepared: handle.clone(),
+            }),
+        };
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let ctx = HostContext {
+            admission: HostAdmission {
+                save_history: AdmissionGate::DraftActive,
+                ..HostAdmission::default()
+            },
+            ..context(&session, 0)
+        };
+        assert_eq!(
+            app.dispatch(envelope, &ctx, &mut |_| panic!("no GUI"))
+                .unwrap_err()
+                .code,
+            "draft_active"
+        );
+        assert!(app.prepared.contains_key(&handle));
+        assert_eq!(
+            session.author_cursor().unwrap(),
+            app.prepared[&handle].source.author_cursor
+        );
+        let request = checked_test_request(
+            &app,
+            &session,
+            0,
+            Request::Apply {
+                prepared: handle.clone(),
+            },
+        );
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let ctx = HostContext {
+            admission: HostAdmission {
+                author_write: AdmissionGate::DraftActive,
+                ..HostAdmission::default()
+            },
+            ..context(&session, 0)
+        };
+        let admitted = app
+            .dispatch(envelope, &ctx, &mut |_| panic!("no GUI"))
+            .unwrap();
+        assert!(!app.prepared.contains_key(&handle));
+        let result = finish(&mut app, &session, admitted["operation"].as_str().unwrap());
+        assert_eq!(result["receipt"]["state"], "completed");
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn query_context_rejects_same_publication_new_author_cursor() {
+        let (_temp, session, mut app) = fixture();
+        let original = query_context(&mut app, &session);
+        let start = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "Accepted", original.published_revision),
+        )
+        .unwrap();
+        let review = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let started = raw_dispatch(
+            &mut app,
+            &session,
+            Request::Checked {
+                expected_context: original.clone(),
+                request: Box::new(Request::Apply {
+                    prepared: review["receipt"]["result"]["prepared"]
+                        .as_str()
+                        .unwrap()
+                        .into(),
+                }),
+            },
+        )
+        .unwrap();
+        let applied = finish(&mut app, &session, started["operation"].as_str().unwrap());
+        assert_eq!(applied["receipt"]["state"], "completed");
+        assert_eq!(revision(&session), original.published_revision);
+        assert_ne!(session.author_cursor().unwrap(), original.author_cursor);
+        let stale = Request::Checked {
+            expected_context: original,
+            request: Box::new(create_request(&session, "Stale", revision(&session))),
+        };
+        assert_eq!(
+            raw_dispatch(&mut app, &session, stale).unwrap_err().code,
+            "revision_conflict"
+        );
+    }
     fn revision(session: &ProjectSessionHandle) -> ProjectRevision {
         pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
             session.manifest().project_id,
@@ -1802,11 +2548,13 @@ mod tests {
             session_generation: generation,
             state: json!({"observation_generation":5,"project":session.manifest().project_id}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|_, _| true,
         }
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
+        let request = checked_test_request(app, session, 0, request);
         let envelope = Envelope {
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
@@ -2350,9 +3098,14 @@ mod tests {
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
             grant: Some(app.grant.clone()),
-            request: Request::Apply {
-                prepared: handle.clone(),
-            },
+            request: checked_test_request(
+                &app,
+                &session,
+                0,
+                Request::Apply {
+                    prepared: handle.clone(),
+                },
+            ),
         };
         let error = app
             .dispatch(envelope, &ctx, &mut |_| Ok(json!({})))
@@ -2365,6 +3118,7 @@ mod tests {
         assert_eq!(revision(&session), rev);
         let ctx = HostContext {
             busy: true,
+            admission: HostAdmission::default(),
             runtime_access: None,
             ..context(&session, 0)
         };
@@ -2374,7 +3128,7 @@ mod tests {
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
             grant: Some(app.grant.clone()),
-            request: create_request(&session, "Busy", rev),
+            request: checked_test_request(&app, &session, 0, create_request(&session, "Busy", rev)),
         };
         assert_eq!(
             app.dispatch(envelope, &ctx, &mut |_| Ok(json!({})))
@@ -2703,6 +3457,7 @@ mod failure_tests {
             session_generation: 0,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|_, _| true,
         };
@@ -2738,7 +3493,7 @@ mod failure_tests {
             request_id: id.clone(),
             instance: app.instance().instance.clone(),
             grant: Some(app.grant.clone()),
-            request: Request::Apply { prepared: handle },
+            request: checked_test_request(&app, &session, 0, Request::Apply { prepared: handle }),
         };
         let mut socket = std::os::unix::net::UnixStream::connect(&app.instance().socket).unwrap();
         let mut bytes = serde_json::to_vec(&envelope).unwrap();
@@ -2792,11 +3547,16 @@ mod failure_tests {
             request_id: id.clone(),
             instance: app.instance().instance.clone(),
             grant: Some(app.grant.clone()),
-            request: Request::Prepare {
-                command,
-                label: "不会重放".into(),
-                expected_revision: revision,
-            },
+            request: checked_test_request(
+                &app,
+                &session,
+                0,
+                Request::Prepare {
+                    command,
+                    label: "不会重放".into(),
+                    expected_revision: revision,
+                },
+            ),
         };
         assert_eq!(
             app.dispatch(repeat, &ctx(), &mut |_| Ok(json!({})))
@@ -2835,6 +3595,7 @@ mod failure_tests {
                 session_generation: 0,
                 state: json!({}),
                 busy: false,
+                admission: HostAdmission::default(),
                 runtime_access: None,
                 authorize: &|_, _| false,
             },
@@ -2935,11 +3696,13 @@ mod acknowledgement_tests {
             session_generation: generation,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|_, _| true,
         }
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
+        let request = checked_test_request(app, session, 0, request);
         let envelope = Envelope {
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
@@ -3172,9 +3935,14 @@ mod acknowledgement_tests {
                 instance: app.instance().instance.clone(),
                 request_id: id.clone(),
                 grant: Some(app.grant.clone()),
-                request: Request::SaveAll {
-                    expected_revision: ProjectRevision::INITIAL,
-                },
+                request: checked_test_request(
+                    &app,
+                    &session,
+                    0,
+                    Request::SaveAll {
+                        expected_revision: ProjectRevision::INITIAL,
+                    },
+                ),
             };
             assert_eq!(
                 app.dispatch(envelope, &context(&session, 0), &mut |_| panic!("no view"))
@@ -3569,6 +4337,7 @@ mod p4_context_tests {
             session_generation: 0,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|operation, _| operation == "run.observe",
         };

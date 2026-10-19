@@ -4,7 +4,8 @@
 
 2026-10-19：用户已批准[阶段计划 V2](cell-editor-cli-plan.md)，要求每阶段完成实现、测试、
 实际运行与文档同步后独立提交。**C1：独立 CLI 与 attach 只读查询已完成**。
-后续 C2–C7 尚未实现；C1 不等于双模式作者编辑完成。
+C2 已完成最小接入：产品会话出口、严格作者 context 与共享 transport；状态和证据单列于
+[C2 记录](cell-editor-cli-c2-evidence.md)。C3–C7 尚未实现；C1/C2 不等于双模式作者编辑完成。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`。开始时保留已有 V2 plan、重审记录和导航改动。
@@ -160,9 +161,9 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 采用 CLI 全目标测试与既有 automation engine 定向回归；没有把这些结果扩大为后续阶段通过。
 没有新增 GPU/声音能力，也没有宣称按钮画布外观验收通过。
 
-## 未完成阶段
+## 后续阶段
 
-- C2：最小 Session/产品装配出口、严格读取来源与分类准入、通信/回执合同。
+- C2 已完成最小 D1–D3 接入，见 [C2 记录](cell-editor-cli-c2-evidence.md)；其结果不回写 C1 历史。
 - C3：独立 ReadOnly Host 和受当前权限过滤的查询。
 - C4：长期可写 Session、Command、保存、Undo/Redo、恢复、关闭与 batch。
 - C5：已有 `.cellapp` 发布、资源导入/`.cellpack` 交换与 recipe 能力接入。

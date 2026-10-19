@@ -177,6 +177,7 @@ mod tests {
             runtime_access: None,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             authorize: &|_, _| true,
         }
     }
@@ -213,7 +214,8 @@ mod tests {
                     query: cell_project::ProjectAssetQuery::new(old.manifest().project_id)
                 },
                 uuid::Uuid::new_v4().to_string(),
-                &context(&old, 0)
+                &context(&old, 0),
+                None
             )
             .unwrap_err()
             .code,

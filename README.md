@@ -11,7 +11,7 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 cargo run --locked -p cell_editor
 ```
 
-独立命令行入口已完成 C1，可连接正在运行的 Cell Editor 做只读查询；命令和阶段限制见
+独立命令行入口已完成 C1 只读连接；C2 已完成共享 Session 的严格作者命令接入。命令和阶段限制见
 [Cell Editor CLI](app/cell_editor_cli/README.md)，实际测试与运行结果见
 [CLI 实施记录](docs/development/cell-editor-cli-progress.md)。
 
@@ -80,7 +80,7 @@ cargo test --locked --workspace --all-targets
 | `editor/resources/` | 包 `editor_resources`：共享授权资源读取与 CPU 缓存 |
 | `frontend/` | Blueprint、UI、Scene、资源浏览与预览的展示模块；职责和当前迁移状态见各模块 README |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
-| [`app/cell_editor_cli/`](app/cell_editor_cli/README.md) | 独立 CLI；当前 C1 为连接 Editor 的只读查询，验收进度单列 |
+| [`app/cell_editor_cli/`](app/cell_editor_cli/README.md) | 独立 CLI；C1 只读连接已完成，C2 严格作者接入已完成，验收单列 |
 | [`app/cell/`](app/cell/README.md) | 已发布项目的独立 Native 运行器；当前实施与验收进度见[实施记录](docs/development/cell-player-implementation-progress.md) |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |

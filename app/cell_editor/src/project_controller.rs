@@ -990,12 +990,18 @@ impl ProjectController {
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
     /// task (including unknown command results) still blocks a new execution baseline.
     pub fn has_pending_author_operation(&self) -> bool {
+        self.external_command_pending || self.has_pending_author_operation_without_external()
+    }
+
+    /// Local author/recovery work excluding the automation engine's own
+    /// outstanding receipt flag. Classification must not temporarily mutate the
+    /// Controller to ignore that flag; every other author gate remains intact.
+    pub fn has_pending_author_operation_without_external(&self) -> bool {
         #[cfg(feature = "memory-authoring-test")]
         if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
             return true;
         }
-        self.external_command_pending
-            || self.recovery_pending
+        self.recovery_pending
             || self.author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
@@ -5202,52 +5208,7 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
-    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy())
-        && !(error.code() == ProjectSessionErrorCode::Unsupported
-            && session
-                .access_mode()
-                .is_ok_and(|mode| mode == ProjectAccessMode::ReadOnly))
-    {
-        return Err(error.to_string());
-    }
-    let registered = match session.registered_domain_names() {
-        Ok(names) => names,
-        Err(error)
-            if error.code() == ProjectSessionErrorCode::Unsupported
-                && session.access_mode().map_err(|e| e.to_string())?
-                    == ProjectAccessMode::ReadOnly =>
-        {
-            return Ok(());
-        }
-        Err(error) => return Err(error.to_string()),
-    };
-    let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
-        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
-        Arc::new(blueprint_editor::FunctionPackageProjectAdapter),
-        Arc::new(ui_editor::UiProjectAdapter::new()),
-        Arc::new(scene_editor::SceneProjectAdapter::new()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new()),
-        Arc::new(scene_editor::ThreeDResourceAdapter::new()),
-        Arc::new(scene_editor::ImportRecordAdapter::new()),
-        Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
-        Arc::new(scene_editor::EffectAdapter::new()),
-    ];
-    for adapter in adapters {
-        if registered
-            .iter()
-            .any(|name| name == adapter.domain().as_str())
-        {
-            session
-                .configure_domain_adapter(adapter)
-                .map_err(|error| error.to_string())?;
-        } else {
-            session
-                .register_domain_adapter(adapter)
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    crate::session_api::configure_product_session(session).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -5405,3 +5366,28 @@ pub(crate) mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/author_surface_tests.rs"]
 mod author_surface_tests;
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+mod cli_author_admission_tests {
+    use super::*;
+
+    #[test]
+    fn automation_classification_ignores_only_its_own_pending_flag() {
+        let mut controller = ProjectController::new();
+        assert!(!controller.has_pending_author_operation_without_external());
+        controller.external_command_pending = true;
+        assert!(controller.has_pending_author_operation());
+        assert!(!controller.has_pending_author_operation_without_external());
+        assert!(controller.external_command_pending);
+        controller.recovery_pending = true;
+        assert!(controller.has_pending_author_operation_without_external());
+        controller.recovery_pending = false;
+        controller.scene.authoring_error = Some(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Busy,
+            "author admission test",
+            "original recovery authority still owns its gate",
+        ));
+        assert!(controller.has_pending_author_operation_without_external());
+        assert!(controller.external_command_pending);
+    }
+}

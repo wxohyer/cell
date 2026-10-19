@@ -2,14 +2,7 @@
 use super::*;
 
 pub(crate) fn main_entrypoint_policy() -> cell_project::ProjectEntrypointPolicy {
-    cell_project::ProjectEntrypointPolicy {
-        role: "main".into(),
-        allowed_kinds: vec![
-            AssetKind::Blueprint,
-            AssetKind::Scene,
-            AssetKind::Custom("ui".into()),
-        ],
-    }
+    crate::session_api::main_entrypoint_policy()
 }
 
 impl ProjectController {

@@ -56,9 +56,27 @@ pub struct Envelope {
     pub grant: Option<String>,
     pub request: Request,
 }
+/// Exact source of one authorized author read. Clients must retain this value unchanged.
+/// Host startup and binding generation disambiguate reopenings of the same ProjectId.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorContext {
+    pub host_startup: String,
+    pub session_generation: u64,
+    pub project: db::ProjectId,
+    pub published_revision: ProjectRevision,
+    #[serde(deserialize_with = "required_author_cursor")]
+    pub author_cursor: Option<cell_project::ProjectEditCursor>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    /// Strict author request. A nested Checked or a read request is not accepted here.
+    Checked {
+        expected_context: AuthorContext,
+        request: Box<Request>,
+    },
     FunctionPackagePrepare {
         path: String,
         #[serde(deserialize_with = "super::import_protocol::strict_destination")]
@@ -164,6 +182,41 @@ pub enum Request {
         action: PreviewAction,
     },
 }
+fn required_author_cursor<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<cell_project::ProjectEditCursor>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| serde::de::Error::custom("author_cursor must be an object or null"))?;
+    if object.len() != 2 || !object.contains_key("session") || !object.contains_key("seq") {
+        return Err(serde::de::Error::custom(
+            "author_cursor requires exactly session and seq",
+        ));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+/// Normalize named frontend arguments into the single strict wire request.
+/// Does not query the Host or fill missing revisions/context from current state.
+pub fn checked_request_value(mut value: Value) -> Result<Request, BridgeError> {
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| BridgeError::new("invalid_request", "request must be an object"))?;
+    if object.get("method").and_then(Value::as_str) != Some("checked") {
+        if let Some(expected_context) = object.remove("expected_context") {
+            value = serde_json::json!({"method":"checked", "expected_context":expected_context, "request":value});
+        }
+    }
+    let request: Request = serde_json::from_value(value)
+        .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+    Ok(request)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewIntent {
@@ -640,5 +693,21 @@ mod p4_version_tests {
         envelope.version = PROTOCOL_VERSION;
         envelope.schema_id = "unknown.request".into();
         assert!(envelope.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod strict_context_tests {
+    use super::*;
+    #[test]
+    fn author_context_requires_explicit_nullable_cursor() {
+        let project: db::ProjectId =
+            cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+        let mut value = serde_json::json!({"host_startup":uuid::Uuid::new_v4().to_string(),"session_generation":0,"project":project,"published_revision":0});
+        assert!(serde_json::from_value::<AuthorContext>(value.clone()).is_err());
+        value["author_cursor"] = Value::Null;
+        assert!(serde_json::from_value::<AuthorContext>(value.clone()).is_ok());
+        value["extra"] = Value::Bool(true);
+        assert!(serde_json::from_value::<AuthorContext>(value).is_err());
     }
 }

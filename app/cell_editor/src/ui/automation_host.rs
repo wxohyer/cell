@@ -66,6 +66,33 @@ impl CellEditor {
             let session = self.project_controller.automation_session();
             let generation = self.project_controller.automation_generation();
             let busy = self.project_controller.local_pending_operation();
+            let pending_author = self
+                .project_controller
+                .has_pending_author_operation_without_external();
+            let author_gate = self.current_live_gate_without_settings_with_pending(pending_author);
+            let author_gate = match author_gate {
+                crate::application_run_control::AuthorStartGate::Pending => {
+                    crate::automation::AdmissionGate::Pending
+                }
+                _ if self.project_settings.blocks_author_action() => {
+                    crate::automation::AdmissionGate::DraftActive
+                }
+                crate::application_run_control::AuthorStartGate::DraftActive => {
+                    crate::automation::AdmissionGate::DraftActive
+                }
+                crate::application_run_control::AuthorStartGate::Ready => {
+                    crate::automation::AdmissionGate::Ready
+                }
+            };
+            let admission = crate::automation::HostAdmission {
+                // Author queries observe confirmed Session state, including while a GUI Draft exists.
+                author_query: crate::automation::AdmissionGate::Ready,
+                author_write: author_gate,
+                save_history: author_gate,
+                author_freeze: author_gate,
+                // Saved-publication operations do not consume unconfirmed author Drafts.
+                saved_publication: crate::automation::AdmissionGate::Ready,
+            };
             let write_access = self.project_controller.has_project_write_access();
             // The endpoint defaults to same-user read access. Write activation is explicit.
             let writes =
@@ -99,6 +126,7 @@ impl CellEditor {
                     session_generation: generation,
                     state,
                     busy,
+                    admission,
                     authorize: &authorize,
                 },
                 &mut |intent| {

@@ -614,6 +614,7 @@ mod tests {
             session_generation: 0,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|_, _| true,
         }

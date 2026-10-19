@@ -1015,8 +1015,10 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。
 独立 [cell_editor_cli](../cell_editor_cli/README.md) 已按批准的
 [V2 计划](../../docs/development/cell-editor-cli-plan.md)完成 C1，实现连接 GUI 的只读查询与
-原 operation 观察。实际测试和运行结果见[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)。
-独立无窗口作者会话、写入及保存属于后续阶段，继续共用 Command/ProjectSession 并复用
+原 operation 观察。C2 已完成同一 Session 的严格 context prepare/apply、保存和 Undo/Redo 接入，
+最小共享出口、协议升级与实际结果见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
+完整历史见[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)。
+独立无窗口作者会话仍属于 C3/C4，继续共用 Command/ProjectSession 并复用
 现有 Publish/Player；本项目不扩展为 GUI/运行器整体重构。历史设计和新源码差异分别见
 [架构基线](../../docs/architecture/cell-editor-cli.md)与[重审记录](../../docs/development/cell-editor-cli-review-2026-10-19.md)。
 Native 和 Web 共用工具层、现有入口走查与 WebMCP 的待审阅范围见

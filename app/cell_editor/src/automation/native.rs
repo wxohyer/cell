@@ -1,4 +1,6 @@
 use super::protocol::*;
+pub(super) use super::transport::Incoming;
+use super::transport::{AutomationTransport, REQUEST_QUEUE_CAPACITY};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -17,13 +19,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub(super) struct Incoming {
-    pub envelope: Envelope,
-    pub response: SyncSender<Reply>,
-}
 pub(super) struct Server {
-    pub instance: Instance,
-    pub incoming: Receiver<Incoming>,
+    instance: Instance,
+    incoming: Receiver<Incoming>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     registry: PathBuf,
@@ -233,7 +231,7 @@ impl Server {
             .mode(0o600)
             .open(&registry)?;
         file.write_all(&serde_json::to_vec(&instance).unwrap())?;
-        let (tx, incoming) = mpsc::sync_channel(32);
+        let (tx, incoming) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker = thread::spawn(move || {
@@ -270,6 +268,15 @@ impl Server {
             worker: Some(worker),
             registry,
         })
+    }
+}
+impl AutomationTransport for Server {
+    fn instance(&self) -> &Instance {
+        &self.instance
+    }
+
+    fn try_recv(&mut self) -> Result<Incoming, mpsc::TryRecvError> {
+        self.incoming.try_recv()
     }
 }
 impl Drop for Server {

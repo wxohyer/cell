@@ -7,7 +7,7 @@ use std::path::PathBuf;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
-pub const HELP: &str = "Cell Editor CLI — C1: connect to an existing GUI for read-only queries
+pub const HELP: &str = "Cell Editor CLI — connect to an existing GUI session
 
 Usage:
   cell_editor_cli [--json] [--instance ID] COMMAND [OPTIONS]
@@ -24,7 +24,13 @@ Commands:
   entrypoint                 Alias for project entrypoint
   operation get ID           Observe one original operation receipt
   operation wait ID          Wait for the original operation receipt
-  request                    Read one typed Request; C1 read-only allowlist applies
+  command prepare            Prepare a checked project command (JSON input)
+  command apply [HANDLE]     Apply an opaque plan with its original context (JSON input)
+  project save               Save through the selected session (JSON input)
+  document save              Save one document through the session (JSON input)
+  history undo               Undo through the selected session (JSON input)
+  history redo               Redo through the selected session (JSON input)
+  request                    Read one typed read/checked-author Request
   help, --help, -h           Show help without connecting
   version, --version, -V     Show version without connecting
 
@@ -40,9 +46,12 @@ Options (separate option and value with a space):
 for those commands or operation wait, and cannot be combined with --no-wait.
 Input paths retain the operating system's native path encoding.
 
-C1 does not open projects or start a headless service. --project, --session,
-session serve, authoring writes, preview perform, and MCP are not available.
-A Host capability listing does not override this CLI phase's read-only gate.
+C2 does not open projects or start a headless service. --project, --session,
+session serve, preview perform, and MCP are not available. Authoring commands
+require the original query context and a Host declaring strict_author_context.
+Prepare/save/history retain the original expected_revision field. Apply takes
+{expected_context} with HANDLE, or {prepared,expected_context} without HANDLE.
+The CLI never supplies a missing context or falls back to legacy writes.
 Pending/Unknown receipts are not completed edits; query the original operation,
 never replay it or acknowledge it automatically. A wait timeout or --no-wait
 with a pending receipt returns the undetermined-result exit code (7).
@@ -76,6 +85,12 @@ pub enum Command {
     DocumentQuery,
     DocumentDiscover,
     Entrypoint,
+    CommandPrepare,
+    CommandApply { prepared: Option<String> },
+    ProjectSave,
+    DocumentSave,
+    HistoryUndo,
+    HistoryRedo,
     OperationGet { operation: String },
     OperationWait { operation: String },
     Request,
@@ -90,6 +105,12 @@ impl Command {
                 | Self::DocumentDiscover
                 | Self::Entrypoint
                 | Self::Request
+                | Self::CommandPrepare
+                | Self::CommandApply { .. }
+                | Self::ProjectSave
+                | Self::DocumentSave
+                | Self::HistoryUndo
+                | Self::HistoryRedo
         )
     }
 
@@ -206,12 +227,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             Some("--version" | "-V") => set_flag(&mut version, "--version")?,
             Some("--project" | "--session") => {
                 return Err(ParseError::unavailable(
-                    "C1 only connects to a running GUI with --instance; --project and --session are not available",
+                    "C2 only connects to a running GUI with --instance; --project and --session are not available",
                 ));
             }
             Some(value) if value.starts_with("--project=") || value.starts_with("--session=") => {
                 return Err(ParseError::unavailable(
-                    "C1 does not open projects or connect to headless sessions",
+                    "C2 does not open projects or connect to headless sessions",
                 ));
             }
             _ if arg.as_encoded_bytes().starts_with(b"-") => {
@@ -354,6 +375,15 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
             operation: (*operation).to_owned(),
         },
         ["request"] => Command::Request,
+        ["command", "prepare"] => Command::CommandPrepare,
+        ["command", "apply"] => Command::CommandApply { prepared: None },
+        ["command", "apply", prepared] => Command::CommandApply {
+            prepared: Some((*prepared).to_owned()),
+        },
+        ["project", "save"] => Command::ProjectSave,
+        ["document", "save"] => Command::DocumentSave,
+        ["history", "undo"] => Command::HistoryUndo,
+        ["history", "redo"] => Command::HistoryRedo,
         [
             "session" | "headless" | "mcp" | "run" | "export" | "render" | "preview",
             ..,
@@ -377,7 +407,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         | ["operation", "ack" | "cancel", ..]
         | ["batch", ..] => {
             return Err(ParseError::unavailable(
-                "this command is not available in C1; only connection and read-only query commands are enabled",
+                "this command is not available in C2; use connection, read-only queries or checked authoring commands",
             ));
         }
         ["operation", "get" | "wait"] => {
@@ -410,15 +440,12 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_modes_and_writes_never_produce_dispatchable_arguments() {
+    fn unavailable_modes_never_produce_dispatchable_arguments() {
         for input in [
             vec!["--project", "Project.cell", "project", "info"],
             vec!["--session", "headless-a", "project", "info"],
             vec!["session", "serve", "--project", "Project.cell"],
             vec!["session", "serve", "--write"],
-            vec!["command", "prepare"],
-            vec!["project", "save"],
-            vec!["history", "undo"],
             vec!["preview", "perform"],
             vec!["mcp"],
         ] {
@@ -426,6 +453,37 @@ mod tests {
             assert_eq!(error.kind, ParseErrorKind::Unavailable, "{input:?}");
             assert_eq!(error.exit_code(), 5);
         }
+    }
+
+    #[test]
+    fn checked_authoring_commands_require_json_input_but_retain_optional_plan_handle() {
+        for (words, expected) in [
+            (vec!["command", "prepare"], Command::CommandPrepare),
+            (vec!["project", "save"], Command::ProjectSave),
+            (vec!["document", "save"], Command::DocumentSave),
+            (vec!["history", "undo"], Command::HistoryUndo),
+            (vec!["history", "redo"], Command::HistoryRedo),
+        ] {
+            let parsed = arguments(&words).unwrap();
+            assert_eq!(parsed.command, expected);
+            assert!(parsed.command.accepts_input());
+        }
+        let parsed = arguments(&[
+            "command",
+            "apply",
+            "opaque-plan",
+            "--file",
+            "-",
+            "--no-wait",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.command,
+            Command::CommandApply {
+                prepared: Some("opaque-plan".into())
+            }
+        );
+        assert!(parsed.no_wait);
     }
 
     #[test]

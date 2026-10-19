@@ -330,3 +330,67 @@ fn terminal_failures_have_nonzero_semantic_exit() {
         assert_eq!(fake.requests.len(), 1);
     }
 }
+
+fn checked_apply() -> Value {
+    json!({"method":"checked","expected_context":{
+        "host_startup":"qa-source","session_generation":7,
+        "project":"project:01a13a2a-0917-75e0-9d36-729bae92ca15",
+        "published_revision":0,"author_cursor":null
+    },"request":{"method":"apply","prepared":"opaque"}})
+}
+
+#[test]
+fn checked_write_requires_both_host_markers_without_legacy_fallback() {
+    for caps in [
+        json!({}),
+        json!({"strict_author_context":true}),
+        json!({"strict_author_context":false,"checked_request_method":"checked"}),
+        json!({"strict_author_context":true,"checked_request_method":"legacy"}),
+    ] {
+        let mut fake = Fake::new(caps, Ok(json!({})));
+        let bytes = serde_json::to_vec(&checked_apply()).unwrap();
+        let outcome = run_with_transport(parsed(&["request"]), &mut bytes.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 5, "{:?}", outcome.value);
+        assert_eq!(fake.requests.len(), 1);
+        assert_eq!(fake.requests[0]["method"], "capabilities");
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn checked_write_retains_original_context_and_waits_original_operation() {
+    let mut fake = Fake::new(
+        json!({"strict_author_context":true,"checked_request_method":"checked"}),
+        Ok(
+            json!({"operation":"original-operation","receipt":{"state":"completed","result":{"status":"accepted_in_session"}}}),
+        ),
+    );
+    fake.replies.push_back(Ok(pending()));
+    let request = checked_apply();
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let outcome = run_with_transport(parsed(&["request"]), &mut bytes.as_slice(), &mut fake);
+    assert_eq!(outcome.exit_code, 0, "{:?}", outcome.value);
+    assert_eq!(
+        fake.requests,
+        vec![json!({"method":"capabilities"}), request]
+    );
+    assert_eq!(fake.waits, vec![("original-operation".into(), 30000)]);
+}
+
+#[test]
+fn nested_checked_and_checked_reads_never_reach_transport() {
+    for inner in [
+        checked_apply(),
+        json!({"method":"state"}),
+        json!({"method":"operation_ack","operation":"op"}),
+    ] {
+        let mut value = checked_apply();
+        value["request"] = inner;
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let mut fake = Fake::new(json!({}), Ok(json!({})));
+        let outcome = run_with_transport(parsed(&["request"]), &mut bytes.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 5, "{:?}", outcome.value);
+        assert_eq!(fake.selections, 0);
+        assert!(fake.requests.is_empty());
+    }
+}

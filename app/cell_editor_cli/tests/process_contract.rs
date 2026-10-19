@@ -53,7 +53,7 @@ fn syntax_errors_have_input_exit_and_one_reply() {
 }
 
 #[test]
-fn c1_rejects_modes_and_write_commands_before_connecting() {
+fn unsupported_modes_and_legacy_aliases_fail_before_connecting() {
     for command in [
         "prepare", "apply", "save", "undo", "redo", "mcp", "headless", "ack", "saveall",
     ] {
@@ -124,7 +124,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c1/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c2/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -142,4 +142,18 @@ fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
         );
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn strict_author_commands_require_context_before_connecting() {
+    for args in [
+        vec!["--json", "command", "prepare"],
+        vec!["--json", "command", "apply", "opaque"],
+        vec!["--json", "project", "save"],
+        vec!["--json", "document", "save"],
+        vec!["--json", "history", "undo"],
+        vec!["--json", "history", "redo"],
+    ] {
+        assert_eq!(run(&args, br#"{}"#).0, 2, "{args:?}");
+    }
 }

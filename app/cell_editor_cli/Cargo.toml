@@ -2,7 +2,7 @@
 name = "cell_editor_cli"
 version = "0.1.0"
 edition = "2024"
-description = "Read-only command-line client for the running Cell Editor"
+description = "Context-checked command-line client for the running Cell Editor"
 
 [dependencies]
 cell_editor = { workspace = true }

@@ -23,8 +23,12 @@ pub use runtime_protocol::{
     RuntimeUiAction, RuntimeUiScalar,
 };
 pub mod schema;
+pub mod transport;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub use engine::{Automation, CompletedProjectOutcome, CompletedProjectResult, HostContext};
+pub use engine::{
+    AdmissionGate, Automation, CompletedProjectOutcome, CompletedProjectResult, HostAdmission,
+    HostContext, OperationClass,
+};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use native::{instances, request};
 pub use protocol::{

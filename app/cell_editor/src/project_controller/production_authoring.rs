@@ -1,13 +1,7 @@
 //! Runtime capability selection. The provider remains the only author authority.
 use super::*;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ProjectAuthoringMode {
-    Session,
-    #[default]
-    PublishedOnly,
-    ReadOnly,
-}
+pub use crate::session_api::ProjectAuthoringMode;
 
 const MAX_ACTIVATION_RETRIES: u8 = 3;
 
@@ -972,7 +966,7 @@ impl ProjectController {
         if let Some(session) = self.session.as_ref() {
             self.session_recovery.activate(session);
         }
-        let result = (|| {
+        let result: Result<_, ProjectSessionPortError> = (|| {
             let session = self.session.as_ref().ok_or_else(|| {
                 ProjectSessionPortError::new(
                     ProjectSessionErrorCode::NotFound,
@@ -980,31 +974,8 @@ impl ProjectController {
                     "no project session is bound",
                 )
             })?;
-            if session.access_mode()? != ProjectAccessMode::Writable {
-                return Ok((ProjectAuthoringMode::ReadOnly, None));
-            }
-            match session.edit_cursor() {
-                Ok(cursor) => {
-                    if session
-                        .author_cursor()?
-                        .is_some_and(|author| author != cursor)
-                    {
-                        return Err(ProjectSessionPortError::new(
-                            ProjectSessionErrorCode::RevisionConflict,
-                            "activate authoring",
-                            "provider author and edit cursors disagree",
-                        ));
-                    }
-                    Ok((ProjectAuthoringMode::Session, Some(cursor)))
-                }
-                Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
-                    if session.author_cursor()?.is_some() {
-                        return Err(error);
-                    }
-                    Ok((ProjectAuthoringMode::PublishedOnly, None))
-                }
-                Err(error) => Err(error),
-            }
+            let capability = crate::session_api::inspect_authoring_capability(session.as_ref())?;
+            Ok((capability.mode, capability.cursor))
         })();
         match result {
             Ok((mode, cursor)) => {

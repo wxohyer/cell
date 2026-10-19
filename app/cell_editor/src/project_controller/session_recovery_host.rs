@@ -125,13 +125,8 @@ impl RecoveryBinding {
             return false;
         }
         self.retirement_retry = false;
-        if self.session.manifest().project_id != self.project {
-            return false;
-        }
-        let result = self.session.edit_cursor().and_then(|cursor| {
-            self.session
-                .session_is_fully_published(self.project, cursor)
-        });
+        let result =
+            crate::session_api::check_session_fully_published(self.session.as_ref(), self.project);
         match result {
             Ok(fully_published) => fully_published,
             Err(error) => {

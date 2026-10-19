@@ -220,6 +220,26 @@ pub fn tools() -> Value {
         .iter_mut()
         .find(|tool| tool["name"] == "command.prepare")
         .unwrap()["inputSchema"] = super::schema::command_input();
+    for entry in tools.as_array_mut().unwrap() {
+        if matches!(
+            entry["name"].as_str(),
+            Some(
+                "command.prepare"
+                    | "command.apply"
+                    | "project.save_all"
+                    | "document.save"
+                    | "history.undo"
+                    | "history.redo"
+            )
+        ) {
+            let schema = &mut entry["inputSchema"];
+            schema["properties"]["expected_context"] = super::schema::author_context_input();
+            let required = schema["required"].as_array_mut().expect("tool required");
+            if !required.iter().any(|field| field == "expected_context") {
+                required.push(json!("expected_context"));
+            }
+        }
+    }
     tools
 }
 pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
@@ -370,8 +390,7 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     if name == "preview.observe" {
         object.entry("expected_generation").or_insert(Value::Null);
     }
-    let typed = serde_json::from_value(Value::Object(object))
-        .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
+    let typed = super::protocol::checked_request_value(Value::Object(object))?;
     request(&instance, typed)
 }
 fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {

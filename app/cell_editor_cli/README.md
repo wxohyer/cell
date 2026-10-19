@@ -1,12 +1,15 @@
 # Cell Editor CLI
 
 `cell_editor_cli` 是 Cell Editor 的独立命令行 package。已完成的 C1 范围为连接正在运行的
-Editor，查询它已有的项目会话，并读取已有 operation 的回执。实现、测试与实际运行状态见
+Editor，查询它已有的项目会话，并读取已有 operation 的回执。C2 已完成严格 context
+下的连接写命令接入；源码接入和验收结论见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
+实现、测试与实际运行状态见
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
-C1 尚未开放独立项目会话、作者修改、保存、历史修改、MCP 或运行控制。
-CLI 复用 `cell_editor::automation` 的 Request、实例发现和传输；原 GUI/Bridge/MCP 的行为保持。
+C2 连接写包括 prepare/apply、保存与 Undo/Redo；独立项目会话、完整 MCP 和运行控制尚未开放。
+CLI 复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine。
+C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
 当前依赖会包含 Editor 的 GUI/渲染依赖，但执行本阶段查询不会启动 Editor 窗口或另开项目。
 
 ## 构建与连接
@@ -14,9 +17,9 @@ CLI 复用 `cell_editor::automation` 的 Request、实例发现和传输；原 G
 使用仓库锁定工具链和依赖；可控构建输出放在约定目录：
 
 ```bash
-cargo build --locked -p cell_editor_cli --target-dir /Volumes/App/codex/Cell-editor-cli/c1/target
-/Volumes/App/codex/Cell-editor-cli/c1/target/debug/cell_editor_cli --help
-/Volumes/App/codex/Cell-editor-cli/c1/target/debug/cell_editor_cli --json instances
+cargo build --locked -p cell_editor_cli --target-dir /Volumes/App/codex/cell-runtime/native-target
+/Volumes/App/codex/cell-runtime/native-target/debug/cell_editor_cli --help
+/Volumes/App/codex/cell-runtime/native-target/debug/cell_editor_cli --json instances
 ```
 
 以下例子中的 `cell_editor_cli` 指上述可执行文件；安装到 PATH 后可直接使用该名称。
@@ -33,7 +36,7 @@ cell_editor_cli --instance INSTANCE_ID --json capabilities
 当前连接传输依赖 Native Unix 平台；缺少该传输的平台返回不支持。`--help` 和 `--version`
 不连接 Host。
 
-## C1 命令
+## 读取与回执命令
 
 | 命令 | 请求与结果 |
 | --- | --- |
@@ -47,14 +50,14 @@ cell_editor_cli --instance INSTANCE_ID --json capabilities
 | `project entrypoint` | JSON 输入 `{"query": ...}`，使用原入口查询；`entrypoint` 是同义入口 |
 | `operation get OPERATION_ID` | 单次读取原 operation，不自动等待或 ack |
 | `operation wait OPERATION_ID` | 在给定期限内等待原 operation，不重发原请求 |
-| `request` | 接收原 typed Request JSON，仍受 C1 白名单限制 |
+| `request` | 接收原 typed Request JSON，仅接纳读取或严格 checked 作者请求 |
 
 `capabilities` 描述的是连接 Host 的能力，其中可能包括写入和运行工具。
-C1 的可执行集合只包含 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
-`Entrypoint`、`Operation`；Host 声明某项能力不代表此阶段 CLI 已开放它。
+读取集合为 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
+`Entrypoint`、`Operation`；写入只接纳下节列出的 checked 作者请求。Host 声明其它能力不代表 CLI 已开放它。
 权限仍由原 Host/Session 决定，查询结果不会绕过当前项目权限。
 raw Request 的未知 method/不合法 schema 返回输入错误（退出码 2）；符合原 schema 但超出
-C1 白名单的请求返回当前阶段不支持（退出码 5），两者均在实例选择和连接前拒绝。
+当前读取/checked 作者集合的请求返回当前阶段不支持（退出码 5），两者均在实例选择和连接前拒绝。
 
 输入命令从 stdin 读取 JSON，或用 `--file PATH` 读取文件；`--file -` 显式选择 stdin。
 参数和值使用独立参数（例如 `--instance ID`），`--json` 和 `--instance` 可放在命令前后。
@@ -75,9 +78,47 @@ cell_editor_cli --instance INSTANCE_ID --json operation get OPERATION_ID
 cell_editor_cli --instance INSTANCE_ID --json operation wait OPERATION_ID --timeout-ms 30000
 ```
 
-`prepare/apply`、Save、Undo/Redo、项目打开/创建、运行/视图控制、operation ack，以及完整 MCP
-均在连接前由阶段白名单拒绝；raw `request` 无法绕过该限制。`--project`、`--session` 和
-`session serve` 和 `headless` 属于后续阶段，C1 明确返回不支持，不隐式创建或接管会话。
+## 严格作者命令（C2）
+
+这些命令连接选定 GUI 的原 Session。写入前 CLI 要求 `capabilities` 声明
+`strict_author_context:true` 和 `checked_request_method:"checked"`；旧 Host 返回不支持，
+不会接收随后作者请求。缺少 `expected_context` 的分组命令返回输入错误（退出码 2），
+未包装的 raw 旧写返回不支持（退出码 5）。
+
+| 命令 | JSON body |
+| --- | --- |
+| `command prepare` | `command, label, expected_revision, expected_context` |
+| `command apply HANDLE` | `expected_context`；HANDLE 为原 Host 返回的 opaque prepared ID |
+| `command apply` | `prepared, expected_context` |
+| `project save` | `expected_revision, expected_context` |
+| `document save` | `asset, expected_revision, expected_context` |
+| `history undo` / `history redo` | `expected_revision, expected_context`；body 不另带 `redo` |
+
+`asset list`、`document query/discover` 与 `project entrypoint` 完成结果中的 `context` 来自
+同一次读取前后的来源复核。它包含 `host_startup`、`session_generation`、`project`、
+`published_revision`、`author_cursor`；最后一项也必须存在，PublishedOnly/ReadOnly 时可为 null。
+客户端将整份值原样放入 `expected_context`，同时保留原 `expected_revision`、完整 SemanticRef
+和领域 document revision。Prepared 完成结果也包含该计划的 `context`；apply 原样携带它，不能为绕过冲突换成新值。
+
+```bash
+cell_editor_cli --instance INSTANCE_ID --json command prepare --file /Volumes/App/codex/Cell-editor-cli/c2/requests/prepare.json
+cell_editor_cli --instance INSTANCE_ID --json command apply PREPARED_ID --file /Volumes/App/codex/Cell-editor-cli/c2/requests/context.json
+cell_editor_cli --instance INSTANCE_ID --json project save --file /Volumes/App/codex/Cell-editor-cli/c2/requests/save.json
+```
+
+raw `request` 支持正式 `{ "method":"checked", "expected_context": ..., "request": ... }`，
+或带 `expected_context` 的扁平原作者请求；两者经同一 codec 归一到单层 Checked。
+内层仅限 Prepare/Apply/SaveAll/SaveDocument/History；checked 不得嵌套或包装读取。
+Host 校验原 startup、Session generation、ProjectId、published revision、author cursor，
+并在原 opaque plan 应用时再次核对来源、权限与当前 Host 准入；旧 context 返回来源或版本冲突。
+
+查询、prepare 不改作者权威；确认后 `AcceptedInSession` 表示原会话接受修改，显式 save
+才发布。Undo/Redo 使用同一项目历史。GUI Draft、未决作者操作或权限变化导致明确拒绝，
+CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果。
+
+项目打开/创建、运行/视图控制、operation ack，以及完整 MCP 仍在连接前拒绝，raw `request`
+无法绕过。`--project`、`--session`、`session serve` 和 `headless` 属于 C3/C4，当前不隐式
+创建或接管会话。
 
 ## 等待、输出与退出码
 
@@ -120,7 +161,8 @@ C1 需同时验证参数/输入预算/白名单、真实 binary 的 stdout/退�
 原 operation 等待与断连行为，以及查询前后作者状态不变。实际结果和限制写入
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)，不以本 README 的命令示例代替验收。
 
-C2 的严格作者 context 与分类准入、C3 独立只读、C4 可写会话/保存/恢复尚属后续工作。
+C2 的严格 context、分类准入与真实连接写验收见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
+C3 独立只读、C4 双模式长会话/恢复/关闭仍属后续工作。
 `.cellapp` 发布与作者运行复用已有 Publish/Player；已发布包仍使用
 [`cell`](../cell/README.md) 的检查和运行入口。配方渲染仍遵守
 [专用 CLI](../cell_editor/docs/render-recipe-cli.md)的 GPU、预算和输出合同。

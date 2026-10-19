@@ -19,6 +19,12 @@ impl Automation {
         project: Option<db::ProjectId>,
         revision: ProjectRevision,
     ) -> Result<SourceLease, BridgeError> {
+        ctx.admission
+            .check(if operation == "function_package.catalog" {
+                OperationClass::AuthorQuery
+            } else {
+                OperationClass::AuthorWrite
+            })?;
         // Authorization precedes any external FD acquisition or source parsing.
         if !(ctx.authorize)(operation, &[]) {
             return Err(BridgeError::new(
@@ -188,6 +194,7 @@ impl Automation {
         };
         let checked = (|| {
             source.check(ctx)?;
+            ctx.admission.check(OperationClass::AuthorWrite)?;
             if ctx.busy {
                 return Err(BridgeError::new(
                     "busy",
@@ -409,6 +416,7 @@ mod tests {
             runtime_access: None,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             authorize: &|_, _| true,
         }
     }
@@ -514,6 +522,7 @@ mod tests {
             },
             "apply".into(),
             &ctx(&session),
+            Some(test_author_context(&app, &session)),
         )
         .unwrap();
         drain(&mut app, &session, &mut |_| {
@@ -527,7 +536,8 @@ mod tests {
             app.start_project(
                 Request::Apply { prepared: handle },
                 "again".into(),
-                &ctx(&session)
+                &ctx(&session),
+                Some(test_author_context(&app, &session))
             )
             .is_err()
         );

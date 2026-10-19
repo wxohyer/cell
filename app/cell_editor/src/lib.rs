@@ -58,6 +58,7 @@ pub mod runtime_options;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
+pub mod session_api;
 mod spatial_author_document;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_session;

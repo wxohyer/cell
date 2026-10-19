@@ -8,6 +8,12 @@ impl Automation {
         ctx: &HostContext<'_>,
     ) -> Reply {
         intent.validate()?;
+        if matches!(
+            intent,
+            RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+        ) {
+            ctx.admission.check(OperationClass::AuthorFreeze)?;
+        }
         if self.receipts.contains_key(&request_id) || self.tombstones.contains_key(&request_id) {
             return Err(BridgeError::new(
                 "already_submitted",
@@ -289,6 +295,7 @@ mod tests {
             session_generation: generation,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: access,
             authorize: &|_, _| true,
         }

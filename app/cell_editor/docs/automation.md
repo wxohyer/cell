@@ -2,7 +2,8 @@
 
 本机端点属于运行中 `CellEditor` Host，所有作品查询和修改复用该窗口已有的唯一
 `ProjectSessionHandle`。桥接进程不打开项目、不创建第二个可写会话、不接受调用者自报的 Principal。
-协议版本为 `1`。正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
+协议版本为 `1`；C2 在该基线内升级作者输入为严格 context 合同，旧弱写明确拒绝。
+正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
 `blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。
 
@@ -49,13 +50,13 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `instances` / `attach` / `state` | `editor.instances` / `editor.attach` / `editor.state` | 选定原运行窗口、观察工作台 |
 | `catalog` | `project.catalog` | `query: ProjectAssetQuery`，授权、版本绑定分页 |
 | `query` / `discover` | `document.query` / `capabilities.discover` | `query: ProjectDomainQuery`，复用领域 snapshot/schema |
-| `prepare` | `command.prepare` | `command, label, expected_revision`；不写，返回 operation ID |
-| `apply` | `command.apply` | `prepared`；消费原 opaque plan 一次，返回 operation ID |
+| `prepare` | `command.prepare` | `command, label, expected_revision, expected_context`；不写，返回 operation ID |
+| `apply` | `command.apply` | `prepared, expected_context`；消费原 opaque plan 一次，返回 operation ID |
 | `operation` / `wait` | `operation.get` / `operation.wait` | `operation`，wait 可指定 `timeout_ms`（0–30000） |
 | `ack` | `operation.ack` | 消费已读的确定终态；直接响应，不再产生新的回执 |
 | `entrypoint` | `project.entrypoint` | `query: { project, expected_revision, role }`，当前状态与授权类型政策 |
-| `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision`，单文档另带 `asset` |
-| `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision`，完整项目写 grant |
+| `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision, expected_context`，单文档另带 `asset` |
+| `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision, expected_context`，完整项目写 grant |
 | `view` | `editor.view_intent` | 明确 asset 的激活、Layout/Logic 导航、UI 布局预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
@@ -65,14 +66,55 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 或 MCP 工具目录中发布；`request` 的 `migration_prepare` / `migration_apply` 方法也严格拒绝。
 当前只支持新建的现行格式项目，不提供迁移票据、旧格式升级或历史 decoder 回退。
 
-示例（ID 和 revision 必须由当前查询取得）：
+### C2 作者读取与严格写来源
+
+`catalog`、`query`、`discover` 和 `entrypoint` 的完成结果对象新增 `context`。
+Host 在读取前捕获原 Session/ProjectId/published revision/author cursor，并在读取后复核同源；
+变更期间不拼接结果。`context` 的全部字段如下，`author_cursor` 必须出现，可明确为 null：
+
+```json
+{
+  "host_startup": "<原 Host 启动 UUID>",
+  "session_generation": 1,
+  "project": "<ProjectId>",
+  "published_revision": 3,
+  "author_cursor": {"session":"<ProjectEditSessionId>","seq":7}
+}
+```
+
+客户端完整保留查询结果的 context；不能手写或从新 state 补成最新 cursor。
+MCP 上表作者工具对应的五类请求和 Bridge 分组参数要求 `expected_context`，它们经同一
+`checked_request_value` 归一为正式请求：
+
+```json
+{
+  "method":"checked",
+  "expected_context":"<替换为原查询 context 对象>",
+  "request":{"method":"apply","prepared":"<原 opaque plan ID>"}
+}
+```
+
+占位字符串仅用于说明，应替换成真实对象。raw `request` 也可接收带 expected_context 的扁平
+原作者请求；没有 context 的旧 Prepare/Apply/SaveAll/SaveDocument/History 返回
+`context_required`，不沿旧行为执行。checked 不可嵌套、不可包装查询或其它工具。
+同 ProjectId 换 Session/startup/generation 返回来源失效；同源但 revision/cursor 变化返回版本
+冲突。prepare 与 apply 都保留原 context；`command.prepare` 完成结果也返回该计划的 `context`，供 apply 原样使用。
+后者还必须匹配原 opaque plan 捕获的来源。
+权限与 complete affected requirements 仍由原 Host/Session 最终决定。
+
+`capabilities` 声明 `strict_author_context:true`、`checked_request_method:"checked"` 和完整字段集。
+新 CLI 写前检查这些能力，旧 Host 明确不支持；C1 读命令、原工具名和 reply v1 信封保留。
+这是公共作者输入合同升级，旧 Bridge/MCP 脚本必须先读取 context 再显式传回，不能依赖自动填基线。
+实际接入和兼容回归状态见 [C2 记录](../../../docs/development/cell-editor-cli-c2-evidence.md)。
+
+示例（ID、revision 和 context 必须由当前查询取得）：
 
 ```json
 {"query":{"schema_version":1,"project":"<ProjectId>","expected_revision":null,"kinds":[],"limit":256,"cursor":null}}
 ```
 
 ```json
-{"command":{"command":"create_asset","parent":{"entry":"project","id":"<ProjectId>"},"name":"login","kind":{"custom":"ui"}},"label":"AI 创建登录界面","expected_revision":3}
+{"command":{"command":"create_asset","parent":{"entry":"project","id":"<ProjectId>"},"name":"login","kind":{"custom":"ui"}},"label":"AI 创建登录界面","expected_revision":3,"expected_context":"<替换为原查询 context 对象>"}
 ```
 
 完整 domain query 示例（当前语义协议与资产目录协议各自使用版本 `1`）：
@@ -380,14 +422,26 @@ notifications/initialized、ping、tools/list、tools/call。JSON-RPC 每行一�
 
 ## Host 集成合同与预算
 
-- `Automation::start(wake)`：监听器线程仅验证、解析、排队并唤醒 GUI。
+- `Automation::start(wake)`：原 Unix 监听器仅验证、解析、排队并唤醒 GUI。
+- `Automation::with_transport(transport, wake)`：可信 Host 注入窄传输，继续使用
+  同一个 engine/plan/operation；`AutomationTransport: Send` 只暴露启动身份与非阻塞接收。
+  trait/opaque Incoming 可参与 wasm 编译；具体 in-process transport/client/pending 与工厂仅
+  Native 提供。Web Envelope 内部非 Send 身份不跨线程，不放宽 Native Send 边界。
+  有界 `InProcessTransport::new(wake)` 不发布 socket/registry、不签发 grant/Principal，
+  入队仍经过严格预算/Envelope 校验和原 Host 授权。客户端断开不取消已交接 operation。
+  factory 与 client 仅限可信组合根；接入远端前须先完成调用者认证。
 - `pump(HostContext, view_handler)`：仅在 Host 安全点调度，最多消费 8 条排队消息。
-  Context 给出已打开 session、generation、工作台观察、GUI busy 与操作/完整要求授权判定。
+  Context 给出已打开 session、generation、工作台观察、分类 admission 与操作/完整要求授权判定。
+  admission 区分作者查询、作者写、保存/历史与作者冻结；apply 使用原 plan 的操作类别。
+  原 Run Start/TestUi 在入场与 preflight 完成时复核作者冻结 gate；SavedPublication 仅是
+  HostAdmission 预留字段，没有新增发布入口。原 GUI Draft 与未决操作分别返回
+  `draft_active`/`busy`，查询不强行结束 Draft。
 - 作者 Future 在后台运行，帧不阻塞等待存储。`is_mutating()` 纳入 GUI 作者命令 Busy；读查询不变成作者 Busy。
 - `take_completed_results()` 返回原 ProjectId/generation 和完整 ProjectCommandResult；Host 每次 pump 后
   必须消费，复用原 controller 回执刷新、Diff 失效与 history 更新。切页不吞 Applied。
 - view_handler 在 GUI 安全点接收类型化意图（含预览操作）；SetValue 最多 16 KiB，Debug 脱敏，结果不得回显输入值；不是 Project 命令，不允许绑定/事件业务旁路。
-- Native Unix 实现；wasm 和不支持的平台明确 Unsupported，无空实现伪装连接成功。
+- 当前 engine/IPC 仍为 Native Unix 实现；transport/protocol 公共模块可参与 wasm 编译，
+  不等于已有 Windows/Web engine 或 IPC。独立 Host/serve 属于后续 C3/C4。
 
 请求最多 4 MiB、完整响应最多 16 MiB、监听并发客户端 8、请求队列 32、后台 Session 任务 1、
 operation registry 128（总回执预算 64 MiB，开始任务前预留完整响应空间）、prepared handles 32（总 review 预算 32 MiB）。Prepared 5 分钟过期，确定终态回执保留 10 分钟。
@@ -543,7 +597,9 @@ Root 与外部包内依赖通过原 Native source capability 获取，普通文�
 Web 不把 Native 路径当作虚构文件能力，本机 Unix 桥在 wasm 返回 Unsupported。
 
 完成结果包含 `review, prefab, prepared`。审查完整 Diff、原目标与资源身份，再用原
-`command.apply` 消费一次。迟到 Applied 仍由原 Controller 消耗并刷新对应项目，切项目
+`command.apply` 消费一次。C2 的 apply 仍要求传回授权读取取得的完整 `expected_context`；
+导入准备结果当前不附加 context，应在 import prepare 前实际 Catalog/Domain 查询并保留原 context。
+不能因 prepared 来自导入工具而沿用旧弱 apply；期间作者 cursor 变化时拒绝，需重新查询并审阅新准备结果。迟到 Applied 仍由原 Controller 消耗并刷新对应项目，切项目
 不会把其结果写入另一会话。准备本身不发布资源或生成作者历史。
 
 最多保留 2 个独立导入作业，staging 输出预算总额 512 MiB；普通 prepared registry 的

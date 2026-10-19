@@ -1662,7 +1662,7 @@
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.automation_request",
-      "policy": "fixed_role_decode_and_validate"
+      "policy": "fixed_role_decode_and_validate; C2 nested AuthorContext and single Checked request bind original host_startup/session_generation/project/published_revision/required nullable author_cursor; missing/old context is fail_closed; strict_author_context capability advertises input contract change within current baseline_1"
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
@@ -1917,7 +1917,7 @@
     {
       "owner": "app/cell_editor_cli/src/output.rs",
       "format": "cell.automation_cli_reply",
-      "policy": "output_only; C1 CLI wraps original Host results and errors without introducing author schemas"
+      "policy": "output_only; C1/C2 CLI wraps original Host results and errors without introducing author schemas; checked writes preserve AcceptedInSession/save/Unknown distinctions"
     }
   ],
   "serialization_boundary_audit": [
@@ -2121,14 +2121,6 @@
     },
     {
       "owner": "app/cell_editor/src/automation/mcp.rs",
-      "function": "call_inner",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/automation/mcp.rs",
       "function": "run",
       "serde_call": "serde_json::to_string",
       "count": 1,
@@ -2232,16 +2224,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
-      "function": "run",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_request_projection; converts the bounded CLI object or validated tool projection to the strict typed Request after transport-owned discriminator insertion; editor-UI context, target and action use their dedicated strict deserializers; the running Host still owns authorization",
-      "families": [
-        "cell.automation_request"
-      ]
     },
     {
       "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
@@ -5319,16 +5301,6 @@
     },
     {
       "owner": "app/cell_editor_cli/src/lib.rs",
-      "function": "decode_input",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto; bounded unique-key JSON decoded with the existing automation Request schema then restricted by the closed C1 ReadRequest allowlist before connection",
-      "families": [
-        "cell.automation_request"
-      ]
-    },
-    {
-      "owner": "app/cell_editor_cli/src/lib.rs",
       "function": "validate_receipt",
       "serde_call": "serde_json::from_value",
       "count": 1,
@@ -5370,7 +5342,37 @@
       "function": "decode_input",
       "serde_call": "serde_json::to_value",
       "count": 1,
-      "review": "nested_dto_projection; serializes only closed C1 ReadRequest variants through the existing Request codec to reject supplied unknown object keys; absent optional fields and normalized scalar values remain codec controlled without duplicating author schemas",
+      "review": "nested_dto_projection; roundtrips the strict typed Request supplied by shared checked_request_value to reject unknown nested keys, then admits only C1 reads or checked Prepare/Apply/Save/History; preserves caller context without a latest-source fallback",
+      "families": [
+        "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "function": "checked_request_value",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_request_projection; bounded frontend arguments share one strict Request decoder; optional flat expected_context is moved without filling source fields into one Checked wrapper; nested AuthorContext requires all identity/revision/cursor fields and denies unknown fields; engine rejects unwrapped author writes and checks the original Session atomically",
+      "families": [
+        "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "start_project",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_reply_projection; adds the exact typed AuthorContext to Catalog/Query/Discover/Entrypoint object results only after the same captured Session source, published revision and author cursor survive the read; no new envelope, author codec or write authority",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "function": "required_author_cursor",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto; AuthorContext requires an explicit nullable author_cursor; object input must contain exactly session and seq before decoding the canonical ProjectEditCursor, preventing nested unknown fields or array coercion; never fills a missing/latest cursor",
       "families": [
         "cell.automation_request"
       ]

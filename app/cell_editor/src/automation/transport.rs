@@ -1,0 +1,287 @@
+//! A request delivery boundary into the existing Automation operation engine.
+//!
+//! A transport factory is part of the trusted Host composition root. Before admitting
+//! requests it must authenticate its caller (Unix uses OS peer credentials) and keep
+//! the startup identity stable for its lifetime. Envelope fields never authenticate a
+//! Principal or grant project authority: the engine and Host authorization still do so.
+//! The transport owns delivery only; it cannot access Widgets, sessions, plans or receipts.
+use super::protocol::*;
+use std::sync::mpsc::{SyncSender, TryRecvError};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, TrySendError},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const REQUEST_QUEUE_CAPACITY: usize = 32;
+
+/// One admitted envelope and its sole response destination. Only the operation engine
+/// can consume these fields; dropping the response receiver never cancels an operation.
+pub struct Incoming {
+    pub(crate) envelope: Envelope,
+    pub(crate) response: SyncSender<Reply>,
+}
+
+/// Trusted Host adapter; implementors must preserve authentication, bounded admission
+/// and a stable `instance()` binding. Use `InProcessTransport` as a bounded ingress for
+/// an adapter composed inside the Host. A remote adapter must authenticate before enqueue.
+/// `try_recv` runs only at the Host safe point and must never block.
+pub trait AutomationTransport: Send {
+    fn instance(&self) -> &Instance;
+    fn try_recv(&mut self) -> Result<Incoming, TryRecvError>;
+}
+
+/// Host-owned, bounded in-process ingress, useful for a windowless Host or tests.
+/// Possession of its client is a trusted in-process channel, not OS authentication.
+/// Do not expose the client to an unauthenticated remote caller. It never issues a
+/// grant or chooses a Principal; requests still enter the original engine unchanged.
+/// This concrete channel is native-only: Web session handles are not `Send` and
+/// need their own future Host adapter rather than inheriting this thread boundary.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct InProcessTransport {
+    instance: Instance,
+    incoming: Receiver<Incoming>,
+}
+
+#[derive(Clone)]
+#[cfg(not(target_arch = "wasm32"))]
+pub struct InProcessClient {
+    queue: SyncSender<Incoming>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Single-consumer delivery. A disconnected response means that the caller must
+/// reconcile the original operation ID, and must not replay an author command.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct PendingResponse {
+    request_id: String,
+    response: Receiver<Reply>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InProcessTransport {
+    /// Allocate a fresh startup identity for this Host-owned channel. No registry or
+    /// socket is published; this factory adds no Windows/Web IPC or engine support.
+    pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> (Self, InProcessClient) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let instance = Instance {
+            schema_id: INSTANCE_SCHEMA_ID.into(),
+            protocol: PROTOCOL_VERSION,
+            instance: id.clone(),
+            pid: std::process::id(),
+            started_unix_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            executable: std::env::current_exe()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            build: format!("cell_editor {} in-process", env!("CARGO_PKG_VERSION")),
+            socket: format!("in-process://{id}"),
+        };
+        let (queue, incoming) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
+        (Self { instance, incoming }, InProcessClient { queue, wake })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AutomationTransport for InProcessTransport {
+    fn instance(&self) -> &Instance {
+        &self.instance
+    }
+
+    fn try_recv(&mut self) -> Result<Incoming, TryRecvError> {
+        self.incoming.try_recv()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InProcessClient {
+    /// Admit at most one bounded envelope. Startup/grant checks remain the engine's
+    /// responsibility, so a caller cannot gain authority by supplying their fields.
+    pub fn enqueue(&self, envelope: Envelope) -> Result<PendingResponse, BridgeError> {
+        envelope.validate()?;
+        // Apply the same encoded-message and structural budgets as Unix ingress.
+        let bytes = encode_bounded(&envelope, MAX_MESSAGE_BYTES - 1)?;
+        let envelope = super::editor_ui_protocol::decode_envelope(&bytes)?;
+        let request_id = envelope.request_id.clone();
+        let (response, receiver) = mpsc::sync_channel(1);
+        self.queue
+            .try_send(Incoming { envelope, response })
+            .map_err(|error| match error {
+                TrySendError::Full(_) => BridgeError::new("busy", "host request queue is full"),
+                TrySendError::Disconnected(_) => {
+                    BridgeError::new("instance_changed", "host stopped")
+                }
+            })?;
+        (self.wake)();
+        Ok(PendingResponse {
+            request_id,
+            response: receiver,
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PendingResponse {
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    pub fn try_recv(&self) -> Result<Reply, TryRecvError> {
+        let reply = self.response.try_recv()?;
+        let envelope = ResponseEnvelope::new(Some(self.request_id.clone()), reply);
+        if encode_bounded(&envelope, MAX_RESULT_BYTES).is_err() {
+            return Ok(Err(BridgeError::new(
+                "result_too_large",
+                "complete result exceeds transport budget; query author state and do not replay",
+            )
+            .with_operation(self.request_id.clone())));
+        }
+        Ok(envelope.reply)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn envelope(instance: &Instance) -> Envelope {
+        Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: instance.instance.clone(),
+            grant: None,
+            request: Request::Attach,
+        }
+    }
+
+    #[test]
+    fn startup_identity_is_fresh_and_delivery_grants_no_authority() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let (mut transport, client) = InProcessTransport::new(Arc::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }));
+        let (other, _) = InProcessTransport::new(Arc::new(|| {}));
+        transport.instance().validate().unwrap();
+        assert_ne!(transport.instance().instance, other.instance().instance);
+        uuid::Uuid::parse_str(&transport.instance().instance).unwrap();
+        assert_eq!(transport.instance().pid, std::process::id());
+        let input = envelope(transport.instance());
+        let id = input.request_id.clone();
+        let response = client.enqueue(input).unwrap();
+        assert_eq!(response.request_id(), id);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        let incoming = transport.try_recv().unwrap();
+        assert_eq!(incoming.envelope.request_id, id);
+        assert!(incoming.envelope.grant.is_none());
+        assert!(matches!(incoming.envelope.request, Request::Attach));
+        incoming
+            .response
+            .send(Ok(json!({"delivered":true})))
+            .unwrap();
+        assert_eq!(
+            response.try_recv().unwrap().unwrap(),
+            json!({"delivered":true})
+        );
+        assert!(matches!(response.try_recv(), Err(TryRecvError::Empty)));
+        drop(incoming);
+        assert!(matches!(
+            response.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn full_queue_rejects_before_wake_and_preserves_admitted_requests() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let (mut transport, client) = InProcessTransport::new(Arc::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }));
+        let mut responses = Vec::new();
+        for _ in 0..REQUEST_QUEUE_CAPACITY {
+            responses.push(client.enqueue(envelope(transport.instance())).unwrap());
+        }
+        assert_eq!(
+            client
+                .enqueue(envelope(transport.instance()))
+                .err()
+                .unwrap()
+                .code,
+            "busy"
+        );
+        assert_eq!(wakes.load(Ordering::Relaxed), REQUEST_QUEUE_CAPACITY);
+        for response in responses {
+            let incoming = transport.try_recv().unwrap();
+            assert_eq!(incoming.envelope.request_id, response.request_id());
+            incoming.response.send(Ok(json!("ok"))).unwrap();
+            assert_eq!(response.try_recv().unwrap().unwrap(), json!("ok"));
+        }
+        assert!(matches!(transport.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn disconnected_delivery_does_not_remove_admitted_request() {
+        let (mut transport, client) = InProcessTransport::new(Arc::new(|| {}));
+        let input = envelope(transport.instance());
+        let id = input.request_id.clone();
+        let pending = client.enqueue(input).unwrap();
+        drop(pending);
+        drop(client);
+        let incoming = transport.try_recv().unwrap();
+        assert_eq!(incoming.envelope.request_id, id);
+        assert!(incoming.response.send(Ok(json!("accepted"))).is_err());
+        assert!(matches!(
+            transport.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn stopping_host_disconnects_pending_without_replaying() {
+        let (transport, client) = InProcessTransport::new(Arc::new(|| {}));
+        let input = envelope(transport.instance());
+        let pending = client.enqueue(input.clone()).unwrap();
+        drop(transport);
+        assert!(matches!(
+            pending.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
+        assert_eq!(
+            client.enqueue(input).err().unwrap().code,
+            "instance_changed"
+        );
+    }
+
+    #[test]
+    fn oversized_request_is_rejected_before_admission() {
+        let (mut transport, client) = InProcessTransport::new(Arc::new(|| {}));
+        let mut input = envelope(transport.instance());
+        input.grant = Some("x".repeat(MAX_MESSAGE_BYTES));
+        assert_eq!(client.enqueue(input).err().unwrap().code, "budget_exceeded");
+        assert!(matches!(transport.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn oversized_response_retains_original_operation_for_reconciliation() {
+        let (mut transport, client) = InProcessTransport::new(Arc::new(|| {}));
+        let pending = client.enqueue(envelope(transport.instance())).unwrap();
+        transport
+            .try_recv()
+            .unwrap()
+            .response
+            .send(Ok(json!("x".repeat(MAX_RESULT_BYTES))))
+            .unwrap();
+        let error = pending.try_recv().unwrap().unwrap_err();
+        assert_eq!(error.code, "result_too_large");
+        assert_eq!(error.operation.as_deref(), Some(pending.request_id()));
+    }
+}

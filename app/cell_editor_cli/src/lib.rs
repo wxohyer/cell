@@ -1,5 +1,5 @@
-//! The C1 read-only Cell Editor CLI. This client never opens a project or starts
-//! a Host, and every raw or convenience request crosses the same closed whitelist.
+//! The connected Cell Editor CLI. This client never opens a project or starts
+//! a Host. Every raw/convenience request crosses the same read/checked facade.
 pub mod args;
 pub mod backend;
 pub mod output;
@@ -13,7 +13,7 @@ use output::CliOutcome;
 use serde_json::{Value, json};
 use std::io::Read;
 
-/// Execute parsed CLI arguments using a replaceable read-only transport.
+/// Execute parsed CLI arguments using a replaceable transport.
 /// Input is decoded and rejected locally before instance discovery or attachment.
 pub fn run_with_transport(
     args: CliArgs,
@@ -86,6 +86,25 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     let instance = transport
         .select_instance(args.instance.as_deref())
         .map_err(|error| retain_operation(error, operation.as_deref()))?;
+    if request.requires_checked_host() {
+        // This is capability negotiation only. The supplied source baseline is
+        // never read again or replaced by a client-side "latest" snapshot.
+        let capability =
+            transport.request(&instance, ReadRequest::try_from(Request::Capabilities)?)?;
+        if capability
+            .get("strict_author_context")
+            .and_then(Value::as_bool)
+            != Some(true)
+            || capability
+                .get("checked_request_method")
+                .and_then(Value::as_str)
+                != Some("checked")
+        {
+            return Err(BridgeError::unsupported(
+                "the selected Host does not declare the strict checked author context contract; no author request was sent",
+            ));
+        }
+    }
     if wait_only {
         return transport
             .wait_operation(
@@ -244,7 +263,22 @@ fn decode_input(
         if object.contains_key("method") {
             return Err(BridgeError::new(
                 "invalid_request",
-                "use the query wrapper without method, or use the request command for a full Request",
+                "use the command body without method, or use request for a full Request",
+            ));
+        }
+        if matches!(
+            command,
+            Command::CommandPrepare
+                | Command::CommandApply { .. }
+                | Command::ProjectSave
+                | Command::DocumentSave
+                | Command::HistoryUndo
+                | Command::HistoryRedo
+        ) && !object.contains_key("expected_context")
+        {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "author command input requires the complete original expected_context",
             ));
         }
         let method = match command {
@@ -252,6 +286,11 @@ fn decode_input(
             Command::DocumentQuery => "query",
             Command::DocumentDiscover => "discover",
             Command::Entrypoint => "entrypoint",
+            Command::CommandPrepare => "prepare",
+            Command::CommandApply { .. } => "apply",
+            Command::ProjectSave => "save_all",
+            Command::DocumentSave => "save_document",
+            Command::HistoryUndo | Command::HistoryRedo => "history",
             _ => {
                 return Err(BridgeError::new(
                     "invalid_request",
@@ -260,23 +299,76 @@ fn decode_input(
             }
         };
         object.insert("method".into(), json!(method));
+        if let Command::CommandApply {
+            prepared: Some(prepared),
+        } = command
+        {
+            if object.contains_key("prepared") {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "supply prepared in either the command or JSON body, only once",
+                ));
+            }
+            validate_handle(prepared)?;
+            object.insert("prepared".into(), json!(prepared));
+        }
+        if matches!(command, Command::HistoryUndo | Command::HistoryRedo) {
+            if object.contains_key("redo") {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "history undo/redo selects redo; omit it from the JSON body",
+                ));
+            }
+            object.insert(
+                "redo".into(),
+                json!(matches!(command, Command::HistoryRedo)),
+            );
+        }
     }
-    let request: Request = serde_json::from_value(value.clone()).map_err(|error| {
-        BridgeError::new(
-            "invalid_request",
-            format!("input does not match the Host request schema: {error}"),
-        )
-    })?;
+    // The shared protocol helper owns checked decoding. Normalizing the flat
+    // convenience body here only supplies its transport envelope; every caller
+    // context field remains exactly as read, with no fallback to live state.
+    let request = cell_editor::automation::protocol::checked_request_value(value.clone())?;
+    normalize_checked_shape(&mut value);
     ReadRequest::try_from(request.clone())?;
+    if let Request::Checked { request: inner, .. } = &request
+        && let Request::Apply { prepared } = inner.as_ref()
+    {
+        validate_handle(prepared)?;
+    }
     // Some existing DTOs and internally tagged unit variants ignore unknown
-    // fields. Derive the accepted key shape from the original C1 Request codec,
+    // fields. Derive the accepted key shape from the shared Request codec,
     // rather than duplicating its author schema in this client. Compare only
     // supplied object keys: optional omissions, nulls and set normalization are
-    // still governed by that codec. All C1 input DTOs serialize their Option keys.
+    // still governed by that codec, including the complete typed author context.
     let encoded = serde_json::to_value(&request)
         .map_err(|error| BridgeError::new("internal", error.to_string()))?;
     reject_unknown_keys(&value, &encoded)?;
     Ok(request)
+}
+
+fn validate_handle(prepared: &str) -> Result<(), BridgeError> {
+    if prepared.is_empty() || prepared.len() > 128 {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "prepared handle must contain 1..=128 bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_checked_shape(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if object.get("method").and_then(Value::as_str) == Some("checked") {
+        return;
+    }
+    if let Some(expected_context) = object.remove("expected_context") {
+        let request = std::mem::replace(value, Value::Null);
+        *value =
+            json!({"method": "checked", "expected_context": expected_context, "request": request});
+    }
 }
 
 fn reject_unknown_keys(input: &Value, encoded: &Value) -> Result<(), BridgeError> {
@@ -303,4 +395,129 @@ fn reject_unknown_keys(input: &Value, encoded: &Value) -> Result<(), BridgeError
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod checked_input_tests {
+    use super::*;
+
+    fn context() -> Value {
+        json!({
+            "host_startup": "observed-startup",
+            "session_generation": 4,
+            "project": "project:01a13a2a-0917-75e0-9d36-729bae92ca15",
+            "published_revision": 12,
+            "author_cursor": null
+        })
+    }
+
+    fn decode(command: Command, input: Value) -> Result<Request, BridgeError> {
+        let bytes = serde_json::to_vec(&input).unwrap();
+        decode_input(&command, &InputSource::Stdin, &mut bytes.as_slice())
+    }
+
+    #[test]
+    fn flat_and_enveloped_inputs_preserve_exact_observed_context() {
+        let context = context();
+        let flat = decode(
+            Command::Request,
+            json!({"method": "apply", "prepared": "opaque-plan", "expected_context": context}),
+        )
+        .unwrap();
+        let enveloped = decode(Command::Request, json!({"method": "checked", "expected_context": context, "request": {"method": "apply", "prepared": "opaque-plan"}})).unwrap();
+        let named = decode(
+            Command::CommandApply {
+                prepared: Some("opaque-plan".into()),
+            },
+            json!({"expected_context": context}),
+        )
+        .unwrap();
+        let encoded = serde_json::to_value(flat).unwrap();
+        assert_eq!(encoded, serde_json::to_value(enveloped).unwrap());
+        assert_eq!(encoded, serde_json::to_value(named).unwrap());
+        assert_eq!(encoded["expected_context"], context);
+    }
+
+    #[test]
+    fn context_cannot_omit_fields_or_accept_wrong_types_or_nested_extras() {
+        let baseline = context();
+        for field in [
+            "host_startup",
+            "session_generation",
+            "project",
+            "published_revision",
+            "author_cursor",
+        ] {
+            let mut incomplete = baseline.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            let error = decode(
+                Command::ProjectSave,
+                json!({"expected_revision": 12, "expected_context": incomplete}),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_request", "missing {field}");
+        }
+        for context in [
+            json!({"host_startup": "observed-startup", "session_generation": "4", "project": baseline["project"], "published_revision":12, "author_cursor":null}),
+            json!({"host_startup": "observed-startup", "session_generation": 4, "project": baseline["project"], "published_revision":12, "author_cursor":{"session":"projectedit:01a13a2a-0917-75e0-9d36-729bae92ca15", "seq":0, "extra":true}}),
+        ] {
+            assert_eq!(
+                decode(
+                    Command::ProjectSave,
+                    json!({"expected_revision": 12, "expected_context": context})
+                )
+                .unwrap_err()
+                .code,
+                "invalid_request"
+            );
+        }
+    }
+
+    #[test]
+    fn convenience_commands_never_fill_missing_baselines_or_override_handle() {
+        for input in [
+            json!({}),
+            json!({"expected_revision": 12}),
+            json!({"expected_context":context()}),
+        ] {
+            assert_eq!(
+                decode(Command::ProjectSave, input).unwrap_err().code,
+                "invalid_request"
+            );
+        }
+        assert_eq!(
+            decode(
+                Command::CommandApply {
+                    prepared: Some("original".into())
+                },
+                json!({"prepared":"replacement", "expected_context":context()})
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(
+            decode(
+                Command::HistoryUndo,
+                json!({"redo":true,"expected_revision":12,"expected_context":context()})
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn legacy_and_wrapped_non_author_requests_never_cross_checked_facade() {
+        for input in [
+            json!({"method":"apply", "prepared":"opaque-plan"}),
+            json!({"method":"checked", "expected_context":context(), "request":{"method":"state"}}),
+            json!({"method":"checked", "expected_context":context(), "request":{"method":"checked", "expected_context":context(), "request":{"method":"apply", "prepared":"opaque-plan"}}}),
+        ] {
+            assert_eq!(
+                decode(Command::Request, input).unwrap_err().code,
+                "unsupported"
+            );
+        }
+    }
 }

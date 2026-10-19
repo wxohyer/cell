@@ -143,7 +143,17 @@ impl CellEditor {
         }
     }
     pub(super) fn current_live_gate_without_settings(&self) -> AuthorStartGate {
-        if self.project_controller.has_pending_author_operation()
+        self.current_live_gate_without_settings_with_pending(
+            self.project_controller.has_pending_author_operation(),
+        )
+    }
+    /// Shares all GUI Draft facts while allowing an ingress owner to omit its own
+    /// external occupancy from the pending fact (never local commands/recovery).
+    pub(super) fn current_live_gate_without_settings_with_pending(
+        &self,
+        pending_author: bool,
+    ) -> AuthorStartGate {
+        if pending_author
             || self.blueprint_views.has_pending_widget_getter_requests()
             || self.hierarchy_views.has_pending_control_reference_actions()
         {

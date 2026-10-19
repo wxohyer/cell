@@ -1,16 +1,23 @@
-//! A closed read-only client boundary over the existing Editor transport.
+//! A closed read/checked-author client boundary over the existing Editor transport.
 //!
 //! This module never creates a ProjectSession or starts an Editor. The private
-//! request field prevents a backend implementation from receiving a write through
-//! this facade, including requests decoded from the raw `request` command.
+//! request field admits only reads and context-bound author requests, including
+//! requests decoded from the raw `request` command. Legacy writes cannot cross it.
 use cell_editor::automation::{self, BridgeError, Instance, Reply, Request};
 
 #[derive(Clone, Debug)]
-pub struct ReadRequest(Request);
+pub struct CheckedRequest(Request);
 
-impl ReadRequest {
+/// Compatibility name for callers of the original injectable C1 transport.
+pub type ReadRequest = CheckedRequest;
+
+impl CheckedRequest {
     pub fn as_request(&self) -> &Request {
         &self.0
+    }
+
+    pub fn requires_checked_host(&self) -> bool {
+        matches!(self.0, Request::Checked { .. })
     }
 
     pub fn into_request(self) -> Request {
@@ -18,7 +25,7 @@ impl ReadRequest {
     }
 }
 
-impl TryFrom<Request> for ReadRequest {
+impl TryFrom<Request> for CheckedRequest {
     type Error = BridgeError;
 
     fn try_from(request: Request) -> Result<Self, Self::Error> {
@@ -31,14 +38,27 @@ impl TryFrom<Request> for ReadRequest {
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
             | Request::Operation { .. } => Ok(Self(request)),
+            Request::Checked {
+                request: ref inner, ..
+            } if matches!(
+                inner.as_ref(),
+                Request::Prepare { .. }
+                    | Request::Apply { .. }
+                    | Request::SaveAll { .. }
+                    | Request::SaveDocument { .. }
+                    | Request::History { .. }
+            ) =>
+            {
+                Ok(Self(request))
+            }
             _ => Err(BridgeError::unsupported(
-                "C1 only supports attach, state, capabilities, catalog, query, discover, entrypoint and operation reads; author writes, MCP and runtime/view controls require a later stage",
+                "C2 supports read requests and checked prepare/apply/save/history only; legacy writes, MCP and runtime/view controls are unavailable",
             )),
         }
     }
 }
 
-/// Injectable read-only transport. Tests can supply receipts and failures without
+/// Injectable transport. Tests can supply receipts and failures without
 /// starting a window, socket server or a second project authority.
 pub trait Transport {
     fn instances(&mut self) -> Result<Vec<Instance>, BridgeError>;

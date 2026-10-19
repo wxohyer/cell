@@ -106,6 +106,7 @@ mod tests {
             session_generation: 7,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             runtime_access: None,
             authorize: &|_, _| true,
         }

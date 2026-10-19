@@ -70,6 +70,7 @@ impl Automation {
         ctx: &HostContext<'_>,
     ) -> Reply {
         super::super::import_protocol::validate_source(&path, &destination, &label)?;
+        ctx.admission.check(OperationClass::AuthorWrite)?;
         if self.receipts.contains_key(&id) || self.tombstones.contains_key(&id) {
             return Err(BridgeError::new(
                 "already_submitted",
@@ -233,6 +234,7 @@ impl Automation {
                 lease.budget = cleanup.output_budget_bytes();
                 lease.cleanup = Some(ImportCleanup::Gltf(Arc::new(cleanup)));
                 let check = (|| {
+                    ctx.admission.check(OperationClass::AuthorWrite)?;
                     if generation != ctx.session_generation {
                         return Err(BridgeError::new(
                             "instance_changed",
@@ -582,6 +584,7 @@ mod tests {
             runtime_access: None,
             state: json!({}),
             busy: false,
+            admission: HostAdmission::default(),
             authorize: &|_, _| true,
         }
     }
@@ -655,6 +658,7 @@ mod tests {
             },
             id.clone(),
             &ctx(&session),
+            Some(test_author_context(&app, &session)),
         )
         .unwrap();
         drain(&mut app, &session);
@@ -676,7 +680,8 @@ mod tests {
             app.start_project(
                 Request::Apply { prepared: handle },
                 uuid::Uuid::new_v4().to_string(),
-                &ctx(&session)
+                &ctx(&session),
+                Some(test_author_context(&app, &session))
             )
             .is_err()
         );

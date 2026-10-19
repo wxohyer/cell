@@ -129,6 +129,13 @@ fn defs() -> Map<String, Value> {
         "SemanticSessionId".into(),
         typed_id::<cell_semantics::SemanticSessionId>(),
     );
+    d.insert("AuthorContext".into(), object(json!({
+        "host_startup":{"type":"string","format":"uuid"},
+        "session_generation":{"type":"integer","minimum":0,"maximum":u64::MAX},
+        "project":typed_id::<db::ProjectId>(),
+        "published_revision":{"type":"integer","minimum":0,"maximum":u64::MAX},
+        "author_cursor":nullable(object(json!({"session":typed_id::<cell_project::ProjectEditSessionId>(),"seq":{"type":"integer","minimum":0,"maximum":u64::MAX}}), &["session","seq"]))
+    }), &["host_startup","session_generation","project","published_revision","author_cursor"]));
     d.insert(
         "ProjectRevision".into(),
         json!({"type":"integer","minimum":0,"maximum":u64::MAX}),
@@ -509,6 +516,7 @@ pub fn bundle() -> Value {
         "reply_contract":"accepted acknowledges the Controller configuration only. persistence reports Controller phase, generation, saved_generation, writer_generation and error separately. Runtime binding reports preserve desired_config_generation and reported_config_generation; matching generations do not acknowledge installation. page_records.record_index references records in this response.",
         "pagination":"Start at offset 0; pass the returned config_generation as expected_config_generation on every continuation page. Session generation and project are always required."
     });
+    bundle["strict_author_context"] = json!({"enabled":true,"request":{"method":"checked","required":["expected_context","request"],"nested_checked":false},"writes":["prepare","apply","save_all","save_document","history"],"query_results":["query","discover","catalog","entrypoint"],"context":"AuthorContext from this exact authorized read; missing or stale contexts are rejected. The context is response metadata, never author document content."});
     bundle["m7_authoring"] = m7_inventory();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
@@ -516,10 +524,15 @@ pub fn bundle() -> Value {
             .expect("formal shared behavior schema");
     bundle
 }
+pub fn author_context_input() -> Value {
+    defs()
+        .remove("AuthorContext")
+        .expect("author context schema")
+}
 pub fn command_input() -> Value {
     let mut schema = object(
-        json!({"command":reference("BridgePreparedCommand"),"label":{"type":"string","maxLength":1024},"expected_revision":reference("ProjectRevision")}),
-        &["command", "label", "expected_revision"],
+        json!({"command":reference("BridgePreparedCommand"),"label":{"type":"string","maxLength":1024},"expected_revision":reference("ProjectRevision"),"expected_context":reference("AuthorContext")}),
+        &["command", "label", "expected_revision", "expected_context"],
     );
     schema["$defs"] = Value::Object(defs());
     schema

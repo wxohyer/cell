@@ -56,6 +56,17 @@ pub struct ProjectWorkingCopy {
 }
 
 impl ProjectResourceState {
+    pub(crate) fn has_dirty_author_copies(&self) -> bool {
+        self.working_copies
+            .values()
+            .chain(
+                self.tombstones
+                    .iter()
+                    .flat_map(|t| t.working_copies.values()),
+            )
+            .any(|copy| copy.dirty)
+    }
+
     pub fn new(
         catalog: ResourceCatalog,
         entrypoints: BTreeMap<String, AssetId>,

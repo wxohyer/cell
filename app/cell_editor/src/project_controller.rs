@@ -858,10 +858,8 @@ impl ProjectController {
             return outcome("原项目的未保存修改已恢复");
         }
         self.recovery_pending = false;
+        self.retire_session_lifecycle_projections();
         self.refresh();
-        self.ui_author.refresh_requested = true;
-        self.retire_blueprint_projection();
-        self.invalidate_scene_snapshot();
         ProjectControllerOutcome {
             status: "未保存修改已恢复；请检查并保存项目".into(),
             model_changed: true,

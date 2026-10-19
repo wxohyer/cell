@@ -109,9 +109,37 @@ pub(super) fn read_line<R: BufRead>(
     reader: &mut R,
     limit: usize,
 ) -> Result<Option<Vec<u8>>, BridgeError> {
+    read_line_checked(reader, limit, || Ok(()), false)
+}
+/// Keep one framing/budget implementation for clients and controlled ingress.
+/// Only ingress retries read slices, and its check enforces an absolute deadline.
+fn read_line_checked<R: BufRead>(
+    reader: &mut R,
+    limit: usize,
+    mut check: impl FnMut() -> Result<(), BridgeError>,
+    retry_read_slices: bool,
+) -> Result<Option<Vec<u8>>, BridgeError> {
     let mut bytes = Vec::new();
     loop {
-        let available = reader.fill_buf()?;
+        check()?;
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(error)
+                if retry_read_slices
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        // Check after every read as well: even a newline arriving after the
+        // deadline or pause must not be decoded and admitted.
+        check()?;
         if available.is_empty() {
             return if bytes.is_empty() {
                 Ok(None)
@@ -141,6 +169,53 @@ pub(super) fn read_line<R: BufRead>(
         }
     }
 }
+const INGRESS_FRAME_BUDGET: Duration = Duration::from_secs(5);
+const INGRESS_READ_SLICE: Duration = Duration::from_millis(100);
+
+fn read_ingress(
+    stream: UnixStream,
+    admission: &TransportAdmission,
+    stop: &AtomicBool,
+    generation: usize,
+    budget: Duration,
+    slice: Duration,
+) -> Result<Option<Vec<u8>>, BridgeError> {
+    stream.set_read_timeout(Some(slice.min(budget)))?;
+    let timeout_control = stream.try_clone()?;
+    let started = Instant::now();
+    read_line_checked(
+        &mut BufReader::new(stream),
+        MAX_MESSAGE_BYTES,
+        || {
+            if stop.load(Ordering::Acquire) {
+                return Err(BridgeError::new(
+                    "instance_changed",
+                    "host stopped before request admission",
+                ));
+            }
+            if !admission.accepts_ingress_generation(generation) {
+                return Err(BridgeError::new(
+                    "busy",
+                    "host is closing; request was not admitted",
+                ));
+            }
+            let elapsed = started.elapsed();
+            if elapsed >= budget {
+                return Err(BridgeError::new(
+                    "transport",
+                    "request frame deadline elapsed; request was not admitted",
+                ));
+            }
+            // The final read slice cannot extend the absolute frame deadline.
+            let remaining = budget - elapsed;
+            if remaining < slice {
+                timeout_control.set_read_timeout(Some(remaining))?;
+            }
+            Ok(())
+        },
+        true,
+    )
+}
 fn serve(
     mut stream: UnixStream,
     queue: SyncSender<Incoming>,
@@ -148,6 +223,7 @@ fn serve(
     stop: Arc<AtomicBool>,
     startup: &str,
     admission: &TransportAdmission,
+    ingress_generation: usize,
 ) {
     let mut response_started = false;
     let result: Result<(), BridgeError> = (|| {
@@ -159,10 +235,16 @@ fn serve(
                 "peer identity rejected",
             ));
         }
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let bytes = read_line(&mut BufReader::new(stream.try_clone()?), MAX_MESSAGE_BYTES)?
-            .ok_or_else(|| BridgeError::new("invalid_request", "empty request"))?;
+        let bytes = read_ingress(
+            stream.try_clone()?,
+            admission,
+            &stop,
+            ingress_generation,
+            INGRESS_FRAME_BUDGET,
+            INGRESS_READ_SLICE,
+        )?
+        .ok_or_else(|| BridgeError::new("invalid_request", "empty request"))?;
         let envelope = super::editor_ui_protocol::decode_envelope(&bytes)?;
         envelope.validate()?;
         if envelope.instance != startup {
@@ -173,7 +255,11 @@ fn serve(
         }
         let request_id = envelope.request_id.clone();
         let (response, rx) = mpsc::sync_channel(1);
-        let reply = match admission.enqueue(&queue, Incoming { envelope, response }) {
+        let reply = match admission.enqueue_ingress(
+            &queue,
+            Incoming { envelope, response },
+            ingress_generation,
+        ) {
             Ok(()) => {
                 wake();
                 let started = Instant::now();
@@ -299,6 +385,7 @@ impl Server {
                             continue;
                         }
                         worker_active.fetch_add(1, Ordering::AcqRel);
+                        let ingress_generation = worker_admission.ingress_generation();
                         drop(accepting);
                         let (tx, wake, stop, active) = (
                             tx.clone(),
@@ -309,7 +396,15 @@ impl Server {
                         let startup = startup.clone();
                         let admission = worker_admission.clone();
                         thread::spawn(move || {
-                            serve(stream, tx, wake.clone(), stop, &startup, &admission);
+                            serve(
+                                stream,
+                                tx,
+                                wake.clone(),
+                                stop,
+                                &startup,
+                                &admission,
+                                ingress_generation,
+                            );
                             // Response bytes (or determinate disconnect) are delivered
                             // before Host may observe the transport as fully drained.
                             active.fetch_sub(1, Ordering::AcqRel);
@@ -581,6 +676,111 @@ fn request_with_exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ingress_absolute_deadline_rejects_continuing_partial_progress_and_late_newline() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Progress {
+            bytes: &'static [u8],
+            now: Rc<Cell<Duration>>,
+            step: Duration,
+        }
+        impl std::io::Read for Progress {
+            fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+                self.now.set(self.now.get() + self.step);
+                if output.is_empty() || self.bytes.is_empty() {
+                    return Ok(0);
+                }
+                output[0] = self.bytes[0];
+                self.bytes = &self.bytes[1..];
+                Ok(1)
+            }
+        }
+        for bytes in [&b"{       }\n"[..], &b"{}\n"[..]] {
+            let now = Rc::new(Cell::new(Duration::ZERO));
+            let mut reader = BufReader::with_capacity(
+                1,
+                Progress {
+                    bytes,
+                    now: now.clone(),
+                    step: Duration::from_millis(4),
+                },
+            );
+            let result = read_line_checked(
+                &mut reader,
+                MAX_MESSAGE_BYTES,
+                || {
+                    if now.get() >= Duration::from_millis(10) {
+                        Err(BridgeError::new("transport", "frame deadline"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                true,
+            );
+            assert_eq!(result.unwrap_err().code, "transport");
+            assert_eq!(now.get(), Duration::from_millis(12));
+        }
+    }
+    #[test]
+    fn real_socket_trickle_cannot_extend_absolute_frame_budget() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let admission = Arc::new(TransportAdmission::new());
+        let (done, result) = mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            let started = Instant::now();
+            let frame = read_ingress(
+                reader,
+                &admission,
+                &AtomicBool::new(false),
+                0,
+                Duration::from_millis(80),
+                Duration::from_millis(10),
+            );
+            done.send((started.elapsed(), frame)).unwrap();
+        });
+        writer.set_nonblocking(true).unwrap();
+        let started = Instant::now();
+        let (elapsed, frame) = loop {
+            if let Ok(result) = result.try_recv() {
+                break result;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "trickle reader did not expire"
+            );
+            let _ = writer.write_all(b" ");
+            thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(frame.unwrap_err().code, "transport");
+        assert!(elapsed >= Duration::from_millis(80));
+        assert!(elapsed < Duration::from_secs(2));
+        worker.join().unwrap();
+    }
+    #[test]
+    fn paused_partial_socket_frame_gets_busy_without_newline_and_does_not_enqueue() {
+        let mut server = Server::start(Arc::new(|| {})).unwrap();
+        let mut stream = UnixStream::connect(&server.instance.socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream.write_all(b"{\"schema_id\":").unwrap();
+        until(|| server.active.load(Ordering::Acquire) == 1);
+        let paused = Instant::now();
+        server.set_accepting_requests(false);
+        // Resume immediately: a refused close must not resurrect the old reader.
+        server.set_accepting_requests(true);
+        let response: ResponseEnvelope = serde_json::from_slice(
+            &read_line(&mut BufReader::new(stream), MAX_RESULT_BYTES)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(response.reply.unwrap_err().code, "busy");
+        assert!(paused.elapsed() < Duration::from_secs(2));
+        assert!(matches!(server.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        until(|| !server.has_pending_requests());
+    }
     fn until(mut condition: impl FnMut() -> bool) {
         let started = Instant::now();
         while !condition() {
@@ -598,27 +798,16 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
+        stream.write_all(b"{").unwrap();
         until(|| server.active.load(Ordering::Acquire) == 1);
         server.set_accepting_requests(false);
-        assert!(server.has_pending_requests());
-        let envelope = Envelope {
-            schema_id: REQUEST_SCHEMA_ID.into(),
-            version: PROTOCOL_VERSION,
-            request_id: uuid::Uuid::new_v4().to_string(),
-            instance: server.instance.instance.clone(),
-            grant: None,
-            request: Request::Attach,
-        };
-        let mut bytes = serde_json::to_vec(&envelope).unwrap();
-        bytes.push(b'\n');
-        stream.write_all(&bytes).unwrap();
         let reply: ResponseEnvelope = serde_json::from_slice(
             &read_line(&mut BufReader::new(stream), MAX_RESULT_BYTES)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        reply.validate(&envelope.request_id).unwrap();
+        reply.validate("unadmitted-reader").unwrap();
         assert_eq!(reply.reply.unwrap_err().code, "busy");
         assert!(matches!(server.try_recv(), Err(mpsc::TryRecvError::Empty)));
         until(|| !server.has_pending_requests());

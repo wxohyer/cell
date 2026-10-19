@@ -189,6 +189,21 @@ pub trait ProjectSessionQueryPort {
         ))
     }
 
+    /// Exact, current-policy memory observation, also valid while publication is uncertain.
+    #[cfg(feature = "memory-first-authoring")]
+    fn query_session_lifecycle(
+        &self,
+        _project: db::ProjectId,
+        _expected_revision: crate::ProjectRevision,
+        _expected_cursor: crate::ProjectEditCursor,
+    ) -> Result<crate::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "query session lifecycle",
+            "provider has no authoritative lifecycle status",
+        ))
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
@@ -521,6 +536,45 @@ pub trait ProjectSessionAdapterPort {
 
 /// Revisioned project command execution.
 pub trait ProjectSessionCommandPort {
+    /// Explicit project-wide discard. A real success clears author Undo/Redo;
+    /// exact original request reconciliation is required after an unknown result.
+    #[cfg(feature = "memory-first-authoring")]
+    fn discard_all_session_edits(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _label: String,
+        _project: db::ProjectId,
+        _expected_revision: crate::ProjectRevision,
+        _expected_cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "discard all session edits",
+                "provider has no explicit project-wide discard",
+            ))
+        })
+    }
+
+    /// Reconcile only an existing original discard flight; never create or publish a new one.
+    #[cfg(feature = "memory-first-authoring")]
+    fn reconcile_discard_all_session_edits(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _label: String,
+        _project: db::ProjectId,
+        _expected_revision: crate::ProjectRevision,
+        _expected_cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "reconcile discard all session edits",
+                "provider has no original discard reconciliation",
+            ))
+        })
+    }
+
     /// Execute a command (including history) against the caller's original published revision.
     /// Providers must not replace this baseline with the revision at dispatch time.
     fn execute_command_at_revision(

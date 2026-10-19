@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a 已完成本轮 macOS 验收**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a 已完成本轮 macOS 验收；C4b 已完成本轮 macOS 验收**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -14,7 +14,7 @@
 源码基线：`9649448fbc84302b27eb46522d8642b95018fe01`，工作树
 `/Volumes/App/worktrees/05de/Cell`，审计开始时 detached HEAD、工作树干净。
 本文历史基线部分的“现有”来自当时源码走查，不代表当前构建或运行验收。
-独立只读 Host 的实际边界见下文 C3，独立作者能力仍属后续 C4；当前命令以
+独立只读 Host 的实际边界见下文 C3，长寿命独立作者接入见 C4a，完整关闭/恢复见 C4b；当前命令以
 [CLI README](../../app/cell_editor_cli/README.md)及阶段记录为准。
 
 ## C2 当前最小接入（2026-10-19）
@@ -111,6 +111,37 @@ SIGINT/SIGTERM 只请求停止，Host 先关新作者准入、排空原写结果
 `check_session_fully_published` 的确切项目与 cursor。未发布目录/设置、未知写结果或失败
 保留原 Session 和 endpoint，允许客户端继续查询/保存；不直接 drop 写 future，不以 dirty
 文档列表代替完整发布证明。C4a 只包含该保护，C4b 才验收完整 close/save/discard/recovery。
+
+## C4b lifecycle 与恢复接入（2026-10-20）
+
+本节记录当前源码接入；测试、实际运行、最终候选与限制见
+[C4b 记录](../development/cell-editor-cli-c4b-evidence.md)，不回写 C4a 历史验收。
+
+Core `query_session_lifecycle` 按当前 Principal 与精确 project/revision/edit cursor 返回
+accepted cursor、实际 saved-through/recovery-synced 和 unpublished/fully-published/
+in-flight/uncertain/recovery-required。Host 只投影这些真实值，不用 elapsed time、局部
+Document save 或 dirty 文档列表建立新的完整发布判据。
+Document save 的 saved-through 等于冻结 cursor 也可能只是已耐久作者根，仍包含其它 active/
+tombstone dirty 正文；不表示全部字段都有 saved AssetRevision。Settings scope 可保留旧 prefix。
+完整发布另外核所有 active/tombstone copies 与未知屏障，不改已有 Document save prefix 语义。
+
+显式项目级 discard 是原 `DiscardAllSessionEdits` Command，在原冻结 SaveFlight lane
+准备/发布/确认结果；保存基线选确切 Published Catalog 与 saved AssetRevision，局部保存
+retained 的其它 dirty bytes 仍是作者状态。真实成功后清除整个作者历史并创建新 epoch；
+fully-published no-op 保留历史/cursor。未确定发布保留原冻结请求、候选和 Session，由
+existing-flight-only reconciliation 查询确切旧/新 Head，不能换 ID 重新发布或删除 sidecar。
+Core 完整合同见 [AcceptedRoot API](../../project/docs/accepted-root-commands.md#exact-lifecycle-status-and-explicit-project-wide-discard)。
+
+原 automation 增加 Session status、Settings save、discard、close、正式恢复候选及明确
+restore/reconcile。生命周期写使用单层 Checked 与原 context；restore 的候选原样保留
+epoch/Head/path/sequence 身份。reconcile 指向原 operation 与原 context，建立自己的回执
+并在确定结果时更新原未知 save/discard/restore 回执，不再执行一次原写入。`session close` 只在完整 Published
+且原操作已排空时确认，Host 在该终态交付后才释放；该能力没有自动 save/discard 语义。
+
+Native ingress 使用 5 秒绝对 frame deadline、100 ms 有界 read slice，在读取前后复核
+pause generation；关闭暂停后重新恢复准入也不能让旧未解码帧入队。已准入队列与原作者
+future 仍排空。此修复对应 C4a 已记录的 predecode trickle 限制，本轮 C4b 的测试与真实 socket
+现场已独立验证，范围和测量见本阶段记录。
 
 ## 1. 结论与范围
 

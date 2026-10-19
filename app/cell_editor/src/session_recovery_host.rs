@@ -112,6 +112,7 @@ struct RecoveryProject {
     last_error: Option<String>,
     retired: bool,
     retirement_retry: bool,
+    discarded: bool,
 }
 
 /// A trusted binding owns its original source even before this Host observes
@@ -119,6 +120,7 @@ struct RecoveryProject {
 /// a cold cursor alone cannot establish saved or recovery-synced prefixes.
 struct RecoveryBinding {
     project: ProjectId,
+    epoch: Option<ProjectEditSessionId>,
     session: ProjectSessionHandle,
     retired: bool,
     retirement_retry: bool,
@@ -220,6 +222,9 @@ impl RecoveryProject {
             self.last_error = Some(warning.clone());
             return Some(warning);
         }
+        if self.discarded {
+            return None;
+        }
         self.advance_observed(now_ms);
         if self.tasks.is_pending() || self.pending_through.is_some() {
             return None;
@@ -265,6 +270,9 @@ impl RecoveryProject {
             || self.pending_through.is_some()
         {
             return false;
+        }
+        if self.discarded {
+            return true;
         }
         // Busy retries on normal ticks; false/unsupported/unknown results wait
         // for another lifecycle/receipt event without keeping idle polling live.
@@ -334,10 +342,18 @@ impl std::fmt::Debug for RecoveryDrainObservation {
     }
 }
 
+struct PendingRestoreObservation {
+    project: ProjectId,
+    source: ProjectSessionHandle,
+    report: cell_project::session_recovery::RecoveryRestoreReport,
+    expected_cursor: ProjectEditCursor,
+}
+
 #[derive(Default)]
 pub(crate) struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
     bindings: Vec<RecoveryBinding>,
+    pending_restores: Vec<PendingRestoreObservation>,
     #[cfg(test)]
     background_publication_held: bool,
 }
@@ -358,17 +374,22 @@ impl SessionRecoveryHost {
     /// Host-owned recovery tasks can contend with a newly wrapped provider.
     /// This only delays admission; it does not equate their Session identities.
     pub(crate) fn has_pending_io(&self) -> bool {
-        self.projects
-            .iter()
-            .any(|state| state.tasks.is_pending() || state.pending_through.is_some())
+        !self.pending_restores.is_empty()
+            || self
+                .projects
+                .iter()
+                .any(|state| state.tasks.is_pending() || state.pending_through.is_some())
     }
 
     /// Exact-source recovery work may briefly own the resource mutex while
     /// freezing or acknowledging its batch. Dirty state/timers are not work.
     pub(crate) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
-        self.projects.iter().any(|state| {
-            ProjectSessionHandle::ptr_eq(&state.session, source) && state.tasks.is_pending()
-        })
+        self.pending_restores
+            .iter()
+            .any(|pending| ProjectSessionHandle::ptr_eq(&pending.source, source))
+            || self.projects.iter().any(|state| {
+                ProjectSessionHandle::ptr_eq(&state.session, source) && state.tasks.is_pending()
+            })
     }
 
     /// A trusted binding may reattach the same original provider. Late accepted
@@ -380,18 +401,29 @@ impl SessionRecoveryHost {
         }) {
             binding.retired = false;
             binding.retirement_retry = false;
+            binding.epoch = source
+                .edit_cursor()
+                .ok()
+                .map(|cursor| cursor.session)
+                .or(binding.epoch);
         } else if !self.projects.iter().any(|state| {
-            state.project == project && ProjectSessionHandle::ptr_eq(&state.session, source)
+            state.project == project
+                && !state.discarded
+                && ProjectSessionHandle::ptr_eq(&state.session, source)
         }) {
             self.bindings.push(RecoveryBinding {
                 project,
+                epoch: source.edit_cursor().ok().map(|cursor| cursor.session),
                 session: source.clone(),
                 retired: false,
                 retirement_retry: false,
             });
         }
         for state in &mut self.projects {
-            if state.project == project && ProjectSessionHandle::ptr_eq(&state.session, source) {
+            if state.project == project
+                && !state.discarded
+                && ProjectSessionHandle::ptr_eq(&state.session, source)
+            {
                 state.retired = false;
                 state.retirement_retry = false;
             }
@@ -512,6 +544,7 @@ impl SessionRecoveryHost {
                 last_error: None,
                 retired,
                 retirement_retry: retired,
+                discarded: false,
             });
         }
         // Transfer the reference only after the receipt-backed owner exists.
@@ -522,6 +555,144 @@ impl SessionRecoveryHost {
         self.retry_retirements();
         Ok(())
     }
+    /// A real Applied discard retires only the previous author epoch. Its in-flight
+    /// recovery result remains owned and polled before scheduler bookkeeping leaves.
+    pub(crate) fn discarded(
+        &mut self,
+        project: ProjectId,
+        source: &ProjectSessionHandle,
+        result: &cell_project::ProjectSessionDiscardResult,
+    ) -> Result<(), String> {
+        if result.command.status != cell_project::ProjectCommandStatus::Applied {
+            return Ok(());
+        }
+        if source.manifest().project_id != project
+            || result.from.session == result.to.session
+            || result.to.seq != 0
+        {
+            return Err("正式放弃结果与原 Session 的新作者身份不一致".into());
+        }
+        let observed = match source.edit_cursor() {
+            Ok(cursor) => Some(cursor.session),
+            Err(error) if error.code() == ProjectSessionErrorCode::Busy => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        for state in &mut self.projects {
+            if state.project == project
+                && state.edit_session == result.from.session
+                && ProjectSessionHandle::ptr_eq(&state.session, source)
+            {
+                state.discarded = true;
+                state.retired = true;
+                state.retirement_retry = true;
+            }
+        }
+        self.pending_restores.retain(|pending| {
+            !ProjectSessionHandle::ptr_eq(&pending.source, source)
+                || pending.expected_cursor.session != result.from.session
+        });
+        self.retry_retirements();
+        self.activate(source);
+        // The typed Applied receipt proves the retired epoch even while a
+        // separate read temporarily owns Core. Cache identity only, never a
+        // saved/recovery prefix, and do not overwrite a newer known epoch.
+        for binding in &mut self.bindings {
+            if ProjectSessionHandle::ptr_eq(&binding.session, source) {
+                if let Some(epoch) = observed {
+                    binding.epoch = Some(epoch);
+                } else if binding.epoch.is_none() || binding.epoch == Some(result.from.session) {
+                    binding.epoch = Some(result.to.session);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore acknowledgment may arrive after a legitimate accepted suffix. Core's
+    /// exact lifecycle query supplies current prefixes; the old report never rewinds
+    /// another epoch or an already running recovery receipt.
+    pub(crate) fn restored_exact(
+        &mut self,
+        project: ProjectId,
+        source: ProjectSessionHandle,
+        report: &cell_project::session_recovery::RecoveryRestoreReport,
+        expected_cursor: ProjectEditCursor,
+    ) -> Result<(), String> {
+        if source.manifest().project_id != project
+            || report.restored_through_seq != expected_cursor.seq
+        {
+            return Err("恢复回执与完整原来源身份不一致".into());
+        }
+        let observation = (|| {
+            let cursor = source.edit_cursor()?;
+            if cursor.session != expected_cursor.session || cursor.seq < expected_cursor.seq {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "observe restored receipt",
+                    "restore belongs to another author epoch",
+                ));
+            }
+            let revision =
+                cell_project::ProjectRevision::new(source.current_explorer_snapshot()?.generation);
+            source
+                .query_session_lifecycle(project, revision, cursor)
+                .map(|status| (cursor, status))
+        })();
+        let (cursor, status) = match observation {
+            Ok(observed) => observed,
+            Err(error)
+                if matches!(
+                    error.code(),
+                    ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::RevisionConflict
+                ) =>
+            {
+                if !self.pending_restores.iter().any(|pending| {
+                    ProjectSessionHandle::ptr_eq(&pending.source, &source)
+                        && pending.expected_cursor == expected_cursor
+                }) {
+                    self.pending_restores.push(PendingRestoreObservation {
+                        project,
+                        source,
+                        report: *report,
+                        expected_cursor,
+                    });
+                }
+                return Ok(());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        if status.saved_through.session != cursor.session
+            || status.recovery_synced.session != cursor.session
+            || status.saved_through.seq < report.saved_through_seq
+            || status.recovery_synced.seq < report.recovery_synced_seq
+        {
+            return Err("Core 恢复或保存前缀与恢复回执不一致".into());
+        }
+        if let Some(state) = self.projects.iter_mut().find(|state| {
+            state.edit_session == cursor.session
+                && ProjectSessionHandle::ptr_eq(&state.session, &source)
+        }) && (state.tasks.is_pending() || state.pending_through.is_some())
+        {
+            state.scheduler.observed_edit_seq = state.scheduler.observed_edit_seq.max(cursor.seq);
+            state.scheduler.observed_published_seq = Some(
+                state
+                    .scheduler
+                    .observed_published_seq
+                    .unwrap_or(0)
+                    .max(status.saved_through.seq),
+            );
+            state.advance_observed(state.now_ms());
+            return Ok(());
+        }
+        let actual = cell_project::session_recovery::RecoveryRestoreReport {
+            restored_through_seq: cursor.seq,
+            saved_through_seq: status.saved_through.seq,
+            recovery_synced_seq: status.recovery_synced.seq,
+            ..*report
+        };
+        self.restored(project, source, &actual)
+    }
+
     pub(crate) fn accepted(
         &mut self,
         project: ProjectId,
@@ -533,6 +704,29 @@ impl SessionRecoveryHost {
             || result.from.session != result.to.session
             || result.from.seq > result.to.seq
         {
+            return;
+        }
+        if self.bindings.iter().any(|binding| {
+            ProjectSessionHandle::ptr_eq(&binding.session, &session)
+                && binding
+                    .epoch
+                    .is_some_and(|epoch| epoch != result.to.session)
+        }) || self.projects.iter().any(|state| {
+            !state.discarded
+                && !state.retired
+                && ProjectSessionHandle::ptr_eq(&state.session, &session)
+                && state.edit_session != result.to.session
+        }) {
+            // Trusted activation/confirmed lifecycle selected this epoch; a Busy
+            // current cursor must not let an old late receipt recreate its clock.
+            return;
+        }
+        if session
+            .edit_cursor()
+            .is_ok_and(|cursor| cursor.session != result.to.session)
+        {
+            // Core has already installed another formal epoch. A late accepted
+            // receipt is consumed, never reconstructed as current recovery work.
             return;
         }
         if let Some(project_state) = self.projects.iter_mut().find(|state| {
@@ -567,6 +761,7 @@ impl SessionRecoveryHost {
             last_error: None,
             retired,
             retirement_retry: retired,
+            discarded: false,
         };
         state.accepted(result);
         self.projects.push(state);
@@ -602,6 +797,25 @@ impl SessionRecoveryHost {
         self.retry_retirements();
     }
 
+    fn retry_restore_observations(&mut self) -> Option<String> {
+        let pending = std::mem::take(&mut self.pending_restores);
+        let mut warning = None;
+        for pending in pending {
+            if let Err(error) = self.restored_exact(
+                pending.project,
+                pending.source.clone(),
+                &pending.report,
+                pending.expected_cursor,
+            ) {
+                // This is a retained formal receipt, not a retryable restore.
+                // Failed readonly classification never discards its source/proof.
+                self.pending_restores.push(pending);
+                warning = Some(error);
+            }
+        }
+        warning
+    }
+
     pub(crate) fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
@@ -609,6 +823,7 @@ impl SessionRecoveryHost {
                 warning = Some(error);
             }
         }
+        warning = self.retry_restore_observations().or(warning);
         // Project IDs are not binding identities. Only retire(exact_source)
         // may request removal, and a consumed receipt merely triggers proof.
         self.retry_retirements();
@@ -623,12 +838,14 @@ impl SessionRecoveryHost {
                 warning = Some(error);
             }
         }
+        warning = self.retry_restore_observations().or(warning);
         self.retry_retirements();
         warning
     }
 
     pub(crate) fn has_work(&self) -> bool {
-        self.projects.iter().any(RecoveryProject::has_work)
+        !self.pending_restores.is_empty()
+            || self.projects.iter().any(RecoveryProject::has_work)
             || self
                 .bindings
                 .iter()
@@ -694,10 +911,16 @@ mod accepted_ordering_tests {
         DesktopProjectStoreProvider, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
         ProjectLocator, ProjectStoreProvider,
     };
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
 
     fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, SessionRecoveryHost) {
-        let temporary = tempfile::tempdir().unwrap();
+        let root =
+            std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4b/shared-recovery-tests");
+        std::fs::create_dir_all(root).unwrap();
+        let temporary = tempfile::Builder::new()
+            .prefix("accepted-ordering-")
+            .tempdir_in(root)
+            .unwrap();
         let source = pollster::block_on(
             DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"))
                 .create_project(ProjectCreateRequest {
@@ -837,7 +1060,17 @@ mod accepted_ordering_tests {
         let project = source.manifest().project_id;
         let first = accept(&source);
         host.accepted(project, source.clone(), &first);
+        let (sender, completion) = std::sync::mpsc::channel();
+        host.projects[0]
+            .tasks
+            .set_completion_waker(Some(Arc::new(move || {
+                let _ = sender.send(());
+            })));
         assert!(host.tick_after_for_test(300).is_none());
+        // Wait for the original immutable flush acknowledgment to leave Core's
+        // mutex, but keep its queued Host receipt unconsumed during later edits.
+        completion.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(host.projects[0].tasks.is_pending());
         assert_eq!(host.projects[0].pending_through, Some(first.to.seq));
         let now = host.projects[0].now_ms();
         assert_eq!(

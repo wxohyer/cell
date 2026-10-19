@@ -12,6 +12,8 @@ C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；�
 C4a 已接入长期独立可写会话，本轮 macOS 实现与验收见
 [C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
 分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；完整 MCP 和运行控制尚未开放。
+C4b 的状态/关闭/放弃与明确恢复选择已完成本轮 macOS 验收，范围及限制见
+[C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)；其候选与结果单独登记，不能复用 C4a 运行结论。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -127,6 +129,50 @@ Session，诊断写 stderr 后继续服务；通过另一 `--session` 客户端�
 不能以仅 dirty 文档为空或客户端断开推断 writer 可释放。完整 close/save/discard/recover 选择
 属于 C4b，batch 与三域编辑等价属于 C4c。
 
+## 关闭、状态与恢复选择（C4b）
+
+本节登记 C4b 接入合同；测试、运行与最终候选仍以
+[C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)为准，本轮 macOS 范围已通过，额外 profile 失败单列。
+命令连接已存在的 `--session`，不把 `--project PATH` 改成临时可写入口。
+
+| 命令 | JSON body / 结果来源 |
+| --- | --- |
+| `session status` | 无 body；读取原 Session 的 accepted cursor、recovery-synced/saved prefix 与完整发布状态 |
+| `session close` | `expected_context, expected_revision`；排空后仅完整 Published 才关闭，不隐式 save/discard |
+| `session discard` | `expected_context, expected_revision`；显式项目级放弃未发布作者修改及作者 Undo/Redo 分支 |
+| `project save-settings` | `expected_context, expected_revision`；原独立 Settings save scope |
+| `recovery list` | 无 body；原正式候选发现与诊断，不能推导自动选择 |
+| `recovery restore` | `expected_context, candidate`；明确选择 list 返回的确切候选 |
+| `recovery reconcile` | `expected_context, operation`；operation 为原未确定 save/discard/restore ID，context 为原请求的未改值 |
+
+close/discard/save-settings 进入原单层 Checked；restore/reconcile 同样使用原完整 context，
+其 ProjectRevision 已包含在 context，不另重复 `expected_revision`。CLI 不补缺失字段、
+不查询“最新”替换旧基线。raw 对应 method 为 `session_status`、`session_close`、`discard_all`、
+`save_settings`、`recovery_candidates`、`recovery_restore`、`recovery_reconcile`，仍受同一准入。
+
+status 的 `saved_through` 是耐久冻结作者根的 prefix。Document save 可以返回
+`saved_through == cursor`，同时其它 active/tombstone dirty 正文仍在 retained root，尚无各自
+saved AssetRevision；Settings scope 也可能保留较旧 prefix。关闭只按独立 `fully_published`
+及完整 active/tombstone clean、无 Pending/Unknown 判据，不能只比较两个 cursor。
+若一次 Project save 后仅剩 archived/tombstone dirty 正文，且没有待保存 Catalog/Settings/
+active 正文工作，再次 Project save 返回 Unsupported；可明确项目级 discard，或先还原
+已删除资产再保存。不能把这种情况伪装成 Validated clean；这里的资产还原不同于 recovery restore。
+项目级 discard 的完整 typed 回执上限为 8 MiB；Core 在发布前冻结新 epoch 身份、计算完整
+Diff 并校验完整结果，超预算返回 BudgetExceeded 且不改 Head/作者状态，不截断 Diff 后继续发布。
+
+`candidate` 原样保留 `session`、`base_head`、`paths`、`first_seq`、`last_seq`、
+`trailing_bytes` 与 `base_matches_current_head`，不接受其它字段。paths 只能是候选所属确切
+epoch 下的规范 project 虚拟 `.rec` 路径，不接受 Native 路径或“最新”选择器；完整候选身份
+还由 Host/原 Session 再次发现核对。预算为最多 2048 个唯一 path、path 总长 64 KiB，
+trailing bytes 不超过 64 MiB；这些语法预算不能代替领域、权限、Head 和恢复帧校验。
+
+reconcile 不重新 save/discard/restore，而是查询原确定来源与冻结请求；它返回自己的 operation
+receipt，成功结果中的 `reconciled_operation` 指向被恢复的原 operation。连接丢失时先读取
+已知原 ID，保留未知状态，不重放非幂等原请求。显式 close 返回原终态回执后，前台服务
+才按同一停止协议输出 `session_stopped`；被拒绝或未知时保留服务以便查询和处理。
+close 在原 pump 内暂停准入，同一轮后续尚未执行的队列请求明确 Busy；已交接作者任务继续
+消费原结果，socket 的终态响应交付排空后才释放。不能把 Busy 与已接受写入被取消混为一谈。
+
 ## 读取与回执命令
 
 | 命令 | 请求与结果 |
@@ -146,7 +192,8 @@ Session，诊断写 stderr 后继续服务；通过另一 `--session` 客户端�
 连接模式的 `capabilities` 描述选定 Host 的能力，其中可能包括写入和运行工具；独立模式只声明
 本地只读 Host 实际可用的集合。
 读取集合为 `Attach`、`State`、`Capabilities`、`Catalog`、`Query`、`Discover`、
-`Entrypoint`、`Operation`；写入只接纳下节列出的 checked 作者请求。Host 声明其它能力不代表 CLI 已开放它。
+`Entrypoint`、`Operation`；C4b 接入的 `SessionStatus` / `RecoveryCandidates` 与生命周期 checked
+请求见上节。写入仍只接纳本 README 列出的 checked 作者请求，Host 声明其它能力不代表 CLI 已开放它。
 权限仍由原 Host/Session 决定，查询结果不会绕过当前项目权限。
 raw Request 的未知 method/不合法 schema 返回输入错误（退出码 2）；符合原 schema 但超出
 当前读取/checked 作者集合的请求返回当前阶段不支持（退出码 5），两者均在实例选择和连接前拒绝。
@@ -200,7 +247,8 @@ cell_editor_cli --instance INSTANCE_ID --json project save --file /Volumes/App/c
 
 raw `request` 支持正式 `{ "method":"checked", "expected_context": ..., "request": ... }`，
 或带 `expected_context` 的扁平原作者请求；两者经同一 codec 归一到单层 Checked。
-内层仅限 Prepare/Apply/SaveAll/SaveDocument/History；checked 不得嵌套或包装读取。
+内层原有 Prepare/Apply/SaveAll/SaveDocument/History；C4b 增加上节显式 Settings save、
+discard、close、restore/reconcile。checked 不得嵌套或包装读取。
 Host 校验原 startup、Session generation、ProjectId、published revision、author cursor，
 并在原 opaque plan 应用时再次核对来源、权限与当前 Host 准入；旧 context 返回来源或版本冲突。
 
@@ -241,9 +289,9 @@ CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果
 `value:{event:"session_close_refused",instance:...,error:...}`，此时 Host 仍在服务；只有完整
 发布并释放后才输出 `value:{event:"session_stopped",instance:...}`。启动事件不代表之后的
 作者修改已保存，close-refused 也不是原写请求的确定失败。没有固定排空超时或超时丢弃写 future。
-当前 Native 5 秒 read timeout 为单次读取期限；完整解码前持续缓慢发送的同用户连接仍可能
-延迟停止。C4a 的正常/已准入队列排空验收不提供这种连接下的关闭时间上限；绝对整帧期限与
-暂停读取消在 C4b 接入。
+C4b Native ingress 现使用 5 秒绝对整帧期限、100 ms 有界 read slice 与 pause-generation
+检查，暂停后旧未解码连接不能恢复入队；已交接任务仍消费原结果。C4a 的旧单次 read
+限制保留在其历史记录，本阶段真实缓慢帧/暂停取消现场见 C4b 记录。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -251,10 +299,21 @@ CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果
 | 1 | 其他确定失败 |
 | 2 | 参数、输入或 schema 错误 |
 | 3 | 权限不足或只读拒绝 |
-| 4 | 冲突或租约问题 |
+| 4 | 冲突、租约问题，或显式 close 的确定未发布状态 `unpublished_state` |
 | 5 | 当前阶段/平台/Host 不支持 |
 | 6 | 实例发现、选择或连接失败 |
 | 7 | Pending 或结果尚未确定 |
+
+C4b 的显式 `session close` 若确定存在未发布状态，返回退出码 4，Host 继续可用；
+unknown / recovery_required 仍为 7，并保留原 operation，不能当成确定失败或自动重试依据。
+SIGINT/SIGTERM 触发的 close refusal 是前台服务事件，此时服务不退出，不产生新的进程退出码。
+
+若原 typed Core 结果已知，但完整 wire body 无法交付，Host 保留已知执行结果的证明，并标明
+`known_core_outcome:true`、`result_body_omitted:true` 或 `wire_error:"result_body_unavailable"`、`complete_diff:false`、
+`retry_safe:false`。CLI 为此返回退出码 1，调用方不能把它当作已取得完整 Diff 的成功，也不能
+重放原写入。该交付失败不把已知 Applied/Accepted 伪装成执行未知；真正的
+RecoveryRequired/Unknown 仍保留原未知状态与退出码 7。
+原 operation 的 ack/tombstone 摘要继续保留这些省略/不完整标记，不能在确认后伪装成完整结果。
 
 ## 验证与后续边界
 

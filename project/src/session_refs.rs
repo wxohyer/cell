@@ -286,7 +286,7 @@ pub(crate) async fn decode<S: AsyncStorage>(
             .state;
         let unpublished = (author != state
             || retained.seq > retained.saved_through
-            || author.working_copies.values().any(|c| c.dirty))
+            || author.has_dirty_author_copies())
         .then_some(state);
         (author, unpublished, Some(retained))
     } else {

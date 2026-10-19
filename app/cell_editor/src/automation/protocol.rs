@@ -158,6 +158,23 @@ pub enum Request {
     Entrypoint {
         query: cell_project::ProjectEntrypointQuery,
     },
+    SessionStatus,
+    RecoveryCandidates,
+    SaveSettings {
+        expected_revision: ProjectRevision,
+    },
+    DiscardAll {
+        expected_revision: ProjectRevision,
+    },
+    SessionClose {
+        expected_revision: ProjectRevision,
+    },
+    RecoveryRestore {
+        candidate: RecoveryCandidateRef,
+    },
+    RecoveryReconcile {
+        operation: String,
+    },
     SaveAll {
         expected_revision: ProjectRevision,
     },
@@ -217,9 +234,82 @@ pub fn checked_request_value(mut value: Value) -> Result<Request, BridgeError> {
     Ok(request)
 }
 
+/// Exact selected recovery identity returned by the original Session discovery port.
+/// These are project virtual paths, never native paths or an implicit latest selector.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryCandidateRef {
+    pub session: cell_project::ProjectEditSessionId,
+    pub base_head: db::BlobId,
+    pub paths: Vec<String>,
+    pub first_seq: u64,
+    pub last_seq: u64,
+    pub trailing_bytes: usize,
+    pub base_matches_current_head: bool,
+}
+impl RecoveryCandidateRef {
+    #[cfg(feature = "memory-authoring-test")]
+    pub(crate) fn from_candidate(
+        candidate: &cell_project::session_recovery::RecoveryCandidate,
+    ) -> Self {
+        Self {
+            session: candidate.session,
+            base_head: candidate.base_head,
+            paths: candidate.paths.iter().map(ToString::to_string).collect(),
+            first_seq: candidate.first_seq,
+            last_seq: candidate.last_seq,
+            trailing_bytes: candidate.trailing_bytes,
+            base_matches_current_head: candidate.base_matches_current_head,
+        }
+    }
+    pub fn validate(&self) -> Result<Vec<cell_storage::VirtualPath>, BridgeError> {
+        if self.paths.is_empty()
+            || self.paths.len() > 2048
+            || self.paths.iter().map(String::len).sum::<usize>() > 64 * 1024
+            || self.first_seq == 0
+            || self.last_seq < self.first_seq
+            || self.trailing_bytes > 64 * 1024 * 1024
+        {
+            return Err(BridgeError::new(
+                "budget_exceeded",
+                "selected recovery identity exceeds its bounds",
+            ));
+        }
+        let root = format!(
+            ".cell/recovery/{}/{}",
+            self.session.as_raw(),
+            self.base_head.hex()
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        self.paths
+            .iter()
+            .map(|path| {
+                let parsed = path.parse::<cell_storage::VirtualPath>().map_err(|_| {
+                    BridgeError::new("invalid_request", "invalid recovery virtual path")
+                })?;
+                if parsed.scheme() != cell_storage::StorageScheme::Project
+                    || parsed.to_string() != *path
+                    || parsed.parent().is_none_or(|parent| parent.path() != root)
+                    || !parsed.path().ends_with(".rec")
+                    || !seen.insert(parsed.clone())
+                {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "recovery paths must uniquely belong to the exact selected epoch",
+                    ));
+                }
+                Ok(parsed)
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewIntent {
+    /// Internal Host lifecycle callback; cannot be injected as a wire view intent.
+    #[serde(skip)]
+    SessionClose,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     #[serde(skip)]
     EditorUi {

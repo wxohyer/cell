@@ -161,6 +161,11 @@ fn strict_author_commands_require_context_before_connecting() {
         vec!["--json", "document", "save"],
         vec!["--json", "history", "undo"],
         vec!["--json", "history", "redo"],
+        vec!["--json", "project", "save-settings"],
+        vec!["--json", "session", "close"],
+        vec!["--json", "session", "discard"],
+        vec!["--json", "recovery", "restore"],
+        vec!["--json", "recovery", "reconcile"],
     ] {
         assert_eq!(run(&args, br#"{}"#).0, 2, "{args:?}");
     }
@@ -271,5 +276,46 @@ fn session_selector_and_serve_validation_precede_host_open() {
     ] {
         let (exit, _, _) = run(&["--json", "--session", "stale", "request"], input);
         assert_eq!(exit, 2, "{input:?}");
+    }
+}
+
+#[test]
+fn c4b_legacy_writes_and_c3_capability_escalation_fail_before_connecting() {
+    let context = serde_json::json!({
+        "host_startup":"original-startup", "session_generation":7,
+        "project":"project:01a13a2a-0917-75e0-9d36-729bae92ca15",
+        "published_revision":0, "author_cursor":null,
+    });
+    for request in [
+        serde_json::json!({"method":"save_settings","expected_revision":0}),
+        serde_json::json!({"method":"discard_all","expected_revision":0}),
+        serde_json::json!({"method":"session_close","expected_revision":0}),
+        serde_json::json!({"method":"recovery_reconcile","operation":"original-restore"}),
+    ] {
+        let input = serde_json::to_vec(&request).unwrap();
+        let (exit, value, _) = run(&["--json", "request"], &input);
+        assert_eq!(exit, 5, "{request}: {value}");
+        let checked =
+            serde_json::json!({"method":"checked","expected_context":context,"request":request});
+        let input = serde_json::to_vec(&checked).unwrap();
+        let (exit, value, _) = run(
+            &[
+                "--json",
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c4/c4b/no-such-project/Project.cell",
+                "request",
+            ],
+            &input,
+        );
+        assert_eq!(exit, 5, "{checked}: {value}");
+    }
+    for args in [vec!["session", "status"], vec!["recovery", "list"]] {
+        let mut all = vec![
+            "--json",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c4/c4b/no-such-project/Project.cell",
+        ];
+        all.extend(args);
+        assert_eq!(run(&all, b"").0, 5);
     }
 }

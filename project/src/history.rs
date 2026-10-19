@@ -93,7 +93,9 @@ pub use session_edit::{
 };
 #[cfg(feature = "memory-first-authoring")]
 pub use session_save::{
-    ProjectPreparedSessionSave, ProjectSessionSaveResult, ProjectSessionSaveScope,
+    PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES, ProjectPreparedSessionSave,
+    ProjectSessionDiscardResult, ProjectSessionLifecycleStatus, ProjectSessionSaveResult,
+    ProjectSessionSaveScope,
 };
 
 pub(crate) struct StoredProjectResourceState {
@@ -494,7 +496,7 @@ where
     pub fn has_uncommitted_changes(&self) -> bool {
         self.has_unpublished_edits()
             || self.history.can_undo()
-            || self.state.working_copies.values().any(|copy| copy.dirty)
+            || self.state.has_dirty_author_copies()
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -514,6 +516,13 @@ where
         &mut self,
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if self.session_discard_pending() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::OperationFailed,
+                "adapter change is blocked by the original discard flight",
+            ));
+        }
         if self
             .domain_adapters
             .iter()
@@ -532,6 +541,13 @@ where
         &mut self,
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if self.session_discard_pending() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::OperationFailed,
+                "adapter change is blocked by the original discard flight",
+            ));
+        }
         let Some(index) = self
             .domain_adapters
             .iter()
@@ -638,7 +654,7 @@ where
                 ),
             ));
         }
-        if self.state.working_copies.values().any(|copy| copy.dirty) {
+        if self.state.has_dirty_author_copies() {
             return Err(ProjectResourceSessionError::DirtyExternalReload);
         }
         self.reload_validated_publication(true).await
@@ -1821,6 +1837,13 @@ where
     }
 
     fn validate_request(&self, request: &ProjectCommandRequest) -> Result<(), ProjectCommandError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if self.session_discard_pending() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::OperationFailed,
+                "explicit discard is active or needs original-request reconciliation",
+            ));
+        }
         if request.expected_revision != self.revision {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,

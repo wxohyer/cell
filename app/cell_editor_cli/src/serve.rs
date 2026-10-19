@@ -52,7 +52,7 @@ fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
         } else {
             last_tick_error = None;
         }
-        if closing {
+        if closing || host.is_close_requested() {
             match host.try_close() {
                 Ok(true) => {
                     return Ok(serde_json::json!({

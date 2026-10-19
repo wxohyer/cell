@@ -45,6 +45,7 @@ pub trait AutomationTransport: Send {
 pub(super) struct TransportAdmission {
     pub accepting: Mutex<bool>,
     queued: AtomicUsize,
+    pause_generation: AtomicUsize,
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl TransportAdmission {
@@ -52,6 +53,7 @@ impl TransportAdmission {
         Self {
             accepting: Mutex::new(true),
             queued: AtomicUsize::new(0),
+            pause_generation: AtomicUsize::new(0),
         }
     }
     pub fn enqueue(
@@ -59,8 +61,26 @@ impl TransportAdmission {
         queue: &SyncSender<Incoming>,
         incoming: Incoming,
     ) -> Result<(), BridgeError> {
+        self.enqueue_at_generation(queue, incoming, None)
+    }
+    pub fn enqueue_ingress(
+        &self,
+        queue: &SyncSender<Incoming>,
+        incoming: Incoming,
+        generation: usize,
+    ) -> Result<(), BridgeError> {
+        self.enqueue_at_generation(queue, incoming, Some(generation))
+    }
+    fn enqueue_at_generation(
+        &self,
+        queue: &SyncSender<Incoming>,
+        incoming: Incoming,
+        generation: Option<usize>,
+    ) -> Result<(), BridgeError> {
         let accepting = self.accepting.lock().unwrap();
-        if !*accepting {
+        if !*accepting
+            || generation.is_some_and(|generation| generation != self.ingress_generation())
+        {
             return Err(BridgeError::new(
                 "busy",
                 "host is closing; request was not admitted",
@@ -80,7 +100,18 @@ impl TransportAdmission {
         Ok(())
     }
     pub fn set_accepting(&self, accepting: bool) {
-        *self.accepting.lock().unwrap() = accepting;
+        let mut state = self.accepting.lock().unwrap();
+        if !accepting {
+            self.pause_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        *state = accepting;
+    }
+    pub fn ingress_generation(&self) -> usize {
+        self.pause_generation.load(Ordering::Acquire)
+    }
+    /// A paused reader stays cancelled even if a refused close resumes admission.
+    pub fn accepts_ingress_generation(&self, generation: usize) -> bool {
+        *self.accepting.lock().unwrap() && self.ingress_generation() == generation
     }
     pub fn received(&self) {
         self.queued.fetch_sub(1, Ordering::AcqRel);
@@ -235,6 +266,33 @@ mod tests {
             grant: None,
             request: Request::Attach,
         }
+    }
+    #[test]
+    fn resumed_admission_cannot_admit_a_frame_from_before_pause() {
+        let (transport, _) = InProcessTransport::new(Arc::new(|| {}));
+        let admission = &transport.admission;
+        let generation = admission.ingress_generation();
+        admission.set_accepting(false);
+        admission.set_accepting(true);
+        assert!(!admission.accepts_ingress_generation(generation));
+        let (queue, receiver) = mpsc::sync_channel(1);
+        let (response, _) = mpsc::sync_channel(1);
+        assert_eq!(
+            admission
+                .enqueue_ingress(
+                    &queue,
+                    Incoming {
+                        envelope: envelope(transport.instance()),
+                        response
+                    },
+                    generation
+                )
+                .unwrap_err()
+                .code,
+            "busy"
+        );
+        assert!(!admission.has_pending());
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
     }
 
     #[test]

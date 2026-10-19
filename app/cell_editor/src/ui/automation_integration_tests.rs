@@ -129,6 +129,21 @@ fn consume_external_result(
         CompletedProjectOutcome::SessionSave(result) => app
             .project_controller
             .consume_automation_session_save(project, generation, source, result),
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionDiscard(result) => app
+            .project_controller
+            .consume_automation_session_discard(project, generation, source, result),
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionRecovery {
+            report,
+            expected_cursor,
+        } => app.project_controller.consume_automation_session_recovery(
+            project,
+            generation,
+            source,
+            report,
+            expected_cursor,
+        ),
     };
     let consumed = ExternalConsumption {
         model_changed: outcome.model_changed,
@@ -153,6 +168,12 @@ fn automation_completion_refreshes_same_session_author_projection_and_history() 
         CompletedProjectOutcome::SessionEdit(result) => result.published_revision,
         #[cfg(feature = "memory-authoring-test")]
         CompletedProjectOutcome::SessionSave(result) => result.command.revision,
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionDiscard(result) => result.command.revision,
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionRecovery { .. } => cell_project::ProjectRevision::new(
+            session.current_explorer_snapshot().unwrap().generation,
+        ),
     };
     assert_eq!(
         app.project_controller
@@ -467,6 +488,48 @@ fn fixture_read<T>(
     }
 }
 
+/// Obtain a context from the original socket query. Only this read may retry
+/// Busy; checked writes retain the returned context without rewriting baselines.
+fn query_socket_source(app: &mut CellEditor, asset: db::AssetId) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for _ in 0..16 {
+        let (started, _) = transport_request(
+            app,
+            Request::Query {
+                query: cell_project::ProjectDomainQuery::new(asset),
+            },
+        );
+        let operation = started["operation"].as_str().unwrap();
+        loop {
+            let (receipt, _) = transport_request(
+                app,
+                Request::Operation {
+                    operation: operation.into(),
+                },
+            );
+            assert!(
+                Instant::now() < deadline,
+                "socket source query exceeded budget"
+            );
+            match receipt["receipt"]["state"].as_str() {
+                Some("completed") => return receipt["receipt"]["result"].clone(),
+                Some("pending") => {}
+                Some("failed") if receipt["receipt"]["error"]["code"] == "busy" => {
+                    transport_request(
+                        app,
+                        Request::OperationAck {
+                            operation: operation.into(),
+                        },
+                    );
+                    break;
+                }
+                _ => panic!("socket source query failed: {receipt}"),
+            }
+        }
+    }
+    panic!("socket source query Busy attempt budget exhausted");
+}
+
 /// Only Prepare is read-only. Failed/Pending Apply and History are never replayed.
 /// At most 16 attempts; the outer 10s budget is checked between bounded socket/read calls.
 fn prepare_socket_command(
@@ -476,9 +539,14 @@ fn prepare_socket_command(
     expected_revision: cell_project::ProjectRevision,
     expected_cursor: Option<cell_project::ProjectEditCursor>,
     expected_history: &cell_project::ProjectHistoryState,
+    expected_context: &crate::automation::protocol::AuthorContext,
 ) -> serde_json::Value {
     let source = app.project_controller.automation_session().unwrap();
     let generation = app.project_controller.automation_generation();
+    assert_eq!(expected_context.project, source.manifest().project_id);
+    assert_eq!(expected_context.session_generation, generation);
+    assert_eq!(expected_context.published_revision, expected_revision);
+    assert_eq!(expected_context.author_cursor, expected_cursor);
     let deadline = Instant::now() + Duration::from_secs(10);
     for attempt in 0..16 {
         assert!(
@@ -502,10 +570,13 @@ fn prepare_socket_command(
         );
         let (started, _) = transport_request(
             app,
-            Request::Prepare {
-                command: command.clone(),
-                label: label.clone(),
-                expected_revision,
+            Request::Checked {
+                expected_context: expected_context.clone(),
+                request: Box::new(Request::Prepare {
+                    command: command.clone(),
+                    label: label.clone(),
+                    expected_revision,
+                }),
             },
         );
         eprintln!("socket read_only_prepare attempt={attempt}: {started}");
@@ -526,6 +597,11 @@ fn prepare_socket_command(
                     assert!(
                         Instant::now() < deadline,
                         "read_only_prepare completion exceeded budget"
+                    );
+                    assert_eq!(
+                        receipt["receipt"]["result"]["context"],
+                        serde_json::to_value(expected_context).unwrap(),
+                        "prepare must retain the original query context"
                     );
                     return receipt["receipt"]["result"].clone();
                 }
@@ -586,6 +662,13 @@ fn socket_prepare_apply_refreshes_running_host() {
     app.set_host_waker(Arc::new(|| {}));
     let (command, expected_revision) = external_node_command(&app);
     let before_cursor = fixture_read(|| session.author_cursor());
+    let queried = query_socket_source(&mut app, asset);
+    assert_eq!(
+        queried["document_revision"],
+        serde_json::json!(before.document_revision)
+    );
+    let expected_context: crate::automation::protocol::AuthorContext =
+        serde_json::from_value(queried["context"].clone()).unwrap();
     let reviewed = prepare_socket_command(
         &mut app,
         command,
@@ -593,6 +676,7 @@ fn socket_prepare_apply_refreshes_running_host() {
         expected_revision,
         before_cursor,
         &before_history,
+        &expected_context,
     );
     let prepared = reviewed["prepared"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -600,7 +684,13 @@ fn socket_prepare_apply_refreshes_running_host() {
         before_history,
         "prepare must not modify project history"
     );
-    let (started, _) = transport_request(&mut app, Request::Apply { prepared });
+    let (started, _) = transport_request(
+        &mut app,
+        Request::Checked {
+            expected_context: expected_context.clone(),
+            request: Box::new(Request::Apply { prepared }),
+        },
+    );
     eprintln!("socket apply: {started}");
     let result = finish_operation(&mut app, started["operation"].as_str().unwrap());
     #[cfg(not(feature = "memory-authoring-test"))]
@@ -650,11 +740,18 @@ fn socket_prepare_apply_refreshes_running_host() {
         assert_eq!(session.edit_cursor().unwrap(), command_result.to);
         let expected_nodes = after.document.nodes.len();
         for (redo, nodes) in [(false, expected_nodes - 1), (true, expected_nodes)] {
+            let queried = query_socket_source(&mut app, asset);
+            let expected_context: crate::automation::protocol::AuthorContext =
+                serde_json::from_value(queried["context"].clone()).unwrap();
+            assert_eq!(expected_context.published_revision, before.project_revision);
             let (start, _) = transport_request(
                 &mut app,
-                Request::History {
-                    redo,
-                    expected_revision: before.project_revision,
+                Request::Checked {
+                    expected_context,
+                    request: Box::new(Request::History {
+                        redo,
+                        expected_revision: before.project_revision,
+                    }),
                 },
             );
             eprintln!("socket history redo={redo}: {start}");
@@ -672,6 +769,13 @@ fn socket_prepare_apply_refreshes_running_host() {
             .unwrap()
             .document_revision;
         let history = fixture_read(|| session.history_state());
+        let queried = query_socket_source(&mut app, asset);
+        assert_eq!(
+            queried["document_revision"],
+            serde_json::json!(document_revision)
+        );
+        let expected_context: crate::automation::protocol::AuthorContext =
+            serde_json::from_value(queried["context"].clone()).unwrap();
         let reviewed = prepare_socket_command(
             &mut app,
             ProjectCommand::CommitWorkingCopy {
@@ -682,6 +786,7 @@ fn socket_prepare_apply_refreshes_running_host() {
             before.project_revision,
             Some(cursor),
             &history,
+            &expected_context,
         );
         assert_eq!(
             reviewed["review"]["expected_edit"],
@@ -699,8 +804,11 @@ fn socket_prepare_apply_refreshes_running_host() {
         assert_eq!(session.edit_cursor().unwrap(), cursor);
         let (start, _) = transport_request(
             &mut app,
-            Request::Apply {
-                prepared: reviewed["prepared"].as_str().unwrap().into(),
+            Request::Checked {
+                expected_context,
+                request: Box::new(Request::Apply {
+                    prepared: reviewed["prepared"].as_str().unwrap().into(),
+                }),
             },
         );
         eprintln!("socket save_apply once: {start}");

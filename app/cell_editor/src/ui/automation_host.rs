@@ -159,6 +159,26 @@ impl CellEditor {
                         )
                     }
                     #[cfg(feature = "memory-authoring-test")]
+                    crate::automation::CompletedProjectOutcome::SessionDiscard(discard) => {
+                        self.project_controller.consume_automation_session_discard(
+                            result.project,
+                            result.session_generation,
+                            result.source,
+                            discard,
+                        )
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    crate::automation::CompletedProjectOutcome::SessionRecovery {
+                        report,
+                        expected_cursor,
+                    } => self.project_controller.consume_automation_session_recovery(
+                        result.project,
+                        result.session_generation,
+                        result.source,
+                        report,
+                        expected_cursor,
+                    ),
+                    #[cfg(feature = "memory-authoring-test")]
                     crate::automation::CompletedProjectOutcome::SessionSave(save) => {
                         self.project_controller.consume_automation_session_save(
                             result.project,
@@ -334,6 +354,9 @@ impl CellEditor {
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
         match &intent {
+            ViewIntent::SessionClose => {
+                return Err(BridgeError::unsupported("当前 GUI Host 不支持关闭独立会话"));
+            }
             ViewIntent::EditorUi {
                 operation,
                 source,
@@ -409,6 +432,7 @@ impl CellEditor {
         }
         match intent {
             ViewIntent::VerifiedFunctionPackageExecution { .. }
+            | ViewIntent::SessionClose
             | ViewIntent::EditorUi { .. }
             | ViewIntent::EditorUiPoll { .. }
             | ViewIntent::EditorUiRetire { .. }

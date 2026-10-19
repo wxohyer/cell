@@ -79,6 +79,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
     }
 
+    #[cfg(feature = "memory-first-authoring")]
+    pub(super) fn has_dirty_author_copies(&self) -> bool {
+        self.state.has_dirty_author_copies()
+    }
+
     pub fn has_unpublished_edits(&self) -> bool {
         self.published_state.is_some()
     }
@@ -113,7 +118,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         Ok(!self.recovery_required
             && !self.has_unpublished_edits()
-            && !self.state.working_copies.values().any(|copy| copy.dirty)
+            && !self.has_dirty_author_copies()
             && self.saved_through_seq == self.edit_seq
             && !self.session_save_in_progress()
             && !self.session_save_needs_reconciliation())

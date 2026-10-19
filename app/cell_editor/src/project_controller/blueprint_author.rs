@@ -564,6 +564,23 @@ impl ProjectController {
         self.blueprint_author.attempted = None;
         self.blueprint_author.snapshot = None;
     }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn retire_session_blueprint_projection(&mut self) {
+        self.retire_blueprint_projection();
+        self.blueprint_author
+            .generation
+            .fetch_add(1, Ordering::AcqRel);
+        self.blueprint_author.graph_targets.clear();
+        self.blueprint_author.owner_graph_requested.clear();
+        self.blueprint_author.selected = None;
+        self.blueprint_author.selected_nodes.clear();
+        self.blueprint_author.read_lease = None;
+        self.blueprint_author.read_retries = 0;
+        self.blueprint_author.read_retry_requested = false;
+        self.blueprint_author.error = None;
+        // pending_edit/spatial_pending/applied_receipt and submitted selection
+        // retain their original completion ownership across the view invalidation.
+    }
     /// View-only request to discover the canonical graph from the complete owner body.
     /// Prefab reads its definition asset, never a projected Scene instance.
     pub fn request_owned_blueprint_graph(&mut self) {

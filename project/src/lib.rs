@@ -26,6 +26,11 @@ pub use history::ProjectPreparedSessionEdit;
 pub use history::ProjectPreparedSessionSave;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectSessionSaveScope;
+#[cfg(feature = "memory-first-authoring")]
+pub use history::{
+    PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES, ProjectSessionDiscardResult,
+    ProjectSessionLifecycleStatus,
+};
 
 /// Automatic publication retains the author Undo/Redo branch; explicit Save
 /// keeps the existing reversible publication checkpoint.

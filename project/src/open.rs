@@ -105,11 +105,7 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
                 DesktopProjectCommandError::Poisoned,
             ),
         })?;
-        Ok(resource
-            .state()
-            .working_copies
-            .values()
-            .any(|copy| copy.dirty))
+        Ok(resource.state().has_dirty_author_copies())
     }
 
     fn query_project_settings(
@@ -190,6 +186,32 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             ),
         })?;
         resource.session_is_fully_published(project, expected)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn query_session_lifecycle(
+        &self,
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+    ) -> Result<crate::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "query session lifecycle",
+                "resource session is busy",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "query session lifecycle",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
+        resource.query_session_lifecycle(
+            &self.principal,
+            project,
+            expected_revision,
+            expected_cursor,
+        )
     }
 
     #[cfg(feature = "memory-first-authoring")]
@@ -704,6 +726,43 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
 }
 
 impl ProjectSessionCommandPort for DesktopProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn discard_all_session_edits(
+        &self,
+        command_id: ProjectCommandId,
+        label: String,
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
+        self.discard_session_edits_internal(
+            command_id,
+            label,
+            project,
+            expected_revision,
+            expected_cursor,
+            false,
+        )
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn reconcile_discard_all_session_edits(
+        &self,
+        command_id: ProjectCommandId,
+        label: String,
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
+        self.discard_session_edits_internal(
+            command_id,
+            label,
+            project,
+            expected_revision,
+            expected_cursor,
+            true,
+        )
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn accept_session_edit(
         &self,
@@ -1565,6 +1624,95 @@ fn desktop_port_error(
 }
 
 impl DesktopProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn discard_session_edits_internal(
+        &self,
+        command_id: ProjectCommandId,
+        label: String,
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+        reconcile_only: bool,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
+        Box::pin(async move {
+            let reconcile = self
+                .import_resource("discard all session edits", false)?
+                .session_save_needs_reconciliation();
+            if !reconcile {
+                self.ensure_discovery_write_ready()
+                    .map_err(|e| desktop_port_error("discard all session edits", e))?;
+            }
+            let request = ProjectCommandRequest {
+                command_id,
+                label,
+                expected_revision,
+                principal: self.principal.clone(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::DiscardAllSessionEdits,
+            };
+            let frozen = {
+                let mut resource = self.import_resource("discard all session edits", false)?;
+                if resource.session_save_in_progress() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "discard all session edits",
+                        "another frozen publication is active",
+                    ));
+                }
+                let frozen = if reconcile_only {
+                    resource.freeze_session_discard_reconciliation(
+                        &request,
+                        project,
+                        expected_cursor,
+                    )
+                } else {
+                    resource.freeze_session_discard(&request, project, expected_cursor)
+                };
+                match frozen {
+                    Err(result) => {
+                        return Ok(crate::ProjectSessionDiscardResult {
+                            command: result.command,
+                            from: expected_cursor,
+                            to: resource.edit_cursor(),
+                        });
+                    }
+                    Ok(None) => unreachable!("discard always freezes or validates"),
+                    Ok(Some(frozen)) => frozen,
+                }
+            };
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, &self.root)
+                .build()
+                .map_err(|e| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::StorageUnavailable,
+                        "discard all session edits",
+                        e.to_string(),
+                    )
+                })?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self.import_resource("discard all session edits", false)?;
+            let result = resource.complete_session_discard(completed, expected_cursor);
+            if result.command.status == crate::ProjectCommandStatus::Applied {
+                self.external
+                    .lock()
+                    .map_err(|_| {
+                        desktop_port_error(
+                            "discard all session edits",
+                            DesktopProjectCommandError::Poisoned,
+                        )
+                    })?
+                    .acknowledge(
+                        resource
+                            .last_publication()
+                            .expect("discard publication receipt"),
+                    );
+            }
+            Ok(result)
+        })
+    }
+
     fn import_resource(
         &self,
         operation: &'static str,

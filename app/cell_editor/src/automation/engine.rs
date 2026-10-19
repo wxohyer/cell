@@ -11,6 +11,8 @@ mod function_package_source;
 mod import_engine;
 #[path = "lifecycle_engine.rs"]
 mod lifecycle_engine;
+#[path = "session_engine.rs"]
+mod session_engine;
 use cell_id::IdGeneratorExt;
 pub use editor_ui_engine::FrozenEditorUiSource;
 use import_engine::ImportLease;
@@ -90,12 +92,21 @@ impl HostAdmission {
 }
 fn operation_class(operation: &str) -> OperationClass {
     match operation {
-        "project.catalog" | "document.query" | "capabilities.discover" | "project.entrypoint" => {
-            OperationClass::AuthorQuery
-        }
-        "project.save_all" | "document.save" | "history.undo" | "history.redo" => {
-            OperationClass::SaveHistory
-        }
+        "project.catalog"
+        | "document.query"
+        | "capabilities.discover"
+        | "project.entrypoint"
+        | "session.status"
+        | "recovery.candidates" => OperationClass::AuthorQuery,
+        "project.save_all"
+        | "document.save"
+        | "project.save_settings"
+        | "history.undo"
+        | "history.redo"
+        | "session.discard"
+        | "session.close"
+        | "recovery.restore"
+        | "recovery.reconcile" => OperationClass::SaveHistory,
         _ => OperationClass::AuthorWrite,
     }
 }
@@ -115,7 +126,14 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::Entrypoint { .. }
         | Request::SaveAll { .. }
         | Request::SaveDocument { .. }
-        | Request::History { .. } => true,
+        | Request::History { .. }
+        | Request::SessionStatus
+        | Request::RecoveryCandidates
+        | Request::SaveSettings { .. }
+        | Request::DiscardAll { .. }
+        | Request::SessionClose { .. }
+        | Request::RecoveryRestore { .. }
+        | Request::RecoveryReconcile { .. } => true,
         _ => false,
     }
 }
@@ -127,6 +145,11 @@ fn requires_author_context(request: &Request) -> bool {
             | Request::SaveAll { .. }
             | Request::SaveDocument { .. }
             | Request::History { .. }
+            | Request::SaveSettings { .. }
+            | Request::DiscardAll { .. }
+            | Request::SessionClose { .. }
+            | Request::RecoveryRestore { .. }
+            | Request::RecoveryReconcile { .. }
     )
 }
 #[derive(Clone, Copy)]
@@ -146,6 +169,21 @@ struct Tombstone {
     terminal_at: Instant,
     summary: Value,
 }
+#[cfg(feature = "memory-authoring-test")]
+#[derive(Clone)]
+enum OriginalWrite {
+    Save {
+        command_id: cell_project::ProjectCommandId,
+        scope: cell_project::ProjectSessionSaveScope,
+        label: String,
+        requirements: Vec<AuthorizationRequirement>,
+    },
+    Discard {
+        command_id: cell_project::ProjectCommandId,
+        label: String,
+    },
+    Restore(cell_project::session_recovery::RecoveryReconciliationRequest),
+}
 #[derive(Clone)]
 struct SourceLease {
     session: ProjectSessionHandle,
@@ -153,6 +191,8 @@ struct SourceLease {
     generation: u64,
     published_revision: cell_project::ProjectRevision,
     author_cursor: Option<cell_project::ProjectEditCursor>,
+    #[cfg(feature = "memory-authoring-test")]
+    original_write: Option<OriginalWrite>,
 }
 impl SourceLease {
     fn capture(session: ProjectSessionHandle, generation: u64) -> Result<Self, BridgeError> {
@@ -166,6 +206,8 @@ impl SourceLease {
                     .generation,
             ),
             author_cursor: session.author_cursor().map_err(BridgeError::from)?,
+            #[cfg(feature = "memory-authoring-test")]
+            original_write: None,
             session,
         };
         source.check_state()?;
@@ -245,7 +287,10 @@ enum PreparedPlan {
     #[cfg(feature = "memory-authoring-test")]
     Author(Box<cell_project::ProjectPreparedSessionEdit>),
     #[cfg(feature = "memory-authoring-test")]
-    Save(Box<cell_project::ProjectPreparedSessionSave>),
+    Save {
+        plan: Box<cell_project::ProjectPreparedSessionSave>,
+        label: String,
+    },
 }
 impl PreparedPlan {
     fn preview(&self) -> &cell_project::ProjectCommandPreview {
@@ -254,7 +299,7 @@ impl PreparedPlan {
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => plan.preview(),
             #[cfg(feature = "memory-authoring-test")]
-            Self::Save(plan) => plan.preview(),
+            Self::Save { plan, .. } => plan.preview(),
         }
     }
     fn authorization_requirements(&self) -> Result<&[AuthorizationRequirement], BridgeError> {
@@ -265,7 +310,7 @@ impl PreparedPlan {
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => Ok(plan.authorization_requirements()),
             #[cfg(feature = "memory-authoring-test")]
-            Self::Save(plan) => Ok(plan.authorization_requirements()),
+            Self::Save { plan, .. } => Ok(plan.authorization_requirements()),
         }
     }
     fn encode_review(&self, source: &SourceLease) -> Result<Vec<u8>, BridgeError> {
@@ -281,7 +326,7 @@ impl PreparedPlan {
         }
         let (asset, is_reconciliation) = match self {
             #[cfg(feature = "memory-authoring-test")]
-            Self::Save(plan) => (plan.asset(), plan.is_reconciliation()),
+            Self::Save { plan, .. } => (plan.asset(), plan.is_reconciliation()),
             _ => (None, false),
         };
         encode_bounded(
@@ -295,6 +340,17 @@ impl PreparedPlan {
             },
             MAX_RESULT_BYTES / 2,
         )
+    }
+    fn retain_original_write(&self, source: &mut SourceLease) {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Self::Save { plan, label } = self {
+            source.original_write = Some(OriginalWrite::Save {
+                command_id: plan.preview().command_id,
+                scope: plan.scope(),
+                label: label.clone(),
+                requirements: plan.authorization_requirements().to_vec(),
+            });
+        }
     }
     fn apply(self, session: &ProjectSessionHandle) -> Result<CompletedProjectOutcome, BridgeError> {
         match self {
@@ -325,9 +381,11 @@ impl PreparedPlan {
                 .map(CompletedProjectOutcome::SessionEdit)
                 .map_err(Into::into),
             #[cfg(feature = "memory-authoring-test")]
-            Self::Save(plan) => pollster::block_on(session.apply_prepared_session_save(*plan))
-                .map(CompletedProjectOutcome::SessionSave)
-                .map_err(Into::into),
+            Self::Save { plan, .. } => {
+                pollster::block_on(session.apply_prepared_session_save(*plan))
+                    .map(CompletedProjectOutcome::SessionSave)
+                    .map_err(Into::into)
+            }
         }
     }
 }
@@ -385,6 +443,12 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
+    #[cfg(feature = "memory-authoring-test")]
+    Reconciled {
+        original_operation: String,
+        source: SourceLease,
+        result: Result<CompletedProjectOutcome, BridgeError>,
+    },
     ContextValue {
         source: SourceLease,
         result: Reply,
@@ -427,6 +491,13 @@ pub enum CompletedProjectOutcome {
     SessionEdit(cell_project::ProjectSessionEditResult),
     #[cfg(feature = "memory-authoring-test")]
     SessionSave(cell_project::ProjectSessionSaveResult),
+    #[cfg(feature = "memory-authoring-test")]
+    SessionDiscard(cell_project::ProjectSessionDiscardResult),
+    #[cfg(feature = "memory-authoring-test")]
+    SessionRecovery {
+        report: cell_project::session_recovery::RecoveryRestoreReport,
+        expected_cursor: cell_project::ProjectEditCursor,
+    },
 }
 impl CompletedProjectOutcome {
     fn wire_value(&self) -> Result<Value, BridgeError> {
@@ -436,14 +507,76 @@ impl CompletedProjectOutcome {
             Self::SessionEdit(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
             #[cfg(feature = "memory-authoring-test")]
             Self::SessionSave(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionDiscard(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionRecovery {
+                report,
+                expected_cursor,
+            } => encode_bounded(
+                &session_engine::recovery_report_value(report, *expected_cursor),
+                MAX_RESULT_BYTES - 4096,
+            ),
         };
-        value
+        Ok(value
             .and_then(|bytes| {
-                serde_json::from_slice(&bytes).map_err(|_| {
-                    BridgeError::new("unknown", "receipt decoding failed; do not replay")
-                })
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| BridgeError::new("internal", "receipt decode failed"))
             })
-            .map_err(|_| BridgeError::new("unknown", "receipt encoding failed; do not replay"))
+            .unwrap_or_else(|_| self.bounded_known_proof()))
+    }
+
+    /// Preserve original Core certainty if the complete external body cannot be
+    /// delivered. This is explicitly incomplete and never authorizes a replay.
+    fn bounded_known_proof(&self) -> Value {
+        fn diagnostics(items: &[cell_project::ProjectDiagnostic]) -> Value {
+            if items.iter().any(|item| {
+                matches!(
+                    item.code,
+                    cell_project::ProjectErrorCode::RecoveryRequired
+                        | cell_project::ProjectErrorCode::FaultedSession
+                )
+            }) {
+                json!([{"code":"recovery_required","message":"original Core publication remains unresolved"}])
+            } else {
+                json!([])
+            }
+        }
+        fn command(result: &cell_project::ProjectCommandResult) -> Value {
+            json!({"status":result.status,"command_id":result.command_id,"revision":result.revision,"diagnostics":diagnostics(&result.diagnostics)})
+        }
+        let mut proof = match self {
+            Self::Command(result) => command(result),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionEdit(result) => {
+                json!({"status":result.status,"command_id":result.command_id,"published_revision":result.published_revision,"from":result.from,"to":result.to,"diagnostics":diagnostics(&result.diagnostics)})
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionSave(result) => {
+                json!({"command":command(&result.command),"saved_through":result.saved_through})
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionDiscard(result) => {
+                json!({"command":command(&result.command),"from":result.from,"to":result.to})
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionRecovery {
+                report,
+                expected_cursor,
+            } => session_engine::recovery_report_value(report, *expected_cursor),
+        };
+        let certain = is_acknowledgeable(&OperationState::Completed {
+            result: proof.clone(),
+        });
+        let object = proof
+            .as_object_mut()
+            .expect("typed receipt proof is an object");
+        object.insert("known_core_outcome".into(), json!(certain));
+        object.insert("result_body_omitted".into(), json!(true));
+        object.insert("complete_diff".into(), json!(false));
+        object.insert("retry_safe".into(), json!(false));
+        object.insert("wire_error".into(), json!("result_body_unavailable"));
+        proof
     }
 }
 pub struct Automation {
@@ -462,6 +595,7 @@ pub struct Automation {
     wake: Arc<dyn Fn() + Send + Sync>,
     in_flight: bool,
     mutating: bool,
+    closing: bool,
     completed_results: Vec<CompletedProjectResult>,
     // Uncertain writes retain their original authority, without polling or replaying it.
     unresolved_sources: HashMap<String, SourceLease>,
@@ -518,6 +652,7 @@ impl Automation {
             wake,
             in_flight: false,
             mutating: false,
+            closing: false,
             completed_results: Vec::new(),
             unresolved_sources: HashMap::new(),
             runtime_pending: HashMap::new(),
@@ -539,6 +674,7 @@ impl Automation {
     }
     /// Establish a transport admission barrier before draining already queued requests.
     pub fn set_accepting_requests(&mut self, accepting: bool) {
+        self.closing = !accepting;
         self.server.set_accepting_requests(accepting);
     }
     /// A Host may release its original Session only after all admitted work and
@@ -630,6 +766,11 @@ impl Automation {
             }
         }
         while let Ok(completion) = self.rx.try_recv() {
+            #[cfg(feature = "memory-authoring-test")]
+            if matches!(completion.result, Finished::Reconciled { .. }) {
+                self.finish_session_reconciliation(completion);
+                continue;
+            }
             if matches!(completion.result, Finished::EditorUiReadback { .. }) {
                 self.finish_editor_ui_readback(completion, &ctx, view);
                 continue;
@@ -653,6 +794,10 @@ impl Automation {
                 self.finish_import_apply(&completion.id, result);
             }
             let state = match completion.result {
+                #[cfg(feature = "memory-authoring-test")]
+                Finished::Reconciled { .. } => {
+                    unreachable!("session reconciliation has its original receipt path")
+                }
                 Finished::EditorUi { .. } | Finished::EditorUiReadback { .. } => unreachable!(),
                 Finished::PrivateReadback { .. } => {
                     unreachable!("private reads never replace original receipts")
@@ -832,7 +977,7 @@ impl Automation {
                     view(intent)
                 })),
                 Finished::Prepared {
-                    source,
+                    mut source,
                     plan: result,
                     apply_after,
                 } => match result {
@@ -873,6 +1018,7 @@ impl Automation {
                                 ),
                             }
                         } else if apply_after {
+                            plan.retain_original_write(&mut source);
                             let (tx, wake, id, generation, operation) = (
                                 self.tx.clone(),
                                 self.wake.clone(),
@@ -1044,6 +1190,20 @@ impl Automation {
             .with_operation(request_id));
         }
         let mut envelope = envelope;
+        if self.closing
+            && !matches!(
+                envelope.request,
+                Request::State
+                    | Request::Capabilities
+                    | Request::Operation { .. }
+                    | Request::OperationAck { .. }
+            )
+        {
+            return Err(BridgeError::new(
+                "busy",
+                "Host is closing; request was not admitted",
+            ));
+        }
         let checked_context = if let Request::Checked {
             expected_context,
             request,
@@ -1055,11 +1215,30 @@ impl Automation {
                     "checked accepts one declared author write only",
                 ));
             }
-            let session = ctx
-                .session
-                .clone()
-                .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
-            let current = SourceLease::capture(session, ctx.session_generation)?;
+            if self.closing {
+                return Err(BridgeError::new(
+                    "busy",
+                    "Host is closing; author request was not admitted",
+                ));
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            let reconciliation = if let Request::RecoveryReconcile { operation } = request.as_ref()
+            {
+                Some(self.reconciliation_source(operation, ctx)?)
+            } else {
+                None
+            };
+            #[cfg(not(feature = "memory-authoring-test"))]
+            let reconciliation: Option<SourceLease> = None;
+            let current = if let Some(source) = reconciliation {
+                source
+            } else {
+                let session = ctx
+                    .session
+                    .clone()
+                    .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
+                SourceLease::capture(session, ctx.session_generation)?
+            };
             if expected_context.host_startup != self.instance().instance
                 || expected_context.session_generation != ctx.session_generation
                 || expected_context.project != current.project
@@ -1072,7 +1251,7 @@ impl Automation {
             if expected_context != current.context(&self.instance().instance) {
                 return Err(BridgeError::new(
                     "revision_conflict",
-                    "author state changed since the authorized query",
+                    "author state differs from the exact original context",
                 ));
             }
             envelope.request = *request;
@@ -1175,6 +1354,9 @@ impl Automation {
             } => self.start_import(path, destination, label, expected_revision, request_id, ctx),
             Request::Import3dCancel { prepared } => self.cancel_import(prepared, request_id, ctx),
             Request::Project { intent } => self.start_lifecycle(intent, request_id, ctx, _view),
+            Request::SessionClose { expected_revision } => {
+                self.start_session_close(request_id, expected_revision, ctx, _view)
+            }
             Request::State => Ok(ctx.state.clone()),
             Request::Capabilities => {
                 let mut capabilities = host_capabilities(ctx);
@@ -1222,7 +1404,8 @@ impl Automation {
             Request::View { intent } => {
                 if matches!(
                     intent,
-                    ViewIntent::EditorUi { .. }
+                    ViewIntent::SessionClose
+                        | ViewIntent::EditorUi { .. }
                         | ViewIntent::EditorUiPoll { .. }
                         | ViewIntent::EditorUiRetire { .. }
                         | ViewIntent::EditorUiReadback { .. }
@@ -1361,7 +1544,8 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let asset = match &intent {
-            ViewIntent::EditorUi { .. }
+            ViewIntent::SessionClose
+            | ViewIntent::EditorUi { .. }
             | ViewIntent::EditorUiPoll { .. }
             | ViewIntent::EditorUiRetire { .. }
             | ViewIntent::EditorUiReadback { .. }
@@ -1485,6 +1669,12 @@ impl Automation {
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let (operation, mutating) = match &request {
             Request::Catalog { .. } => ("project.catalog", false),
+            Request::SessionStatus => ("session.status", false),
+            Request::RecoveryCandidates => ("recovery.candidates", false),
+            Request::SaveSettings { .. } => ("project.save_settings", true),
+            Request::DiscardAll { .. } => ("session.discard", true),
+            Request::RecoveryRestore { .. } => ("recovery.restore", true),
+            Request::RecoveryReconcile { .. } => ("recovery.reconcile", true),
             Request::Query { .. } => ("document.query", false),
             Request::Discover { .. } => ("capabilities.discover", false),
             Request::Entrypoint { .. } => ("project.entrypoint", false),
@@ -1558,7 +1748,9 @@ impl Automation {
                 return denied();
             }
             self.mark_import_apply(prepared, &request_id);
-            Some(self.prepared.remove(prepared).unwrap())
+            let mut retained = self.prepared.remove(prepared).unwrap();
+            retained.plan.retain_original_write(&mut retained.source);
+            Some(retained)
         } else {
             None
         };
@@ -1574,11 +1766,29 @@ impl Automation {
         let id = request_id;
         let generation = ctx.session_generation;
         let project = session.manifest().project_id;
-        let source = if let Some(prepared) = &prepared {
+        #[cfg(feature = "memory-authoring-test")]
+        let reconcile_source = if let Request::RecoveryReconcile { operation } = &request {
+            Some(self.reconciliation_source(operation, ctx)?)
+        } else {
+            None
+        };
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let reconcile_source: Option<SourceLease> = None;
+        let mut source = if let Some(source) = reconcile_source {
+            Some(source)
+        } else if let Some(prepared) = &prepared {
             Some(prepared.source.clone())
         } else {
             Some(SourceLease::capture(session.clone(), generation)?)
         };
+        #[cfg(feature = "memory-authoring-test")]
+        session_engine::retain_new_request(source.as_mut().expect("captured source"), &request)?;
+        #[cfg(feature = "memory-authoring-test")]
+        session_engine::authorize_lifecycle_request(
+            source.as_ref().expect("captured source"),
+            &request,
+            ctx,
+        )?;
         if let Some(expected) = expected_context {
             if source
                 .as_ref()
@@ -1731,6 +1941,14 @@ fn terminal_summary(state: &OperationState) -> Value {
     match state {
         OperationState::Completed { result } => {
             let mut summary = json!({"state":"completed"});
+            let omitted = result["result_body_omitted"] == true
+                || result["command"]["result_body_omitted"] == true;
+            if omitted {
+                summary["result_body_omitted"] = json!(true);
+                summary["complete_diff"] = json!(false);
+                summary["retry_safe"] = json!(false);
+                summary["wire_error"] = json!("result_body_unavailable");
+            }
             let result = result
                 .get("command")
                 .filter(|command| command.is_object())
@@ -1753,7 +1971,11 @@ fn terminal_summary(state: &OperationState) -> Value {
                 summary["command_id"] = json!(command);
             }
             if encode_bounded(&summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_err() {
-                json!({"state":"completed"})
+                if omitted {
+                    json!({"state":"completed","result_body_omitted":true,"complete_diff":false,"retry_safe":false,"wire_error":"result_body_unavailable"})
+                } else {
+                    json!({"state":"completed"})
+                }
             } else {
                 summary
             }
@@ -1805,6 +2027,16 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     capabilities["write_enabled"] = json!((ctx.authorize)("command.apply", &[]));
+    capabilities["session_lifecycle"] = json!({
+        "status": (ctx.authorize)("session.status", &[]),
+        "save_settings": (ctx.authorize)("project.save_settings", &[]),
+        "discard_all": (ctx.authorize)("session.discard", &[]),
+        "recovery_candidates": (ctx.authorize)("recovery.candidates", &[]),
+        "recovery_restore": (ctx.authorize)("recovery.restore", &[]),
+        "recovery_reconcile_original": (ctx.authorize)("recovery.reconcile", &[]),
+        "close": ctx.state["host_kind"] == "headless_session" && (ctx.authorize)("session.close", &[]),
+        "reconciliation_uses_original_context": true,
+    });
     capabilities
 }
 fn bridge_domain_view(mut view: cell_project::ProjectDomainView) -> Value {
@@ -1959,7 +2191,7 @@ fn prepare_plan(
             let plan = pollster::block_on(session.prepare_session_save(
                 cell_id::SystemIdGenerator.generate(),
                 asset,
-                label,
+                label.clone(),
                 expected_revision,
                 expected_edit,
             ))
@@ -1980,7 +2212,10 @@ fn prepare_plan(
                     "reconcile the original save; do not submit a new write",
                 ));
             }
-            return Ok(PreparedPlan::Save(Box::new(plan)));
+            return Ok(PreparedPlan::Save {
+                plan: Box::new(plan),
+                label,
+            });
         }
         let plan = pollster::block_on(session.prepare_session_edit(
             cell_id::SystemIdGenerator.generate(),
@@ -2017,6 +2252,35 @@ fn run(
     source: Option<SourceLease>,
 ) -> Finished {
     let result: Reply = match request {
+        #[cfg(feature = "memory-authoring-test")]
+        Request::SessionStatus => {
+            let source = source.expect("lifecycle status captures its exact read source");
+            let cursor = source.author_cursor.ok_or_else(|| BridgeError::unsupported("Session lifecycle status requires author cursor"));
+            cursor.and_then(|cursor| session.query_session_lifecycle(source.project, source.published_revision, cursor).map_err(BridgeError::from))
+                .and_then(|status| serde_json::to_value(status).map_err(|_| BridgeError::new("internal", "lifecycle status encoding failed")))
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        Request::RecoveryCandidates => pollster::block_on(session.recovery_candidates())
+            .map(|candidates| json!({"candidates":candidates.iter().map(RecoveryCandidateRef::from_candidate).collect::<Vec<_>>()})).map_err(Into::into),
+        #[cfg(feature = "memory-authoring-test")]
+        Request::SaveSettings { expected_revision } => {
+            let source = source.expect("Settings save retains its original source");
+            let label = "明确保存项目设置".to_owned();
+            let plan = (|| {
+                if expected_revision != source.published_revision { return Err(BridgeError::new("revision_conflict", "Settings save revision differs from context")); }
+                let cursor = source.author_cursor.ok_or_else(|| BridgeError::unsupported("Settings save requires Session authoring"))?;
+                let plan = pollster::block_on(session.prepare_session_save_scoped(cell_id::SystemIdGenerator.generate(), cell_project::ProjectSessionSaveScope::Settings, label.clone(), expected_revision, cursor)).map_err(BridgeError::from)?;
+                if plan.project() != source.project || plan.expected_edit() != cursor || plan.expected_published_revision() != expected_revision || plan.scope() != cell_project::ProjectSessionSaveScope::Settings || plan.is_reconciliation() {
+                    return Err(BridgeError::new("recovery_required", "Settings save must be a fresh exact scoped plan; reconcile the original uncertain operation"));
+                }
+                Ok(PreparedPlan::Save { plan:Box::new(plan), label })
+            })();
+            return Finished::Prepared { source, plan, apply_after:true };
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        request @ (Request::DiscardAll { .. } | Request::RecoveryRestore { .. } | Request::RecoveryReconcile { .. }) => {
+            return session_engine::lifecycle_run(source.expect("lifecycle command retains exact original source"), request);
+        }
         Request::Entrypoint { query } => pollster::block_on(session.query_entrypoint(query))
             .map(|v| serde_json::to_value(v).unwrap())
             .map_err(Into::into),
@@ -2979,7 +3243,10 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        assert!(matches!(app.prepared[&handle].plan, PreparedPlan::Save(_)));
+        assert!(matches!(
+            app.prepared[&handle].plan,
+            PreparedPlan::Save { .. }
+        ));
         let start = dispatch(
             &mut app,
             &session,
@@ -3960,6 +4227,236 @@ mod acknowledgement_tests {
         };
         assert!(is_acknowledgeable(&safe));
     }
+    #[test]
+    fn oversized_typed_receipt_keeps_known_applied_proof_and_true_uncertain_source() {
+        let (_temporary, session, mut app) = fixture();
+        for (status, code, certain) in [
+            (
+                cell_project::ProjectCommandStatus::Applied,
+                cell_project::ProjectErrorCode::OperationFailed,
+                true,
+            ),
+            (
+                cell_project::ProjectCommandStatus::Rejected,
+                cell_project::ProjectErrorCode::RecoveryRequired,
+                false,
+            ),
+        ] {
+            let source = SourceLease::capture(session.clone(), 0).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let result = cell_project::ProjectCommandResult {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                status,
+                revision: source.published_revision,
+                diff: cell_project::ProjectDiff {
+                    from_revision: source.published_revision,
+                    to_revision: source.published_revision,
+                    changes: Vec::new(),
+                    history: Default::default(),
+                },
+                history: Default::default(),
+                diagnostics: vec![cell_project::ProjectDiagnostic::new(
+                    code,
+                    "x".repeat(MAX_RESULT_BYTES),
+                )],
+            };
+            app.receipts.insert(
+                id.clone(),
+                Receipt {
+                    bytes: 0,
+                    generation: 0,
+                    state: OperationState::Pending,
+                    changed: Instant::now(),
+                },
+            );
+            app.in_flight = true;
+            app.mutating = true;
+            app.tx
+                .send(Completion {
+                    id: id.clone(),
+                    project: source.project,
+                    generation: 0,
+                    operation: "project.save_all".into(),
+                    result: Finished::Project {
+                        source,
+                        result: Ok(CompletedProjectOutcome::Command(result)),
+                    },
+                })
+                .unwrap();
+            app.pump(context(&session, 0), &mut |_| panic!("no view"));
+            let state = &app.receipts[&id].state;
+            let OperationState::Completed { result } = state else {
+                panic!("typed Core outcome must retain its known proof")
+            };
+            assert_eq!(result["result_body_omitted"], true);
+            assert_eq!(result["complete_diff"], false);
+            assert_eq!(result["retry_safe"], false);
+            assert_eq!(result["known_core_outcome"], certain);
+            assert!(encode_bounded(state, 4096).is_ok());
+            assert_eq!(is_acknowledgeable(state), certain);
+            assert_eq!(app.unresolved_sources.contains_key(&id), !certain);
+            let completed = app.take_completed_results();
+            assert_eq!(
+                completed.len(),
+                1,
+                "Host still consumes the complete original typed receipt"
+            );
+            let CompletedProjectOutcome::Command(typed) = &completed[0].result else {
+                panic!("original outcome changed")
+            };
+            assert_eq!(typed.status, status);
+            assert_eq!(typed.diagnostics[0].message.len(), MAX_RESULT_BYTES);
+            if certain {
+                app.acknowledge(&id, 0).unwrap();
+                assert_eq!(
+                    app.tombstones[&id].summary["result_body_omitted"], true,
+                    "acknowledgment must not turn incomplete delivery into full success"
+                );
+                assert_eq!(app.tombstones[&id].summary["complete_diff"], false);
+            } else {
+                assert_eq!(app.acknowledge(&id, 0).unwrap_err().code, "not_terminal");
+                assert!(ProjectSessionHandle::ptr_eq(
+                    &app.unresolved_sources[&id].session,
+                    &session
+                ));
+            }
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn discard_requires_nonempty_full_project_grant_before_core_noop_or_write() {
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let before = session.edit_cursor().unwrap();
+        let history = session.history_state().unwrap();
+        let grant = |_: &str, requirements: &[AuthorizationRequirement]| requirements.is_empty();
+        let request = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request: Request::Checked {
+                expected_context: source.context(&app.instance().instance),
+                request: Box::new(Request::DiscardAll {
+                    expected_revision: source.published_revision,
+                }),
+            },
+        };
+        let error = app
+            .dispatch(
+                request,
+                &HostContext {
+                    authorize: &grant,
+                    ..context(&session, 0)
+                },
+                &mut |_| panic!("no view"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "permission_denied");
+        assert_eq!(session.edit_cursor().unwrap(), before);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert!(app.receipts.is_empty());
+        assert!(app.take_completed_results().is_empty());
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn unknown_save_reconciliation_never_freezes_a_new_candidate_or_clears_failed_proof() {
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let original_context = source.context(&app.instance().instance);
+        let cursor = source.author_cursor.unwrap();
+        let published = source.published_revision;
+        let mut retained = source;
+        retained.original_write = Some(OriginalWrite::Save {
+            command_id: cell_id::SystemIdGenerator.generate(),
+            scope: cell_project::ProjectSessionSaveScope::Project,
+            label: "Original lost provider reply".into(),
+            requirements: Vec::new(),
+        });
+        let original = uuid::Uuid::new_v4().to_string();
+        app.unresolved_sources.insert(original.clone(), retained);
+        app.receipts.insert(
+            original.clone(),
+            Receipt {
+                bytes: 0,
+                generation: 0,
+                state: OperationState::Unknown,
+                changed: Instant::now(),
+            },
+        );
+        let history = session.history_state().unwrap();
+        let missing = app.dispatch(
+            Envelope {
+                schema_id: REQUEST_SCHEMA_ID.into(),
+                version: PROTOCOL_VERSION,
+                request_id: uuid::Uuid::new_v4().to_string(),
+                instance: app.instance().instance.clone(),
+                grant: Some(app.grant.clone()),
+                request: Request::RecoveryReconcile {
+                    operation: original.clone(),
+                },
+            },
+            &context(&session, 0),
+            &mut |_| panic!("no view"),
+        );
+        assert_eq!(missing.unwrap_err().code, "context_required");
+        let started = app
+            .dispatch(
+                Envelope {
+                    schema_id: REQUEST_SCHEMA_ID.into(),
+                    version: PROTOCOL_VERSION,
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    instance: app.instance().instance.clone(),
+                    grant: Some(app.grant.clone()),
+                    request: Request::Checked {
+                        expected_context: original_context,
+                        request: Box::new(Request::RecoveryReconcile {
+                            operation: original.clone(),
+                        }),
+                    },
+                },
+                &context(&session, 0),
+                &mut |_| panic!("no view"),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let done = loop {
+            app.pump(context(&session, 0), &mut |_| panic!("no view"));
+            let done = dispatch(
+                &mut app,
+                &session,
+                Request::Operation {
+                    operation: started["operation"].as_str().unwrap().into(),
+                },
+            )
+            .unwrap();
+            if done["receipt"]["state"] != "pending" {
+                break done;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        assert_eq!(done["receipt"]["state"], "failed", "{done}");
+        assert_eq!(done["receipt"]["error"]["code"], "recovery_required");
+        assert!(app.unresolved_sources.contains_key(&original));
+        assert!(matches!(
+            app.receipts[&original].state,
+            OperationState::Unknown
+        ));
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        assert_eq!(
+            cell_project::ProjectRevision::new(
+                session.current_explorer_snapshot().unwrap().generation
+            ),
+            published
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+        assert!(app.take_completed_results().is_empty());
+    }
+
     #[test]
     fn nested_save_unknowns_retain_original_source_and_never_allow_ack_or_retry() {
         let (_temp, session, mut app) = fixture();

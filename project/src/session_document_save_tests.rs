@@ -32,6 +32,7 @@ struct Backend {
     fail_after_head: AtomicBool,
     head_writes: AtomicUsize,
     gate_after_retained: AtomicBool,
+    fail_removes: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -183,6 +184,9 @@ impl Storage for GateStorage {
         self.0.memory.move_path(a, b, c)
     }
     fn remove(&self, p: &VirtualPath) -> Result<(), StorageError> {
+        if self.0.fail_removes.load(Ordering::SeqCst) && p.path().ends_with(".rec") {
+            return Err(StorageError::InjectedFailure("discard cleanup blocked"));
+        }
         self.0.memory.remove(p)
     }
     fn flush(&self, s: StorageScheme) -> Result<(), StorageError> {
@@ -291,6 +295,37 @@ impl ProjectDomainAdapter for CounterAdapter {
             reverse_diff: Default::default(),
         })
     }
+    fn query_snapshot_with_project(
+        &self,
+        _: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        self.validate_document(bytes)?;
+        let mut snapshot = cell_semantics::SemanticSnapshot::new(self.domain(), revision);
+        snapshot.nodes.push(cell_semantics::SemanticNode {
+            reference: SemanticRef::persistent("test.counter".parse().unwrap(), *asset.as_raw()),
+            kind: "test.counter".parse().unwrap(),
+            label: "counter".into(),
+            description: None,
+            state: Default::default(),
+            relations: Vec::new(),
+            affordances: Vec::new(),
+            origin: None,
+            properties: BTreeMap::from([(
+                "test.value".parse().unwrap(),
+                cell_semantics::SemanticProperty {
+                    value: SemanticValue::Integer(
+                        std::str::from_utf8(bytes).unwrap().parse().unwrap(),
+                    ),
+                    mutable: true,
+                    sensitive: false,
+                },
+            )]),
+        });
+        Ok(snapshot)
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some("document.save.counter.v1")
     }
@@ -332,7 +367,13 @@ impl Fixture {
             let typed = if typed_selected { selected } else { other };
             let principal = PrincipalContext::new(ids.generate());
             let mut catalog = ResourceCatalog::new(project, "Scoped document save");
-            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
+            for capability in [
+                "asset.view",
+                "project.view",
+                "project.session.discard",
+                "project.domain.edit",
+                "project.domain.commit",
+            ] {
                 catalog
                     .policies
                     .insert(PolicyRule::new(
@@ -991,3 +1032,6 @@ fn stale_readonly_and_failed_document_save_retain_roots_and_reconcile_lost_head_
 
 #[path = "session_settings_save_tests.rs"]
 mod settings_scope_tests;
+
+#[path = "session_lifecycle_tests.rs"]
+mod lifecycle_tests;

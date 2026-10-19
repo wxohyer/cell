@@ -129,6 +129,49 @@ impl ProjectSessionQueryPort for ProofPort {
         }
         Ok(*self.cursor.lock().unwrap())
     }
+    fn query_session_lifecycle(
+        &self,
+        project: ProjectId,
+        revision: cell_project::ProjectRevision,
+        expected: ProjectEditCursor,
+    ) -> Result<cell_project::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
+        let actual = self.edit_cursor()?;
+        if project != self.manifest.project_id
+            || revision != cell_project::ProjectRevision::INITIAL
+            || actual != expected
+        {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "test lifecycle proof",
+                "complete source changed",
+            ));
+        }
+        let published = match *self.reply.lock().unwrap() {
+            ProofReply::Published(published) => published,
+            ProofReply::Error(code) => {
+                return Err(ProjectSessionPortError::new(
+                    code,
+                    "test lifecycle proof",
+                    "proof currently unavailable",
+                ));
+            }
+        };
+        Ok(cell_project::ProjectSessionLifecycleStatus {
+            project,
+            published_revision: revision,
+            cursor: actual,
+            saved_through: ProjectEditCursor {
+                seq: if published { actual.seq } else { 0 },
+                ..actual
+            },
+            recovery_synced: actual,
+            unpublished: !published,
+            fully_published: published,
+            save_in_flight: false,
+            publication_uncertain: false,
+            recovery_required: false,
+        })
+    }
     fn session_is_fully_published(
         &self,
         project: ProjectId,
@@ -227,6 +270,7 @@ impl Fixture {
                 pending_through: None,
                 started: Instant::now(),
                 last_error: None,
+                discarded: false,
                 retired: false,
                 retirement_retry: false,
             }],
@@ -618,4 +662,122 @@ fn explicit_save_only_polling_flushes_recovery_without_consuming_publication_tic
         "unsaved work is distinct from in-flight I/O"
     );
     assert_eq!(f.port.proof_count(), 0);
+}
+
+#[test]
+fn confirmed_discard_drains_old_recovery_receipt_and_busy_late_accept_cannot_recreate_epoch() {
+    let mut f = Fixture::new(1);
+    f.host.projects[0].scheduler = SessionAutosaveScheduler::new(AutosavePolicy::default());
+    f.host.accepted(
+        f.project,
+        f.source.clone(),
+        &accepted(ProjectEditCursor { seq: 0, ..f.cursor }, f.cursor),
+    );
+    f.port.gate.hold();
+    let release = ReleaseGate(f.port.gate.clone());
+    let (sender, completion) = std::sync::mpsc::channel();
+    f.host.projects[0]
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    assert!(f.host.tick_after_for_test(300).is_none());
+    f.port.gate.wait_entered();
+    let after = ProjectEditCursor {
+        session: cell_id::SystemIdGenerator.generate(),
+        seq: 0,
+    };
+    *f.port.cursor.lock().unwrap() = after;
+    let discarded = cell_project::ProjectSessionDiscardResult {
+        command: ProjectCommandResult {
+            command_id: cell_id::SystemIdGenerator.generate(),
+            status: cell_project::ProjectCommandStatus::Applied,
+            revision: cell_project::ProjectRevision::new(2),
+            diff: cell_project::ProjectDiff {
+                from_revision: cell_project::ProjectRevision::INITIAL,
+                to_revision: cell_project::ProjectRevision::new(2),
+                changes: Vec::new(),
+                history: Default::default(),
+            },
+            history: Default::default(),
+            diagnostics: Vec::new(),
+        },
+        from: f.cursor,
+        to: after,
+    };
+    *f.port.cursor_error.lock().unwrap() = Some(ProjectSessionErrorCode::Busy);
+    f.host.discarded(f.project, &f.source, &discarded).unwrap();
+    assert!(
+        f.host.has_pending_io(),
+        "confirmed discard does not drop the old running flush"
+    );
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(f.host.projects[0].discarded);
+    *f.port.cursor_error.lock().unwrap() = Some(ProjectSessionErrorCode::Busy);
+    f.host.accepted(
+        f.project,
+        f.source.clone(),
+        &accepted(ProjectEditCursor { seq: 0, ..f.cursor }, f.cursor),
+    );
+    assert_eq!(
+        f.host.projects.len(),
+        1,
+        "late old receipt cannot build another clock while current cursor is Busy"
+    );
+    drop(release);
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    *f.port.cursor_error.lock().unwrap() = None;
+    assert!(f.host.tick(None).is_none());
+    assert!(
+        f.host.projects.is_empty(),
+        "old epoch leaves only after its exact recovery result is consumed"
+    );
+    assert!(!f.host.has_pending_io());
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn busy_restore_observation_keeps_formal_proof_then_retries_only_authority_read() {
+    let mut f = Fixture::new(0);
+    let restored = ProjectEditCursor { seq: 1, ..f.cursor };
+    *f.port.cursor.lock().unwrap() = restored;
+    let report = cell_project::session_recovery::RecoveryRestoreReport {
+        restored_through_seq: 1,
+        saved_through_seq: 0,
+        recovery_synced_seq: 1,
+        frame_count: 1,
+        ignored_tail_bytes: 0,
+    };
+    *f.port.cursor_error.lock().unwrap() = Some(ProjectSessionErrorCode::Busy);
+    f.host
+        .restored_exact(f.project, f.source.clone(), &report, restored)
+        .unwrap();
+    assert_eq!(f.host.pending_restores.len(), 1);
+    assert!(f.host.has_pending_io());
+    assert!(f.host.tick(None).is_none());
+    assert_eq!(
+        f.host.pending_restores.len(),
+        1,
+        "Busy does not duplicate the retained formal proof"
+    );
+    *f.port.cursor_error.lock().unwrap() = Some(ProjectSessionErrorCode::PermissionDenied);
+    assert!(f.host.tick(None).is_some());
+    assert_eq!(
+        f.host.pending_restores.len(),
+        1,
+        "failed readonly recheck preserves the exact original source/report"
+    );
+    *f.port.cursor_error.lock().unwrap() = None;
+    assert!(f.host.tick(None).is_none());
+    assert!(f.host.pending_restores.is_empty());
+    assert_eq!(f.host.projects.len(), 1);
+    assert_eq!(f.host.projects[0].edit_session, restored.session);
+    assert_eq!(f.host.projects[0].scheduler.latest_edit_seq(), 1);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 1);
+    assert_eq!(
+        f.port.flushes.load(Ordering::SeqCst),
+        0,
+        "read classification neither restores again nor publishes"
+    );
 }

@@ -54,7 +54,9 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::Query { .. }
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
-            | Request::Operation { .. } => Ok(Self(request)),
+            | Request::Operation { .. }
+            | Request::SessionStatus
+            | Request::RecoveryCandidates => Ok(Self(request)),
             Request::Checked {
                 request: ref inner, ..
             } if matches!(
@@ -64,12 +66,17 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::SaveAll { .. }
                     | Request::SaveDocument { .. }
                     | Request::History { .. }
+                    | Request::SaveSettings { .. }
+                    | Request::DiscardAll { .. }
+                    | Request::SessionClose { .. }
+                    | Request::RecoveryRestore { .. }
+                    | Request::RecoveryReconcile { .. }
             ) =>
             {
                 Ok(Self(request))
             }
             _ => Err(BridgeError::unsupported(
-                "C2 supports read requests and checked prepare/apply/save/history only; legacy writes, MCP and runtime/view controls are unavailable",
+                "CLI supports reads and checked author/session/recovery requests only; legacy writes, MCP and runtime/view controls are unavailable",
             )),
         }
     }

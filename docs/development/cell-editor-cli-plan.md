@@ -1,6 +1,6 @@
 # Cell Editor CLI 分阶段实施计划
 
-版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a 已完成本轮 macOS 验收**。
+版本：V2，2026-10-19；C4b 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a 已完成本轮 macOS 验收；C4b 已完成本轮 macOS 验收**。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -137,7 +137,7 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
 
 用户已授权依次完成 C4a、C4b、C4c；每阶段实现、测试、实际运行和文档同步后独立提交，
 阶段之间继续推进。当前 C4a 的门禁与事实登记见 [C4a 记录](cell-editor-cli-c4a-evidence.md)，
-未完成的 C4b/C4c 不计入 C4a 交付结论。
+C4b/C4c 的结果不并入 C4a 历史交付结论。
 
 ### C4a 长寿命会话与统一作者命令
 
@@ -150,6 +150,8 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
   判据；未发布或未知状态保留 Host。完整保存/放弃/恢复选择在 C4b 完成。
 
 ### C4b 关闭、恢复与失败结果
+
+实际接入与本阶段门禁见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；C4a 的既有验收不计为本阶段完成。
 
 - 已接受、已同步恢复材料、已保存分别投影。显式 save 使用原正式冻结发布和 saved_through。
 - 保存区分 Project/Document/Settings，手动 Checkpoint、自动 Preserve 与 UndoSave 保持原合同；
@@ -296,6 +298,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1/C2/C3/C4a 已完成各自记录的范围，C4b/C4c 和 C5–C7 仍须按阶段完成；
+C1/C2/C3/C4a/C4b 已完成各自记录的范围，C4c 和 C5–C7 仍须按阶段完成；
 “已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
 完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

@@ -62,7 +62,9 @@ pub(crate) fn authorize_delegation(
     }
     if matches!(
         operation,
-        "project.catalog"
+        "session.status"
+            | "recovery.candidates"
+            | "project.catalog"
             | "function_package.catalog"
             | "project.entrypoint"
             | "document.query"
@@ -80,7 +82,12 @@ pub(crate) fn authorize_delegation(
     if !writable
         || !matches!(
             operation,
-            "command.prepare.semantic"
+            "project.save_settings"
+                | "session.discard"
+                | "session.close"
+                | "recovery.restore"
+                | "recovery.reconcile"
+                | "command.prepare.semantic"
                 | "command.prepare.extract"
                 | "command.prepare.create"
                 | "command.prepare.rename"
@@ -133,6 +140,9 @@ pub(crate) fn authorize_delegation(
             && (matches!(
                 requirement.capability.as_str(),
                 "asset.view"
+                    | "project.settings.edit"
+                    | "project.session.discard"
+                    | "project.checkpoint"
                     | "project.domain.edit"
                     | "project.domain.commit"
                     | "project.resource.create"

@@ -102,7 +102,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             let prepared = {
                 let pending = flight.lock().expect("save flight lock");
-                if matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing) {
+                if matches!(
+                    pending.phase,
+                    SavePhase::Preparing | SavePhase::Publishing | SavePhase::Reconciling
+                ) {
                     return Err(ProjectCommandError::new(
                         ProjectErrorCode::OperationFailed,
                         "save flight is active",
@@ -147,6 +150,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         } else {
             self.validate_request(request)?;
+            self.reject_archived_only_save(request)?;
             self.check_review_body_budget(&self.state)?;
             if expected != self.edit_cursor() {
                 return Err(ProjectCommandError::new(
@@ -171,8 +175,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ));
             }
             let mut requirements = Vec::new();
-            let mut noop = self.published_state.is_none()
-                && !self.state.working_copies.values().any(|copy| copy.dirty);
+            let mut noop = self.published_state.is_none() && !self.has_dirty_author_copies();
             if let ProjectCommand::CommitWorkingCopy { asset, .. } = request.command {
                 if !self.state.catalog.assets.contains_key(&asset) {
                     return Err(ProjectCommandError::new(
@@ -340,11 +343,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     ),
                 ));
             }
-            let pending = flight.lock().expect("save flight lock");
+            let mut pending = flight.lock().expect("save flight lock");
             if pending.request != plan.request
                 || pending.history_policy != crate::ProjectSessionSaveHistory::Checkpoint
                 || pending.cursor != plan.expected
-                || matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing)
+                || matches!(
+                    pending.phase,
+                    SavePhase::Preparing | SavePhase::Publishing | SavePhase::Reconciling
+                )
             {
                 return Err(fail(
                     self,
@@ -353,6 +359,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         "reviewed reconciliation request changed",
                     ),
                 ));
+            }
+            if pending.phase == SavePhase::Uncertain {
+                pending.phase = SavePhase::Reconciling;
             }
             drop(pending);
             return Ok(FrozenSessionSave {

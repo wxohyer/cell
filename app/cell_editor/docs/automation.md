@@ -7,6 +7,11 @@ C4a 的独立 CLI 另提供长期无窗口 Host，复用本协议和原 engine�
 选择及阶段验收见 [CLI README](../../cell_editor_cli/README.md)和
 [C4a 记录](../../../docs/development/cell-editor-cli-c4a-evidence.md)。本页的 Bridge/MCP 仍描述
 连接 GUI 的入口，不能据此推导无窗口 Host 具有全部 runtime/view/import 能力。
+C4b 的 lifecycle status、Settings save、project-wide discard、close 与明确 recovery
+restore/reconcile 已接入原 Request/engine/receipt；语法及本阶段门禁见
+[CLI C4b](../../cell_editor_cli/README.md#关闭状态与恢复选择c4b)和
+[C4b 记录](../../../docs/development/cell-editor-cli-c4b-evidence.md)。这些新增 Request 不使旧
+Bridge 子命令或 MCP 自动获得相同入口；以实际 frontend/Host 准入和原 Session 授权为准。
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
 `blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。

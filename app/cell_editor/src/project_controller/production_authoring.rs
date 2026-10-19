@@ -713,6 +713,25 @@ impl ProjectController {
         }
     }
 
+    /// A restore or confirmed discard can replace all author identities at once.
+    /// Retire disposable views/bridges while preserving every pending write and
+    /// its original completion/Applied receipt slot.
+    pub(super) fn retire_session_lifecycle_projections(&mut self) {
+        self.verified_author_revisions.clear();
+        self.scene.publication_edges.clear();
+        self.scene.cached_snapshots.clear();
+        self.scene.cached_load_plans.clear();
+        self.scene.session_author_cursors.clear();
+        self.scene.snapshot = None;
+        self.retire_session_blueprint_projection();
+        self.retire_session_ui_projection();
+        self.invalidate_scene_snapshot_only();
+        self.invalidate_material_author_projection();
+        self.invalidate_render_recipe_author_projection();
+        self.invalidate_effect_author_projection();
+        self.invalidate_saved_material_preview_key();
+    }
+
     pub(super) fn advance_session_projection_cursors(
         &mut self,
         accepted: &cell_project::ProjectSessionEditResult,

@@ -263,6 +263,100 @@ the project-save protocol. An already-clean target is a validated no-op and does
 not advance Head or the saved prefix. ProjectSave and autosave continue using
 `save_all_session_edits`.
 
+## Exact lifecycle status and explicit project-wide discard
+
+`ProjectSessionQueryPort::query_session_lifecycle(project, expected_revision, expected_cursor)`
+returns `ProjectSessionLifecycleStatus`. Core checks the current Principal's
+`project.view`, full project identity and exact Published revision/edit cursor.
+This is a memory observation, available even when publication is uncertain; it
+does not load author bodies or infer a clean prefix from elapsed time.
+
+The DTO contains `project`, `published_revision`, `cursor`, `saved_through`,
+`recovery_synced`, `unpublished`, `fully_published`, `save_in_flight`,
+`publication_uncertain` and `recovery_required`. All three cursors belong to the
+same edit session; only the actual author, publication and recovery acknowledgments
+provide their sequence values. A recovery-synced prefix or a scoped Document save
+does not prove the entire Session is fully published. Unimplemented providers
+return Unsupported; a caller cannot substitute an empty dirty-document list.
+
+In particular, a Document save may report `saved_through == cursor` for its durable
+frozen author-root prefix while other active or archived/tombstone author bodies
+remain dirty in that persisted root. It does not assert that every body field has
+a saved AssetRevision. Settings scope may retain an older saved-through prefix.
+The independent `fully_published` proof requires all active and tombstone working
+copies to be clean, no unpublished root, and no pending/unknown publication or
+recovery barrier. Do not derive close permission from equal prefix cursors.
+
+The same all-author-copy predicate covers lifecycle status, no-op discard,
+completion, unsaved/reload guards and both active and archived bodies in the
+complete Diff. If a Project save has only archived dirty bodies left, with no
+pending Catalog/Settings/active-body work, another Project save returns Unsupported
+rather than a false clean Validated result. Explicit project-wide discard, or
+restoring the deleted asset and saving it, resolves that remaining author state.
+
+`ProjectSessionCommandPort::discard_all_session_edits(command_id, label, project,
+expected_revision, expected_cursor)` is an explicit lifecycle write, backed by
+`ProjectCommand::DiscardAllSessionEdits` and the original frozen SaveFlight lane.
+It requires current `project.view` and `project.session.discard`, authorizes affected saved/current/retired
+asset reads under current policy, and computes a complete bounded before/after
+comparison. The CLI/Host does not delete recovery files or rewrite Catalog/Head.
+
+The candidate uses the exact Published Catalog and saved asset revisions. A
+partial Document save may persist non-target dirty author bodies in ordinary
+Session working-copy refs; those retained bytes are not saved AssetRevisions.
+Discard removes dirty active/tombstone copies, reads exact saved revisions, and
+freezes one validated domain initial body for Published assets with no saved
+revision; there is no stored baseline author body for such an asset. The frozen
+initial bytes persist and reopen without reallocating inner identities. Discard
+preserves actual Published metadata. A Settings partial save may
+also leave a retained author root; discard publishes ordinary Session refs for
+the saved candidate rather than preserving the unrelated dirty root.
+
+Core checks saved Content and `project.json` hashes before preparation and after
+publication, including exact reconciliation, without modifying those sources.
+It registers saved CAS objects as existing-only
+dependencies of the original Publisher. It freezes exact before/after commit
+Heads and uses the same publication journal. The complete comparison has cumulative
+budgets of 100,000 before/after nodes, 512 MiB body/source/projection bytes and
+64 MiB Catalog bytes. `PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES` limits the full
+typed discard receipt to 8 MiB. Diff bytes are charged before append under a
+tighter sub-budget; the complete result is encoded and checked before publication,
+with 32 KiB reserved for later bounded diagnostics. Nothing is truncated. A candidate
+whose bodies fit the source budget but whose complete Diff/result exceeds 8 MiB
+fails BudgetExceeded without changing Head or author state. Budget, source,
+reference, domain or current-invariant failure rejects before publication.
+
+A real successful discard confirms its own exact formal publication before
+installing the candidate, clears the entire author Undo/Redo branch and creates
+a fresh edit-session epoch. `ProjectSessionDiscardResult` returns the original
+command plus exact `from`/`to` cursors. A fully published no-op returns Validated
+and preserves cursor, history and epoch. Old contexts/prepared plans remain stale
+after a real discard; clients must make a new authorized read for later commands.
+The new `to` epoch identity is frozen before publication for this exact receipt
+preflight and is installed only on confirmed success. The first cleanup diagnostic
+is bounded to 2 KiB across reconciliation, preserving the reserved receipt space.
+
+An uncertain discard keeps the original SaveFlight, frozen request, old/new Head
+and author binding rooted. `reconcile_discard_all_session_edits` requires that
+existing original request identity; it cannot start a new discard or republish.
+Exact confirmed new Head permits installing the same candidate; exact confirmed
+old Head returns the original failure without publishing again. A third Head,
+damaged journal or unknown outcome keeps the Session and blocks safe retirement.
+The current project view grant also protects project name, main and Settings
+before/after fields at freeze, preparation and post-Head installation. If Head is
+already known Published but a post-publication source, current permission
+or configuration check prevents installation, Core returns RecoveryRequired and
+retains that original flight; it cannot describe the known publication as NotApplied.
+The same-flight reconciliation claim allows one original worker only. While that
+worker is active, `save_in_flight` and `publication_uncertain` are both true; dropping
+the claim restores Uncertain and never starts another publication.
+This guard preserves uncertainty; Hosts must still consume every already handed-off
+operation instead of using Drop as cancellation.
+
+This is the C4b Core contract; app integration, tests, runtime evidence and limits
+are tracked separately in [C4b evidence](../../docs/development/cell-editor-cli-c4b-evidence.md).
+Compilation or source registration alone is not GUI, browser or recovery acceptance.
+
 ## Recovery and read-only reconciliation
 
 `flush_session_recovery` acknowledges only its frozen recovery prefix.

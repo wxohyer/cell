@@ -59,7 +59,7 @@ fn code_exit_code(code: &str) -> u8 {
         }
         "permission_denied" | "read_only" | "authentication_required" | "access_denied" => DENIED,
         "revision_conflict" | "conflict" | "path_conflict" | "lease_busy" | "external_conflict"
-        | "external_change" => CONFLICT,
+        | "external_change" | "unpublished_state" => CONFLICT,
         "unsupported" | "unavailable_in_stage" => UNSUPPORTED,
         "transport"
         | "storage_unavailable"
@@ -144,6 +144,14 @@ fn result_exit_code(value: &Value) -> u8 {
         })
     {
         return UNDETERMINED;
+    }
+    // The Core outcome can be certain while its full wire body/Diff could not be
+    // delivered. Preserve that proof, but do not report a complete success or
+    // invent execution uncertainty that would encourage replaying the write.
+    if result.get("result_body_omitted").and_then(Value::as_bool) == Some(true)
+        || result.get("wire_error").and_then(Value::as_str) == Some("result_body_unavailable")
+    {
+        return FAILURE;
     }
     match result.get("status").and_then(Value::as_str) {
         Some("rejected" | "failed" | "cancelled") => result

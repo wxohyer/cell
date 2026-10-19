@@ -515,3 +515,272 @@ fn headless_invalid_input_precedes_any_selection() {
     assert!(fake.sessions_selected.is_empty());
     assert!(fake.requests.is_empty());
 }
+
+fn original_context() -> Value {
+    checked_apply()["expected_context"].clone()
+}
+
+fn selected_recovery_candidate() -> Value {
+    let head = db::BlobId::for_bytes(b"observed-published-head");
+    let raw_session = "01a13a2a-0917-75e0-9d36-729bae92ca15";
+    json!({
+        "session": format!("projectedit:{raw_session}"),
+        "base_head": head,
+        "paths": [format!("project://.cell/recovery/{raw_session}/{}/1-2.rec", head.hex())],
+        "first_seq": 1,
+        "last_seq": 2,
+        "trailing_bytes": 0,
+        "base_matches_current_head": true,
+    })
+}
+
+#[test]
+fn lifecycle_and_recovery_writes_reuse_exact_checked_requests_without_refreshing() {
+    for (words, method, body) in [
+        (
+            vec!["project", "save-settings"],
+            "save_settings",
+            json!({"expected_revision": 0}),
+        ),
+        (
+            vec!["session", "discard"],
+            "discard_all",
+            json!({"expected_revision": 0}),
+        ),
+        (
+            vec!["session", "close"],
+            "session_close",
+            json!({"expected_revision": 0}),
+        ),
+        (
+            vec!["recovery", "restore"],
+            "recovery_restore",
+            json!({"candidate": selected_recovery_candidate()}),
+        ),
+        (
+            vec!["recovery", "reconcile"],
+            "recovery_reconcile",
+            json!({"operation": "original-restore"}),
+        ),
+    ] {
+        let mut input = body.clone();
+        input["expected_context"] = original_context();
+        let mut request = body;
+        request["method"] = json!(method);
+        let expected =
+            json!({"method":"checked", "expected_context":original_context(), "request":request});
+        let mut fake = Fake::new(
+            json!({"strict_author_context":true,"checked_request_method":"checked"}),
+            Err(BridgeError::new(
+                "unexpected",
+                "terminal result must not wait",
+            )),
+        );
+        // Close is terminal in the initial reply, so shutdown cannot strand a
+        // CLI-generated follow-up wait on an endpoint that has already closed.
+        fake.replies.push_back(Ok(json!({"operation":"new-request-operation","receipt":{"state":"completed","result":{"status":"accepted_in_session"}}})));
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let mut args = vec!["--session", "exact-startup"];
+        args.extend(words);
+        let outcome = run_with_transport(parsed(&args), &mut bytes.as_slice(), &mut fake);
+        assert_eq!(outcome.exit_code, 0, "{args:?}: {}", outcome.value);
+        assert_eq!(
+            fake.requests,
+            vec![json!({"method":"capabilities"}), expected]
+        );
+        assert_eq!(fake.selections, 0);
+        assert_eq!(fake.sessions_selected, ["exact-startup"]);
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn status_and_recovery_candidates_are_reads_without_capability_or_author_side_effects() {
+    for (words, method) in [
+        (["session", "status"], "session_status"),
+        (["recovery", "list"], "recovery_candidates"),
+    ] {
+        let payload = json!({"context":original_context(), "observed":"unchanged"});
+        let mut fake = Fake::new(payload.clone(), Ok(json!({})));
+        let outcome = run_with_transport(parsed(&words), &mut &b""[..], &mut fake);
+        assert_eq!(outcome.exit_code, 0);
+        assert_eq!(outcome.value, payload);
+        assert_eq!(fake.requests, vec![json!({"method":method})]);
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn reconciliation_waits_its_new_receipt_without_replaying_the_original_restore() {
+    let mut fake = Fake::new(
+        json!({"strict_author_context":true,"checked_request_method":"checked"}),
+        Ok(
+            json!({"operation":"reconcile-operation","receipt":{"state":"completed","result":{"reconciled_operation":"original-restore"}}}),
+        ),
+    );
+    fake.replies.push_back(Ok(
+        json!({"operation":"reconcile-operation","receipt":{"state":"pending"}}),
+    ));
+    let bytes = serde_json::to_vec(
+        &json!({"expected_context":original_context(), "operation":"original-restore"}),
+    )
+    .unwrap();
+    let outcome = run_with_transport(
+        parsed(&["--session", "exact-startup", "recovery", "reconcile"]),
+        &mut bytes.as_slice(),
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 0, "{}", outcome.value);
+    assert_eq!(outcome.value["operation"], "reconcile-operation");
+    assert_eq!(
+        outcome.value["receipt"]["result"]["reconciled_operation"],
+        "original-restore"
+    );
+    assert_eq!(fake.waits, vec![("reconcile-operation".into(), 30000)]);
+    assert_eq!(fake.requests.len(), 2);
+    assert_eq!(fake.requests[1]["request"]["operation"], "original-restore");
+    assert_eq!(fake.requests[1]["expected_context"], original_context());
+}
+
+#[test]
+fn reconciliation_transport_loss_retains_original_operation_without_replay() {
+    for fail_selection in [false, true] {
+        let mut fake = Fake::new(
+            json!({"strict_author_context":true,"checked_request_method":"checked"}),
+            Err(BridgeError::new("unexpected", "must not wait")),
+        );
+        fake.replies
+            .push_back(Err(BridgeError::new("transport", "lost reconcile reply")));
+        let bytes = serde_json::to_vec(
+            &json!({"expected_context":original_context(), "operation":"original-restore"}),
+        )
+        .unwrap();
+        let session = if fail_selection {
+            "missing"
+        } else {
+            "exact-startup"
+        };
+        let outcome = run_with_transport(
+            parsed(&["--session", session, "recovery", "reconcile"]),
+            &mut bytes.as_slice(),
+            &mut fake,
+        );
+        assert_eq!(outcome.exit_code, 7, "{}", outcome.value);
+        assert_eq!(outcome.value["error"]["operation"], "original-restore");
+        assert_eq!(fake.requests.len(), if fail_selection { 0 } else { 2 });
+        assert!(fake.waits.is_empty());
+    }
+}
+
+#[test]
+fn c4b_inputs_never_enable_writes_or_queries_for_a_c3_project() {
+    for input in [
+        json!({"method":"session_status"}),
+        json!({"method":"recovery_candidates"}),
+        json!({"method":"checked","expected_context":original_context(),"request":{"method":"save_settings","expected_revision":0}}),
+        json!({"method":"checked","expected_context":original_context(),"request":{"method":"discard_all","expected_revision":0}}),
+        json!({"method":"checked","expected_context":original_context(),"request":{"method":"session_close","expected_revision":0}}),
+        json!({"method":"checked","expected_context":original_context(),"request":{"method":"recovery_restore","candidate":selected_recovery_candidate()}}),
+        json!({"method":"checked","expected_context":original_context(),"request":{"method":"recovery_reconcile","operation":"original-restore"}}),
+    ] {
+        let mut fake = Fake::new(json!({}), Ok(json!({})));
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let outcome = run_with_transport(
+            parsed(&["--project", "missing.cell", "request"]),
+            &mut bytes.as_slice(),
+            &mut fake,
+        );
+        assert_eq!(outcome.exit_code, 5, "{input}: {}", outcome.value);
+        assert_eq!(fake.selections, 0);
+        assert!(fake.sessions_selected.is_empty());
+        assert!(fake.requests.is_empty());
+    }
+}
+
+#[test]
+fn explicit_close_unsaved_refusal_is_conflict_while_unknown_keeps_its_operation() {
+    for (code, expected) in [
+        ("unpublished_state", 4),
+        ("unknown", 7),
+        ("recovery_required", 7),
+    ] {
+        let error = BridgeError::new(code, "original close refused")
+            .with_operation("close-operation".into());
+        for reply in [
+            Err(error.clone()),
+            Ok(json!({"operation":"close-operation","receipt":{"state":"failed","error":error}})),
+            Ok(
+                json!({"operation":"close-operation","receipt":{"state":"acknowledged","summary":{"state":"failed","code":code}}}),
+            ),
+        ] {
+            let mut fake = Fake::new(
+                json!({"strict_author_context":true,"checked_request_method":"checked"}),
+                Err(BridgeError::new(
+                    "unexpected",
+                    "refusal must not trigger waiting or replay",
+                )),
+            );
+            fake.replies.push_back(reply);
+            let input = serde_json::to_vec(
+                &json!({"expected_context":original_context(),"expected_revision":0}),
+            )
+            .unwrap();
+            let outcome = run_with_transport(
+                parsed(&["--session", "exact-startup", "session", "close"]),
+                &mut input.as_slice(),
+                &mut fake,
+            );
+            assert_eq!(outcome.exit_code, expected, "{code}: {}", outcome.value);
+            let observed_operation = outcome
+                .value
+                .get("operation")
+                .or_else(|| outcome.value["error"].get("operation"));
+            assert_eq!(observed_operation, Some(&json!("close-operation")));
+            assert_eq!(fake.requests.len(), 2);
+            assert_eq!(fake.requests[1]["request"]["method"], "session_close");
+            assert!(fake.waits.is_empty());
+        }
+    }
+}
+
+#[test]
+fn known_core_outcome_with_omitted_diff_is_delivery_failure_and_is_never_replayed() {
+    let proof = json!({
+        "status":"applied", "revision":4, "command_id":"original-command",
+        "known_core_outcome":true, "result_body_omitted":true,
+        "complete_diff":false, "retry_safe":false,
+        "wire_error":"result_body_unavailable",
+    });
+    for payload in [
+        proof.clone(),
+        json!({"command":proof}),
+        json!({"operation":"original-operation","receipt":{"state":"completed","result":proof}}),
+        json!({"operation":"original-operation","receipt":{"state":"acknowledged","summary":{"state":"completed","command":proof}}}),
+    ] {
+        let mut fake = Fake::new(
+            payload.clone(),
+            Err(BridgeError::new(
+                "unexpected",
+                "known result is not Pending",
+            )),
+        );
+        let outcome = run_with_transport(parsed(&["project", "info"]), &mut &b""[..], &mut fake);
+        assert_eq!(outcome.exit_code, 1, "{}", outcome.value);
+        assert_eq!(
+            outcome.value, payload,
+            "certain typed Core proof must remain unchanged"
+        );
+        assert_eq!(fake.requests.len(), 1);
+        assert!(fake.waits.is_empty());
+    }
+    let mut uncertain = proof;
+    uncertain["status"] = json!("rejected");
+    uncertain["diagnostics"] =
+        json!([{"code":"recovery_required","message":"original publication outcome is uncertain"}]);
+    assert_eq!(
+        cell_editor_cli::output::classify(
+            &json!({"operation":"original-operation","receipt":{"state":"completed","result":uncertain}})
+        ),
+        7
+    );
+}

@@ -6,6 +6,7 @@ use db::{ProjectId, ResourceCatalog};
 
 pub(crate) const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.view",
+    "project.session.discard",
     "project.settings.edit",
     "asset.view",
     "project.resource.reconcile",

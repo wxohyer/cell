@@ -63,6 +63,9 @@ pub enum ProjectChange {
     CheckpointCreated {
         checkpoint: ProjectCheckpointId,
     },
+    CheckpointRemoved {
+        checkpoint: ProjectCheckpointId,
+    },
     SessionStateChanged {
         before: ProjectSessionState,
         after: ProjectSessionState,

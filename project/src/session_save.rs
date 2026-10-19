@@ -15,6 +15,12 @@ mod document_save_tests;
 #[path = "session_save_review.rs"]
 mod review;
 pub use review::ProjectPreparedSessionSave;
+#[path = "session_lifecycle.rs"]
+mod lifecycle;
+pub use lifecycle::{
+    PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES, ProjectSessionDiscardResult,
+    ProjectSessionLifecycleStatus,
+};
 
 /// Publication scope is explicit; Settings is never represented by asset=None.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +93,8 @@ enum SavePhase {
     Preparing,
     Publishing,
     Uncertain,
+    // Original uncertain request exclusively claimed; never a new publication.
+    Reconciling,
     Complete,
 }
 struct SaveFlight {
@@ -128,6 +136,7 @@ impl IdGenerator for ReservedIds {
 
 struct FrozenAuthor {
     history_policy: crate::ProjectSessionSaveHistory,
+    last_publication: Option<crate::ProjectPublicationReceipt>,
     state: ProjectResourceState,
     published: ProjectResourceState,
     revision: ProjectRevision,
@@ -165,6 +174,7 @@ struct PreparedSessionSave {
     history: OperationHistory<ProjectChangeSet>,
     checkpoint: ProjectChangeSet,
     settings_only: bool,
+    discard: Option<lifecycle::DiscardPublication>,
     saved_through: u64,
     accepted_ids: std::collections::BTreeSet<crate::ProjectCommandId>,
 }
@@ -179,7 +189,7 @@ impl Drop for FrozenSessionSave {
                     "frozen save abandoned before publication",
                 )));
                 flight.phase = SavePhase::Complete;
-            } else if flight.phase == SavePhase::Publishing {
+            } else if matches!(flight.phase, SavePhase::Publishing | SavePhase::Reconciling) {
                 flight.phase = SavePhase::Uncertain;
             }
         }
@@ -228,7 +238,7 @@ impl FrozenSessionSave {
                 access_mode: ProjectAccessMode::Writable,
                 recovery_required: false,
                 domain_adapters: author.adapters,
-                last_publication: None,
+                last_publication: author.last_publication,
                 imports: Default::default(),
                 prepared_outcomes: Default::default(),
                 prepared_publication_fault: None,
@@ -264,6 +274,24 @@ impl FrozenSessionSave {
         session: ProjectEditSessionId,
         prepared: &PreparedSessionSave,
     ) {
+        if let Some(discard) = &prepared.discard {
+            let result = lifecycle::publish_discard(storage, discard).await;
+            match result {
+                Ok(receipt) => {
+                    self.cleanup(storage, session).await;
+                    self.set_outcome(Ok(receipt), false);
+                }
+                Err(error) => {
+                    let uncertain = matches!(
+                        error,
+                        crate::ProjectCommitError::PublishIncomplete { .. }
+                            | crate::ProjectCommitError::RecoveryRequired { .. }
+                    );
+                    self.set_outcome(Err(persistence_error(error.into())), uncertain);
+                }
+            }
+            return;
+        }
         let retained = if prepared.settings_only {
             let mut author = prepared.author.clone();
             author.catalog.project_manifest_hash = prepared.candidate.catalog.project_manifest_hash;
@@ -334,14 +362,29 @@ impl FrozenSessionSave {
         if let Err(error) =
             crate::session_recovery::discard_published_segments(storage, session).await
         {
-            self.flight
-                .lock()
-                .expect("save flight lock")
-                .diagnostics
-                .push(ProjectDiagnostic::new(
+            let mut flight = self.flight.lock().expect("save flight lock");
+            let discard = matches!(
+                flight.request.command,
+                ProjectCommand::DiscardAllSessionEdits
+            );
+            // Discard's complete preflight reserves one bounded diagnostic. Keep
+            // its first cleanup failure across repeated original reconciliations.
+            if !discard || flight.diagnostics.is_empty() {
+                let mut message =
+                    format!("save published; stale recovery segment cleanup failed: {error}");
+                if discard && message.len() > 2048 {
+                    let mut cut = 1980;
+                    while !message.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    message.truncate(cut);
+                    message.push_str(" [cleanup diagnostic exceeded display budget]");
+                }
+                flight.diagnostics.push(ProjectDiagnostic::new(
                     ProjectErrorCode::OperationFailed,
-                    format!("save published; stale recovery segment cleanup failed: {error}"),
+                    message,
                 ));
+            }
         }
     }
 
@@ -365,7 +408,7 @@ impl FrozenSessionSave {
             if flight.phase == SavePhase::Complete {
                 return;
             }
-            flight.phase = SavePhase::Publishing;
+            flight.phase = SavePhase::Reconciling;
             flight.prepared.clone()
         };
         let Some(prepared) = prepared else {
@@ -382,6 +425,9 @@ impl FrozenSessionSave {
         let result = async {
             recover_resource_state(storage).await.map_err(|e| persistence_error(e.into()))?;
             let stored = crate::managed::load(storage).await.map_err(|e| persistence_error(e.into()))?;
+            if let Some(discard) = &prepared.discard {
+                return lifecycle::reconcile_discard(storage, discard, &mut old_confirmed).await;
+            }
             if stored.revision == prepared.next_revision && (stored.published_state.as_ref().unwrap_or(&stored.state) == &prepared.candidate) {
                 // Build an acknowledgement from the actual Head image, not a guessed receipt.
                 let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
@@ -600,7 +646,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .is_some_and(|flight| {
                 matches!(
                     flight.lock().expect("save flight lock").phase,
-                    SavePhase::Complete | SavePhase::Uncertain
+                    SavePhase::Complete | SavePhase::Uncertain | SavePhase::Reconciling
+                )
+            })
+    }
+
+    pub(super) fn session_discard_pending(&self) -> bool {
+        saves()
+            .lock()
+            .expect("save registry lock")
+            .get(&self.edit_session)
+            .is_some_and(|f| {
+                matches!(
+                    f.lock().expect("save flight lock").request.command,
+                    ProjectCommand::DiscardAllSessionEdits
                 )
             })
     }
@@ -613,9 +672,29 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .is_some_and(|flight| {
                 matches!(
                     flight.lock().expect("save flight lock").phase,
-                    SavePhase::Preparing | SavePhase::Publishing
+                    SavePhase::Preparing | SavePhase::Publishing | SavePhase::Reconciling
                 )
             })
+    }
+
+    pub(super) fn reject_archived_only_save(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<(), ProjectCommandError> {
+        if matches!(request.command, ProjectCommand::SaveAll)
+            && self.has_dirty_author_copies()
+            && !self.state.working_copies.values().any(|c| c.dirty)
+            && self
+                .published_state
+                .as_ref()
+                .is_none_or(|saved| *saved == self.state)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "retired dirty author bodies require explicit project discard or restore and save; project save does not commit retired documents",
+            ));
+        }
+        Ok(())
     }
 
     /// Short memory-only freeze. None preserves the existing nonmemory SaveAll path.
@@ -651,7 +730,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         if !matches!(
             request.command,
-            ProjectCommand::SaveAll | ProjectCommand::CommitWorkingCopy { .. }
+            ProjectCommand::SaveAll
+                | ProjectCommand::CommitWorkingCopy { .. }
+                | ProjectCommand::DiscardAllSessionEdits
         ) || request.dry_run
         {
             return Err(fail(
@@ -662,10 +743,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             ));
         }
-        let mut registry = saves().lock().expect("save registry lock");
+        let registry = saves().lock().expect("save registry lock");
         if let Some(flight) = registry.get(&self.edit_session) {
             let mut pending = flight.lock().expect("save flight lock");
-            if matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing) {
+            if matches!(
+                pending.phase,
+                SavePhase::Preparing | SavePhase::Publishing | SavePhase::Reconciling
+            ) {
                 return Err(fail(
                     self,
                     ProjectCommandError::new(
@@ -688,7 +772,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             // A finished outcome may still need installation if its host future was dropped.
             if pending.phase == SavePhase::Uncertain {
-                pending.phase = SavePhase::Uncertain;
+                pending.phase = SavePhase::Reconciling;
             }
             return Ok(Some(FrozenSessionSave {
                 author: None,
@@ -697,6 +781,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 reviewed_ready: false,
             }));
         }
+        drop(registry);
         if expected != self.edit_cursor() {
             return Err(fail(
                 self,
@@ -707,6 +792,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         self.validate_request(request)
+            .map_err(|error| fail(self, error))?;
+        self.reject_archived_only_save(request)
             .map_err(|error| fail(self, error))?;
         if let ProjectCommand::CommitWorkingCopy { asset, .. } = request.command {
             crate::external_plan::authorize(
@@ -740,7 +827,34 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 }));
             }
         }
-        if self.published_state.is_none() {
+        if matches!(request.command, ProjectCommand::DiscardAllSessionEdits) {
+            self.authorize(&request.principal, "project.session.discard")
+                .map_err(|e| fail(self, e))?;
+            self.authorize(&request.principal, "project.view")
+                .map_err(|e| fail(self, e))?;
+            if request.label.len() > 4096 || request.merge_key.is_some() {
+                return Err(fail(
+                    self,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "discard requires a bounded unmerged request",
+                    ),
+                ));
+            }
+            if !self.recovery_required
+                && !self.has_unpublished_edits()
+                && !self.has_dirty_author_copies()
+                && self.saved_through_seq == self.edit_seq
+            {
+                return Err(Box::new(ProjectSessionSaveResult {
+                    command: self.validated(request),
+                    saved_through: expected,
+                }));
+            }
+        }
+        if self.published_state.is_none()
+            && !matches!(request.command, ProjectCommand::DiscardAllSessionEdits)
+        {
             if history_policy == crate::ProjectSessionSaveHistory::Preserve {
                 return Err(Box::new(ProjectSessionSaveResult {
                     command: self.validated(request),
@@ -752,6 +866,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             return Ok(None);
         }
+        let mut registry = saves().lock().expect("save registry lock");
         if registry.len() >= MAX_SAVE_FLIGHTS {
             return Err(fail(
                 self,
@@ -784,12 +899,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.review_allocation_epoch = allocation_epoch;
         let author = FrozenAuthor {
             history_policy,
+            last_publication: self.last_publication.clone(),
             state: self.state.clone(),
-            published: self
-                .published_state
-                .as_ref()
-                .expect("memory baseline")
-                .clone(),
+            published: self.published_state.as_ref().unwrap_or(&self.state).clone(),
             revision: self.revision,
             epoch: self.state_epoch,
             policies: self.entrypoint_policies.clone(),
@@ -915,7 +1027,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             let mut author = self.state.clone();
             author.catalog.project_manifest_hash = candidate.catalog.project_manifest_hash;
             author.catalog.updated_at = candidate.catalog.updated_at;
-            if author == candidate && !author.working_copies.values().any(|c| c.dirty) {
+            if author == candidate && !author.has_dirty_author_copies() {
                 self.edit_seq
             } else {
                 self.saved_through_seq
@@ -932,6 +1044,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: self.history.clone(),
             checkpoint,
             settings_only: true,
+            discard: None,
             saved_through,
             accepted_ids: self.accepted_edit_ids.clone(),
         })
@@ -1038,6 +1151,86 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             Ok(receipt) => receipt,
         };
         let prepared = prepared.expect("successful publication has a frozen candidate");
+        if let Some(discard) = &prepared.discard {
+            let authorization = self
+                .authorize(&request.principal, "project.session.discard")
+                .and_then(|()| {
+                    self.authorize(&request.principal, "project.view")?;
+                    for asset in prepared
+                        .author
+                        .catalog
+                        .assets
+                        .keys()
+                        .chain(prepared.candidate.catalog.assets.keys())
+                        .chain(prepared.author.catalog.retired_assets.keys())
+                        .chain(prepared.candidate.catalog.retired_assets.keys())
+                        .chain(prepared.evidence.assets.iter())
+                    {
+                        crate::external_plan::authorize(
+                            &self.state,
+                            &request.principal,
+                            "asset.view",
+                            Some(*asset),
+                        )?;
+                    }
+                    Ok(())
+                });
+            if let Err(error) = authorization {
+                self.recovery_required = true;
+                return self.save_failure(&request, ProjectCommandError::new(
+                    ProjectErrorCode::RecoveryRequired,
+                    format!("discard Head is published but current authorization prevents installation ({:?}); original request retained", error.code),
+                ));
+            }
+            if self.revision != prepared.revision
+                || self.edit_cursor() != cursor
+                || self.state_epoch != discard.epoch
+                || self.entrypoint_policy_generation != discard.policy_generation
+                || self.domain_adapters.len() != discard.adapter_count
+                || !tail.is_empty()
+            {
+                self.recovery_required = true;
+                return self.save_failure(
+                    &request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "discard original authority changed before installation",
+                    ),
+                );
+            }
+            self.install_state(prepared.candidate.clone(), prepared.next_revision);
+            self.last_publication = Some(receipt);
+            self.history.clear();
+            self.published_state = None;
+            self.edit_session = discard.next_cursor.session;
+            self.edit_seq = 0;
+            self.saved_through_seq = 0;
+            self.recovery_synced_seq = 0;
+            self.recovery_log = None;
+            self.recovery_pending.clear();
+            self.recovery_disabled = false;
+            self.recovery_restore_source = None;
+            self.edit_receipts.clear();
+            self.edit_receipt_order.clear();
+            self.accepted_edit_ids.clear();
+            self.recovery_required = false;
+            save_aliases()
+                .lock()
+                .expect("save alias lock")
+                .remove(&cursor.session);
+            let mut command = self.applied(
+                &request,
+                prepared.next_revision,
+                prepared.forward.clone(),
+                self.history_state(),
+            );
+            command.diagnostics.extend(diagnostics);
+            release();
+            return ProjectSessionSaveResult {
+                command,
+                saved_through: self.edit_cursor(),
+            };
+        }
         if self.revision == prepared.next_revision
             && self.saved_through_seq == prepared.saved_through
         {
@@ -1085,7 +1278,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.last_publication = Some(receipt.clone());
         self.published_state = ((prepared.settings_only && self.state != prepared.candidate)
             || !tail.is_empty()
-            || self.state.working_copies.values().any(|copy| copy.dirty))
+            || self.has_dirty_author_copies())
         .then(|| prepared.candidate.clone());
         self.saved_through_seq = prepared.saved_through;
         record_save_alias(
@@ -1145,6 +1338,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {
+        if matches!(request.command, ProjectCommand::DiscardAllSessionEdits) {
+            return self.prepare_discard_candidate(request).await;
+        }
         if matches!(request.command, ProjectCommand::SaveSettings) {
             return self.prepare_settings_save_candidate(request).await;
         }
@@ -1265,6 +1461,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history,
             checkpoint,
             settings_only: false,
+            discard: None,
             saved_through: self.edit_seq,
             accepted_ids: self.accepted_edit_ids.clone(),
         })

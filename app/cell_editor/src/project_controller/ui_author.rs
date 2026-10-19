@@ -1907,6 +1907,13 @@ impl ProjectController {
             ..Default::default()
         };
     }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn retire_session_ui_projection(&mut self) {
+        self.invalidate_ui_snapshot();
+        self.ui_author.snapshot = None;
+        // pending/resource_pending/resource_receipt belong to original writes,
+        // and their late definite outcomes must still be consumed normally.
+    }
     pub(super) fn invalidate_ui_snapshot(&mut self) {
         #[cfg(feature = "memory-authoring-test")]
         {

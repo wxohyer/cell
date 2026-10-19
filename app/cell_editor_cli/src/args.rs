@@ -16,6 +16,12 @@ Commands:
   instances                  List running GUI Editor instances
   session list               List running headless author sessions
   session serve              Serve --project PATH --write in the foreground
+  session status             Read accepted, recovery-synced and saved prefixes
+  session close              Request checked, fully-published session shutdown (JSON input)
+  session discard            Explicitly discard all unpublished author state (JSON input)
+  recovery list              List validated recovery choices and diagnostics
+  recovery restore           Restore one explicitly selected recovery choice (JSON input)
+  recovery reconcile         Reconcile an original uncertain save/discard/restore (JSON input)
   attach                     Inspect the selected connection
   project info               Read current project state
   capabilities               Discover the selected Host's capabilities
@@ -29,6 +35,7 @@ Commands:
   command prepare            Prepare a checked project command (JSON input)
   command apply [HANDLE]     Apply an opaque plan with its original context (JSON input)
   project save               Save through the selected session (JSON input)
+  project save-settings      Save only project settings through the session (JSON input)
   document save              Save one document through the session (JSON input)
   history undo               Undo through the selected session (JSON input)
   history redo               Redo through the selected session (JSON input)
@@ -63,7 +70,18 @@ Serve stdout is lifecycle JSONL with --json: session_started (session metadata),
 session_close_refused (error, continues serving), session_stopped (clean release).
 Each event uses the normal cell.automation_cli_reply envelope.
 --session requires an exact ID from session list/startup output; GUI discovery never
-selects a headless Host. Batch, recovery/discard, preview perform and MCP are unavailable.
+selects a headless Host. Batch, preview perform and MCP are unavailable.
+Session close/discard and settings save require the complete original
+expected_context and expected_revision. Recovery restore/reconcile require the
+complete original expected_context and explicit candidate/original operation. Discard is project-wide: unpublished
+state and author Undo/Redo are retired under a new author epoch. Recovery restore
+requires the explicitly selected identity returned by recovery list; the CLI never
+chooses a newest candidate or refreshes a stale baseline. Close never implies
+save or discard; an unresolved result leaves the original service available.
+Recovery reconcile targets the exact original uncertain save/discard/restore
+operation with its unchanged context, receives its own operation receipt, and
+reports reconciled_operation. After a lost connection, observe the known original
+operation IDs; never replay the original write to resolve uncertainty.
 Connected authoring commands
 require the original query context and a Host declaring strict_author_context.
 Prepare/save/history retain the original expected_revision field. Apply takes
@@ -107,6 +125,12 @@ pub enum Command {
     Instances,
     SessionList,
     SessionServe,
+    SessionStatus,
+    SessionClose,
+    SessionDiscard,
+    RecoveryList,
+    RecoveryRestore,
+    RecoveryReconcile,
     Attach,
     ProjectInfo,
     Capabilities,
@@ -117,6 +141,7 @@ pub enum Command {
     CommandPrepare,
     CommandApply { prepared: Option<String> },
     ProjectSave,
+    ProjectSaveSettings,
     DocumentSave,
     HistoryUndo,
     HistoryRedo,
@@ -137,6 +162,11 @@ impl Command {
                 | Self::CommandPrepare
                 | Self::CommandApply { .. }
                 | Self::ProjectSave
+                | Self::ProjectSaveSettings
+                | Self::SessionClose
+                | Self::SessionDiscard
+                | Self::RecoveryRestore
+                | Self::RecoveryReconcile
                 | Self::DocumentSave
                 | Self::HistoryUndo
                 | Self::HistoryRedo
@@ -446,6 +476,12 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,
+        ["session", "status"] => Command::SessionStatus,
+        ["session", "close"] => Command::SessionClose,
+        ["session", "discard"] => Command::SessionDiscard,
+        ["recovery", "list"] => Command::RecoveryList,
+        ["recovery", "restore"] => Command::RecoveryRestore,
+        ["recovery", "reconcile"] => Command::RecoveryReconcile,
         ["attach"] => Command::Attach,
         ["project", "info"] => Command::ProjectInfo,
         ["capabilities"] => Command::Capabilities,
@@ -466,6 +502,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
             prepared: Some((*prepared).to_owned()),
         },
         ["project", "save"] => Command::ProjectSave,
+        ["project", "save-settings"] => Command::ProjectSaveSettings,
         ["document", "save"] => Command::DocumentSave,
         ["history", "undo"] => Command::HistoryUndo,
         ["history", "redo"] => Command::HistoryRedo,
@@ -709,6 +746,52 @@ mod tests {
             }
         );
         assert!(parsed.no_wait);
+    }
+
+    #[test]
+    fn lifecycle_and_recovery_syntax_keep_read_and_checked_input_boundaries() {
+        for (words, expected, input) in [
+            (vec!["session", "status"], Command::SessionStatus, false),
+            (vec!["recovery", "list"], Command::RecoveryList, false),
+            (vec!["session", "close"], Command::SessionClose, true),
+            (vec!["session", "discard"], Command::SessionDiscard, true),
+            (
+                vec!["project", "save-settings"],
+                Command::ProjectSaveSettings,
+                true,
+            ),
+            (vec!["recovery", "restore"], Command::RecoveryRestore, true),
+            (
+                vec!["recovery", "reconcile"],
+                Command::RecoveryReconcile,
+                true,
+            ),
+        ] {
+            let parsed = arguments(&words).unwrap();
+            assert_eq!(parsed.command, expected);
+            assert_eq!(parsed.command.accepts_input(), input);
+            let mut with_input = words.clone();
+            with_input.extend(["--file", "-", "--no-wait"]);
+            if input {
+                let parsed = arguments(&with_input).unwrap();
+                assert!(parsed.no_wait);
+            } else {
+                assert_eq!(
+                    arguments(&with_input).unwrap_err().kind,
+                    ParseErrorKind::InvalidArguments
+                );
+            }
+        }
+        for input in [
+            vec!["recovery", "restore", "newest"],
+            vec!["recovery", "restore", "--latest"],
+            vec!["session", "close", "--discard"],
+            vec!["session", "close", "--save"],
+            vec!["session", "discard", "--force"],
+            vec!["recovery", "list", "--no-wait"],
+        ] {
+            assert!(arguments(&input).is_err(), "{input:?}");
+        }
     }
 
     #[test]

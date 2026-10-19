@@ -120,7 +120,7 @@ impl HeadlessHost {
         let writable = session
             .access_mode()
             .is_ok_and(|mode| mode == ProjectAccessMode::Writable);
-        let gate = if self.close_requested || self.recovery.source_operation_in_flight(&session) {
+        let gate = if self.close_requested || self.recovery.has_pending_io() {
             AdmissionGate::Pending
         } else {
             AdmissionGate::Ready
@@ -140,6 +140,7 @@ impl HeadlessHost {
         state["observation_kind"] = json!("headless_session_state");
         state["author_state_source"] = json!("document.query");
         state["write_enabled"] = json!(writable && !self.close_requested);
+        let mut close_intent = false;
         self.automation.pump(
             HostContext {
                 session: Some(session),
@@ -156,14 +157,26 @@ impl HeadlessHost {
                 runtime_access: None,
                 authorize: &authorize,
             },
-            &mut |_| {
+            &mut |intent| {
+                if matches!(intent, crate::automation::ViewIntent::SessionClose) {
+                    close_intent = true;
+                    return Ok(json!({"close_requested":true}));
+                }
                 Err(BridgeError::unsupported(
                     "this operation requires a GUI/runtime Host",
                 ))
             },
         );
+        if close_intent {
+            self.request_close();
+        }
         self.consume_completed_results();
-        let warning = self.recovery.tick(Some(project));
+        let warning =
+            if self.automation.is_mutating() || self.automation.has_unresolved_project_results() {
+                None
+            } else {
+                self.recovery.tick(Some(project))
+            };
         if let Some(error) = self.receipt_error.clone() {
             return Err(error);
         }
@@ -192,6 +205,30 @@ impl HeadlessHost {
                 CompletedProjectOutcome::SessionEdit(edit) => {
                     self.recovery
                         .accepted(completed.project, completed.source, &edit);
+                }
+                CompletedProjectOutcome::SessionDiscard(discard) => {
+                    if discard.command.status == ProjectCommandStatus::Applied {
+                        if let Err(message) =
+                            self.recovery
+                                .discarded(completed.project, &completed.source, &discard)
+                        {
+                            self.receipt_error =
+                                Some(BridgeError::new("recovery_required", message));
+                        }
+                    }
+                }
+                CompletedProjectOutcome::SessionRecovery {
+                    report,
+                    expected_cursor,
+                } => {
+                    if let Err(message) = self.recovery.restored_exact(
+                        completed.project,
+                        completed.source,
+                        &report,
+                        expected_cursor,
+                    ) {
+                        self.receipt_error = Some(BridgeError::new("recovery_required", message));
+                    }
                 }
                 CompletedProjectOutcome::SessionSave(save) => {
                     if save.command.status == ProjectCommandStatus::Applied {
@@ -265,7 +302,14 @@ impl HeadlessHost {
 fn supported_operation(operation: &str) -> bool {
     matches!(
         operation,
-        "project.catalog"
+        "session.status"
+            | "recovery.candidates"
+            | "project.save_settings"
+            | "session.discard"
+            | "session.close"
+            | "recovery.restore"
+            | "recovery.reconcile"
+            | "project.catalog"
             | "document.query"
             | "capabilities.discover"
             | "project.entrypoint"
@@ -298,8 +342,32 @@ mod tests {
     };
     use std::time::{Duration, Instant};
 
+    struct HeadlessTestTransport {
+        inner: InProcessTransport,
+        instance: Instance,
+    }
+    impl crate::automation::transport::AutomationTransport for HeadlessTestTransport {
+        fn instance(&self) -> &Instance {
+            &self.instance
+        }
+        fn try_recv(
+            &mut self,
+        ) -> Result<crate::automation::transport::Incoming, std::sync::mpsc::TryRecvError> {
+            crate::automation::transport::AutomationTransport::try_recv(&mut self.inner)
+        }
+        fn set_accepting_requests(&mut self, accepting: bool) {
+            crate::automation::transport::AutomationTransport::set_accepting_requests(
+                &mut self.inner,
+                accepting,
+            );
+        }
+        fn has_pending_requests(&self) -> bool {
+            crate::automation::transport::AutomationTransport::has_pending_requests(&self.inner)
+        }
+    }
+
     fn fixture() -> (tempfile::TempDir, HeadlessHost, InProcessClient) {
-        let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4a/host-tests");
+        let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4b/host-tests");
         std::fs::create_dir_all(root).unwrap();
         let temporary = tempfile::Builder::new()
             .prefix("headless-")
@@ -314,8 +382,19 @@ mod tests {
         }))
         .unwrap();
         let (transport, client) = InProcessTransport::new(Arc::new(|| {}));
-        let host = HeadlessHost::bind(provider, session, path, |_| {
-            Automation::with_transport(transport, Arc::new(|| {}))
+        let host = HeadlessHost::bind(provider, session, path, |project| {
+            let mut instance =
+                crate::automation::transport::AutomationTransport::instance(&transport).clone();
+            instance.host_kind = crate::automation::HostKind::HeadlessSession;
+            instance.project = Some(project);
+            instance.writable = Some(true);
+            Automation::with_transport(
+                HeadlessTestTransport {
+                    inner: transport,
+                    instance,
+                },
+                Arc::new(|| {}),
+            )
         })
         .unwrap();
         (temporary, host, client)
@@ -403,6 +482,201 @@ mod tests {
             expected_context: context.clone(),
             request: Box::new(request),
         }
+    }
+
+    fn status(host: &mut HeadlessHost, client: &InProcessClient, grant: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let started = match send(host, client, Some(grant), Request::SessionStatus) {
+                Ok(value) => value,
+                Err(error) if error.code == "busy" => {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                    continue;
+                }
+                Err(error) => panic!("status failed: {error}"),
+            };
+            let done = finish(host, client, grant, started["operation"].as_str().unwrap());
+            if done["receipt"]["state"] == "failed" && done["receipt"]["error"]["code"] == "busy" {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+                continue;
+            }
+            assert_eq!(done["receipt"]["state"], "completed", "{done}");
+            return done["receipt"]["result"].clone();
+        }
+    }
+
+    fn create_folder(host: &mut HeadlessHost, client: &InProcessClient, grant: &str, name: &str) {
+        let context = authorized_context(host, client, grant);
+        let started = send(
+            host,
+            client,
+            Some(grant),
+            checked(
+                &context,
+                Request::Prepare {
+                    command: ProjectCommand::CreateFolder {
+                        parent: ProjectEntryRef::Project {
+                            id: context.project,
+                        },
+                        name: name.into(),
+                    },
+                    label: "Lifecycle folder".into(),
+                    expected_revision: context.published_revision,
+                },
+            ),
+        )
+        .unwrap();
+        let reviewed = finish(host, client, grant, started["operation"].as_str().unwrap());
+        let prepared = reviewed["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let started = send(
+            host,
+            client,
+            Some(grant),
+            checked(&context, Request::Apply { prepared }),
+        )
+        .unwrap();
+        let done = finish(host, client, grant, started["operation"].as_str().unwrap());
+        assert_eq!(
+            done["receipt"]["result"]["status"], "accepted_in_session",
+            "{done}"
+        );
+    }
+
+    #[test]
+    fn lifecycle_status_distinguishes_recovery_and_publication_then_discard_retires_epoch() {
+        let (_temporary, mut host, client) = fixture();
+        let grant = send(&mut host, &client, None, Request::Attach).unwrap()["grant"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let clean = status(&mut host, &client, &grant);
+        assert_eq!(clean["fully_published"], true);
+        create_folder(&mut host, &client, &grant, "Unsaved catalog");
+        let accepted = status(&mut host, &client, &grant);
+        assert_eq!(accepted["cursor"]["seq"], 1);
+        assert_eq!(accepted["saved_through"]["seq"], 0);
+        assert_eq!(accepted["fully_published"], false);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let synced = loop {
+            let observed = status(&mut host, &client, &grant);
+            if observed["recovery_synced"]["seq"] == 1 {
+                break observed;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Core recovery prefix did not advance"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(
+            synced["saved_through"]["seq"], 0,
+            "recovery flush never publishes"
+        );
+        let context: AuthorContext = serde_json::from_value(synced["context"].clone()).unwrap();
+        let refused = send(
+            &mut host,
+            &client,
+            Some(&grant),
+            checked(
+                &context,
+                Request::SessionClose {
+                    expected_revision: context.published_revision,
+                },
+            ),
+        )
+        .unwrap();
+        assert_eq!(refused["receipt"]["state"], "failed", "{refused}");
+        assert_eq!(refused["receipt"]["error"]["code"], "unpublished_state");
+        assert!(!host.is_close_requested());
+        let started = send(
+            &mut host,
+            &client,
+            Some(&grant),
+            checked(
+                &context,
+                Request::DiscardAll {
+                    expected_revision: context.published_revision,
+                },
+            ),
+        )
+        .unwrap();
+        let done = finish(
+            &mut host,
+            &client,
+            &grant,
+            started["operation"].as_str().unwrap(),
+        );
+        assert_eq!(
+            done["receipt"]["result"]["command"]["status"], "applied",
+            "{done}"
+        );
+        let discarded = status(&mut host, &client, &grant);
+        assert_ne!(discarded["cursor"]["session"], synced["cursor"]["session"]);
+        assert_eq!(discarded["cursor"]["seq"], 0);
+        assert_eq!(discarded["fully_published"], true);
+        assert_eq!(host.session.history_state().unwrap().undo_len, 0);
+        assert!(
+            !host
+                .recovery
+                .drain_observations_for_test()
+                .iter()
+                .any(|record| record.edit_session == context.author_cursor.unwrap().session)
+        );
+    }
+
+    #[test]
+    fn acknowledged_close_blocks_later_queued_author_request_in_the_same_pump() {
+        let (_temporary, mut host, client) = fixture();
+        let grant = send(&mut host, &client, None, Request::Attach).unwrap()["grant"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let context = authorized_context(&mut host, &client, &grant);
+        let before = host.session.edit_cursor().unwrap();
+        let (_, closing) = enqueue(
+            &host,
+            &client,
+            Some(&grant),
+            checked(
+                &context,
+                Request::SessionClose {
+                    expected_revision: context.published_revision,
+                },
+            ),
+        );
+        let (_, later) = enqueue(
+            &host,
+            &client,
+            Some(&grant),
+            checked(
+                &context,
+                Request::SaveAll {
+                    expected_revision: context.published_revision,
+                },
+            ),
+        );
+        let (_, later_read) = enqueue(
+            &host,
+            &client,
+            Some(&grant),
+            Request::Catalog {
+                query: ProjectAssetQuery::new(context.project),
+            },
+        );
+        host.tick().unwrap();
+        let closed = closing.try_recv().unwrap().unwrap();
+        assert_eq!(closed["receipt"]["state"], "completed", "{closed}");
+        assert_eq!(closed["receipt"]["result"]["status"], "close_accepted");
+        assert_eq!(later.try_recv().unwrap().unwrap_err().code, "busy");
+        assert_eq!(later_read.try_recv().unwrap().unwrap_err().code, "busy");
+        assert_eq!(host.session.edit_cursor().unwrap(), before);
+        assert!(host.is_close_requested());
+        assert!(host.try_close().unwrap());
     }
 
     #[test]

@@ -42,6 +42,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         mut policy: ProjectEntrypointPolicy,
     ) -> Result<(), ProjectCommandError> {
+        #[cfg(feature = "memory-first-authoring")]
+        if self.session_discard_pending() {
+            return Err(error(
+                ProjectErrorCode::OperationFailed,
+                "entrypoint policy change is blocked by the original discard flight",
+            ));
+        }
         crate::transaction::validate_entrypoint_role(&policy.role)?;
         if policy.allowed_kinds.len() > MAX_KINDS
             || policy.allowed_kinds.iter().any(|kind| {

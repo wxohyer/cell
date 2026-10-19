@@ -2006,8 +2006,10 @@
       "function": "wire_value",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "nested_dto_or_third_party; parses the bounded encoding of a typed Core receipt into the existing automation reply payload; does not replay unknown writes",
-      "families": []
+      "review": "nested_typed_receipt_projection; parses bounded original Core Command/Edit/Save/Discard or recovery-report encoding into existing automation reply; preserves accepted/published/from-to cursors. If complete body encoding fails, explicit bounded known_core_outcome proof marks result_body_omitted and complete_diff=false/retry_safe=false rather than fabricating unknown execution or truncating a success Diff",
+      "families": [
+        "cell.automation_reply"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/engine.rs",
@@ -2021,9 +2023,11 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
+      "count": 3,
+      "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog query results and exact Core ProjectSessionLifecycleStatus after binding project/published revision/author cursor; no internal Catalog, SaveFlight, permission state or recovery frames are exposed",
+      "families": [
+        "cell.automation_reply"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/import_engine.rs",
@@ -5420,6 +5424,46 @@
       "review": "nested_dto_error_code; maps only ProjectStoreErrorCode to its stable serialized code in BridgeError after the formal writable Provider open; no Store, Catalog, recovery material or permission data is serialized",
       "families": [
         "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "project/src/session_lifecycle.rs",
+      "function": "receipt",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_head_receipt_fingerprint; hashes the exact canonical ProjectHead already confirmed for original discard publication; reuses current Head codec/version and does not republish or synthesize authority",
+      "families": [
+        "cell.project_head"
+      ]
+    },
+    {
+      "owner": "project/src/session_lifecycle.rs",
+      "function": "receipt",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_catalog_receipt_projection; decodes the frozen current ResourceCatalog only to obtain the original project manifest hash for a formal publication receipt; does not expose Catalog through CLI",
+      "families": [
+        "cell.resource_catalog"
+      ]
+    },
+    {
+      "owner": "project/src/session_lifecycle.rs",
+      "function": "prepare_discard_candidate",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_catalog_source_verification; compares publisher-loaded exact Catalog bytes against the frozen Published root and Head image before project-wide discard; retained author bytes cannot become the saved baseline",
+      "families": [
+        "cell.resource_catalog"
+      ]
+    },
+    {
+      "owner": "project/src/session_lifecycle.rs",
+      "function": "prepare_discard_candidate",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_head_parent_fingerprint; hashes the exact original publisher-loaded Head for the frozen discard candidate parent link in the same formal save/publication lane; no new format family or direct CLI persistence",
+      "families": [
+        "cell.project_head"
       ]
     }
   ]

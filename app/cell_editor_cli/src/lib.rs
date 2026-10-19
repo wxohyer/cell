@@ -58,6 +58,8 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         Command::Attach => (Request::Attach, None, false, false),
         Command::ProjectInfo => (Request::State, None, false, false),
         Command::Capabilities => (Request::Capabilities, None, false, false),
+        Command::SessionStatus => (Request::SessionStatus, None, false, false),
+        Command::RecoveryList => (Request::RecoveryCandidates, None, false, false),
         Command::OperationGet { operation } => {
             validate_operation(operation)?;
             (
@@ -94,6 +96,17 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         }
     };
     let request = ReadRequest::try_from(request)?;
+    let reconciliation_target = match request.as_request() {
+        Request::Checked { request, .. } => match request.as_ref() {
+            Request::RecoveryReconcile { operation } => Some(operation.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    // A reconciliation request receives its own operation receipt. Before that
+    // receipt exists, retain the exact original write ID on connection errors
+    // so callers can still observe it; do not bind the new receipt to the old ID.
+    let error_operation = operation.as_deref().or(reconciliation_target.as_deref());
     if args.project.is_some() {
         request.require_local_read()?;
     }
@@ -101,12 +114,13 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         Some(session) => transport.select_session(session),
         None => transport.select_instance(args.instance.as_deref()),
     }
-    .map_err(|error| retain_operation(error, operation.as_deref()))?;
+    .map_err(|error| retain_operation(error, error_operation))?;
     if request.requires_checked_host() {
         // This is capability negotiation only. The supplied source baseline is
         // never read again or replaced by a client-side "latest" snapshot.
-        let capability =
-            transport.request(&instance, ReadRequest::try_from(Request::Capabilities)?)?;
+        let capability = transport
+            .request(&instance, ReadRequest::try_from(Request::Capabilities)?)
+            .map_err(|error| retain_operation(error, error_operation))?;
         if capability
             .get("strict_author_context")
             .and_then(Value::as_bool)
@@ -116,8 +130,11 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
                 .and_then(Value::as_str)
                 != Some("checked")
         {
-            return Err(BridgeError::unsupported(
-                "the selected Host does not declare the strict checked author context contract; no author request was sent",
+            return Err(retain_operation(
+                BridgeError::unsupported(
+                    "the selected Host does not declare the strict checked author context contract; no author request was sent",
+                ),
+                error_operation,
             ));
         }
     }
@@ -135,7 +152,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     }
     let value = transport
         .request(&instance, request)
-        .map_err(|error| retain_operation(error, operation.as_deref()))?;
+        .map_err(|error| retain_operation(error, error_operation))?;
     let value = match operation.as_deref() {
         Some(operation) => bind_operation(value, operation)?,
         None => value,
@@ -287,6 +304,11 @@ fn decode_input(
             Command::CommandPrepare
                 | Command::CommandApply { .. }
                 | Command::ProjectSave
+                | Command::ProjectSaveSettings
+                | Command::SessionClose
+                | Command::SessionDiscard
+                | Command::RecoveryRestore
+                | Command::RecoveryReconcile
                 | Command::DocumentSave
                 | Command::HistoryUndo
                 | Command::HistoryRedo
@@ -305,6 +327,11 @@ fn decode_input(
             Command::CommandPrepare => "prepare",
             Command::CommandApply { .. } => "apply",
             Command::ProjectSave => "save_all",
+            Command::ProjectSaveSettings => "save_settings",
+            Command::SessionClose => "session_close",
+            Command::SessionDiscard => "discard_all",
+            Command::RecoveryRestore => "recovery_restore",
+            Command::RecoveryReconcile => "recovery_reconcile",
             Command::DocumentSave => "save_document",
             Command::HistoryUndo | Command::HistoryRedo => "history",
             _ => {
@@ -347,10 +374,21 @@ fn decode_input(
     let request = cell_editor::automation::protocol::checked_request_value(value.clone())?;
     normalize_checked_shape(&mut value);
     ReadRequest::try_from(request.clone())?;
-    if let Request::Checked { request: inner, .. } = &request
-        && let Request::Apply { prepared } = inner.as_ref()
-    {
-        validate_handle(prepared)?;
+    if let Request::Checked { request: inner, .. } = &request {
+        match inner.as_ref() {
+            Request::Apply { prepared } => validate_handle(prepared)?,
+            Request::RecoveryReconcile { operation } => validate_operation(operation)?,
+            Request::RecoveryRestore { candidate } => {
+                candidate.validate().map_err(|error| {
+                    if error.code == "budget_exceeded" {
+                        BridgeError::new("invalid_request", error.message)
+                    } else {
+                        error
+                    }
+                })?;
+            }
+            _ => {}
+        }
     }
     // Some existing DTOs and internally tagged unit variants ignore unknown
     // fields. Derive the accepted key shape from the shared Request codec,
@@ -535,5 +573,133 @@ mod checked_input_tests {
                 "unsupported"
             );
         }
+    }
+
+    fn selected_candidate() -> Value {
+        let head = db::BlobId::for_bytes(b"selected-head");
+        let raw = "01a13a2a-0917-75e0-9d36-729bae92ca15";
+        json!({
+            "session":format!("projectedit:{raw}"), "base_head":head,
+            "paths":[format!("project://.cell/recovery/{raw}/{}/1-2.rec", head.hex())],
+            "first_seq":1, "last_seq":2, "trailing_bytes":0,
+            "base_matches_current_head":true,
+        })
+    }
+
+    #[test]
+    fn c4b_checked_bodies_are_exact_and_do_not_fill_any_source_field() {
+        for (command, method) in [
+            (Command::ProjectSaveSettings, "save_settings"),
+            (Command::SessionClose, "session_close"),
+            (Command::SessionDiscard, "discard_all"),
+        ] {
+            let expected = json!({"method":"checked", "expected_context":context(), "request":{"method":method,"expected_revision":12}});
+            let parsed = decode(
+                command.clone(),
+                json!({"expected_context":context(),"expected_revision":12}),
+            )
+            .unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), expected);
+            for input in [
+                json!({}),
+                json!({"expected_revision":12}),
+                json!({"expected_context":context()}),
+                json!({"expected_revision":12,"expected_context":context(),"save":true}),
+                json!({"method":method,"expected_revision":12,"expected_context":context()}),
+            ] {
+                assert_eq!(
+                    decode(command.clone(), input).unwrap_err().code,
+                    "invalid_request"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_input_requires_explicit_complete_candidate_or_original_operation() {
+        let candidate = selected_candidate();
+        let restored = decode(
+            Command::RecoveryRestore,
+            json!({"expected_context":context(),"candidate":candidate}),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            json!({"method":"checked","expected_context":context(),"request":{"method":"recovery_restore","candidate":candidate}})
+        );
+        for field in [
+            "session",
+            "base_head",
+            "paths",
+            "first_seq",
+            "last_seq",
+            "trailing_bytes",
+            "base_matches_current_head",
+        ] {
+            let mut missing = candidate.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert_eq!(
+                decode(
+                    Command::RecoveryRestore,
+                    json!({"expected_context":context(),"candidate":missing})
+                )
+                .unwrap_err()
+                .code,
+                "invalid_request",
+                "missing {field}"
+            );
+        }
+        for paths in [
+            json!([]),
+            json!([candidate["paths"][0].clone(), candidate["paths"][0].clone()]),
+            json!(["project://.cell/recovery/other/1-2.rec"]),
+            json!(["user://.cell/recovery/other/1-2.rec"]),
+            json!(["/Volumes/App/codex/untrusted.rec"]),
+        ] {
+            let mut invalid = candidate.clone();
+            invalid["paths"] = paths;
+            assert_eq!(
+                decode(
+                    Command::RecoveryRestore,
+                    json!({"expected_context":context(),"candidate":invalid})
+                )
+                .unwrap_err()
+                .code,
+                "invalid_request"
+            );
+        }
+        let mut extra = candidate.clone();
+        extra["newest"] = json!(true);
+        for input in [
+            json!({"expected_context":context()}),
+            json!({"expected_context":context(),"candidate":extra}),
+            json!({"expected_context":context(),"candidate":candidate,"latest":true}),
+            json!({"expected_context":context(),"candidate":candidate,"expected_revision":12}),
+        ] {
+            assert_eq!(
+                decode(Command::RecoveryRestore, input).unwrap_err().code,
+                "invalid_request"
+            );
+        }
+        for input in [
+            json!({"expected_context":context()}),
+            json!({"expected_context":context(),"operation":""}),
+            json!({"expected_context":context(),"operation":"x".repeat(129)}),
+            json!({"expected_context":context(),"operation":"original","candidate":candidate}),
+        ] {
+            assert_eq!(
+                decode(Command::RecoveryReconcile, input).unwrap_err().code,
+                "invalid_request"
+            );
+        }
+        let reconciled = decode(
+            Command::RecoveryReconcile,
+            json!({"expected_context":context(),"operation":"original-restore"}),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(reconciled).unwrap(),
+            json!({"method":"checked","expected_context":context(),"request":{"method":"recovery_reconcile","operation":"original-restore"}})
+        );
     }
 }

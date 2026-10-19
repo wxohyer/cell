@@ -96,6 +96,9 @@ pub enum ProjectCommand {
     /// Publish project settings/main only through the cursor-bound save API.
     /// Ordinary durable execution must not publish an unpublished author root.
     SaveSettings,
+    /// Explicit project-wide author discard; requires the exact edit-cursor port.
+    /// Successful publication clears author Undo/Redo and starts a fresh edit session.
+    DiscardAllSessionEdits,
     ReloadExternalChanges,
     CloseProject,
 }

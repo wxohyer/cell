@@ -678,3 +678,458 @@ fn current_source_refreshes_author_and_document_save_preserves_other_dirty_core_
         after_save.history.undo_len
     );
 }
+
+fn discard(source: &ProjectSessionHandle) -> cell_project::ProjectSessionDiscardResult {
+    let before = core(source);
+    let result = pollster::block_on(source.discard_all_session_edits(
+        cell_id::SystemIdGenerator.generate(),
+        "Actual origin project-wide discard".into(),
+        before.project,
+        before.published,
+        before.cursor.unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        result.command.status,
+        ProjectCommandStatus::Applied,
+        "{result:?}"
+    );
+    assert_eq!(result.from, before.cursor.unwrap());
+    assert_ne!(result.from.session, result.to.session);
+    assert_eq!(source.edit_cursor().unwrap(), result.to);
+    assert!(
+        source
+            .session_is_fully_published(before.project, result.to)
+            .unwrap()
+    );
+    result
+}
+
+#[test]
+fn current_discard_consumes_new_epoch_and_reloads_the_saved_author_body() {
+    let (_temporary, mut controller, asset) = fixture("AutomationOriginDiscardCurrent");
+    let scene: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
+        .parse()
+        .unwrap();
+    let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+        .parse()
+        .unwrap();
+    let saved = controller.save_project();
+    settle(&mut controller, saved);
+    let project = controller.current_project_id().unwrap();
+    let scene_opened = controller.open_document(project, scene);
+    settle(&mut controller, scene_opened);
+    assert!(controller.scene.snapshot.is_some());
+    let ui_opened = controller.open_document(project, ui);
+    settle(&mut controller, ui_opened);
+    assert!(controller.ui_snapshot().is_some());
+    open(&mut controller, asset);
+    assert!(
+        controller.scene.cached_snapshots.contains_key(&scene),
+        "real inactive scene projection must exist before discard"
+    );
+    let baseline = read(&controller.automation_session().unwrap(), asset);
+    let generation = controller.automation_generation();
+    let (source, accepted) = accept(&controller);
+    let accepted_to = accepted.to;
+    let accepted = controller.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        accepted,
+    );
+    settle(&mut controller, accepted);
+    flush_original(&mut controller, &source);
+    let discarded = discard(&source);
+    let expected = discarded.to;
+    let authoritative = core(&source);
+    let consumed = controller.consume_automation_session_discard(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        discarded,
+    );
+    assert!(
+        consumed.model_changed && consumed.error_code.is_none(),
+        "{consumed:?}"
+    );
+    assert!(controller.blueprint_snapshot().is_none());
+    assert!(controller.scene.cached_snapshots.is_empty());
+    assert!(controller.scene.cached_load_plans.is_empty());
+    assert!(controller.scene.session_author_cursors.is_empty());
+    assert_eq!(controller.scene.session_cursor, Some(expected));
+    assert!(
+        controller
+            .session_recovery
+            .drain_observations_for_test()
+            .iter()
+            .all(|record| record.edit_session != accepted_to.session)
+    );
+    assert_eq!(
+        core(&source),
+        authoritative,
+        "receipt installation must not author or publish"
+    );
+    settle(&mut controller, consumed);
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.edit_cursor, Some(expected));
+    assert!(!snapshot.dirty);
+    assert_eq!(read(&source, asset).document.bytes, baseline.document.bytes);
+    assert_eq!(source.history_state().unwrap().undo_len, 0);
+    assert_eq!(source.history_state().unwrap().redo_len, 0);
+    let ui_opened = controller.open_document(project, ui);
+    settle(&mut controller, ui_opened);
+    let snapshot = controller.ui_snapshot().unwrap();
+    assert_eq!(snapshot.edit_cursor, Some(expected));
+    assert!(!snapshot.dirty);
+    let scene_opened = controller.open_document(project, scene);
+    settle(&mut controller, scene_opened);
+    let snapshot = controller.scene.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.project_revision, authoritative.published);
+    assert!(!snapshot.author_dirty);
+    assert_eq!(controller.scene.session_cursor, Some(expected));
+}
+
+#[test]
+fn retired_generation_discard_consumes_original_core_without_replacing_current_view() {
+    let (temporary, mut controller, asset) = fixture("AutomationOriginDiscardLate");
+    let generation = controller.automation_generation();
+    let (source, accepted) = accept(&controller);
+    let accepted = controller.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        accepted,
+    );
+    settle(&mut controller, accepted);
+    flush_original(&mut controller, &source);
+    let discarded = discard(&source);
+    let closed = controller.close_project();
+    assert!(closed.error_code.is_none(), "{closed:?}");
+    let reopened = controller.open_project(ProjectSelection::NativePath(
+        temporary
+            .path()
+            .join("AutomationOriginDiscardLate.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    settle(&mut controller, reopened);
+    controller.author_interaction_active = true;
+    open(&mut controller, asset);
+    assert_ne!(controller.automation_generation(), generation);
+    let frozen = view(&controller);
+    let authoritative = core(&source);
+    let consumed = controller.consume_automation_session_discard(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        discarded,
+    );
+    assert!(
+        !consumed.model_changed && consumed.error_code.is_none(),
+        "{consumed:?}"
+    );
+    assert_view_frozen(&controller, &frozen);
+    assert_eq!(core(&source), authoritative);
+}
+
+fn real_recovered_fixture(
+    name: &str,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    ProjectSessionHandle,
+    cell_project::session_recovery::RecoveryRestoreReport,
+    ProjectEditCursor,
+) {
+    let (temporary, mut original, asset) = fixture(name);
+    let generation = original.automation_generation();
+    let (source, accepted) = accept(&original);
+    let accepted_to = accepted.to;
+    let consumed = original.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        accepted,
+    );
+    settle(&mut original, consumed);
+    flush_original(&mut original, &source);
+    let original_source = Arc::downgrade(&source);
+    drop(source);
+    drop(original);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while original_source.upgrade().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "original writer source did not retire"
+        );
+        std::thread::yield_now();
+    }
+    let mut controller = ProjectController::new();
+    controller.author_interaction_active = true;
+    let reopened = controller.open_project(ProjectSelection::NativePath(
+        temporary
+            .path()
+            .join(format!("{name}.cell"))
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    settle(&mut controller, reopened);
+    open(&mut controller, asset);
+    let source = controller.automation_session().unwrap();
+    let candidate = pollster::block_on(source.recovery_candidates())
+        .unwrap()
+        .into_iter()
+        .find(|candidate| {
+            candidate.session == accepted_to.session
+                && candidate.last_seq == accepted_to.seq
+                && candidate.base_matches_current_head
+        })
+        .expect("real original recovery candidate");
+    let report = pollster::block_on(source.restore_session_recovery(candidate.paths)).unwrap();
+    assert_eq!(source.edit_cursor().unwrap(), accepted_to);
+    assert_eq!(report.restored_through_seq, accepted_to.seq);
+    (temporary, controller, asset, source, report, accepted_to)
+}
+
+#[test]
+fn current_recovery_completion_reuses_gui_installation_and_real_recovery_prefixes() {
+    let (_temporary, mut controller, asset, source, report, cursor) =
+        real_recovered_fixture("AutomationOriginRecoveryCurrent");
+    let authoritative = core(&source);
+    let generation = controller.automation_generation();
+    let consumed = controller.consume_automation_session_recovery(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        report,
+        cursor,
+    );
+    assert!(
+        consumed.model_changed && consumed.error_code.is_none(),
+        "{consumed:?}"
+    );
+    assert!(controller.blueprint_snapshot().is_none());
+    assert_eq!(controller.scene.session_cursor, Some(cursor));
+    assert_eq!(
+        controller
+            .session_recovery
+            .synced_seq(source.manifest().project_id, cursor.session),
+        Some(report.recovery_synced_seq)
+    );
+    assert_eq!(core(&source), authoritative);
+    settle(&mut controller, consumed);
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.asset, asset);
+    assert_eq!(snapshot.edit_cursor, Some(cursor));
+    assert!(snapshot.dirty);
+    assert!(
+        !source
+            .session_is_fully_published(source.manifest().project_id, cursor)
+            .unwrap()
+    );
+}
+
+#[test]
+fn old_recovery_epoch_cannot_replace_gui_after_confirmed_discard() {
+    let (_temporary, mut controller, asset, source, report, restored_cursor) =
+        real_recovered_fixture("AutomationOriginRecoveryDiscarded");
+    let generation = controller.automation_generation();
+    let discarded = discard(&source);
+    let current_cursor = discarded.to;
+    let consumed = controller.consume_automation_session_discard(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        discarded,
+    );
+    settle(&mut controller, consumed);
+    open(&mut controller, asset);
+    let frozen = view(&controller);
+    let authoritative = core(&source);
+    let consumed = controller.consume_automation_session_recovery(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        report,
+        restored_cursor,
+    );
+    assert!(!consumed.model_changed);
+    assert!(
+        consumed.error_code.is_some(),
+        "old restore identity must be diagnosed"
+    );
+    assert_view_frozen(&controller, &frozen);
+    assert_eq!(core(&source), authoritative);
+    assert_eq!(source.edit_cursor().unwrap(), current_cursor);
+    assert!(
+        controller
+            .session_recovery
+            .drain_observations_for_test()
+            .iter()
+            .all(|record| record.edit_session != restored_cursor.session)
+    );
+}
+
+#[test]
+fn old_accepted_and_save_receipts_do_not_rewind_gui_after_discard_epoch_change() {
+    let (_temporary, mut controller, asset) = fixture("AutomationOriginDiscardOldReceipts");
+    let generation = controller.automation_generation();
+    let (source, old_accepted) = accept(&controller);
+    let accepted = controller.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        old_accepted.clone(),
+    );
+    settle(&mut controller, accepted);
+    // Preserve a real old publication receipt for a later duplicate delivery.
+    let old_saved = save(&source, asset);
+    let published = controller.consume_automation_session_save(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        old_saved.clone(),
+    );
+    settle(&mut controller, published);
+    // Establish a distinct unpublished tail so discard is a real epoch change.
+    let (_, tail) = accept(&controller);
+    let accepted = controller.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        tail,
+    );
+    settle(&mut controller, accepted);
+    flush_original(&mut controller, &source);
+    let discarded = discard(&source);
+    let discarded_epoch = discarded.to.session;
+    let consumed = controller.consume_automation_session_discard(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        discarded,
+    );
+    settle(&mut controller, consumed);
+    let frozen = view(&controller);
+    let authoritative = core(&source);
+    let old = controller.consume_automation_session_result(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        old_accepted,
+    );
+    assert!(!old.model_changed && old.error_code.is_none(), "{old:?}");
+    assert_view_frozen(&controller, &frozen);
+    let old = controller.consume_automation_session_save(
+        source.manifest().project_id,
+        generation,
+        source.clone(),
+        old_saved,
+    );
+    assert!(!old.model_changed && old.error_code.is_none(), "{old:?}");
+    assert_view_frozen(&controller, &frozen);
+    assert_eq!(core(&source), authoritative);
+    assert!(
+        controller
+            .session_recovery
+            .drain_observations_for_test()
+            .iter()
+            .all(|record| record.edit_session == discarded_epoch)
+    );
+}
+
+#[test]
+fn discard_of_selected_unsaved_graph_retires_view_target_and_keeps_late_receipt_consumption() {
+    let (_temporary, mut controller, asset) = fixture("AutomationOriginDiscardGraph");
+    let source = controller.automation_session().unwrap();
+    let generation = controller.automation_generation();
+    let original_graph = controller.blueprint_snapshot().unwrap().graph;
+    let blueprint_editor::GraphTarget::Definition { definition, .. } = original_graph;
+    let before = core(&source);
+    let context = controller.blueprint_edit_context().unwrap();
+    let accepted = pollster::block_on(source.accept_session_edit(
+        cell_id::SystemIdGenerator.generate(),
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: blueprint_editor::behavior::definition_ref(asset.into_raw(), definition),
+                operation: "behavior.graph_create".parse().unwrap(),
+                arguments: BTreeMap::from([(
+                    "behavior.name".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("Discarded scratch graph".into()),
+                )]),
+                expected_revision: Some(context.document_revision),
+                dry_run: false,
+            },
+        },
+        "Create real unsaved graph".into(),
+        before.published,
+        before.cursor.unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        accepted.status,
+        ProjectSessionEditStatus::AcceptedInSession,
+        "{accepted:?}"
+    );
+    let consumed = controller.consume_automation_session_result(
+        before.project,
+        generation,
+        source.clone(),
+        accepted.clone(),
+    );
+    settle(&mut controller, consumed);
+    let owner = read(&source, asset);
+    let program = blueprint_editor::decode_program(&owner.document.bytes).unwrap();
+    let graph = program
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .graphs
+        .iter()
+        .find(|graph| graph.name == "Discarded scratch graph")
+        .unwrap()
+        .id;
+    let target = blueprint_editor::GraphTarget::Definition { definition, graph };
+    assert!(controller.select_blueprint_graph_target(target));
+    settle(&mut controller, ProjectControllerOutcome::default());
+    assert_eq!(controller.blueprint_snapshot().unwrap().graph, target);
+    flush_original(&mut controller, &source);
+    let discarded = discard(&source);
+    let consumed = controller.consume_automation_session_discard(
+        before.project,
+        generation,
+        source.clone(),
+        discarded,
+    );
+    settle(&mut controller, consumed);
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().graph,
+        original_graph
+    );
+    let saved = read(&source, asset);
+    let program = blueprint_editor::decode_program(&saved.document.bytes).unwrap();
+    assert!(
+        !program
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graphs
+            .iter()
+            .any(|current| current.id == graph)
+    );
+    let frozen = view(&controller);
+    let authoritative = core(&source);
+    let late = controller.consume_automation_session_result(
+        before.project,
+        generation,
+        source.clone(),
+        accepted,
+    );
+    assert!(!late.model_changed && late.error_code.is_none(), "{late:?}");
+    assert_view_frozen(&controller, &frozen);
+    assert_eq!(core(&source), authoritative);
+}

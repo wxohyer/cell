@@ -60,6 +60,10 @@ UndoSave 语义。Desktop/Web 共用同一冻结发布协议；未知保存结�
 
 `memory-first-authoring` 的现有 Command 接受范围、CAS 对象暂存、冻结项目保存、
 Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/accepted-root-commands.md)。
+同一 API 记录 C4b 新增的准确 lifecycle status 与显式项目级 discard：状态读取原 accepted/
+recovery-synced/saved prefix；放弃经原冻结 SaveFlight 发布已保存候选，真实成功后重置作者
+历史与 epoch，未知结果保留原请求 reconciliation。局部保存 retained 作者字节不冒充 saved
+AssetRevision。当前接入与验收状态见 [C4b 记录](../docs/development/cell-editor-cli-c4b-evidence.md)。
 
 资源包可先取得原密封计划，再选择显式发布或按冻结作者游标接受；准备不隐式保存其它
 dirty 正文。身份、清理和未知结果合同见[可移植资源包](docs/resource-package.md)。

@@ -1,28 +1,53 @@
 # Cell Editor CLI 分阶段实施计划
 
-日期：2026-10-18。状态：**待评审；本轮仅完成源码梳理与方案文档，尚未开始实现**。
-架构、状态合同和模式语义以[共用架构](../architecture/cell-editor-cli.md)为准。
-基线 `9649448fbc84302b27eb46522d8642b95018fe01`；实施开始时重新确认 Git 状态与源码差异。
+版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1 已完成**。
+共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
+以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
+基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
+当前只开发独立 `app/cell_editor_cli` 项目；已有 GUI、Player、发布、渲染作为依赖复用。
+V1 的运行内核/编译器再次迁移任务已删除，事实依据见[重审记录](cell-editor-cli-review-2026-10-19.md)。
+
+## 0. 项目范围与依赖清单
+
+主交付是 Cargo package/binary `cell_editor_cli`。允许的配套为根 workspace/依赖登记、
+CLI 文档、专属测试和打包。只新增 CLI 的命令适配、backend 与生命周期代码。
+不把全局 GUI Controller 改造、Player 功能开发、Cell Web、格式改版或全仓依赖瘦身纳入此项目。
+
+“共用”要求同一 ProjectCommand、ProjectSession、领域规则和产品工厂；不要求先重写全部 GUI。
+已有公开 Port 可直接调用，私有产品能力不能复制。下列前置若需修改所属模块，必须在阶段内
+单列最小 API、调用方与回归，不把这些接口当前已存在或已获全面重构授权写入进度：
+
+| 前置 | 当前所有者与缺口 | 满足前可交付什么 |
+| --- | --- | --- |
+| D1 原产品 Session 装配 | Controller 私有领域表、入口政策、作者模式与恢复接入；需要可被独立项目调用的窄出口 | attach 查询可先交付；不能复制 10 个 Adapter 的产品注册表 |
+| D2 严格远端写合同 | automation 缺查询时 author cursor、完整分类准入；client 无法独自补原子检查 | 新 CLI attach 只读/已声明的非作者控制；严格作者写不宣称可用 |
+| D3 本地会话通信与回执 | native Server/engine 私有且耦合 Unix/GUI；需复用窄 transport/operation 合同 | 一次性只读命令可先运行；多调用写会话不能伪造跨进程 prepared handle |
+| D4 保存根授权投影 | 正式 saved reader 已存在，但内部 Catalog 不能外露 | 发布器内部可以消费；saved 资产列表需当前权限过滤与有界 DTO |
+| D5 扩展产品工厂 | `.cellapp` options/UI validator、作者转 Player 准备仍在 app 私有 helper | 不阻塞作者编辑首版；相应 publish/run 子命令待该接口就绪 |
+
+当前 C1 不实现这些前置；该表用于确保 CLI 的真实能力与依赖进度一致。
 
 ## 1. 交付顺序
 
-先实现可用的连接 CLI，再完成共享用例纵切，然后开放独立查询与长寿命写会话。
-运行、导入导出和渲染分别接入。每个阶段形成可独立解释和回退的中文提交边界；
+先建立独立项目并交付连接查询，再完成最小共享接入与独立查询，最后开放两种可写模式。
+只读发布/校验沿已有 cell_publish 提前开展，资源导入和作者运行按需接入。每阶段形成可独立回退的中文提交边界；
 涉及不同风险的子阶段分开提交。没有通过退出门禁的阶段保持未完成，不拿编译代替运行验收。
 
 | 阶段 | 交付 | 完成后的实际用途 | 前置 |
 | --- | --- | --- | --- |
-| C0 合同与基线 | 能力矩阵、严格 context、CLI/Host 生命周期、协议演进方案 | 固定实现范围与比较夹具 | 架构评审 |
-| C1 连接模式 CLI | 正式 binary、命令目录、帮助/输出/退出码、Bridge 薄兼容入口 | 连接与查询已有 GUI；新写入口待 C2 门禁 | C0 |
-| C2 共享应用服务 | 同一注册表、核心作者用例、operation/source 合同；GUI/Bridge 同步切换 | 开放严格基线的连接编辑，为无窗口提供共享路径 | C1 |
-| C3 独立只读 | HeadlessHost、Provider 打开、查询/发现/校验 | 不启动 GUI 检查项目 | C2 |
-| C4 独立编辑闭环 | serve 会话、prepare/apply、save/history、恢复/关闭、batch | 无 GUI 完成三域编辑与保存重开 | C3 |
-| C5 资源与发布 | 生命周期补齐、正式导入、已保存运行包导出、recipe 接入 | 自动化资源制作与发布流水线 | C4；只读导出部分可基于 C3 |
-| C6 运行与调试 | 先逻辑运行，再具备真实 Host 的 UI/Scene profile | 无窗口运行测试和诊断 | C4；按 profile 分交付 |
-| C7 产品化 | 打包、平台门禁、依赖整理、全链路验收 | 可安装、可脚本化、文档完整的 CLI | 已承诺的能力阶段 |
+| C0 合同与基线 | 独立项目边界、能力/依赖矩阵、context 与输出/关闭规则 | 固定 CLI 范围与比较夹具 | 架构评审 |
+| C1 独立 CLI + attach 查询 | 新 package/binary、参数/输出/退出码、既有 Bridge API 适配 | 可单独构建/运行并查询 GUI | C0 |
+| C2 最小共享接入 | D1/D2/D3 按需就绪，直接复用正式 Session/Command；不全面迁移 GUI | 保证 CLI 接到同一权威与产品规则 | C1；各前置分别验收 |
+| C3 独立只读 | HeadlessHost、Provider、author 查询、受权 saved 投影/校验 | 无 GUI 检查项目 | C2 的 D1；saved 列表另需 D4 |
+| C4 双模式编辑闭环 | attach/local 的严格写、serve、save/history、恢复/关闭、batch | 两种模式完成三域编辑与重开 | C2 必要前置 + C3 |
+| C5 已有制作能力接入 | C5a `.cellapp` 校验/发布；C5b 导入/资源交换；C5c recipe | CLI 编排既有工具能力 | C5a：C3+D5；C5b：C4；C5c：C3+原 recipe API |
+| C6 已有运行能力接入 | GUI Run 控制、作者冻结到 Player、机器观察/取消 | CLI 驱动已有 Player，按 profile 报告 | 连接控制可从 C1 扩展；本地作者运行需 C4+D5 |
+| C7 CLI 发行 | CLI 打包、进程/平台验收、能力选择与文档 | 可安装、可脚本化 | 首版承诺能力 |
 
 **C4 是双模式作者编辑首版的交付点。** C1 只完成连接能力，不称为两种模式完成；
 C3 只完成独立只读，不称为独立编辑完成。C5/C6 分别报告已支持的资源类型和运行 profile。
+优先交付序列为 C0→C1→C2/D1→C3→C4；C5a/C5c 在 C3 后独立推进，
+不等待所有写导入。已有 `cell --headless` 的发布包运行直接作为流程验收工具，不另立开发阶段。
 
 ## 2. C0：合同、基线与验收夹具
 
@@ -36,46 +61,55 @@ C3 只完成独立只读，不称为独立编辑完成。C5/C6 分别报告已�
 - 固定 serve 前台会话、断连、close/save/discard、信号、恢复候选与 writer lease 合同。
 - 记录当前 GUI 与 Bridge 在同项目上的代表操作，创建 Blueprint/UI/Scene/Prefab 夹具。
   另设 retained-author、脏项目、权限不足、外改和租约占用夹具。
-- 整合 Native/Web 共用工具提案的相同工作项；评审通过后记录 ADR，不新建第二个 Tool Engine。
+- 复用 Native/Web 工具提案中适用的公共合同，WebMCP 实施不进入 CLI 项目；不新建第二套领域命令。
+- 冻结 `.cell` 作者项目、`.cellapp` 运行发布、`.cellpack` 资源交换三种输入用途；
+  记录项目保存、发布构建、文件交付的独立成功/失败语义。
 
 退出门禁：文档可审阅、每个高风险合同有后续回归映射；识别到的旧文档时态与实际源码分开记录。
-本轮提交的架构和计划是评审输入，不意味着 C0 的协议冻结和运行基线已完成。
+V2 计划已获批准；完整后续协议冻结和运行基线仍须按对应阶段验证，不能从审批推导验收完成。
 
 ## 3. C1：正式连接 CLI
 
 实现：
 
-- 在现有 app package 新增 `cell_editor_cli` binary，参数层和工具映射抽为复用模块。
+- 新建 `app/cell_editor_cli/Cargo.toml`、`src/main.rs` 与 CLI 自身的 commands/backend/output 模块，
+  根 workspace 登记新 package；命令为 `cargo run --locked -p cell_editor_cli -- ...`。
+- 连接 backend 初期可依赖公开 `cell_editor::automation`；记录引入的真实依赖重量，
+  不因此启动 Editor，也不为了减少编译量先安排全仓拆包。
 - 为已有能力提供分组命令、`--file`/stdin JSON、`--json`、help 和稳定退出码。
 - `instances` 与 `--instance` 严格绑定启动身份；错误连接不启动或接管项目。
-- `cell_editor_bridge` 委托同一解析/请求实现，保留旧参数、JSON 信封、MCP 名称及旧入口
-  Pending 交接/退出行为；MCP 的协议 stdout 保持纯净。
+- 复用既有 Request/schema；CLI 语法映射不得复制领域 schema。若需要共享工具 codec 出口，
+  单列最小前置。现有 Bridge 名称、输入/输出、MCP 和 Pending 行为不因新 CLI 改变。
+- C1 明确拒绝 MCP，不启用现有完整 MCP runner。raw Request 同样经过只读白名单，
+  不能绕过 D2 前的作者写门禁；`--project`、`--session` 与 `session serve` 尚未开放。
 - 等待沿原 operation；异步明确返回已交接，等待超时保留 Pending/原 ID，返回未确定退出码，
   不自动 ack/replay。输出保存原结果，区分 AcceptedInSession 与保存。
 
 验证：参数/有界输入/机器输出回归；CLI 与旧入口对同一运行窗口查询结果一致；用现有 Bridge
 在真实 GUI 中执行准备、应用、保存作为行为对照，核实际投影更新。测试断连后查询原 operation。
 本阶段整理入口时保持既有协议；C2 的严格基线变化单独交付和标注。新 CLI 可先公开连接/查询，
-写子命令的正式开放以 C2c 完整基线回归为门禁，不把现存 query→prepare 缺口作为新能力规格。
+写子命令的正式开放以 D2 完整基线回归为门禁，不把现存 query→prepare 缺口作为新能力规格。
 
-## 4. C2：共享用例纵切与完整前置条件
+## 4. C2：最小共享接入与完整前置条件
 
 建议分为三个可回退子阶段：
 
 | 子阶段 | 迁移 | 同时修改的消费者 | 退出门禁 |
 | --- | --- | --- | --- |
-| C2a 装配与 Session 绑定 | 提取 `register_session_adapters`、入口政策、服务绑定及 generation；Controller 保留展示部分 | GUI 项目打开/创建、Bridge | 同项目/同 Adapter 集合与权限；生命周期迟到结果归原项目 |
-| C2b 作者用例 | CreateAsset、正式领域 Action、保存、Undo/Redo 与结果消费提为共同应用用例 | GUI 和 Bridge 同时委托 | 同一输入得到等价完整 Diff、Revision/EditCursor、错误与历史；无并行写实现 |
-| C2c 工具执行与来源 | 从 engine 分离 native Server、operation/prepare store、共享 async dispatch；加查询 context 和提交前置条件 | CLI/MCP schema、GUI Host、所有受影响脚本 | query→prepare 与 prepare→apply 两个窗口都拒绝旧来源；不按当前游标补齐 |
+| C2a D1 产品会话出口 | 原 Adapter/entrypoint 注册、作者激活/恢复与 Session binding 的窄工厂 | 旧 GUI 注册点继续用原逻辑或薄委托；CLI 调公开出口 | 相同 Adapter、权限、作者模式；不构造 Browser/Tab；只读可先推进 C3 |
+| C2b D2 来源与分类准入 | query context、expected_context、操作类别门禁 | 需要原 Host 支持；CLI 能力协商；受影响 schema/脚本 | query→prepare、prepare→apply 拒旧来源；CLI 前后查询不能冒充 Host 原子检查 |
+| C2c D3 会话通信/回执 | 复用现有来源、prepared/operation 合同与窄 transport；CLI 接线 | 原 Bridge 合同与 headless Host | 原 opaque plan 一次消费、断线保活、Unknown 不重放；不复制整个 Automation engine |
 
-调度复用 ProjectTaskHost 的平台模型；串行化/Busy 语义由共同用例定义，GUI Draft gate 通过
-窄 Host 能力输入。没有 ProjectSession 的生命周期命令沿原 `ProjectLifecycleCommands`，
+CLI 用例直接构造现有 ProjectCommand/领域 Action 并调用正式 ports；未共享的 GUI 产品校验
+只做必要 helper 接入。CreateAsset、字段修改、Save、Undo/Redo 逐项证明同核执行，不整体重写
+Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类准入端口输入，
+区分查询、作者写、保存/历史、作者冻结与已保存发布。没有 Session 的生命周期沿原 `ProjectLifecycleCommands`，
 不能伪造 ProjectId/Revision。作品正文与内核仍留在 Project/领域 Adapter。
 
 验证：默认 memory-first 与已有 PublishedOnly/ReadOnly 能力分支；权限/来源变化、只读拒绝、
 同 ProjectId 换 Session、prepare 重复消费、过期计划、回执容量、Unknown、迟到成功与 ack。
 校验工具目录、CLI help、schema、codec、请求校验与格式机器登记一致，避免更新执行合同后
-仍对客户端发布旧输入形状。C2c 通过后开放 C1 已整理的连接写命令。
+仍对客户端发布旧输入形状。D2 通过后才开放已整理的连接写命令。
 保留已有 Native 自动化回归；共享模块 wasm 编译，GUI 实际 Draft 确认/取消/Undo/保存重开。
 
 ## 5. C3：独立只读 Host
@@ -84,13 +118,15 @@ C3 只完成独立只读，不称为独立编辑完成。C5/C6 分别报告已�
 
 - HeadlessHost 经现有 DesktopProjectStoreProvider 打开 ReadOnly Session，调用同一产品装配。
 - `--project` 支持项目/资产/领域查询、能力发现和正式校验；输出当前 access/authoring mode
-  及数据来源。缺少 saved-only 查询端口时先补正式 QueryPort，不能读裸文件代替。
+  及数据来源。复用现有 saved_publication_snapshot/read_saved_publication_blob；
+  D4 对外输出必须按当前权限过滤、分页并只返回 DTO，不原样序列化受信任 Catalog。
 - 不创建 Workbench、窗口、GPU device 或音频设备；进程处理完整读取结果后清理退出。
 - Headless 支持的能力由实际装配返回；GUI 专属 view/Inspector 操作明确 Unsupported。
 
 验证：真实项目的新进程查询、空项目/坏输入、只读权限、writer 活跃时读取、规范化路径与别名、
 外改/读取期间版本变化、有界分页、retained-author。核实项目文件、dirty 与历史未被查询改变。
-记录无窗口运行证据；当前同 package 依赖仍较重，不用运行成功宣称已完成依赖瘦身。
+增加未保存 main/rename/move/create/delete 与保存根隔离、当前权限撤销回归。
+记录无窗口运行证据；独立 package 的依赖重量以实际 feature 图为准。
 
 ## 6. C4：独立编辑、保存、恢复闭环
 
@@ -131,45 +167,67 @@ prepare 不改作者权威；确认一次事务。验证一次命令失败不能
 
 ## 7. C5：资源操作、运行包与配方
 
-按独立能力交付：
+只接已有产品能力，分三个子阶段，无需互相等待：
 
-1. 项目 Create/Import 和资源导入：移用现有 lifecycle/import preparation、source handle 与
-   正式原子候选图；Native 路径解析/读取留在 adapter。导入取消与暂存清理须排空回执。
-2. 已保存运行包导出：复用 `run_release::publish_saved_main` 的 SavedPublished 冻结、
-   完整依赖核验、编译和发布报告；保存失败或 dirty 状态不能被导出隐式补救。
-3. `render inspect/render`：复用 recipe preparation/job，保留专用 binary；
-   不改变来源资格、GPU/OIDN 能力、资源预算、输出不覆盖与最终 report 成功标记。
+| 子阶段 | CLI 的工作 | 复用与验收 |
+| --- | --- | --- |
+| C5a 校验/发布，可从 C3 开始 | `validate`、`publish --output`，明确构建/交付结果；复用 D5 的 profile/registry 工厂 | `.cellapp` 使用 cell_publish::build 的同一构建实现；默认 main 用 publish_saved_main，显式动态集合按已有能力单列；同保存根的 content_id、引用、程序/构造计划一致 |
+| C5b 项目/资源导入与交换，依赖 C4 | 显式 locator/source/destination 的命令适配 | 复用 lifecycle/领域 prepare/正式原子候选图；`.cellpack` 保留资源交换语义；来源预算、完整 Diff、取消、Undo/Redo、重开 |
+| C5c recipe，依赖 C3 | 接现有 inspect/render API，按需开启 CLI 可选依赖 | 保留来源资格、GPU/OIDN、预算、取消、输出不覆盖与 report 标记；不改 Player 的光栅范围 |
 
-验证：导入来源预算/权限/冲突、完整 Diff、Undo/Redo、取消及保存重开；
-导出与渲染前后作者状态不变；CLI 与原入口输出按适用的结构/像素标准比较。
-真实 GPU 与 CPU 检查分别记录，不能继承既有配方 CLI 的历史运行结果作为新接线验收。
+旧 `app/cell_editor::run_release::publish_saved_main` 目前是 legacy `.cellpack` 出口，
+不能用它替代 `.cellapp` builder。发布工厂必须复用原 builtin/profile 合同和 EUI 真实 validator，
+不能以空回调或 CLI 自建注册表绕过产品校验。发行包不携带可恢复的运行授权。
+
+C5a 的保存来源验收：允许当前作者 dirty；未保存的改名/移动/新建/删除/入口变化不进入包，
+显式保存后下一次发布才变化。权限/恢复/来源变化仍拒绝；保持原 cursor/Head 复核。
+
+输出验收单独覆盖：最后后台回执消费后无需新输入即可交付；目标 busy 保留原有界结果，
+换 Session 不交付旧结果，取消/磁盘失败不重放作者 Command。CLI 默认不覆盖，显式覆盖
+才替换；当前 GUI 原子 rename 不是无覆盖证明，复用后需补原子 no-clobber 的专门验收。
+构建完成但文件未交付必须返回阶段化结果。项目保存、构建、交付和运行均单独报告。
+
+真实 GPU 与 CPU 检查分别记录，既有专用 CLI 或 Player 的历史证据不替代新 CLI 接线验收。
 
 ## 8. C6：无窗口运行和调试
 
-第一子阶段接纯逻辑 Blueprint profile：复用 run_input、run_compile、ApplicationRun、
-RunSession、函数目录及授权。先移除纯编译/试跑目标对 frontend 编辑上下文的依赖，使用已有
-完整来源身份定义窄目标。冻结入口/依赖/函数包后执行，设时间、步数、输出和内存预算。
-输出/暂停/继续/停止/调试通过共享 Runtime 用例，不经作者 Command 伪装执行状态。
+本阶段只做 CLI 接入。`ApplicationRun`、运行 Host、纯编译器、中立 `TrialSelection`、
+RuntimeWaker 与 drive_frame 已存在，删除 V1 对这些内核的再次提取任务。
 
-第二子阶段按需求接 UI/Scene 真实 Host。先识别无窗口模型能力与必须有呈现设备的能力，
-有需要再注入 offscreen GPU/音频实现。profile 不支持的效果在运行前拒绝；不得用空 Host
-返回成功，不能把有状态运行测试等同于窗口视觉/听觉验收。函数 helper 的打包与隔离也须验证。
+- **C6a 连接已有 Run**：映射当前 Bridge 已支持的 start/observe/pause/resume/stop/debug，
+  原 Run/source/grant lease 保持。可在 C1 后按现有能力增量接入，不制造 GUI 未公开的 endpoint。
+- **C6b 作者会话运行**：通过 D5 的共同作者准备工厂，沿 `cell_publish::input/compile`、
+  现有 `player_input` 来源验证、真实函数批准/helper 接到 `cell_player`。以已有中立
+  TrialSelection 构造试跑请求，不要求删掉 GUI 自己的前端 context。CLI 只提供时间/唤醒/预算
+  和结果输出，所有推进调用 drive_frame；service turn 仍为零模拟时间。
+- **C6c profile 与机器结果**：逐项验证 CLI 实际装配的逻辑/UI/Scene 能力；缺能力明确拒绝，
+  不新增 offscreen renderer 或音频算法。运行可使用 UI 模型，作者查询/编辑仍不初始化 UiScene。
+  typed fault、取消/超时、安装 lease 退休、隔离 helper 和运行不写作者历史分别验证。
 
-退出门禁：同冻结来源的执行输出、错误、预算、取消和对象身份一致；运行不写作者历史；
-每个 profile 有真实运行证明。只完成逻辑 profile 时，UI/Scene 完整运行保持单独未完成状态。
+发布文件的执行直接复用现有 `cell --inspect/--verify/--headless`，作为“CLI 发布→既有 Cell
+检查/运行”的流程验收。其 human stdout 不能被 CLI 解析成伪造的结构化回执。若以后需要
+CLI 一键委托或同进程加载，另行定义窄合同；当前不复制 app/cell 的 package/prepare loader，
+不把 `cell_release` 容器 reader 当作完整运行安装器。
 
-## 9. C7：产品化与平台验收
+退出门禁：同冻结来源及相同受控事件/完成输入下，GUI 与 CLI 的输出/故障、预算、回执接纳、
+安装与 VM 推进顺序、暂停/停止、身份与退休结果一致；不要求不同真实异步运行的墙钟完成
+先后完全相同。函数发行静态合同不等于执行 grant；不允许靠重建 Host 清掉进程隔离状态。
+inspect、verify、准备、执行、GPU/听觉分别验收；无窗口结果不替代真实输入与声音验收。
 
-- macOS 安装/打包正式 CLI、Bridge 兼容入口、所需 helper；从安装位置启动，不依赖源码目录。
+## 9. C7：CLI 发行与平台验收
+
+- macOS 安装/打包独立 CLI 和所需 helper；从安装位置启动，不依赖源码目录。
+  不顺带重新发布 GUI/Cell 产品；若兼容依赖带来必要文件，要在 CLI 清单明确记录。
 - 按实际部署需求建立 Linux/Windows 构建与运行门；IPC 缺失单独报告，不改成未经设计的 TCP。
-- 根据测得的依赖闭包拆 feature/package；功能已共用后再瘦身，持续保证默认 GUI 和 wasm 构建。
+- 在 CLI 自身按能力组织 feature，记录默认作者模式与可选运行/渲染依赖。独立 package
+  不承诺立即消除 `cell_editor` 兼容依赖；共享库瘦身不作为本项目无限扩展项。
 - 更新帮助、自动化文档、README、能力矩阵、协议机器登记与阶段证据；不写未实现命令示例为现状。
 - 对首版承诺范围执行 GUI/attach/headless 全链路验收，并记录未实现的 profile/平台。
 
 ## 10. 验证与生成物约定
 
-本轮文档运行 `python3 scripts/check_docs.py` 与 `git diff --check`。
-后续实现先读锁文件/工具链并运行环境检查，遵守[验证矩阵](validation-matrix.md)。
+文档门禁使用 `python3 scripts/check_docs.py` 与 `git diff --check`，实际结果记入实施记录。
+实现先读锁文件/工具链并运行环境检查，遵守[验证矩阵](validation-matrix.md)。
 验证命令示意，新增命令与 feature 名须以实际 manifest 为准：
 
 ```bash
@@ -177,14 +235,26 @@ python3 scripts/check_environment.py
 python3 scripts/check_docs.py
 python3 scripts/workspace_dependencies.py --check
 cargo fmt --all -- --check
-cargo test --locked -p cell_editor --lib
+cargo test --locked -p cell_editor_cli --all-targets
 cargo test --locked -p cell_project --features memory-first-authoring
-cargo check --locked -p cell_editor --target wasm32-unknown-unknown --lib
 git diff --check
 ```
 
-每阶段先跑受影响包/模块，跨 crate 调整补调用方；最终默认切换按风险运行
-`cargo test --locked --workspace --all-targets`。新 binary 还需进程级退出码/stdio/断连回归。
+`cell_editor_cli` 的 C1 正在实现，上述命令的实际结果以实施记录为准。C1 必须增加真实 binary 的
+退出码/stdio/参数边界测试；C3/C4 使用真正独立进程验证租约、保存重开与断连保活。
+
+按阶段选择调用方，不将“只开发 CLI”变成每次都重跑全仓：
+
+| 涉及的代码 | 增加的门禁 |
+| --- | --- |
+| CLI 自身解析/输出/backend | CLI 测试和真实命令；已有 Bridge 对照 |
+| 最小 Editor/Project 接口 | 对应 `cell_editor --lib` / Project 用例；GUI 实际闭环；共享修改补 wasm 检查 |
+| 发布工厂接入 | `cell_publish`、`cell_release`、实际保存根/发布与文件交付回归 |
+| 作者运行工厂接入 | `cell_player --features hosts`、原 Editor 调用方及独立 Cell 的相关回归 |
+| 新跨 crate 边或默认 feature | 依赖政策/图、受影响调用方；按风险扩大到 workspace/all-targets |
+
+Native CLI binary 不要求成为 Web 可执行程序；受影响的共享库与 GUI 保持原 wasm 兼容，
+例如 `cargo check --locked -p cell_editor --target wasm32-unknown-unknown --lib`。
 涉及 feature 分支时补 Project feature-off/PublishedOnly 的相应检查，不能假定另一次 app
 构建启用的 feature 会自动作用于单独的 Project 测试命令。
 一次通过后不无理由扩大或重复测试；环境阻塞保留原错误并完成其它门禁。
@@ -198,5 +268,20 @@ git diff --check
 | 生成物 | binary/helper 身份、日志、请求/回执、QA 项目、输出路径 |
 
 可控生成物统一放 `/Volumes/App/codex/Cell-editor-cli/` 下按阶段分目录，包括 build cache、
-QA 项目、日志和截图。正式文档/需要版本控制的证据遵循仓库位置；当前文档阶段不创建
-运行生成物。源码改动前保留用户已有修改，不提交无关文件。
+QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要版本控制的证据遵循仓库位置；
+源码改动前保留用户已有修改，不提交无关文件。
+
+## 11. V1 到 V2 的阶段调整
+
+| V1 内容 | V2 处理 |
+| --- | --- |
+| 在 cell_editor package 新增 bin，后期再拆 CLI 包 | C1 即建立独立 `app/cell_editor_cli`，兼容依赖重量单独记录 |
+| 全面抽 application service 并迁移 GUI/Bridge | 收缩为 D1–D5 最小共享接入；只开发 CLI，保留既有产品所有者 |
+| C3 可能需要新增保存根 reader | reader 已有；剩余为受权 DTO/分页，不能外露完整 Catalog |
+| C5 从 app/run_release 导出运行包 | `.cellapp` 用 cell_publish::build；legacy `.cellpack` 单列资源交换 |
+| C5 大体等待全部写入能力 | C5a 发布/校验和 C5c recipe 可从 C3 提前交付 |
+| C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
+| 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
+
+C1 已完成连接 GUI 的只读查询，C2 及后续阶段尚未实现；“已有共享基础”只减少待做工作，
+不替代 CLI 接线、运行与验收。完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

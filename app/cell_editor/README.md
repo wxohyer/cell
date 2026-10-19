@@ -1013,9 +1013,12 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 
 本轮作者编辑、Native / Web 及实际 MCP 验收见[编辑能力与 AI 接入验收](../../docs/development/editor-authoring-ai-access-acceptance-2026-09-28.md)。
 运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。
-拟新增的 `cell_editor_cli` 支持连接 GUI 与独立无窗口两种模式，共用 Command 和项目会话；
-当前仅完成[架构提案](../../docs/architecture/cell-editor-cli.md)与
-[分阶段计划](../../docs/development/cell-editor-cli-plan.md)，尚未实现新入口。
+独立 [cell_editor_cli](../cell_editor_cli/README.md) 已按批准的
+[V2 计划](../../docs/development/cell-editor-cli-plan.md)完成 C1，实现连接 GUI 的只读查询与
+原 operation 观察。实际测试和运行结果见[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)。
+独立无窗口作者会话、写入及保存属于后续阶段，继续共用 Command/ProjectSession 并复用
+现有 Publish/Player；本项目不扩展为 GUI/运行器整体重构。历史设计和新源码差异分别见
+[架构基线](../../docs/architecture/cell-editor-cli.md)与[重审记录](../../docs/development/cell-editor-cli-review-2026-10-19.md)。
 Native 和 Web 共用工具层、现有入口走查与 WebMCP 的待审阅范围见
 [共用工具与 WebMCP 实施方案](../../docs/development/native-web-tools-webmcp-plan-2026-10-12.md)；
 方案不表示作品级 WebMCP 已接通。

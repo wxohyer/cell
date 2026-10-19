@@ -51,6 +51,7 @@ members = [
     "core",
     "console",
     "app/cell_editor",
+    "app/cell_editor_cli",
     "app/cell",
     "arena/sdf",
     "arena/gaussian_splatting",
@@ -70,6 +71,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_editor = { path = "app/cell_editor" }
 cell_audio = { path = "audio" }
 kira = { version = "=0.12.5", default-features = false, features = ["cpal", "wav", "pcm", "mp3", "ogg", "vorbis"] }
 cpal = { version = "=0.18.2", default-features = false }

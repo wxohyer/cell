@@ -6,6 +6,11 @@
 无窗口 Host 纳入同一工具目录和应用服务；共用层实施应合并推进。本文的旧基线计数、格式与
 状态描述需按当前源码重核；CLI 方案不代表本计划的 WebMCP 外部接入已获实现授权。
 
+2026-10-19 范围更新：CLI V2 已批准独立 `app/cell_editor_cli` 项目，已完成 C1 连接 GUI
+只读查询，实际状态见[CLI 实施记录](cell-editor-cli-progress.md)。已有 Player/Publish
+直接复用；本提案中相关来源/工具合同作为最小接入前置协调，不展开 WebMCP 或全面 GUI
+重构。当前事实与旧任务替代见[源码重审](cell-editor-cli-review-2026-10-19.md)。
+
 目标是让模型通过正式工具查询和操作正在运行的 Cell Editor，Native 与 Web 共用能力定义、
 命令执行、权限和回执规则。Native 保留本机 MCP 接入，Web 增加浏览器 WebMCP 接入；
 两端始终使用当前窗口唯一的 ProjectSession。

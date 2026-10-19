@@ -887,7 +887,8 @@
       "identity_mode": "wire_field",
       "version_field": "schema_version",
       "codec_sources": [
-        "app/cell_editor/src/bin/cell_editor_bridge.rs"
+        "app/cell_editor/src/bin/cell_editor_bridge.rs",
+        "app/cell_editor_cli/src/output.rs"
       ],
       "version_literal": 1,
       "decode_policy": "output_only"
@@ -1912,6 +1913,11 @@
       "owner": "resources/src/runtime_source.rs",
       "format": "cell.raw_runtime_source",
       "policy": "for_bytes/validate preserve explicit_domain_format_and_business_order_part_tuples; encode/decode uses same_strict_3D_bounded_json_gate_no_second_parser; assemble_parts verifies all parts before contiguous allocation_then_whole_source_hash_and_cancellation; limits_do_not_override_container_VM_Bytes_or_total_CPU_budgets; small_and_large_sources_share_one_path"
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "format": "cell.automation_cli_reply",
+      "policy": "output_only; C1 CLI wraps original Host results and errors without introducing author schemas"
     }
   ],
   "serialization_boundary_audit": [
@@ -5310,6 +5316,64 @@
       "count": 1,
       "review": "bounded_existing_managed_bundle_receipt_presence_probe; at most 64KiB with duplicate-key and structure budget before Value parse; validates existing manager/schema/executable and fixed embedded-project declaration; never follows source_path or metadata-controlled IO paths, decodes release payload or grants execution; optional marker does not replace signature verification",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "decode_input",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto; bounded unique-key JSON decoded with the existing automation Request schema then restricted by the closed C1 ReadRequest allowlist before connection",
+      "families": [
+        "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "validate_receipt",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto; validates original Host OperationState shape before classifying or waiting, retaining original operation identity without replay or acknowledgement",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "classify",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto; reads existing Host BridgeError only at reply and operation receipt error positions to derive process status; author payloads are preserved",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "write",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "envelope; emits existing cell.automation_cli_reply version 1, one JSON value on stdout with original Host result or typed error",
+      "families": [
+        "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "write",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "human_presentation; original Host result or typed error printed for interactive use; machine consumers use the registered JSON envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "decode_input",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_projection; serializes only closed C1 ReadRequest variants through the existing Request codec to reject supplied unknown object keys; absent optional fields and normalized scalar values remain codec controlled without duplicating author schemas",
+      "families": [
+        "cell.automation_request"
+      ]
     }
   ]
 }

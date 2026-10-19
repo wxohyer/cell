@@ -871,6 +871,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_editor_cli"
+version = "0.1.0"
+dependencies = [
+ "cell_editor",
+ "serde_json",
+]
+
+[[package]]
 name = "cell_eui_console"
 version = "0.1.0"
 dependencies = [

@@ -1,13 +1,21 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-日期：2026-10-18。状态：**待评审的架构提案，尚未实现 CLI 或迁移代码**。
+原稿日期：2026-10-18。状态：**V1 架构基线；已按 2026-10-19 批准的 V2 计划完成 C1**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
-实施拆分见[阶段计划](../development/cell-editor-cli-plan.md)。
+当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
+实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
+
+2026-10-19 衔接：用户已批准独立 Cargo package `app/cell_editor_cli`；C1 仅接已有 GUI
+的只读查询与 operation 观察，不开放作者写入、MCP 或独立项目 Session。
+新基线已具备共享 Publish/Player/纯编译器，差异见[源码重审](../development/cell-editor-cli-review-2026-10-19.md)。
+下文保留 V1 源码审计及目标合同；其中全面抽取 application service、再次拆运行内核等旧路线
+不作为本轮任务。C2 以后仍按现行计划逐阶段实现和验收。
 
 源码基线：`9649448fbc84302b27eb46522d8642b95018fe01`，工作树
 `/Volumes/App/worktrees/05de/Cell`，审计开始时 detached HEAD、工作树干净。
-本文的“现有”来自本次源码走查，不代表本次构建或运行验收。
-后文出现的 application 模块、HeadlessHost、CLI 子命令和 context 信封均为拟议接口。
+本文历史基线部分的“现有”来自当时源码走查，不代表当前构建或运行验收。
+HeadlessHost、严格 context 信封及后续作者能力仍为拟议接口；C1 命令以
+[CLI README](../../app/cell_editor_cli/README.md)及阶段记录为准。
 
 ## 1. 结论与范围
 
@@ -22,12 +30,15 @@
 连接模式共享同一个活动 Session；独立模式仅在正式租约允许时建立自己的会话，
 不能与 GUI 同时各持一个可写权威。
 
-推荐先在现有 `cell_editor` package 内增加 `cell_editor_cli` binary，抽出共享应用服务模块。
-这样先收敛真实调用链，再评估独立 package；当前方案不以新建通用 Editor Core 为前提。
+V2 已批准从 C1 建立独立 `app/cell_editor_cli` package/binary，初期复用公开
+`cell_editor::automation`。私有产品工厂按实际命令补最小共享出口，不全面迁移 GUI Controller，
+不新建通用 Editor Core，也不再次开发 Player。独立 package 的真实依赖重量单独记录。
 第一条完整交付链是“查询 → 准备 → 应用 → Undo/Redo → 保存 → 新进程重开”。
 无窗口运行、导入导出和渲染随后按能力接入。
 
-## 2. 当前可复用能力与缺口
+## 2. V1 源码基线的可复用能力与缺口
+
+本节保留 `9649448f` 的历史走查；新共享模块和私有接入点的现状以 V2 计划与重审记录为准。
 
 | 当前源码 | 已有能力 | 本次设计需要处理的部分 |
 | --- | --- | --- |
@@ -81,7 +92,7 @@ flowchart TB
 
 | 层 | 拟议落点或保留位置 | 所有权 |
 | --- | --- | --- |
-| CLI 前端 | 新 `src/bin/cell_editor_cli.rs` 和 `src/cli/` | 参数、帮助、JSON/人类输出、退出码；不拥有作品状态 |
+| CLI 前端 | 独立 `app/cell_editor_cli/`（V2 已批准落点） | 参数、帮助、JSON/人类输出、退出码；不拥有作品状态 |
 | 工具协议 | 重组现有 `src/automation/` 中的 tools、codec、schema | CLI/MCP 共用名称与 schema；解析后进入类型化用例 |
 | 应用服务 | 新 `src/application/`，由现有 Controller/engine 提取 | 持有 Session 引用、来源绑定、调度和操作句柄；不拥有第二份文档、Revision、Undo 或 Publisher |
 | 产品装配 | `application/composition` | 唯一领域注册、入口政策、内置函数目录及服务配置；GUI/headless 调用同一个 factory |
@@ -103,11 +114,12 @@ GUI 的 `CellEditorCommand` 含打开对话框、切视图、显示面板等菜�
 
 ### 构建边界
 
-初期同 package 新 binary 会继承当前依赖图；“运行时不创建窗口”不代表已实现轻量编译。
+V2 从 C1 使用独立 CLI package，初期依赖公开 `cell_editor::automation`，仍继承 Editor
+的 GUI/渲染依赖闭包；“运行时不创建窗口”不代表已实现轻量编译。
 `ui_editor` 本身也依赖 EUI 的模型能力，不能用“依赖图没有任何 eui”作为粗略验收条件。
 共享服务 API 不接收 Widget/Workbench/窗口对象；headless 查询和编辑不初始化窗口、音频或 GPU。
 
-功能收敛后再按实际依赖闭包拆 package 或 feature。若抽独立共享库，GUI/CLI 都向下依赖它，
+功能收敛后再按实际依赖闭包收窄 feature 或共享库。若抽独立共享库，GUI/CLI 都向下依赖它，
 正式模块不得反向依赖 `app/*`；新增边要有理由并进入依赖政策。CLI 进程缩小不是另建领域模型的理由。
 
 ## 4. 会话、基线与结果合同

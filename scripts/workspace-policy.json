@@ -481,7 +481,8 @@
     "cell_player -> eui_winit": "Optional Scene presentation consumes the shared GPU frame/submit adapter; application main loops, window policy and Project remain in composition roots.",
     "scene_view -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.",
     "scene_editor_frontend -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.",
-    "effect_render_shared -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter."
+    "effect_render_shared -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.",
+    "cell_editor_cli -> cell_editor": "C1 application client reuses the existing public automation Request/schema, exact-startup instance discovery and Unix transport/operation receipt wait; it never starts a GUI or opens a ProjectSession. The dependency currently includes Editor GUI/render transitive dependencies."
   },
   "feature_edges": [
     {

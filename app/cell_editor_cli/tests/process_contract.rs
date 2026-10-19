@@ -1,0 +1,145 @@
+//! Exercises the installed process boundary without requiring a GUI instance.
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn run(args: &[&str], input: &[u8]) -> (i32, Value, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cell_editor_cli"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("CLI starts");
+    if !input.is_empty() {
+        // A bounded reader can close stdin before this writer finishes an oversized input.
+        let _ = child.stdin.take().unwrap().write_all(input);
+    } else {
+        drop(child.stdin.take());
+    }
+    let output = child.wait_with_output().expect("CLI exits");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let value: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("one JSON reply required: {error}; stdout={stdout:?}"));
+    assert_eq!(value["schema_id"], "cell.automation_cli_reply");
+    assert_eq!(value["schema_version"], 1);
+    assert!(value.get("value").is_some());
+    (
+        output.status.code().unwrap(),
+        value["value"].clone(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn help_and_version_are_available_without_gui() {
+    for args in [["--json", "--help"], ["--json", "--version"]] {
+        assert_eq!(run(&args, b"").0, 0, "{args:?}");
+    }
+}
+
+#[test]
+fn syntax_errors_have_input_exit_and_one_reply() {
+    for args in [
+        vec!["--json", "--instance"],
+        vec!["--json", "nonsense"],
+        vec!["--json", "instances", "--file", "-"],
+        vec!["--json", "request", "--timeout-ms", "30001"],
+        vec!["--json", "request", "--timeout-ms", "-1"],
+        vec!["--json", "operation", "wait", "op", "--no-wait"],
+    ] {
+        assert_eq!(run(&args, b"").0, 2, "{args:?}");
+    }
+}
+
+#[test]
+fn c1_rejects_modes_and_write_commands_before_connecting() {
+    for command in [
+        "prepare", "apply", "save", "undo", "redo", "mcp", "headless", "ack", "saveall",
+    ] {
+        assert_eq!(run(&["--json", command], b"").0, 5, "{command}");
+    }
+    assert_eq!(run(&["--json", "session", "serve", "--write"], b"").0, 5);
+    for selector in ["--project", "--session"] {
+        assert_eq!(
+            run(&["--json", selector, "unavailable", "project", "info"], b"").0,
+            5
+        );
+    }
+}
+
+#[test]
+fn raw_input_is_validated_before_instance_selection() {
+    for input in [
+        b"{".as_slice(),
+        b"[]",
+        b"null",
+        b"{\"method\":\"state\",\"extra\":true}",
+        b"{\"method\":\"state\",\"method\":\"state\"}",
+        b"{\"method\":\"no_such_method\"}",
+        br#"{"method":"query","query":[1,"asset:01a13a2a-0917-75e0-9d36-729bae92ca15",{"scope":null,"kinds":[],"include_descendants":false,"cursor":null,"limit":null}]}"#,
+        br#"{"method":"query","query":{"schema_version":1,"asset":"asset:01a13a2a-0917-75e0-9d36-729bae92ca15","query":[null,[],false,null,null]}}"#,
+        br#"{"method":"query","query":{"schema_version":1,"asset":"asset:01a13a2a-0917-75e0-9d36-729bae92ca15","extra":true,"query":{"kinds":[],"include_descendants":false}}}"#,
+    ] {
+        assert_eq!(run(&["--json", "request"], input).0, 2, "input={input:?}");
+    }
+    let oversized = vec![b' '; 4 * 1024 * 1024 + 1];
+    assert_eq!(run(&["--json", "request"], &oversized).0, 2);
+    let nested = format!("{}0{}", "[".repeat(300), "]".repeat(300));
+    assert_eq!(run(&["--json", "request"], nested.as_bytes()).0, 2);
+}
+
+#[test]
+fn grouped_commands_reject_method_injection() {
+    for args in [
+        vec!["--json", "asset", "list"],
+        vec!["--json", "document", "query"],
+        vec!["--json", "document", "discover"],
+        vec!["--json", "entrypoint"],
+    ] {
+        assert_eq!(
+            run(&args, br#"{"method":"apply","prepared":"opaque"}"#).0,
+            2
+        );
+    }
+}
+
+#[test]
+fn raw_requests_cannot_escape_readonly_capabilities() {
+    for input in [
+        r#"{"method":"apply","prepared":"opaque"}"#,
+        r#"{"method":"operation_ack","operation":"op"}"#,
+        r#"{"method":"save_all","expected_revision":0}"#,
+        r#"{"method":"save_document","asset":"asset:01a13a2a-0917-75e0-9d36-729bae92ca15","expected_revision":0}"#,
+        r#"{"method":"history","redo":false,"expected_revision":0}"#,
+        r#"{"method":"preview_observe","expected_generation":null}"#,
+    ] {
+        let (code, _, _) = run(&["--json", "request"], input.as_bytes());
+        assert!(
+            code == 5,
+            "write must fail before connecting: {input}: {code}"
+        );
+    }
+}
+
+#[test]
+fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c1/test-inputs");
+    std::fs::create_dir_all(root).unwrap();
+    let path = root.join(format!("invalid-{}.json", std::process::id()));
+    for bytes in [
+        b"{\"method\":\"state\",\"extra\":true}".to_vec(),
+        vec![b' '; 4 * 1024 * 1024 + 1],
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            run(
+                &["--json", "request", "--file", path.to_str().unwrap()],
+                b""
+            )
+            .0,
+            2
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}

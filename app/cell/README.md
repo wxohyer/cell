@@ -22,8 +22,8 @@ Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的�
 P4 的 macOS 发布文件与 Native 运行闭环已完成：正式 Debug/Release 包均用
 EngineLesson.cellapp 完成实际窗口、相机、播放控制、正常退出和新进程重开验证；用户分别确认
 两个包的声音正常并与冲程对应。最终 Editor 包的工程打开、项目运行、返回和重开也已验证。
-本版仍为光栅运行器；项目捆绑分发、Windows/Linux 实机、Cell Web 嵌入及完整性能预算
-按后续阶段推进，具体证据与限制见实施记录。
+本版仍为光栅运行器。P5 的 macOS 项目捆绑已完成本机双击、搬移、只读目录/离线与听声验收；Windows/Linux 实机、正式发行签名、
+Cell Web 嵌入及完整性能预算按后续阶段推进，具体证据与限制见实施记录。
 
 ```bash
 cargo run --locked -p cell -- /path/to/project.cellapp
@@ -50,7 +50,10 @@ Native 独立显示有界的项目运行诊断区并向 stderr 记录新诊断�
 未捕获的 Tick 故障、故障实例或 RunState::Faulted 返回失败，不能以 Completed 或正常退出掩盖
 执行失败；被图内错误分支捕获的业务结果不会仅因有诊断文本而误判失败。停止和换包会清除诊断水位。
 
-无路径启动显示空窗口，可使用原生“文件 → 打开”选择发布项目。Native 先显示 Loading，单个后台
+通用 Cell 无路径启动显示空窗口，可使用原生“文件 → 打开”选择发布项目。项目捆绑版在无显式
+路径时默认打开自身 `.app/Contents/Resources/Project.cellapp`；显式路径优先，`--inspect`、
+`--verify`、`--headless` 同样适用。定位入口只返回路径，继续由原 Loader 和共享 Player 处理。
+Native 先显示 Loading，单个后台
 CPU worker 读取/核验不可变运行数据，再用一个 Preparing 帧显示主线程物化阶段；Widget、窗口、
 音频设备与 GPU 均由主线程共享 Host 创建。换包/取消以 generation 与取消票据丢弃迟到结果，
 取消不会提前归还后台仍实际持有的候选数据；新加载失败不会恢复已退休的旧 Run。
@@ -77,8 +80,36 @@ CPU worker 读取/核验不可变运行数据，再用一个 Preparing 帧显示
   外部函数继续使用正式 `.cellfn` ZIP 校验、受控后端和独立 Native helper。
 - Native helper 使用共享固定安装布局和构建时 `CELL_FUNCTION_HELPER_SHA256` 固定摘要；不从 PATH、
   用户环境或包内路径猜 helper，不以运行时自算摘要批准执行。helper 的实际签名/安装验收另列。
-- 本阶段只接 Native 文件运行；项目捆绑、正式签名/安装与 Web 页面嵌入属于后续阶段，不将
-  wasm 编译检查标记为浏览器运行验收。
+- macOS 项目捆绑复用同一运行器与 `.cellapp`，项目位于 Resources，函数 helper 位于 Helpers。
+  运行时只从自身固定位置找项目，不读取打包回执的 `source_path`，不搜索作者工程或工作目录。
+  内嵌声明存在但项目缺失时明确失败；回执有 64 KiB/结构预算，仅作存在性声明，不替代签名、
+  载荷核验或运行授权。正式发行签名、其他平台和 Web 验收按后续阶段推进。
+
+## macOS 项目独立应用
+
+使用与通用运行器相同的[打包脚本](../../scripts/package_macos_app.py)，将已发布项目复制进标准应用包：
+
+```bash
+CARGO_TARGET_DIR=/Volumes/App/codex/cell-runtime/native-target \
+python3 scripts/package_macos_app.py cell --release --offline \
+  --cellapp /Volumes/App/codex/cell-player/p4/engine-lesson/published/EngineLesson.cellapp \
+  --app-name EngineLesson --bundle-id dev.cell.project.enginelesson \
+  --output /Volumes/App/codex/cell-player/p5/app-bundles
+```
+
+结果为 `EngineLesson.app`，双击应用默认加载内嵌课件，无需附带项目路径参数。已发布文件必须是
+真实普通 `.cellapp` 文件，大小为 1 byte 至 2 GiB；实际运行器继续检查格式、完整性及解码预算。
+打包器先对源文件执行实际运行器 `--verify`，独立复制后再对包内项目执行同一核验，最后签名并
+原子发布；不会重编译课件、回写源项目或新建另一套运行格式。
+
+`--app-name` 仅用于项目捆绑版，默认取输入文件名；默认 Bundle ID 取整个输入文件 SHA256 的前
+24 位。相同字节改名不改变默认 ID，新版本或重新编码可能改变 ID；需要持续更新时显式使用
+稳定的 `--bundle-id`，后续同名更新追加 `--update`。旧包身份、签名或受管资源不符会拒绝更新，
+构建、复制或签名失败时保留旧包。项目包、helper 和运行器均进入最终签名封印。
+
+macOS 的交付物是标准 `.app`，不是单个裸 Mach-O。脚本当前使用本机 ad-hoc 签名，尚未完成
+Developer ID、Apple 公证或其他机器的 Gatekeeper 分发验收。只读 DMG 挂载受本机环境限制，已以只读权限目录和进程禁写/禁网完成运行验证；
+逐项实测与后续性能事项见实施记录的 P5 部分。
 
 ## 加载身份与预算
 

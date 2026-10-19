@@ -69,8 +69,38 @@ Release 运行与体积验收；源码断点调试使用原 Debug 配置。当�
 Release 优化配方；均保持 `--locked --offline`，首次创建与后续受管更新复用 `--update`。
 Cell 启动后由“文件 → 打开”选择 `.cellapp`；也可在 launch 的 `args` 中填写已发布文件路径。
 打包仍包含已签名并固定摘要的 Native 函数 helper。`--project`、`--access` 和
-`--automation-write` 属于 Editor 作者工程启动参数，不能传给 Cell。项目与运行器的捆绑分发
-按 P5 单独实现；当前配置生成通用运行器的本机应用包。
+`--automation-write` 属于 Editor 作者工程启动参数，不能传给 Cell。上述 launch 配置生成通用
+运行器；项目捆绑使用相同脚本的 `--cellapp` 入口，见下方。
+
+### macOS 项目捆绑
+
+将已发布的 `.cellapp` 与运行器打包，不需要作者 `.cell` 工程或 Editor：
+
+```bash
+CARGO_TARGET_DIR=/Volumes/App/codex/cell-runtime/native-target \
+python3 scripts/package_macos_app.py cell --release --offline \
+  --cellapp /Volumes/App/codex/cell-player/p4/engine-lesson/published/EngineLesson.cellapp \
+  --app-name EngineLesson --bundle-id dev.cell.project.enginelesson \
+  --output /Volumes/App/codex/cell-player/p5/app-bundles
+```
+
+输出 `EngineLesson.app`。双击直接运行 `Contents/Resources/Project.cellapp`，移动或重命名 `.app`
+后仍按自身位置加载；显式 CLI 项目覆盖默认项目，检查模式省略项目参数时也使用内嵌项目。
+`--app-name` 默认输入文件 stem，必须为安全的单个文件名；两个参数仅允许用于 `cell`。
+默认 Bundle ID 是 `dev.cell.project.<输入文件 SHA256 前24位>`，不是逻辑 content id。
+连续版本更新应显式固定 Bundle ID，并在同名包打包命令追加 `--update`。
+
+打包顺序为 helper 签名与摘要固定、运行器构建、真实运行器校验源项目、独立复制到 staging、
+真实运行器再次校验包内项目、核对复制前后 SHA256/大小、完整签名与严格核验、原子发布。
+`cell-dev-build.json` 增加固定 `relative_path`、`sha256`、`bytes` 的 `embedded_project` 对象，
+不记录输入课件绝对路径。其既有 source path 只作构建来源记录，运行器不会跟随它查找课件。
+回执不授予执行权限；其解析限制为 64 KiB，有声明却缺固定项目文件时明确报错。
+源文件/签名/并发修改校验失败不会替换旧应用。转换回通用运行器时清除旧内嵌课件及其声明。
+
+当前脚本生成本机 ad-hoc 签名的标准 `.app`；未完成 Developer ID、公证及其他 Mac 的分发验证。
+实际应用、分项体积和运行证据见[实施记录](cell-player-implementation-progress.md)。
+
+### 历史体积观察与受管更新
 
 2026-10-16在arm64 Mac上的本轮实测：旧课件验收Debug包304,768,787字节；以
 `3c82fa83`的Rust源码和上述四个profile覆盖生成的完整Editor Release包64,023,915字节，

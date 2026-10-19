@@ -1,6 +1,6 @@
 # Cell 共享运行层与发布格式分阶段重构计划
 
-状态：用户已于 2026-10-18 批准实施，当前推进 P0–P4。实施起点：`cell_app` / `14fb6ae1`。
+状态：用户已于 2026-10-18 批准实施，P5 的 macOS 项目独立应用本机验收已完成，Windows/Linux 待实施；各平台进度见[实施记录](cell-player-implementation-progress.md)。实施起点：`cell_app` / `14fb6ae1`。
 本文件执行[设计方案](../architecture/cell-player-and-release-design.md)，冻结决策见
 [ADR-0032](../adr/0032-cell-player-and-runtime-package.md)，实际证据与阶段状态见
 [实施记录](cell-player-implementation-progress.md)。

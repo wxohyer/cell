@@ -15,6 +15,7 @@
 | P2 运行编排 | 代码已提交 | `45456ed9`；唯一 ApplicationRun、冻结输入与原 App 适配；完整 Host 与呈现验收在 P3 |
 | P3 三域/函数 | 共享 Host/Scene/函数代码已提交，平台验收中 | `5e789930`、`5e619b46`、`addd716e`；Player 完整 108 项通过；精确 Core all-targets/wasm 与来源 6+前端 9 项通过，实际平台缺项单列 |
 | P4 发行与 Native | macOS 发布文件与 Native 运行闭环已完成 | `6be431eb`、`100f43db`、`addd716e`、`6a7fbee0`、`879de366`；两种正式包交互/冷重开、GUI/headless 输出对应及最终 Editor 窗口已验证；用户分别确认 Debug/Release 声音与冲程对应 |
+| P5 项目独立应用 | macOS 本机独立应用闭环已完成 | EngineLesson 直接双击、真正搬移/新进程重开、只读目录与禁网运行/正常退出、实际听声及外部 Task 捆绑执行通过；DMG 挂载环境受限；Windows/Linux 未完成 |
 
 ## 调度与所有权
 
@@ -283,7 +284,7 @@ content id 为 `blob:b0f056185cdbb2cd32b06574209ed45610db7a31d13c9502778e5efdb6c
 - 本机 Release 基线仅有旧 Editor 的构建与窗口记录，缺四类作品的统一启动/帧/内存数据。
   小体积、快速启动和流畅性仍是待测目标，不能由空壳体积或离屏 GPU 数据推断。
 - P5 项目捆绑、Windows/Linux 实机、正式签名/安装、P6 Web 嵌入及 P7 性能收尾均不由 P4 的
-  Native 本机证据代替。P4 实际退出条件全部满足后单独通知用户。
+  Native 本机证据代替。P4 已关闭；P5 的新增独立应用证据单列如下。
 
 ### Editor 包体积追加审查
 
@@ -426,3 +427,113 @@ P4 的 macOS 发布文件/Native 运行退出条件现已闭合：真实保存�
 输出对应和本轮实际听声均有证据。源码功能提交为 `879de366`，本次仅同步最终验收文档。
 Windows/Linux 实机、项目捆绑分发、P6 Cell Web 与 P7 冷启动/帧时间/内存预算仍属后续阶段；
 P3 更广的 IME/Web 和 Editor 运行区域内部 AX 限制继续单列，未扩大本次完成范围。
+
+## P5 macOS 项目独立应用（2026-10-19）
+
+本次按用户要求先完成 macOS 的 Cell 与 EngineLesson.cellapp 捆绑。代码基线为 `20556e6d`，
+生成物与原始日志统一在 `/Volumes/App/codex/cell-player/p5/`；不覆盖 P4 的两种通用 Cell 包、
+Editor 包或用户原始 EngineLesson.cell 工程。Windows/Linux 继续作为独立未完成平台。
+
+### 复用与包结构
+
+`app/cell/src/bundled.rs` 只定位当前可执行程序所属 `.app` 的固定
+`Contents/Resources/Project.cellapp`；主入口在 GUI、inspect、verify、headless 选择同一默认来源。
+显式 CLI 路径优先，通用 Cell 无项目时保持空窗口。包内项目仍由既有 Reader、领域 codec、
+预算、运行授权和共享 Player/Host 加载执行，没有新增发布 codec、作者编译或第二份运行逻辑。
+定位时拒绝包内目录/项目符号链接和特殊文件，不跟随工作目录、作者工程或构建回执 source_path。
+既有回执内的 `embedded_project` 只声明固定路径、物理 SHA256 与字节数；解析有 64 KiB、深度、
+节点/文本和重复键预算。有声明但固定项目缺失时明确失败；回执不代替签名、载荷核验或执行授权。
+
+共享 `scripts/package_macos_app.py` 新增 `cell --cellapp FILE [--app-name NAME]`，Editor 不接受。
+源文件预检与摘要快照后，先签 helper 并将其摘要固定到主程序；实际主程序核验源课件，staging
+独立复制后再次核验包内课件，复核源/副本摘要和大小，写回执、签外层包、严格验证后原子发布。
+复制不与旧课件 hardlink；失败不替换旧包，受管更新验证旧身份与签名封印，转换回通用包清除
+旧项目及声明并保留无关文件。默认 Bundle ID 按完整输入文件 SHA256 前24位生成，不是逻辑
+content id；持续版本使用显式稳定 ID，本次为 `dev.cell.project.enginelesson`。
+
+### 构建与自动检查
+
+Rust/Cargo 1.99.0、locked offline metadata、LFS 实体化预检通过，未更新工具链或第三方版本。
+首轮 Cell 库34项与 Python 打包回归40项通过。独立审计随后发现回执检查后被替换为 FIFO 时，
+普通打开可能阻塞；已将唯一私有 opener 改为 Unix `O_NOFOLLOW | O_NONBLOCK`，保留打开后的
+类型/大小/文件身份核验，并补两个确定性替换回归。最终 Cell 库36项、Native all-targets 和
+wasm32 检查全部通过，回执为 `p5/logs/final-checks.json`。生产 normal 与 normal,features 依赖树
+复核不含 Cell 作者层、ProjectSession、发布编译器、pathtrace 或 OIDN；只是复用已经锁定的
+serde_json/libc 窄依赖，记录为 `p5/logs/production-tree*.log`。全库 fmt、格式登记与依赖检查
+也已通过，见 `p5/logs/final-static.json`。Python 第一次以
+不适合本脚本导入方式的 unittest 路径启动失败，改为脚本正式入口后全部通过；原始失败与更正
+日志均保留，不标作产品缺陷。末轮仅将测试临时目录改为遵守标准 TMPDIR，以避免仓库测试硬编码本机
+任务路径；设置任务专用 TMPDIR 后40项再次通过，记录为 `p5/logs/python-portable-final.json`。
+该测试 harness 变化不改变生产二进制输入；最终生产源码与打包清单一致。首次候选源码清单为 `p5/logs/package-source.json`，构建回执为
+`p5/logs/package-release.json`；首次候选耗时119.44秒。最终补丁后受管更新重包耗时137.68秒，
+exit 0，回执为 `p5/logs/final-package-release.json`，源码清单为
+`p5/logs/final-package-source.json`，并按最终身份重验；
+不能将既有缓存构建耗时作为冷构建或启动计时。
+
+正式产物为 `/Volumes/App/codex/cell-player/p5/app-bundles/EngineLesson.app`，Release、ARM64，
+使用 Debug=0、strip=symbols、Thin LTO、codegen-units=1。严格 deep 签名、无项目参数的
+`--inspect` 和 `--verify` 已通过；包内项目物理摘要与外部输入一致：
+`fe183b163ac39562540ec18c53fa714c63dd2bf39dda04a45c994b4517ddc0f3`，
+逻辑 content id 为 `blob:b0f056185cdbb2cd32b06574209ed45610db7a31d13c9502778e5efdb6c5b8ef`。
+项目仍为57资源/905 chunks；物理文件摘要与逻辑身份分别记录，不互相替代。
+
+| 组成 | 逻辑字节 |
+| --- | ---: |
+| Cell 主程序 | 44,099,808 |
+| Native 函数 helper | 8,934,608 |
+| 内嵌 EngineLesson.cellapp | 8,792,376 |
+| 图标、Info、回执与签名等 | 401,596 |
+| 完整 EngineLesson.app | 62,228,388 |
+
+分配文件字节为62,246,912，仅作 APFS 文件系统观察，不能当作独占物理空间。
+P4 通用 Release 包为53,418,993字节；此次增加8,809,395字节，主要为8,792,376字节课件，
+其余17,019字节来自定位入口、元数据与签名变化，不是 Editor 体积调查的新结论。
+完整逐文件 hash、helper pin、Info、签名命令和结果见 `p5/engine-artifact.json`。
+
+### 运行验收与交付限制
+
+最终包已用 Finder 真正双击启动，PID23652，argv 只有包内可执行文件，无项目路径参数；工作
+目录为 `/`，PATH 为 `/usr/bin:/bin:/usr/sbin:/sbin`。QA 作者副本及外部课件均已隔离，不存在
+正常路径，Editor 未运行；实际窗口显示课件，播放时角度和冲程说明同步变化。无参数
+`--headless --ticks 120` 也已通过。启动证据为 `p5/final-finder-launch.json`。
+
+用户已单独确认本轮 P5 最终 Release、默认1×的听声结果：“声音正常，能与冲程对应”。该
+答复绑定PID23652和签后主程序摘要 `cbf3d8d8d29280e31c095eb89ad5f965d92e8012dd8b9fa477254efd62e4c356`，
+不使用 P4 听声替代；记录为 `p5/audio-confirmation-final.json`。
+
+真正搬移到 `p5/relocation/中文 课件/发动机 课程.app` 后，原应用路径不存在；Finder 双击产生
+PID24190，仍无项目参数、工作目录 `/`、系统 PATH，课件窗口正确显示，CmdQ 后真实退出状态0。
+随后将同一包恢复到正式交付位置；证据为 `p5/relocation-start.json`、
+`p5/relocated-finder-launch.json` 和 `p5/relocated-initial.png`。
+
+只读 DMG 创建成功，但实际 `hdiutil attach -readonly -nobrowse -mountpoint` 返回 Permission
+denied、exit1，未成功挂载、未留下挂载卷。没有修改系统安全设置或自动批准权限。改用任务
+专用应用副本：目录0555、资源0444、主程序及 helper 0555，叠加进程 sandbox 的包内禁止写入
+与禁止网络。网络连接和包内写文件探针均实际返回 EPERM，严格签名通过，再以同一策略启动
+PID24325：无项目参数、仅系统 PATH，运行器明确从该只读副本的内嵌路径加载相同内容身份/
+57资源，真实窗口播放后显示276°压缩；暂停后250°与滑块251在后续独立观察中稳定。
+这是实际只读权限目录加进程禁写/禁网验收，不冒称只读磁盘卷挂载成功；证据为
+`p5/readonly-offline-probes.json`、`p5/readonly-offline-launch.json` 和 `p5/readonly-paused.png`。
+
+额外将原真实外部 Task 测试作品捆绑为 `p5/helper-apps/ExternalCallP5.app`，通过严格签名、
+无路径 inspect/verify，以及无路径 headless 实际执行：content id `blob:bc2d1936a783aa0e6007a48f7b4cad6a6fb61e287a2c4d1a3b95153900e0db11`，
+从自身 Resources 加载，输出一次“已发布 Cell：真实外部函数🦀”，随后 Completed、exit0。
+实际 GUI 也已在独立PID24405显示唯一中文输出，并正常CmdQ退出0；窗口与无窗口输出对应，
+没有冒称短时轮询已捕获 helper 子进程。helper 使用与正式 EngineLesson 相同的签后固定摘要 `167e4c3df970dd5f9f8ff1f95c60879183fd588d64b1989f4bb2139acb75830d`；
+本项是实际 Task 执行，不将 inspect/verify 视为函数执行。证据为 `p5/external-artifact.json`、
+`p5/external-headless-final.json` 和 `p5/logs/external-headless-final.log`。
+
+首次长运行PID23652的 CUA 窗口连接曾连续超时，采样主线程主要等待 CAMetalLayer nextDrawable，
+未据此断言死锁或擅改渲染；该进程通过正常 Quit AppleEvent 响应并真实退出0，搬移后的新进程
+窗口连接恢复。只读进程的恢复操作也曾工具超时，未把未确认动作标为通过。P4 已验的控制功能
+不用于冒充本轮额外动作；原始错误及样本保留。两次样本物理 footprint 分别报告1.8G与1.9G，
+后者峰值1.9G；这不是 RSS/帧时间预算通过，也未完成同场景旧版对照或CPU/GPU归因，作为
+P7 内存测量与优化事项，见 `p5/logs/gui-ax-timeout-sample.txt` 和
+`p5/logs/fresh-readonly-footprint-sample.txt`。
+
+只读进程24325通过正常 Quit AppleEvent 退出0，运行前后整包逐文件摘要不变，仍为62,228,388
+字节；正式 EngineLesson.app 恢复在 `p5/app-bundles/`。最终运行矩阵、源/外部课件恢复、旧P4
+包摘要和进程清理分别记录在 `p5/final-matrix.json` 与 `p5/final-cleanup.json`。
+
+当前为本机 ad-hoc 签名标准 `.app`，未进行 Developer ID、公证或另一台 Mac 的 Gatekeeper
+验收；不宣称裸单个 Mach-O，也不宣称 Windows/Linux、P6 Web 或 P7 性能完成。

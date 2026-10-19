@@ -5302,6 +5302,14 @@
       "families": [
         "cell.raw_runtime_source"
       ]
+    },
+    {
+      "owner": "app/cell/src/bundled.rs",
+      "function": "managed_project_declared",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded_existing_managed_bundle_receipt_presence_probe; at most 64KiB with duplicate-key and structure budget before Value parse; validates existing manager/schema/executable and fixed embedded-project declaration; never follows source_path or metadata-controlled IO paths, decodes release payload or grants execution; optional marker does not replace signature verification",
+      "families": []
     }
   ]
 }

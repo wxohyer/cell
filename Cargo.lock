@@ -682,10 +682,12 @@ dependencies = [
  "eui_components",
  "eui_winit",
  "input",
+ "libc",
  "math",
  "pollster",
  "render",
  "rfd",
+ "serde_json",
 ]
 
 [[package]]

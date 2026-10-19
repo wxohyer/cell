@@ -29,7 +29,7 @@ fn main_native() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Cell 已发布项目运行器\n\n  cell [项目.cellapp] [--profile native]\n  cell --inspect 项目.cellapp\n  cell --verify 项目.cellapp\n  cell --headless 项目.cellapp [--ticks 120]\n\n窗口菜单支持打开、停止、暂停和继续；本版仅提供光栅渲染。"
+                    "Cell 已发布项目运行器\n\n  cell [项目.cellapp] [--profile native]\n  cell --inspect [项目.cellapp]\n  cell --verify [项目.cellapp]\n  cell --headless [项目.cellapp] [--ticks 120]\n\nmacOS 未指定项目时，默认使用自身 .app 的 Contents/Resources/Project.cellapp；显式项目参数优先。\n窗口菜单支持打开、停止、暂停和继续；本版仅提供光栅渲染。"
                 );
                 return Ok(());
             }
@@ -41,6 +41,7 @@ fn main_native() -> Result<(), String> {
             }
         }
     }
+    let path = cell::bundled::resolve_project_path(path)?;
     if mode == "headless" {
         return cell::native::run_headless(
             path.as_deref().ok_or("--headless需要发布文件")?,

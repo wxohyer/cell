@@ -16,7 +16,8 @@ use cell_semantics::SemanticValue;
 use eui::Widget;
 use eui_winit::PlatformKind;
 
-const PACKAGE: &[u8] = include_bytes!("../../fixtures/function-library-probe.cellfn");
+const PACKAGE: &[u8] =
+    include_bytes!("../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn");
 
 fn fixture() -> (
     tempfile::TempDir,

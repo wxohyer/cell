@@ -15,6 +15,7 @@ use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
 use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, VirtualPath};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use ui_editor::layout_document::IntoStoredSlot;
 
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 /// Install two references to one current UI resource through the production Composite
@@ -22,7 +23,7 @@ type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
     shared_children_fixture_with_output(false)
 }
-fn shared_children_fixture_with_output(
+pub(crate) fn shared_children_fixture_with_output(
     output: bool,
 ) -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
     use blueprint_editor::library_document::{encode_library, library_asset_kind};
@@ -205,7 +206,7 @@ fn shared_children_fixture_with_output(
                     cross_align: eui::Align::Stretch,
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 Default::default(),
             )
@@ -354,7 +355,7 @@ fn formal_shared_ui_output_keeps_host_assets_and_library_source_after_stop() {
 
 #[test]
 fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
-    use crate::application_runtime_host::RuntimeOutput;
+    use cell_player::application_runtime_host::RuntimeOutput;
     use cell_runtime::HostDispatcher;
 
     let (input, _, _) = shared_children_fixture_with_output(true);
@@ -370,8 +371,8 @@ fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
     settle(&mut run, &mut host);
     assert!(run.observe().diagnostics.is_empty());
     let sample = host.take_outputs().into_iter().next().unwrap();
-    assert!(host.messages.is_empty());
-    assert_eq!(host.message_bytes, 0);
+    assert!(host.output_queue_len_for_test() == 0);
+    assert_eq!(host.output_queue_bytes_for_test(), 0);
     assert!(
         host.owner_metadata()
             .iter()
@@ -385,37 +386,35 @@ fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
     oversized.text = "x".repeat(1024 * 1024 - metadata_bytes);
     assert_eq!(oversized.byte_len(), 1024 * 1024);
     oversized.validate().unwrap();
-    // The protocol payload fits; the retained envelope and source name make it
-    // exceed the application queue's budget.
+    // The protocol payload fits; the retained envelope and exact source identity
+    // make it exceed the shared runtime queue's budget.
     assert!(
         host.publish_messages(&scope, &call, vec![oversized.clone()])
             .is_err()
     );
-    assert!(host.messages.is_empty());
-    assert_eq!(host.message_bytes, 0);
+    assert!(host.output_queue_len_for_test() == 0);
+    assert_eq!(host.output_queue_bytes_for_test(), 0);
     // A preceding small message must not be retained from a rejected batch.
     assert!(
         host.publish_messages(&scope, &call, vec![sample.message.clone(), oversized])
             .is_err()
     );
-    assert!(host.messages.is_empty());
-    assert_eq!(host.message_bytes, 0);
+    assert!(host.output_queue_len_for_test() == 0);
+    assert_eq!(host.output_queue_bytes_for_test(), 0);
 
     host.publish_messages(&scope, &call, vec![sample.message.clone()])
         .unwrap();
-    assert_eq!(host.messages.len(), 1);
+    assert_eq!(host.output_queue_len_for_test(), 1);
     assert_eq!(
-        host.message_bytes,
-        std::mem::size_of::<RuntimeOutput>()
-            + sample.message.byte_len()
-            + sample.origin.display_name.len()
+        host.output_queue_bytes_for_test(),
+        std::mem::size_of::<RuntimeOutput>() + sample.message.byte_len()
     );
     let outputs = host.take_outputs();
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0].message, sample.message);
     assert_eq!(outputs[0].origin, sample.origin);
-    assert!(host.messages.is_empty());
-    assert_eq!(host.message_bytes, 0);
+    assert!(host.output_queue_len_for_test() == 0);
+    assert_eq!(host.output_queue_bytes_for_test(), 0);
     run.stop(&mut host);
 }
 
@@ -1886,16 +1885,23 @@ async fn fixture_with_mutator_and_output(
         principal: &principal,
         manifest: db::ProjectManifest::new(project, "EngineControl integration"),
     };
-    for key in prepared.frozen.assets.keys().filter(|key| {
-        matches!(
-            prepared.frozen.assets[key].kind,
-            db::AssetKind::Scene | db::AssetKind::Prefab
-        )
-    }) {
+    let scene_keys: Vec<_> = prepared
+        .frozen
+        .assets
+        .keys()
+        .filter(|key| {
+            matches!(
+                prepared.frozen.assets[key].kind,
+                db::AssetKind::Scene | db::AssetKind::Prefab
+            )
+        })
+        .copied()
+        .collect();
+    for key in scene_keys {
         prepared.scenes.insert(
-            *key,
+            key,
             Arc::new(
-                prepare_scene(&prepared.frozen, &port, *key, OperationContext::default())
+                prepare_scene(&prepared.frozen, &port, key, OperationContext::default())
                     .await
                     .unwrap(),
             ),

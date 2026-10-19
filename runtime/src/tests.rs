@@ -4551,3 +4551,6 @@ mod debug_execution_p6;
 
 #[path = "library_tests.rs"]
 mod library_tests;
+
+#[path = "tests/demand_clock_contract.rs"]
+mod demand_clock_contract;

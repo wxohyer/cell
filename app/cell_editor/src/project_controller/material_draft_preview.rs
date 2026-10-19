@@ -202,6 +202,39 @@ impl MaterialDraftPreviewState {
     }
 }
 impl ProjectController {
+    #[cfg(test)]
+    pub(crate) fn material_draft_preview_state_for_test(&self) -> String {
+        let state = &self.material_draft_previews;
+        format!(
+            "wanted={:?} basis={:?} pending={:?} input={} ready={:?} deferred={} read={} worker={} cancelled={} error={:?} retries={} retry_at={:?} lane={} guard={:?}",
+            state.wanted.as_ref().map(|v| (
+                v.kind,
+                v.generation,
+                v.definition.double_sided,
+                v.options_generation
+            )),
+            state.basis.as_ref().map(|v| v
+                .as_ref()
+                .map(|b| (b.admitted, b.source_key.is_some(), b.begin.is_some()))
+                .map_err(String::as_str)),
+            state.pending.as_ref().map(|v| (v.kind, v.generation)),
+            state.input.is_some(),
+            state.ready.as_ref().map(|v| (
+                v.candidate.kind,
+                v.candidate.generation,
+                v.candidate.definition.double_sided
+            )),
+            state.deferred.is_some(),
+            state.read_in_flight(),
+            state.worker_pending(),
+            state.read.is_cancelled(),
+            state.error,
+            state.retries,
+            state.retry_at,
+            self.read_metadata_admitted(ReadLane::DraftMaterial),
+            self.guard_material_draft_ready().map_err(|e| e.to_string())
+        )
+    }
     pub fn clear_material_draft_preview(&mut self) {
         self.material_draft_previews.reset();
     }
@@ -676,7 +709,18 @@ impl ProjectController {
             self.start_material_draft_preview();
             return Some(outcome("完整草稿来源回执已消费"));
         }
+        // Starting after an earlier Busy/lane wait may synchronously derive a
+        // real sealed Ready input. There is no worker receipt in that path, so
+        // notify the consumer on the actual transition instead of leaving its
+        // last unavailable image until some unrelated outcome arrives.
+        let had_ready = self.material_draft_previews.ready.is_some();
+        let had_error = self.material_draft_previews.error.is_some();
         self.start_material_draft_preview();
+        if (!had_ready && self.material_draft_previews.ready.is_some())
+            || (!had_error && self.material_draft_previews.error.is_some())
+        {
+            return Some(outcome("完整草稿来源资格已更新"));
+        }
         None
     }
     fn guard_material_draft_ready(&self) -> Result<(), ProjectSessionPortError> {

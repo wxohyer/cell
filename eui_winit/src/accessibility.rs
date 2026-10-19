@@ -38,18 +38,23 @@ impl HostAccessibility {
             adapter.observe_input(event);
         }
     }
-    pub fn collect_actions(&mut self, runtime: &mut eui::UiRuntime, event_count: usize) {
-        let _ = (&runtime, event_count);
+    pub fn take_actions(&mut self) -> Vec<eui::SemanticsActionRequest> {
         #[cfg(target_os = "macos")]
         if let Some(adapter) = &mut self.adapter {
-            adapter.collect_actions(runtime, event_count);
+            return adapter.take_actions();
         }
+        Vec::new()
     }
-    pub fn publish(&mut self, scene: &eui::UiScene, changed: bool) {
-        let _ = (scene, changed);
+    pub fn publish(&mut self, changed: bool, tree: impl FnOnce() -> Option<eui::SemanticsNode>) {
+        let _ = (&tree, changed);
         #[cfg(target_os = "macos")]
         if let Some(adapter) = &mut self.adapter {
-            adapter.publish(scene, changed);
+            // Preserve the retained UI idle fast path: building a full semantics
+            // tree is unnecessary when its cached native projection is current.
+            if adapter.should_publish(changed) {
+                let tree = tree();
+                adapter.publish(tree.as_ref(), changed);
+            }
         }
     }
     pub fn needs_frame(&self) -> bool {

@@ -6,6 +6,14 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
+macOS 的初始窗口保持隐藏，直到事件处理器已安装、AccessKit 和 Host waker 已接入后，才在
+首次 Resumed 中显示；辅助窗口在已安装的处理器内执行同一一次性显示步骤。显示后读取实际
+`has_focus()`，仅在 Input 尚未收到平台焦点事实时播种；后续平台事件保持原顺序。重复 Resumed
+不会再次显示或激活窗口，也不会把未聚焦窗口默认当作聚焦。此措施封闭启动顺序风险，不代表
+所有“切出再切回恢复”的症状已被归因于焦点丢失。
+单/多窗口共用的macOS事件循环构造显式设置`with_activate_ignoring_other_apps(false)`，不请求忽略
+其他活动应用。初显仍使用原生显示步骤；最终激活由系统决定，这项配置是否足以保持后台状态
+须由真实`open -g`对照验证，不能用源码配方替代系统验收。
 
 应用实现 `EuiApplication`，通过语义输入快照和 EUI `UiFrame` 驱动界面。原始
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
@@ -61,9 +69,34 @@ CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 布局／交互／网格阶段耗时；分阶段数据来自 App update，处理阶段追加的工作包含在总耗时中。
 这些数值不包含 GPU 执行时间，`mesh_changed` 也不等同于实际 GPU 上传字节数。
 
+需要追踪一次交互时，另加 `RUST_LOG=cell_host_trace=debug,cell_input_trace=debug`。
+诊断默认关闭；每个同步 Input 批次最多输出63条阶段记录及1条截断摘要，窗口等待下个批次的
+OS receipt最多保留64项。批次内复用事件index、Widget/Run/Owner身份，记录平台接收、输入门、
+真实指针命中/捕获路径、Widget动作、VM事件队列接纳和投影版本；不记录文本、剪贴板、动作值或
+密码。低层命中与动作日志来自实际执行点，不重新命中或重放动作。异步结果与最近输入的关联
+只是观测线索，`latest_input_hint`不能单独证明因果关系。提交日志分别给出当前CPU批次与实际成功
+准备的UI mesh批次；准备失败/延期不会把旧mesh重标成新输入结果，另标保留旧UI的可能性。
+`frame_submitted`记录真实队列present，并明确`input_to_visible=unproven`，不等于显示器扫描完成或课件业务成功；真实可见结果仍需
+由运行验收确认。Native日志使用毫秒时间戳，阶段耗时使用单调时钟；AX的Dispatched/Rejected
+沿原SemanticsDispatchTicket，分发成功不代表作品动作结果成功。
+
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
+
+## 字体准备故障
+
+共享Host把FontAtlas容量/字体准备错误作为整候选失败处理：不上传部分mesh，不发布未呈现的
+新AX/IME/clipboard资格，退休内容输入但保留真实OS焦点事实。默认应用保持窗口故障门，
+已有服务任务、GPU完成、原生菜单及关闭保护继续处理；不是可以每帧Busy重试的临时背压。
+应用可通过显式hook提供一次完整、无输入的恢复候选，只有其实际queue.present成功后解除门。
+macOS故障提示使用原窗口的原生标题；Overlay窗口临时显示原生标题并使用不透明标题栏背景，
+不依赖已失败的EUI字体图集。首次故障保存原titleVisibility和透明属性，重复故障不覆盖；只有
+既有完整恢复候选实际呈现成功后才恢复原chrome。窗口未恢复时保持提示可见，关闭时不额外访问
+或重建原生窗口。该适配不激活应用、不改变Input、不创建阻塞alert或新窗口。
+不以take_error清空诊断当作恢复成功，也不销毁在途旧GPU帧。Cell使用该hook停止失败Run并呈现状态；
+Editor的已接受项目命令和保存回执仍通过原服务入口消费。实现及验收见
+[运行资源与启动性能实施记录](../docs/development/cell-runtime-performance-progress.md)。
 
 ## 剪贴板
 
@@ -100,6 +133,21 @@ AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语�
 桥通过 Escape 或对话框内按钮退出，不映射不存在的 AccessKit Cancel 动作。
 TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生文本排版另有边界。
 
+嵌入运行场景可覆盖 `EuiApplication::accessibility_tree` 与
+`perform_accessibility_action_after_input`，发布真实运行表面并把平台动作送入同一保序输入路径。
+默认实现继续使用原 `UiRuntime`；Host 不因状态/控制用的 Runtime 与作品场景分离而发布错误的树。
+语义树仅在原生投影需要更新时惰性生成，保留静态界面的空闲路径。空表面会退休旧映射，
+其迟到动作不能命中新项目；应用负责校验运行 Owner、区域与来源 lease，不建立另一套输入解释。
+这些桥接回归不替代实际辅助技术的端到端验收。
+
+macOS Adapter收到当前完整语义树后，精确比较上一份`SemanticsNode`快照、窗口标题和DPI scale。
+身份、所有语义字段、边界及子节点顺序都相同时，可直接复用已转换的AccessKit节点、身份映射和
+首次激活快照，跳过重复转换/clone/publish；首次准备或完整树请求仍强制转换。None与空容器不同，
+进入None时正常退休旧映射，迟到动作不能命中新内容；窗口原生焦点通知仍独立交付。
+此缓存最多保留上一份完整来源快照；不使用paint revision、输入lease或不完整hash替代语义身份。
+既有`should_publish(changed)`调用策略保持，保守的运行器语义hint仍需提供本次完整树。
+因此它只减少macOS平台转换，并不免除EUI构建当前完整语义树，也不代表全部语义dirty迁移已完成。
+
 ## 窗口图标
 
 `WindowSpec::with_icon_rgba` 接收应用提供的非预乘 RGBA8 像素并校验尺寸，交给 winit 设置
@@ -134,11 +182,26 @@ Workbench Title Bar，因此示例仍为它保留系统标题栏。
 
 ## 系统菜单
 
+Native平台适配可通过默认空的`attach_host_window(NativeHostWindow)`接收其真实Host窗口的Weak，
+没有强引用或窗口registry。需要文件选择的适配使用`native_dialog::parent`校验存活窗口；macOS另核
+实际AppKit主线程、NSApplication运行状态及附着的NSView，拒绝rfd会回退同步模态的上下文。
+`native_dialog::waker`只是std::task::Wake到既有HostWaker的安全转接，callback仅排入服务通知，
+不在原生completion中直接poll应用。Native wrapper若封装了需要窗口的应用须转发此hook；未转发会
+明确拒绝选择器，不从全局主窗或代理窗猜父窗。现WebMultiWindowApplication仅在WASM存在，Native hook
+不参与Web编译；其它原应用沿默认空实现保持行为。此桥不增加新的Runtime、命令或对话框管理器。
+
 应用可通过 `EuiApplication::native_menu_groups` 声明平台中立的菜单分组，并在
 `handle_native_menu_command` 中消费稳定 command。macOS Host 使用 `muda` 把这些分组安装到
 系统菜单栏，并通过 winit `EventLoopProxy` 把菜单事件唤醒并送回主应用；Web 和当前其它平台
 不安装原生菜单。应用通过 `PlatformCapabilities` 在 Windows/Web 使用 EUI Quick Access 或
 其它应用内入口。菜单只承载应用命令，不把 Widget 或领域服务下沉到 Host。
+
+macOS应用菜单沿真实退出生命周期退休：单窗口主窗`Destroyed`或全局`LoopExiting`时，Host提前
+释放原muda菜单owner，复用其已有Drop取消native tracking；多窗口仅primary的`Destroyed`或全局
+退出退休应用菜单，普通辅助窗口关闭保留主菜单。退休后迟到的`Resumed`和`AboutToWait`不能重装。
+原关闭guard、项目确认与业务命令路径保持；此清理不以失焦或可见性代替退出，也不主动激活/关闭其它窗口。
+`cell_host_trace=debug`可低频记录退出事件收到、菜单owner取出及Drop完成；这些回执不等于进程已正常退出。
+普通系统终止若尚未交付`Destroyed`/`LoopExiting`不会触发该接点，真实菜单展开期间的Quit仍须以native退出码0验收。
 
 ## 多窗口
 
@@ -200,6 +263,12 @@ Host通过同设备域的tracked submit绑定到本次队列提交，GPU完成�
 提交并呈现；surface 获取失败与仅更新无障碍状态时不会调用生产者。
 桌面、Web 及 Web 多窗口兼容包装使用同一回调契约。应用的持续画面更新仍通过
 `needs_continuous_redraw` / `frame_policy` 调度；不必使 EUI mesh 每帧变脏。
+
+应用可通过默认空的`retire_external_images`回调注销控制操作已退休的图像。Host在非呈现的
+完成服务和encode之前调用，字体故障／隐藏／无surface不跳过这段控制回收；Web包装沿同一入口转发。
+回调仅消费待注销注册，不创建target、不等待GPU或destroy纹理，在途FramePins按原完成回执归还。
+调试target `cell_load_metrics`仅在实际注销改变注册计数时记录逻辑前后值和现Device声明物理计数，
+不扫描完整ledger、不新增settled状态或timer，也不把注册归零称为GPU／进程内存全部清零。
 
 图像目标须属于当前窗口设备；GPU 重建后应用重新创建目标。回调不携带领域资源、
 项目会话或摄像机状态，具体生产者和错误展示由应用组合。

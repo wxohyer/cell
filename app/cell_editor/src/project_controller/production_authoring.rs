@@ -907,7 +907,7 @@ impl ProjectController {
                     if let cell_project::ProjectChange::AssetRevisionChanged {
                         asset, after, ..
                     } = change
-                        && *asset == next.scene_asset
+                        && *asset == next.runtime.scene_asset
                     {
                         *saved_revision = *after;
                     }

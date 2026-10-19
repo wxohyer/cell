@@ -12,7 +12,7 @@ ProjectSession/Catalog/Head，不拥有 GPU 或编辑器状态。
 DecodedPrimitive编码为Model／Blob，通过正式解码取得VerifiedPrimitive。它不分配
 Catalog身份，Host仍负责预览版本、整体内存准入与后续所有权。
 
-`gaussian` 解析有界 `.splat`、Graphdeco Gaussian PLY 和 `.ksplat` 来源，输出 `cell_3d::gaussian::GaussianCloud`；
+`gaussian` 重导出 `cell_3d::gaussian_decode` 的唯一纯实现，解析有界 `.splat`、Graphdeco Gaussian PLY 和 `.ksplat` 来源，输出 `cell_3d::gaussian::GaussianCloud`；
 KSplat 支持 0.0 压缩 0/1、0.1 压缩 0/1/2 与 0–2 阶球谐，完整分节文件共用点数/字节预算。
 `gaussian_splat_capacity` 复用有界来源头解析，在解码前提供点数容量供共享缓存
 预留。该预检不代替完整 payload/数值校验，实际解码与缓存仍检查输出点数和驻留容量。

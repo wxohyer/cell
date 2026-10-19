@@ -1,5 +1,7 @@
 # M5D 兼容重绑定与缺少来源恢复验收
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期2026-10-15，源码提交上下文 `e14b7e94cb01d977f8e02546827d94ee6c7e459d`。状态：**本阶段验收完成**。`phase_commit: null` 表示证据在本目录的后续提交产生前采集，Root统一提交；不是源码未提交。仅新建本目录，已提交M5B/C证据保持不动，阶段进度/里程碑由Root统一确认更新。
 
 当前已独立核对：兼容重绑定只改变LibraryImport的来源与package实现digest、Undo/Redo完整snapshot相等，延迟截图也已显示其实际成功输出；最终Web构建重载后重新授权运行成功。Missing已完成真实拒绝、完整result冷重开全等、正式导入、仅source变化的GUI restore，以及重新授权后实际运行/停止且作者完整result不变。本目录完成这一阶段验收；不将范围扩大为算法升级、OS断网或完整Web作者snapshot验收。
@@ -108,6 +110,6 @@ Root明确允许本次执行后，[首个runtime回复](missing-recovery/native-
 
 [Root提交proof](provenance/m5b-committed-source-proof.json)基于[最终candidate21](provenance/source-commit-candidate.json)，本次用 `git show e14b7e94:<path>` [独立核对](provenance/independent-committed-source-check.json)21/21吻合。旧 `source-final-current` 采样与提交是20/21吻合，唯一差异是整个format registry SHA；[format归属review](provenance/format-constructor-review.json)及[最终登记门](provenance/format-final-constructor-reviewed.txt)说明：已测试的D4E helper移动两次from_value到resource_contract、2MiB to_vec预算与保留的两次query to_vec审计，最终更新serializer review元数据；无新作者格式，1159门后无新Rust修改。旧采样保持原样，不改成21/21来掩盖差异。
 
-[manifest](manifest.json)逐份记原绝对Q路径、原SHA及副本SHA；二进制按字节复制，文本仅去文件末尾空白，空stream保持空。本轮只写这个新目录，保留 [/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade](/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade) 与 [/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c](/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c) 原件。
+[manifest](manifest.json)逐份记原绝对Q路径、原SHA及副本SHA；二进制按字节复制，文本仅去文件末尾空白，空stream保持空。本轮只写这个新目录，保留 `/Volumes/App/codex/cell/blueprint-function-library/m5/upgrade`（本机已缺失） 与 `/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c`（本机已缺失） 原件。
 
 最终原件复制/独立核验结果见 [final-checks.json](final-checks.json)。本次文档编辑未运行Cargo或GUI；此前App/wasm门保留在已提交M5B/C，不借本阶段重复执行或扩大声明。

@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use crate::layout_document::{EuiSlotExt, IntoStoredSlot};
 
 fn content_document(tag: &str) -> (LayoutDocument, UiNodeId) {
     let mut root = UiLayoutNode::new(tag);
@@ -70,7 +72,7 @@ fn content_contract_rejects_leaf_layout_parents_and_multiple_children() {
             document
                 .set_layout(
                     child,
-                    AnchorSlot::default().into(),
+                    AnchorSlot::default().into_stored(),
                     &registry,
                     LayoutBudget::default()
                 )
@@ -103,7 +105,7 @@ fn reset_reparent_converts_content_and_slot_edges_atomically() {
             document.root,
             0,
             UiLayoutNode::new("Canvas"),
-            AnchorSlot::default().into(),
+            AnchorSlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -113,7 +115,7 @@ fn reset_reparent_converts_content_and_slot_edges_atomically() {
             document.root,
             1,
             UiLayoutNode::new("Button"),
-            AnchorSlot::default().into(),
+            AnchorSlot::default().into_stored(),
             &registry,
             budget,
         )

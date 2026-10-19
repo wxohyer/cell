@@ -1469,14 +1469,13 @@ fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecy
         else {
             panic!("UiCreate did not deliver a typed Owner");
         };
-        assert!(host.record(b).unwrap().region.is_none());
+        assert!(host.owner_region(b).unwrap().is_none());
         assert_eq!(host.pump(run.session_mut()).mounted, 1);
         assert!(!host.safe_point_required());
         assert_eq!(host.renderables().len(), 2);
         assert!(
-            host.record(b)
+            host.owner_region(b)
                 .unwrap()
-                .region
                 .as_ref()
                 .is_some_and(|(region, _)| region == "right")
         );
@@ -1784,3 +1783,238 @@ fn runtime_ui_host_focus_intents_are_owned_coalesced_and_retire_on_layout_theme_
 
 #[path = "automation_tests.rs"]
 mod automation_tests;
+
+#[test]
+fn canonical_input_frame_keeps_ime_commit_order_and_does_not_change_author_state() {
+    pollster::block_on(async {
+        let fixture = Fixture::new().await;
+        let before = fixture.baseline();
+        let mut host = fixture.host();
+        let mut run = ApplicationRun::start(fixture.prepared.clone(), &mut host).unwrap();
+        let owner = run.root_owner();
+        host.arrange(owner, Vec2::new(800., 600.)).unwrap();
+        host.focus_composed_root(owner).unwrap();
+        host.driver_mut(owner)
+            .unwrap()
+            .focus(fixture.input)
+            .unwrap();
+        let mut collector = input::UiInputCollector::default();
+        collector.focus_gained();
+        collector.command(input::UiInputCommand::SelectAll);
+        collector.preedit_text("拼音", Some((0, 6)));
+        collector.preedit_text("", None);
+        collector.insert_text("中文");
+        let input = collector.next_frame_with_delta(None, 0.125);
+        let frame = host
+            .update_input_frame(run.session_mut(), owner, Vec2::new(800., 600.), &input)
+            .unwrap();
+        assert_eq!(
+            host.driver(owner).unwrap().get_text(fixture.input).unwrap(),
+            "中文"
+        );
+        assert_eq!(
+            frame
+                .events
+                .iter()
+                .filter(|event| event.source == fixture.input
+                    && event.kind == RuntimeUiEventKind::ValueChanged)
+                .count(),
+            1
+        );
+        collector.command(input::UiInputCommand::SelectAll);
+        collector.insert_text("下一帧");
+        host.update_input_frame(
+            run.session_mut(),
+            owner,
+            Vec2::new(800., 600.),
+            &collector.next_frame_with_delta(None, 0.0),
+        )
+        .unwrap();
+        assert_eq!(
+            host.driver(owner).unwrap().get_text(fixture.input).unwrap(),
+            "下一帧"
+        );
+        assert_eq!(fixture.baseline(), before);
+    });
+}
+
+#[test]
+fn canonical_regions_translate_pointer_and_route_text_and_clipboard_to_focused_owner() {
+    pollster::block_on(async {
+        use ui_editor::layout_document::{StoredAlign, StoredItemLayout, StoredLength, StoredSlot};
+
+        let mut fixture = Fixture::new().await;
+        // The shared fixture starts with overlapping Overlay slots. Give this
+        // real-pointer test distinct authored targets before freezing its input.
+        let plan = UiAuthorCommandPlan::layout_set(
+            Some(fixture.asset),
+            [fixture.button, fixture.label, fixture.input]
+                .into_iter()
+                .enumerate()
+                .map(|(index, node)| {
+                    (
+                        node,
+                        StoredSlot::Overlay {
+                            item: StoredItemLayout {
+                                width: StoredLength::Pixels(240.),
+                                height: StoredLength::Pixels(48.),
+                                margin: [16., 16. + index as f32 * 80., 0., 0.],
+                                ..Default::default()
+                            },
+                            horizontal: StoredAlign::Start,
+                            vertical: StoredAlign::Start,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        author(
+            &mut fixture.session,
+            &fixture.principal,
+            fixture.asset,
+            widget_ref(fixture.asset, plan.target),
+            plan.operation,
+            plan.arguments,
+        )
+        .await;
+        fixture.prepared = frozen(&fixture.session, fixture.asset);
+        let before = fixture.baseline();
+        let mut host = fixture.host();
+        let mut run = ApplicationRun::start(fixture.prepared.clone(), &mut host).unwrap();
+        let a = run.root_owner();
+        let resource = frozen_reference(&fixture.prepared.frozen, fixture.asset, None).unwrap();
+        let app = run.application_owner();
+        let b = host
+            .prepare_instance(run.session_mut(), app, resource, Default::default())
+            .unwrap();
+        host.mount_prepared(run.session_mut(), b, "right").unwrap();
+        for owner in [a, b] {
+            host.arrange(owner, Vec2::new(800., 600.)).unwrap();
+        }
+        let bounds_a = math::Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.));
+        let bounds_b = math::Rect::from_min_max(Vec2::new(1000., 0.), Vec2::new(1800., 600.));
+        let widget = host.driver(b).unwrap().widget_for(fixture.button).unwrap();
+        let center = host
+            .scene(b)
+            .unwrap()
+            .with_widget(widget, |widget| {
+                (widget.bounds().min + widget.bounds().max) * 0.5
+            })
+            .unwrap()
+            + bounds_b.min;
+        assert_eq!(
+            host.scene(b)
+                .unwrap()
+                .hit_test_widget(center - bounds_b.min),
+            Some(widget),
+            "the canonical pointer fixture must target the visible button; button={:?}, label={:?}, input={:?}",
+            host.scene(b)
+                .unwrap()
+                .with_widget(widget, |widget| widget.bounds()),
+            host.scene(b).unwrap().with_widget(
+                host.driver(b).unwrap().widget_for(fixture.label).unwrap(),
+                |widget| widget.bounds()
+            ),
+            host.scene(b).unwrap().with_widget(
+                host.driver(b).unwrap().widget_for(fixture.input).unwrap(),
+                |widget| widget.bounds()
+            ),
+        );
+        let mut collector = input::UiInputCollector::default();
+        collector.focus_gained();
+        collector.pointer_moved(center);
+        collector.primary_pressed();
+        collector.primary_released();
+        let input = collector.next_frame_with_delta(None, 0.0);
+        let ignored = host
+            .update_input_frame_in_region(run.session_mut(), a, bounds_a, &input, false)
+            .unwrap();
+        let clicked = host
+            .update_input_frame_in_region(run.session_mut(), b, bounds_b, &input, true)
+            .unwrap();
+        assert!(
+            ignored
+                .events
+                .iter()
+                .all(|e| e.kind != RuntimeUiEventKind::Activated)
+        );
+        assert_eq!(
+            clicked
+                .events
+                .iter()
+                .filter(|e| e.source == fixture.button && e.kind == RuntimeUiEventKind::Activated)
+                .count(),
+            1
+        );
+        host.driver_mut(b).unwrap().focus(fixture.input).unwrap();
+        collector.command(input::UiInputCommand::SelectAll);
+        collector.insert_text("区域B");
+        let input = collector.next_frame_with_delta(None, 0.0);
+        host.update_input_frame_in_region(run.session_mut(), a, bounds_a, &input, false)
+            .unwrap();
+        host.update_input_frame_in_region(run.session_mut(), b, bounds_b, &input, true)
+            .unwrap();
+        assert_eq!(
+            host.driver(b).unwrap().get_text(fixture.input).unwrap(),
+            "区域B"
+        );
+        assert_ne!(
+            host.driver(a).unwrap().get_text(fixture.input).unwrap(),
+            "区域B"
+        );
+        assert_eq!(
+            host.clipboard_context().unwrap().1.widget,
+            host.driver(b).unwrap().widget_for(fixture.input).unwrap()
+        );
+        collector.command(input::UiInputCommand::Paste);
+        let frame = host
+            .update_input_frame_in_region(
+                run.session_mut(),
+                b,
+                bounds_b,
+                &collector.next_frame_with_delta(None, 0.0),
+                true,
+            )
+            .unwrap();
+        let request = frame
+            .frame
+            .clipboard_requests
+            .iter()
+            .find(|request| request.operation == eui::ClipboardOperation::Paste)
+            .unwrap();
+        assert!(
+            host.complete_clipboard(request.completion(Ok(Some("过期剪贴板".into()))))
+                .unwrap()
+        );
+        collector.pointer_moved(center);
+        collector.focus_lost();
+        host.update_input_frame_in_region(
+            run.session_mut(),
+            b,
+            bounds_b,
+            &collector.next_frame_with_delta(None, 0.0),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            host.driver(b).unwrap().get_text(fixture.input).unwrap(),
+            "区域B"
+        );
+        assert!(host.clipboard_context().is_none());
+        host.update_input_frame_in_region(
+            run.session_mut(),
+            b,
+            bounds_b,
+            &collector.next_frame_with_delta(None, 0.0),
+            true,
+        )
+        .unwrap();
+        assert!(
+            host.clipboard_context().is_none(),
+            "an idle frame cannot restore OS window focus"
+        );
+        assert_eq!(fixture.baseline(), before);
+        run.stop(&mut host);
+    });
+}

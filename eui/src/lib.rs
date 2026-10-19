@@ -38,6 +38,8 @@ pub mod frame;
 pub mod icon_resources;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
+/// Bounded, disabled-by-default observation of existing input dispatch.
+pub mod input_diagnostics;
 pub use cell_icons::{IconKey, IconRef, IconSize};
 pub use icon_resources::{
     IconPaintStamp, IconRequestCollector, IconResourceContext, IconResourceStats,
@@ -74,9 +76,10 @@ pub use declarative::{
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
 pub use font::{
-    FontAtlas, FontDatabase, FontFamily, FontFamilyList, FontId, FontLoadError, FontManager,
-    FontRegistrationReport, FontRequest, FontResolution, FontResolutionStatus, FontRole,
-    FontSourceKind, FontStyle, FontWeight, SharedFontAtlas, TextLayoutOptions,
+    FontAtlas, FontAtlasLimits, FontCacheStats, FontDatabase, FontFamily, FontFamilyList, FontId,
+    FontLoadError, FontManager, FontRegistrationReport, FontRequest, FontResolution,
+    FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight, SharedFontAtlas,
+    TextLayoutOptions,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{

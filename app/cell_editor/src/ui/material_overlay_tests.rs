@@ -22,7 +22,7 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "overlay did not settle: {status:?}; full_baseline={:?}; author_meta={:?}; form={}",
+            "overlay did not settle: {status:?}; full_baseline={:?}; author_meta={:?}; form={}; preview_state={}; draft_state={}; form_candidate={:?}",
             app.project_controller.material_definition_baseline(asset),
             app.project_controller
                 .material_author_frame(asset)
@@ -34,6 +34,18 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
                     f.error.map(str::to_owned)
                 )),
             app.material_inspector.status_text(),
+            app.project_controller
+                .material_author_preview_state_for_test(asset),
+            app.project_controller
+                .material_draft_preview_state_for_test(),
+            app.material_inspector
+                .definition_preview_candidate()
+                .map(|v| (
+                    v.kind,
+                    v.generation,
+                    v.definition.double_sided,
+                    v.options_generation
+                )),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -563,4 +575,167 @@ fn material_draft_freezes_full_source_and_input_owner_without_late_recapture() {
             .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
             .is_ok()
     );
+}
+
+#[test]
+fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_submitted() {
+    use asset_preview::material_inspector::{
+        MaterialDefinitionInspectorDecision, MaterialSubmissionResult,
+    };
+    let (_dir, controller, asset) =
+        crate::project_controller::tests::material_author_tests::fixture("MaterialScalarMixed");
+    let session = controller.application_run_source().unwrap().0;
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    frames(&mut app, asset, Kind::Author);
+    #[cfg(feature = "memory-authoring-test")]
+    app.project_controller
+        .hold_background_publication_for_test(true);
+    let original = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    let history = session.history_state().unwrap();
+    edit(&mut app, 0.21);
+    assert_eq!(
+        app.editor_documents
+            .material_preview_source_status(asset)
+            .unwrap()
+            .kind,
+        Kind::Draft
+    );
+    let candidate = app
+        .material_inspector
+        .definition_preview_candidate()
+        .unwrap();
+    let begin = app
+        .full_material_form_source(&candidate.baseline, candidate.options_generation)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&begin, &original));
+    let double = app
+        .material_inspector
+        .control_id("ma-author-double-sided")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
+    ));
+    assert_eq!(
+        app.material_inspector.preview_candidate().unwrap().kind,
+        Kind::Author
+    );
+    if let Some(ready) = app.project_controller.material_draft_preview_input(asset) {
+        // The formal same-reference fast path can already be Ready; timing is
+        // not the authority boundary. Prove the exact new candidate and owner.
+        let candidate = app
+            .material_inspector
+            .definition_preview_candidate()
+            .unwrap();
+        assert_eq!(ready.candidate(), &candidate);
+        assert!(candidate.definition.double_sided);
+        assert!(Arc::ptr_eq(ready.begin_input().unwrap(), &original));
+        let asset_preview::material_data::MaterialPreviewSource::Author(author) = &original.source
+        else {
+            panic!("Begin requires its actual Author proof");
+        };
+        let overlay = asset_preview::material_overlay::QualifiedMaterialDraft::new(
+            ready.frozen().anchor(),
+            ready.frozen().dependencies(),
+            &candidate,
+            Some(author),
+        )
+        .unwrap()
+        .overlay();
+        assert_eq!(overlay.kind(), Kind::Draft);
+        assert_eq!(overlay.generation(), candidate.generation);
+        assert_eq!(overlay.lease(), candidate.baseline.lease);
+        assert_eq!(overlay.parameters(), &candidate.definition.base);
+    } else {
+        assert_ne!(
+            app.editor_documents
+                .material_preview_source_status(asset)
+                .unwrap()
+                .kind,
+            Kind::Draft,
+            "mixed metadata must not borrow the scalar image while full qualification is pending"
+        );
+    }
+    frames(&mut app, asset, Kind::Draft);
+    let ready = app
+        .project_controller
+        .material_draft_preview_input(asset)
+        .unwrap();
+    assert!(ready.candidate().definition.double_sided);
+    assert!(Arc::ptr_eq(ready.begin_input().unwrap(), &original));
+    assert!(app.handle_material_author_action(
+        &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false))
+    ));
+    assert_eq!(
+        app.editor_documents
+            .material_preview_source_status(asset)
+            .unwrap()
+            .kind,
+        Kind::Draft
+    );
+    assert!(
+        app.project_controller
+            .material_draft_preview_input(asset)
+            .is_none()
+    );
+    let candidate = app
+        .material_inspector
+        .definition_preview_candidate()
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &app.full_material_form_source(&candidate.baseline, candidate.options_generation)
+            .unwrap()
+            .unwrap(),
+        &original
+    ));
+    let cancel = app
+        .material_inspector
+        .control_id("ma-author-cancel")
+        .unwrap();
+    assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
+    assert_eq!(
+        app.editor_documents
+            .material_preview_source_status(asset)
+            .unwrap()
+            .kind,
+        Kind::Author
+    );
+    assert_eq!(session.history_state().unwrap(), history);
+    // UI-level Unknown projection only: the real Core unknown-ticket tests cover
+    // writes. View routing must neither unlock nor change this frozen request.
+    edit(&mut app, 0.37);
+    let apply = app
+        .material_inspector
+        .control_id("ma-author-apply")
+        .unwrap();
+    let Some(MaterialDefinitionInspectorDecision::Apply(request)) = app.material_inspector.action(
+        &mut app.declarative,
+        &UiAction::new(apply, UiActionKind::Activated),
+    ) else {
+        panic!("complete form must produce its exact request");
+    };
+    assert!(app.material_inspector.complete(
+        &request.baseline,
+        MaterialSubmissionResult::Unknown("outcome notification unavailable".into())
+    ));
+    app.sync_material_overlay();
+    let submitted = app
+        .material_inspector
+        .definition_preview_candidate()
+        .unwrap();
+    assert_eq!(submitted.kind, Kind::Submitted);
+    app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated));
+    assert_eq!(
+        app.material_inspector
+            .definition_preview_candidate()
+            .unwrap(),
+        submitted
+    );
+    assert_eq!(session.history_state().unwrap(), history);
 }

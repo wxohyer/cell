@@ -103,7 +103,8 @@
       "math",
       "cell_blueprint_function_wasm",
       "cell_storage",
-      "cell_blueprint_function"
+      "cell_blueprint_function",
+      "blueprint_compiler"
     ],
     "editor_ui_shared": [
       "eui",
@@ -140,7 +141,8 @@
       "ui_editor",
       "cell_project",
       "cell_semantics",
-      "db"
+      "db",
+      "cell_player"
     ],
     "scene_editor_frontend": [
       "editor_ui_shared",
@@ -160,7 +162,8 @@
       "scene_view",
       "cell_id",
       "input",
-      "cell_semantics"
+      "cell_semantics",
+      "cell_player"
     ],
     "scene_view": [
       "cell_3d",
@@ -177,13 +180,15 @@
       "scene_editor",
       "editor_ui_shared",
       "cell_id",
-      "input"
+      "input",
+      "cell_player"
     ],
     "effect_render_shared": [
       "cell_3d",
       "db",
       "editor_resources",
-      "render"
+      "render",
+      "cell_player"
     ],
     "asset_preview": [
       "cell_3d",
@@ -220,7 +225,9 @@
       "cell_project",
       "db",
       "eui",
-      "math"
+      "math",
+      "cell_ui",
+      "cell_ui_eui"
     ],
     "scene_editor": [
       "blueprint_definition",
@@ -238,7 +245,8 @@
       "cell_3d",
       "cell_project",
       "cell_storage",
-      "db"
+      "db",
+      "cell_resources"
     ],
     "cell_graphics": [
       "math"
@@ -263,6 +271,77 @@
     "cell_blueprint_function_wasm": [
       "blueprint_definition",
       "cell_blueprint_function"
+    ],
+    "blueprint_compiler": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_blueprint_function"
+    ],
+    "cell_ui": [
+      "cell_id",
+      "blueprint_definition"
+    ],
+    "cell_resources": [
+      "cell_3d",
+      "cell_storage",
+      "db"
+    ],
+    "cell_player": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_runtime",
+      "cell_id",
+      "cell_blueprint_function",
+      "cell_blueprint_function_wasm",
+      "cell_ui",
+      "cell_ui_eui",
+      "eui",
+      "math",
+      "cell_resources",
+      "db",
+      "cell_3d",
+      "cell_storage",
+      "input",
+      "cell_graphics",
+      "cell_audio",
+      "render",
+      "eui_winit"
+    ],
+    "cell_release": [
+      "cell_storage",
+      "db",
+      "cell_id"
+    ],
+    "blueprint_program_codec": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_blueprint_function",
+      "cell_id"
+    ],
+    "cell_ui_eui": [
+      "cell_ui",
+      "eui",
+      "math"
+    ],
+    "cell_publish": [
+      "blueprint",
+      "blueprint_definition",
+      "blueprint_compiler",
+      "blueprint_editor",
+      "blueprint_program_codec",
+      "ui_editor",
+      "scene_editor",
+      "cell_3d",
+      "cell_ui",
+      "cell_ui_eui",
+      "cell_project",
+      "cell_storage",
+      "cell_id",
+      "cell_release",
+      "cell_blueprint_function",
+      "cell_blueprint_function_wasm",
+      "db",
+      "cell_resources"
     ]
   },
   "exceptions": [
@@ -349,6 +428,27 @@
       "kind": "dev",
       "target": null,
       "reason": "Scene binding Project Command tests compute exact callable contract digests with the canonical SDK; test-only edge avoids a parallel hash implementation and does not add a Scene editor production SDK dependency."
+    },
+    {
+      "source": "blueprint_compiler",
+      "destination": "cell_id",
+      "kind": "dev",
+      "target": null,
+      "reason": "Pure compiler fixtures use deterministic typed identity generation without adding Project or editor dependencies."
+    },
+    {
+      "source": "blueprint_program_codec",
+      "destination": "blueprint_compiler",
+      "kind": "dev",
+      "target": null,
+      "reason": "Compiled author cases are an independent oracle for full runtime codec and execution equivalence tests; production release loading never compiles author graphs."
+    },
+    {
+      "source": "cell_player",
+      "destination": "blueprint_compiler",
+      "kind": "dev",
+      "target": null,
+      "reason": "Shared Host regression fixtures compile pure frozen author definitions as an independent execution oracle; no compiler, Project or editor dependency enters the Player production closure."
     }
   ],
   "edge_reasons": {
@@ -360,7 +460,28 @@
     "blueprint_editor -> cell_blueprint_function_wasm": "Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.",
     "blueprint_editor -> cell_storage": "Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.",
     "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.",
-    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring."
+    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring.",
+    "blueprint_compiler -> blueprint": "Pure author-to-program conversion uses the single VM program contract without Project, Widget or live host reads.",
+    "blueprint_editor -> blueprint_compiler": "Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation.",
+    "ui_editor -> cell_ui": "Project author adapter and EUI conversion reuse neutral UI identity, node, slot and resource-composition DTOs.",
+    "editor_resources -> cell_resources": "Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation.",
+    "cell_player -> cell_runtime": "Shared application lifecycle delegates scheduling, owners, tasks and budgets to the existing device-neutral runtime.",
+    "cell_release -> cell_storage": "Runtime-package reader consumes bounded immutable byte ranges without Project author sessions.",
+    "cell_release -> db": "Reuse existing typed project, asset, revision and content identities; the reader never opens an author repository.",
+    "cell_player -> cell_blueprint_function": "Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.",
+    "cell_player -> cell_blueprint_function_wasm": "Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.",
+    "blueprint_program_codec -> blueprint": "Stable release DTO codec reconstructs the single VM program through validated public constructors; the VM never depends on its serialization adapter.",
+    "blueprint_program_codec -> cell_blueprint_function": "Release decoding reuses canonical exact library contract validation without placing SDK or serialization dependencies in the VM kernel.",
+    "cell_ui_eui -> eui": "One shared slot/lowering adapter preserves EUI as the sole widget and layout semantics owner while the UI definition crate remains device-neutral.",
+    "ui_editor_frontend -> cell_player": "Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters.",
+    "cell_publish -> cell_project": "Immutable saved source preparation reuses the authorized Project read path; no Player, application or author write authority is owned by the publisher.",
+    "cell_publish -> blueprint_program_codec": "Publication writes validated executable program/instance DTOs, never serialized author presentation or live VM state.",
+    "cell_player -> cell_resources": "Runtime hosts consume exact resource metadata and immutable prepared snapshots without Project author proofs or source decoders.",
+    "cell_release -> cell_id": "Runtime container records instance identifiers for compiled constructor bindings without importing UI or Blueprint domain implementations.",
+    "cell_player -> eui_winit": "Optional Scene presentation consumes the shared GPU frame/submit adapter; application main loops, window policy and Project remain in composition roots.",
+    "scene_view -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.",
+    "scene_editor_frontend -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.",
+    "effect_render_shared -> cell_player": "Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter."
   },
   "feature_edges": [
     {

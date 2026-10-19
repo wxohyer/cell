@@ -97,7 +97,7 @@ impl Admission {
     }
 }
 /// Trusted composition injects an absolute controlled executable; never a guest path.
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct HelperPlan {
     path: PathBuf,
     digest: [u8; 32],

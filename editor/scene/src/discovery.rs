@@ -1,4 +1,4 @@
-use cell_3d::document::{SceneComponentKind as C, SceneDocument, SceneValue};
+use cell_3d::document::SceneDocument;
 use cell_project::{ProjectDomainSchema, domain_operation as op, domain_parameter as p};
 use cell_semantics::SemanticValueKind::*;
 
@@ -595,63 +595,24 @@ fn index() -> cell_semantics::SemanticParameter {
 pub(crate) fn referenced_assets(
     scene: &SceneDocument,
 ) -> Vec<cell_project::ProjectDomainAssetReference> {
-    let mut refs = Vec::new();
-    let mut add = |asset, expected_kind| {
-        refs.push(cell_project::ProjectDomainAssetReference {
-            asset,
-            expected_kind,
-            pinned_revision: None,
-        })
+    let project_ref = |value: cell_3d::document::resource_refs::SceneResourceReference| {
+        cell_project::ProjectDomainAssetReference {
+            asset: value.asset,
+            pinned_revision: value.pinned_revision,
+            expected_kind: value.expected_kind,
+        }
     };
-    for entity in scene.entities.values() {
-        if let Some(source) = &entity.prefab_source {
-            add(source.prefab, Some(db::AssetKind::Prefab));
-        }
-    }
-    for component in scene.components.values() {
-        match &component.kind {
-            C::MeshRenderer { model, .. } | C::SkinnedMeshRenderer { model, .. } => {
-                add(*model, Some(db::AssetKind::Model));
-            }
-            C::Animator {
-                controller, clips, ..
-            } => {
-                if let Some(id) = controller {
-                    add(*id, Some(db::AssetKind::Animation));
-                }
-                for id in clips {
-                    add(*id, Some(db::AssetKind::Animation));
-                }
-            }
-            C::GaussianRenderer { source } => add(
-                *source,
-                Some(db::AssetKind::Custom("gaussian-splat".into())),
-            ),
-            C::PrefabInstance { prefab, .. } => {
-                add(*prefab, Some(db::AssetKind::Prefab));
-            }
-            C::Custom { properties, .. } => {
-                for value in properties.values() {
-                    if let SceneValue::Asset(id) = value {
-                        add(*id, None);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let mut refs: Vec<_> = cell_3d::document::resource_refs::scene_base_references(scene)
+        .into_iter()
+        .map(project_ref)
+        .collect();
     refs.extend(crate::behavior::references(scene));
     refs.extend(crate::material_bindings::references(scene));
     refs.extend(crate::effect_bindings::references(scene));
-    refs.extend(scene.components.values().filter_map(|c| match &c.kind {
-        C::AudioSource(source) => source.clip.as_ref().map(|clip| {
-            cell_project::ProjectDomainAssetReference {
-                asset: clip.asset,
-                expected_kind: Some(db::AssetKind::Audio),
-                pinned_revision: clip.revision,
-            }
-        }),
-        _ => None,
-    }));
+    refs.extend(
+        cell_3d::document::resource_refs::scene_audio_references(scene)
+            .into_iter()
+            .map(project_ref),
+    );
     refs
 }

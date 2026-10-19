@@ -855,8 +855,9 @@ impl<'a> Renderer<'a> {
     ) -> TextLayout {
         let layout =
             self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
-        self.draw_text_layout(&layout, color)
-            .expect("layout created by this renderer");
+        // A compatibility layout records a host-visible preparation error. Do not panic or
+        // submit partial glyphs; the host retires this entire candidate UI frame.
+        let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
@@ -894,10 +895,9 @@ impl<'a> Renderer<'a> {
             max_width.map(|width| width / geometry_scale),
             FontId::default(),
         );
-        let uvs = self
-            .font
-            .layout_pixel_uvs(&layout)
-            .expect("layout created by this renderer");
+        let Ok(uvs) = self.font.layout_pixel_uvs(&layout) else {
+            return;
+        };
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
         for (glyph, (uv_min, uv_max)) in layout.glyphs.iter().zip(uvs) {
             self.builder.add_glyph(GlyphQuad {
@@ -942,8 +942,9 @@ impl<'a> Renderer<'a> {
         request: &FontRequest,
     ) -> TextLayout {
         let layout = self.layout_text_with_request(text, font_size, origin, max_width, request);
-        self.draw_text_layout(&layout, color)
-            .expect("layout created by this renderer");
+        // A compatibility layout records a host-visible preparation error. Do not panic or
+        // submit partial glyphs; the host retires this entire candidate UI frame.
+        let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
@@ -959,8 +960,9 @@ impl<'a> Renderer<'a> {
         let layout = self
             .font
             .layout_text_with_request_and_options(text, font_size, origin, options, request);
-        self.draw_text_layout(&layout, color)
-            .expect("layout created by this renderer");
+        // A compatibility layout records a host-visible preparation error. Do not panic or
+        // submit partial glyphs; the host retires this entire candidate UI frame.
+        let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
@@ -974,12 +976,16 @@ impl<'a> Renderer<'a> {
         font: FontId,
     ) -> TextLayout {
         let layout = self.layout_text_with_font(text, font_size, origin, max_width, font);
-        self.draw_text_layout(&layout, color)
-            .expect("layout created by this renderer");
+        // A compatibility layout records a host-visible preparation error. Do not panic or
+        // submit partial glyphs; the host retires this entire candidate UI frame.
+        let _ = self.draw_text_layout(&layout, color);
         layout
     }
 
     pub fn into_mesh(self) -> UiMesh {
+        if self.font.last_error().is_some() {
+            return UiMesh::default();
+        }
         sampling::finalize_mesh(
             self.builder.finish(),
             self.font.texture_version(),
@@ -988,6 +994,9 @@ impl<'a> Renderer<'a> {
     }
 
     pub(crate) fn into_mesh_and_widget_spans(self) -> (UiMesh, Vec<CapturedWidgetSpan>) {
+        if self.font.last_error().is_some() {
+            return (UiMesh::default(), Vec::new());
+        }
         let spans = self
             .widget_capture
             .unwrap_or_default()
@@ -1379,6 +1388,27 @@ mod shadow_clip_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_text_preparation_never_panics_or_publishes_a_partial_ui_mesh() {
+        let mut font = FontAtlas::with_manager(crate::FontManager::new());
+        font.layout_text("A", 18.0, Vec2::ZERO, None);
+        let mut limits = font.limits();
+        limits.max_glyphs = 1;
+        font.set_limits(limits).unwrap();
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.draw_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 100.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let failed = renderer.draw_text(Vec2::ZERO, "B", Color32::white(), 18.0, None);
+        assert_eq!(failed.error(), Some(crate::FontLoadError::AtlasCapacity));
+        let mesh = renderer.into_mesh();
+        assert!(mesh.glyphs.is_empty());
+        assert!(mesh.vertices.is_empty());
+        assert_eq!(font.take_error(), Some(crate::FontLoadError::AtlasCapacity));
+    }
     use crate::font::FontAtlas;
     use crate::frame::Shadow;
     use math::{Color32, Rect, Vec2};

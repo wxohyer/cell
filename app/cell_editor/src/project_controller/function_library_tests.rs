@@ -442,7 +442,10 @@ fn external_function_package_command_and_actual_rust_guest_save_cold_reopen() {
             destination: ProjectEntryRef::Project { id: project },
             revision,
             name: "Probe.cellfn".into(),
-            bytes: include_bytes!("../../fixtures/function-library-probe.cellfn").to_vec(),
+            bytes: include_bytes!(
+                "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            )
+            .to_vec(),
         },
     );
     assert!(imported.error_code.is_none(), "{imported:?}");

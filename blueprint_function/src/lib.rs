@@ -6,6 +6,8 @@ extern crate self as cell_blueprint_function;
 pub mod animator_host;
 pub mod buffer;
 mod canonical;
+mod catalog;
+pub use catalog::LibraryCatalogEntry;
 mod error;
 pub mod guest;
 pub mod host_task;

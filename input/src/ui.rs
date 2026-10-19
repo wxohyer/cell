@@ -99,6 +99,7 @@ pub struct UiInputEvent {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
     events: Vec<UiInputEvent>,
+    diagnostic_batch: Option<u64>,
     pub pointer_position: Option<Vec2>,
     delta_seconds: f32,
     pointer_left: bool,
@@ -137,6 +138,15 @@ pub struct UiInputFrame {
 }
 
 impl UiInputFrame {
+    /// Optional host-local diagnostic correlation, never an input/authority ID.
+    pub fn diagnostic_batch(&self) -> Option<u64> {
+        self.diagnostic_batch
+    }
+
+    /// Attaches observation-only correlation without modifying ordered events.
+    pub fn set_diagnostic_batch(&mut self, batch: Option<u64>) {
+        self.diagnostic_batch = batch;
+    }
     /// Interactions in arrival order. Aggregate getters are query projections.
     pub fn events(&self) -> &[UiInputEvent] {
         &self.events
@@ -341,6 +351,23 @@ impl UiInputCollector {
     /// Position for host-side events interleaved with the next UI frame.
     pub fn pending_event_count(&self) -> usize {
         self.events.len()
+    }
+
+    /// Retire content held/queued state without inventing an OS focus event.
+    pub fn retire_content_input(&mut self) {
+        let modifiers = self.modifiers;
+        let window_focused = self.window_focused;
+        let events = self
+            .events
+            .drain(..)
+            .filter(|event| matches!(event.kind, UiInputEventKind::WindowFocus(_)))
+            .collect();
+        *self = Self {
+            modifiers,
+            window_focused,
+            events,
+            ..Self::default()
+        };
     }
 
     fn emit(&mut self, kind: UiInputEventKind) {
@@ -684,6 +711,7 @@ impl UiInputCollector {
     ) -> UiInputFrame {
         let frame = UiInputFrame {
             events: std::mem::take(&mut self.events),
+            diagnostic_batch: None,
             pointer_position: cursor.or(self.pointer_position),
             delta_seconds: if delta_seconds.is_finite() && delta_seconds >= 0.0 {
                 delta_seconds
@@ -1074,5 +1102,36 @@ mod tests {
         assert!(!next.redo_requested());
         assert!(!next.rename_requested());
         assert!(!next.duplicate_requested());
+    }
+}
+
+#[cfg(test)]
+mod display_retirement_tests {
+    use super::*;
+    #[test]
+    fn retirement_discards_pointer_text_ime_and_commands_but_keeps_real_focus_order() {
+        let mut collector = UiInputCollector::default();
+        collector.focus_gained();
+        collector.primary_pressed();
+        collector.push_text("must not replay");
+        collector.command(UiInputCommand::Paste);
+        collector.preedit_text("draft", None);
+        collector.focus_lost();
+        collector.retire_content_input();
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.events().len(), 2);
+        assert!(matches!(
+            frame.events()[0].kind,
+            UiInputEventKind::WindowFocus(true)
+        ));
+        assert!(matches!(
+            frame.events()[1].kind,
+            UiInputEventKind::WindowFocus(false)
+        ));
+        assert!(!frame.pointer_down());
+        assert!(!frame.pointer_pressed());
+        assert!(!frame.pointer_released());
+        assert!(frame.inserted_text().is_empty());
+        assert!(frame.ime_preedit().is_none());
     }
 }

@@ -232,14 +232,18 @@ UI 构造参数的 Native 实际表单、取消、一次提交、Undo/Redo、完
 [M4D4E](../../../docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)。
 这些证据分列共享测试与实际窗口覆盖，不宣称已做 Web 构造参数全部表单的窗口验收。
 
-## 保存运行包与本地分发
+## 发布项目与资源交换
 
-先设置项目入口并保存，再使用“文件 → 导出已保存运行包 → Native… / Web…”。
-两种目标均核验同一精确保存闭包与支持的 profile，输出 `.cellpack`，包含实际函数包和许可。
-导出不自动保存 Draft，也不携带本次执行授权。导入到另一项目后，先核对来源，再为该项目
-明确授权；新的应用会话需重新授权。
+先设置项目入口并保存，再使用“文件 → 发布已保存项目（Native）…”生成 `.cellapp`，
+由独立 Cell 运行器打开。“发布已保存项目（Web 目标）…”生成 Web 目标数据，实际网页运行器
+嵌入属于 P6。发布沿最后保存基线核验精确依赖、函数实现与许可，不自动保存 Draft，
+也不携带本次执行授权。新流程的实际验收见[共享运行实施记录](../../../docs/development/cell-player-implementation-progress.md)。
 
-Web 发行需要完整静态目录及同源 HTTP 服务，包含 Worker/runner 和所需响应头。
+需要在另一项目中继续编辑时，使用资源浏览器的“导出资源包”生成 `.cellpack`，通过 Project
+导入后核对来源，并为新项目重新授权。`.cellpack` 与 `.cellapp` 的用途和内容不同。
+
+既有 Web 编辑器的函数发行需要完整静态目录及同源 HTTP 服务，包含 Worker/runner 和所需响应头。
 本地回环服务可用于离线分发；不能以 `file://` 打开，全面阻断回环网络也无法重载 Worker。
-精确包核验、Native 隔离冷缓存和 Web 实际导入/编辑/重载/下载见
-[M5C](../../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)。
+旧交换格式的精确核验、Native 隔离冷缓存和 Web 实际导入/编辑/重载/下载见
+[M5C](../../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
+该证据不代表新 Cell Web 播放器已经验收。

@@ -560,16 +560,16 @@ async fn load_preview_with_cache(
                         context.clone(),
                         move |bytes, context| async move {
                             context.check(0).map_err(|cause| {
-                                ProjectSessionPortError::new(
-                                    ProjectSessionErrorCode::Cancelled,
+                                editor_resources::ResourceError::new(
+                                    editor_resources::ResourceErrorCode::Cancelled,
                                     "decode Gaussian",
                                     cause.to_string(),
                                 )
                             })?;
                             decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
                                 .map_err(|cause| {
-                                    ProjectSessionPortError::new(
-                                        ProjectSessionErrorCode::InvalidRequest,
+                                    editor_resources::ResourceError::new(
+                                        editor_resources::ResourceErrorCode::InvalidRequest,
                                         "decode Gaussian",
                                         cause.to_string(),
                                     )
@@ -577,6 +577,7 @@ async fn load_preview_with_cache(
                         },
                     )
                     .await
+                    .map_err(editor_resources::into_project_error)
                     .map_err(PreviewReadError::from)?
             } else {
                 Arc::new(

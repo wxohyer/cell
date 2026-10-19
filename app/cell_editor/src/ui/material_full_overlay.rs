@@ -54,6 +54,31 @@ impl CellEditor {
             .then(|| basis.input.clone())
     }
 
+    // Shared Begin latch for both existing scalar reuse and full Draft reads.
+    // An unavailable Begin owner remains unavailable until Cancel/Author.
+    pub(super) fn retain_full_material_draft_begin(
+        &mut self,
+        asset: db::AssetId,
+        candidate: &MaterialDefinitionPreviewCandidate,
+        lease: MaterialPreviewLease,
+    ) -> Result<(), String> {
+        if self.material_overlay.full_basis.is_none() {
+            let original = self.project_controller.author_material_preview_input(asset);
+            self.material_overlay.full_basis = Some(FullDraftBasis::capture(candidate, original));
+        }
+        let basis = self
+            .material_overlay
+            .full_basis
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if candidate.baseline.lease != lease || !basis.matches(candidate) {
+            return Err("完整材质草稿的基线、候选列表或视图已变化".into());
+        }
+        Ok(())
+    }
+
     /// Returns true once a full Draft owns the disposable display request.
     pub(super) fn sync_full_material_overlay(
         &mut self,
@@ -78,13 +103,7 @@ impl CellEditor {
             ),
             String,
         > = (|| {
-            if self.material_overlay.full_basis.is_none() {
-                let original = self.project_controller.author_material_preview_input(asset);
-                // A failed Begin observation remains failed until Cancel/Author.
-                // It must not acquire a different whole owner on a later frame.
-                self.material_overlay.full_basis =
-                    Some(FullDraftBasis::capture(&candidate, original));
-            }
+            self.retain_full_material_draft_begin(asset, &candidate, lease)?;
             let basis = self
                 .material_overlay
                 .full_basis
@@ -92,9 +111,6 @@ impl CellEditor {
                 .unwrap()
                 .as_ref()
                 .map_err(Clone::clone)?;
-            if candidate.baseline.lease != lease || !basis.matches(&candidate) {
-                return Err("完整材质草稿的基线、候选列表或视图已变化".into());
-            }
             self.project_controller
                 .request_material_draft_preview(candidate.clone(), basis.input.clone());
             let ready = self

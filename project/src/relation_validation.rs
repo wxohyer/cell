@@ -106,10 +106,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     pub(crate) async fn validate_resource_document(
         &self,
+        state: &ProjectResourceState,
         asset: db::AssetId,
         bytes: &[u8],
     ) -> Result<(), ProjectCommandError> {
-        let Some(record) = self.state.catalog.assets.get(&asset) else {
+        let Some(record) = state.catalog.assets.get(&asset) else {
             return Ok(());
         };
         let Some(adapter) = self

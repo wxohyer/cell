@@ -1,4 +1,5 @@
 use super::*;
+use ui_editor::layout_document::IntoStoredSlot;
 fn refreshing_ui5() -> (RuntimeUiHost, ApplicationRun, UiNodeId, UiNodeId) {
     use ui_editor::layout_document::{LayoutDocument, UiLayoutNode};
     let registry = WidgetFactoryRegistry::default();
@@ -35,7 +36,7 @@ fn refreshing_ui5() -> (RuntimeUiHost, ApplicationRun, UiNodeId, UiNodeId) {
                         },
                         ..Default::default()
                     }
-                    .into(),
+                    .into_stored(),
                     &registry,
                     Default::default(),
                 )

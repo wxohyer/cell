@@ -4,6 +4,8 @@
 //! caller can install or undo the same edit without reconstructing a full document
 //! diff. It intentionally does not replace document validation or project publication.
 
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use eui::layout::LayoutError;
 
 use crate::{UiNodeId, layout_document::LayoutDocument};
@@ -154,7 +156,7 @@ mod tests {
                 document.root,
                 0,
                 UiLayoutNode::new("Label"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )

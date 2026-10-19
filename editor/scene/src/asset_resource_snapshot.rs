@@ -290,7 +290,8 @@ impl AssetResourceSnapshot {
             &result.blocks,
             &context,
         )
-        .await?;
+        .await
+        .map_err(editor_resources::into_project_error)?;
         // Reauthorize the root after all dependency reads and cache reuse. A fresh bounded read
         // verifies physical Head, exact version and frozen descriptor digest, including a
         // resource with no blocks/dependencies. A generation-only check cannot verify physical Head.

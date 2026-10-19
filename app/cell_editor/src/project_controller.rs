@@ -131,6 +131,7 @@ struct ProjectAccessPresentation {
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
+    runtime_export: Option<(ProjectId, ProjectSessionHandle, Vec<u8>)>,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
@@ -403,7 +404,7 @@ enum ProjectTaskEvent {
     SavedRunExported {
         project: ProjectId,
         session: cell_project::ProjectSessionHandle,
-        result: Result<crate::run_release::RunRelease, String>,
+        result: Result<cell_publish::build::RuntimePublication, String>,
     },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
@@ -569,6 +570,7 @@ impl ProjectController {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
                 package_export: None,
+                runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -635,6 +637,7 @@ impl ProjectController {
         {
             let mut controller = Self {
                 package_export: None,
+                runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -3716,6 +3719,18 @@ impl ProjectController {
             .hold_background_publication_for_test(hold);
     }
 
+    /// Observe only the exact in-flight controller task queue in CPU regressions.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_project_task_completion_waker_for_test(&self, wake: eui_winit::HostWaker) {
+        assert!(
+            self.tasks.is_pending(),
+            "bind the current controller task, not an idle host"
+        );
+        // Bind only this controller task host. Recent/session-save task hosts
+        // have independent queues even when their worker threads share a name.
+        self.tasks.set_completion_waker(Some(wake));
+    }
+
     /// A deterministic first-writer barrier for real host interaction regressions.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn pause_writer_for_test(&mut self) -> std::sync::mpsc::Sender<()> {
@@ -3738,11 +3753,18 @@ impl ProjectController {
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn set_user_state_root_for_test(&mut self, root: std::path::PathBuf) {
+        self.set_isolated_user_state_provider_for_test(root);
+        self.recent_projects.enabled_for_test = true;
+        self.refresh_recent_projects(None);
+    }
+
+    /// Isolate provider state without scheduling unrelated Recent reads.
+    /// Fixtures testing Recent navigation use set_user_state_root_for_test instead.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_isolated_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
         self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
             root,
         )));
-        self.recent_projects.enabled_for_test = true;
-        self.refresh_recent_projects(None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3937,14 +3959,11 @@ impl ProjectController {
                 }
                 match result {
                     Ok(release) => {
-                        let target = match release.report.target {
-                            cell_blueprint_function::LibraryTarget::Native => "Native",
-                            cell_blueprint_function::LibraryTarget::Web => "Web",
-                        };
-                        self.package_export = Some(release.cellpack);
+                        let target = &release.report.target_profile;
+                        self.runtime_export = Some((project, session, release.cellapp));
                         outcome(format!(
                             "已核验 {target} 已保存版本 PR{}，共 {} 项资源及依赖；未保存的正文草稿不包含，请选择保存位置",
-                            release.report.project_revision, release.report.exported_asset_count
+                            release.report.project_revision, release.report.resources
                         ))
                     }
                     Err(message) => {

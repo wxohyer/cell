@@ -6,7 +6,6 @@ use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErro
 use cell_semantics::{SemanticRef, SemanticValue};
 use db::AssetId;
 use eui::{UiActionKind, WidgetFactoryRegistry};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Domain-owned, closed host event vocabulary. Supported payloads are checked
@@ -178,18 +177,7 @@ pub fn event_reuse_paths(
     }
     candidates
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum UiBehaviorTarget {
-    Widget { node: UiNodeId },
-}
-impl UiBehaviorTarget {
-    pub fn node(&self) -> UiNodeId {
-        match *self {
-            Self::Widget { node } => node,
-        }
-    }
-}
+pub use cell_ui::UiBehaviorTarget;
 
 /// Capabilities of builtin values captured by the runtime UI driver.
 pub fn widget_getter_supported(

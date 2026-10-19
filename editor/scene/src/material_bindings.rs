@@ -29,39 +29,14 @@ fn material_reference(value: AssetRef) -> Reference {
 }
 
 pub(crate) fn references(scene: &SceneDocument) -> Vec<Reference> {
-    let mut refs = Vec::new();
-    for component in scene.components.values() {
-        if let Some(surface) = crate::parametric_editing::surface(&component.kind)
-            && let Some(value) = surface.material
-        {
-            refs.push(material_reference(value));
-        }
-        match &component.kind {
-            C::MeshRenderer {
-                material_bindings, ..
-            } => {
-                for binding in material_bindings {
-                    refs.push(reference(binding.model, AssetKind::Model));
-                    if let Some(value) = binding.material {
-                        refs.push(material_reference(value));
-                    }
-                }
-            }
-            C::PrefabInstance {
-                material_bindings, ..
-            } => {
-                for binding in material_bindings {
-                    refs.push(reference(binding.prefab, AssetKind::Prefab));
-                    refs.push(reference(binding.model, AssetKind::Model));
-                    if let Some(value) = binding.material {
-                        refs.push(material_reference(value));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    refs
+    cell_3d::document::resource_refs::scene_material_references(scene)
+        .into_iter()
+        .map(|value| Reference {
+            asset: value.asset,
+            pinned_revision: value.pinned_revision,
+            expected_kind: value.expected_kind,
+        })
+        .collect()
 }
 
 fn validate_material(

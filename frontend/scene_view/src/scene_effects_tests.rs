@@ -1,368 +1,39 @@
-//! CPU frame assembly regressions. Small validated snapshots avoid source IO and large imports.
+//! CPU frame assembly regressions using shared immutable runtime fixtures.
 use super::*;
 use cell_3d::animation::{
     AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
 };
+use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_player::scene::test_support::{id, tiny_model, version};
+use scene_editor::SceneResourceSnapshot;
 use serde_json::json;
-use std::sync::Arc;
-
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 pub(crate) struct Fixture {
     pub(crate) snapshot: SceneResourceSnapshot,
     entity: SceneEntityId,
     clip: Option<ResourceVersion>,
     animator: Option<SceneComponentId>,
 }
-fn id(s: &str) -> LocalId {
-    LocalId::new(s).unwrap()
-}
-fn version() -> ResourceVersion {
-    ResourceVersion {
-        asset: SystemIdGenerator.generate(),
-        revision: SystemIdGenerator.generate(),
-    }
-}
-fn tiny_model() -> (ModelAsset, Vec<u8>) {
-    let mut bytes: Vec<_> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect();
-    bytes.extend([0_u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
-    let positions = TypedStream {
-        format: ElementFormat::F32x3,
-        count: 3,
-        stride: 12,
-        chunks: vec![BlobSpan {
-            role: "geometry".into(),
-            offset: 0,
-            len: 36,
-        }],
-    };
-    let indices = TypedStream {
-        format: ElementFormat::U32,
-        count: 3,
-        stride: 4,
-        chunks: vec![BlobSpan {
-            role: "geometry".into(),
-            offset: 36,
-            len: 12,
-        }],
-    };
-    let model = ModelAsset {
-        coordinates: CoordinateSystem::RightHandedYUpMeters,
-        blocks: vec![DataBlock {
-            role: "geometry".into(),
-            blob: db::BlobId::for_bytes(&bytes),
-            len: bytes.len() as u64,
-        }],
-        nodes: vec![
-            ModelNode {
-                id: id("basis"),
-                name: "Import root scale".into(),
-                parent: None,
-                transform: Transform {
-                    scale: [0.03; 3],
-                    ..Default::default()
-                },
-                mesh: None,
-            },
-            ModelNode {
-                id: id("plug"),
-                name: "Animated attachment".into(),
-                parent: Some(id("basis")),
-                transform: Transform {
-                    translation: [2., 0., 0.],
-                    ..Default::default()
-                },
-                mesh: Some(id("mesh")),
-            },
-        ],
-        meshes: vec![ModelMesh {
-            id: id("mesh"),
-            primitives: vec![MeshPrimitive {
-                id: id("triangle"),
-                positions,
-                indices,
-                normals: None,
-                tangents: None,
-                texcoords: vec![],
-                colors: None,
-                joints: None,
-                weights: None,
-                material_slot: None,
-                bounds: Bounds {
-                    min: [0.; 3],
-                    max: [1., 1., 0.],
-                },
-            }],
-        }],
-        material_slots: vec![],
-        lighting: None,
-        skinning: None,
-    };
-    model.validate().unwrap();
-    AssetDocument::new(AssetData::Model(model.clone()))
-        .validate_blob("geometry", &bytes)
-        .unwrap();
-    (model, bytes)
-}
 pub(crate) fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
-    let mut ids = SystemIdGenerator;
-    let scene_asset = ids.generate();
-    let effect_version = version();
-    let texture_version = version();
-    let mut scene = SceneDocument::new("Small FX frame fixture");
-    let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
-    scene
-        .set_transform(
-            entity,
-            SceneTransform {
-                translation: [10., 0., 0.],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let transform = scene.entities[&entity].components[0];
-    let pixel: Arc<[u8]> = Arc::from([255_u8; 4]);
-    let block = DataBlock {
-        role: "pixels".into(),
-        blob: db::BlobId::for_bytes(&pixel),
-        len: 4,
-    };
-    let texture = TextureAsset {
-        format: PixelFormat::Rgba8Unorm,
-        origin: PixelOrigin::TopLeft,
-        blocks: vec![block.clone()],
-        mips: vec![TextureMip {
-            width: 1,
-            height: 1,
-            chunks: vec![BlobSpan {
-                role: "pixels".into(),
-                offset: 0,
-                len: 4,
-            }],
-        }],
-    };
-    texture.validate().unwrap();
-    let effect:EffectAsset = serde_json::from_value(json!({
-        "name":"Pinned particle","profile":"teaching_v1","tick_rate":120,"duration_ticks":960,
-        "play_mode":"periodic","seed":3,
-        "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
-        "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
-        "paths":[],"surfaces":[],"emitters":[{
-            "id":"stationary","anchor":"origin","space":"anchor_local",
-            "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
-            "window":[0,1],"rate_per_second":0,"bursts":[{"tick":0,"count":1}],"lifetime_ticks":[960,960],
-            "motion":{"kind":"ballistic","speed":[0,0],"cone_degrees":0,"acceleration":[0,0,0]},
-            "output":{"texture":"white","blend":"alpha","intensity":1},
-            "size_over_life":[{"u":0,"value":0.04},{"u":1,"value":0.04}],
-            "color_over_life":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}]
-        }]
-    })).unwrap();
-    effect.compile().unwrap();
-    let mut resources = SceneProjectionResources::default();
-    let mut blocks = BTreeMap::from([(block.blob, pixel)]);
-    let mut current_versions = BTreeMap::from([
-        (texture_version.asset, texture_version),
-        (effect_version.asset, effect_version),
-    ]);
-    let mut animations = BTreeMap::new();
-    let (clip, animator, anchor_component, node) = if with_model {
-        let model_version = version();
-        let clip_version = version();
-        let (model, geometry) = tiny_model();
-        blocks.insert(model.blocks[0].blob, Arc::from(geometry));
-        resources.models.insert(
-            model_version.asset,
-            Arc::new(Versioned {
-                version: model_version,
-                document: model,
-            }),
-        );
-        current_versions.insert(model_version.asset, model_version);
-        current_versions.insert(clip_version.asset, clip_version);
-        let renderer = scene
-            .add_component(
-                &mut ids,
-                entity,
-                SceneComponentKind::MeshRenderer {
-                    model: model_version.asset,
-                    material_bindings: vec![],
-                    cast_shadows: false,
-                    receive_shadows: false,
-                },
-            )
-            .unwrap();
-        let animator = scene
-            .add_component(
-                &mut ids,
-                entity,
-                SceneComponentKind::Animator {
-                    controller: None,
-                    clips: vec![clip_version.asset],
-                    autoplay: true,
-                    speed: 1.,
-                },
-            )
-            .unwrap();
-        let clip = AnimationClip {
-            name: "Cycle_720".into(),
-            duration: 8.,
-            tracks: vec![NodeAnimationTrack {
-                node: id("plug"),
-                translation: Some(AnimationChannel {
-                    interpolation: Interpolation::Linear,
-                    components: 3,
-                    times: vec![0., 8.],
-                    values: vec![2., 0., 0., 10., 0., 0.],
-                    in_tangents: None,
-                    out_tangents: None,
-                }),
-                rotation: None,
-                scale: None,
-            }],
-        };
-        clip.validate().unwrap();
-        animations.insert(clip_version, Arc::new(AnimationAsset { clip }));
-        (
-            Some(clip_version),
-            Some(animator),
-            if model_anchor { renderer } else { transform },
-            model_anchor.then(|| EffectModelNode {
-                model: AssetRef {
-                    asset: model_version.asset,
-                    revision: Some(model_version.revision),
-                },
-                node: id("plug"),
-            }),
-        )
-    } else {
-        (None, None, transform, None)
-    };
-    let target = |component, model_node| EffectTarget::Scene {
-        scene: scene_asset,
-        entity,
-        component,
-        instance_path: vec![],
-        model_node,
-    };
-    let clock_target = animator.map(|a| target(a, None));
-    let binding = EffectComponent {
-        effect: AssetRef {
-            asset: effect_version.asset,
-            revision: Some(effect_version.revision),
-        },
-        enabled: true,
-        seed_override: None,
-        tint: [1.; 4],
-        intensity: 1.,
-        anchors: BTreeMap::from([(
-            id("origin"),
-            EffectAnchorBinding {
-                target: target(anchor_component, node),
-                offset: SceneTransform::default(),
-            },
-        )]),
-        clock: clock_target
-            .clone()
-            .map_or(EffectClockBinding::Scene { group: id("fx") }, |target| {
-                EffectClockBinding::Animator { target }
-            }),
-        clip_phase_maps: clip
-            .zip(clock_target)
-            .map(|(clip, target)| {
-                vec![EffectClipPhaseMap {
-                    clip: AssetRef {
-                        asset: clip.asset,
-                        revision: Some(clip.revision),
-                    },
-                    target,
-                    phase_start_tick: 0,
-                    phase_end_tick: 960,
-                }]
-            })
-            .unwrap_or_default(),
-        phase_offset_ticks: 0,
-    };
-    scene
-        .add_component(&mut ids, entity, SceneComponentKind::Effect(binding))
-        .unwrap();
-    scene.validate().unwrap();
-    let projection =
-        project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
-    let mut snapshot = SceneResourceSnapshot {
-        residency_generation: 0,
-        readiness: Default::default(),
-        project: ids.generate(),
-        project_revision: cell_project::ProjectRevision::new(7),
-        scene_asset,
-        author_revision: 3,
-        author_dirty: false,
-        provenance: None,
-        scene,
-        resources,
-        effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
-        effect_models: Default::default(),
-        materials: Default::default(),
-        textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
-        animations,
-        gaussians: Default::default(),
-        audios: Default::default(),
-        blocks,
-        current_versions,
-        projection,
-        stats: Default::default(),
-        demand: cell_3d::display::ResourceDemand::FULL,
-        prepared: Default::default(),
-    };
-    // Offline fixture preparation: production ScenePreview never falls back to UI-thread decode.
-    let mut primitives = BTreeMap::new();
-    for model in snapshot.resources.models.values() {
-        for primitive in model
-            .document
-            .meshes
-            .iter()
-            .flat_map(|mesh| &mesh.primitives)
-        {
-            let key = PrimitiveKey {
-                model: model.version,
-                primitive: primitive.id.clone(),
-            };
-            let decoded = model
-                .document
-                .decode_verified_primitive(&primitive.id, 1024 * 1024, |block| {
-                    snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
-                })
-                .unwrap();
-            primitives.insert(key, Arc::new(decoded));
-        }
-    }
-    let mips = snapshot
-        .textures
-        .iter()
-        .map(|(version, texture)| {
-            (
-                *version,
-                Arc::new(
-                    texture
-                        .decode_verified_mips(1024 * 1024, |block| {
-                            snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
-                        })
-                        .unwrap(),
-                ),
-            )
-        })
-        .collect();
-    snapshot.prepared = editor_resources::PreparedResources::from_verified(primitives, mips);
-    assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
+    let shared = cell_player::scene::test_support::fixture(with_model, model_anchor);
     Fixture {
-        snapshot,
-        entity,
-        clip,
-        animator,
+        snapshot: SceneResourceSnapshot {
+            runtime: Arc::new(shared.snapshot),
+            project_revision: cell_project::ProjectRevision::new(7),
+            author_revision: 3,
+            author_dirty: false,
+            provenance: None,
+            stats: Default::default(),
+        },
+        entity: shared.entity,
+        clip: shared.clip,
+        animator: shared.animator,
     }
 }
-
 #[test]
 fn model_node_anchor_applies_import_scale_exactly_once() {
     let f = fixture(true, true);
@@ -869,10 +540,10 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
         .map(|v| (*v, scene_editor::SceneResourceReadiness::Ready))
         .collect();
     let model = *pending.resources.models.keys().next().unwrap();
-    pending.readiness.insert(
-        pending.current_versions[&model],
-        scene_editor::SceneResourceReadiness::Pending,
-    );
+    let model_version = pending.current_versions[&model];
+    pending
+        .readiness
+        .insert(model_version, scene_editor::SceneResourceReadiness::Pending);
     frame(&mut preview, Some(&Arc::new(pending))).unwrap();
     let mut ready = (*snapshot).clone();
     ready.residency_generation = 2;
@@ -1158,7 +829,7 @@ fn residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames() {
     let original = effects
         .sample(&f.snapshot, f.clip, sample, true, true, None)
         .unwrap();
-    let frames = effects.frames.clone();
+    let frames = effects.freeze_frame();
     assert!(!effects.inputs().is_empty());
     let texture = *f.snapshot.textures.keys().next().unwrap();
     let mut pending = f.snapshot.clone();
@@ -1171,17 +842,22 @@ fn residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames() {
         .readiness
         .insert(texture, scene_editor::SceneResourceReadiness::Pending);
     pending.residency_generation = 1;
-    for block in &pending.textures[&texture].blocks {
-        pending.blocks.remove(&block.blob);
+    let texture_blobs: Vec<_> = pending.textures[&texture]
+        .blocks
+        .iter()
+        .map(|block| block.blob)
+        .collect();
+    for blob in texture_blobs {
+        pending.blocks.remove(&blob);
     }
     effects.refresh_resources(&pending).unwrap();
     assert!(effects.inputs().is_empty());
-    assert_eq!(effects.frames, frames);
+    assert!(effects.freeze_frame().shares_samples_with(&frames));
     let mut ready = f.snapshot.clone();
     ready.residency_generation = 2;
     effects.refresh_resources(&ready).unwrap();
     assert!(!effects.inputs().is_empty());
-    assert_eq!(effects.frames, frames);
+    assert!(effects.freeze_frame().shares_samples_with(&frames));
     assert_eq!(
         effects
             .sample(&ready, f.clip, sample, true, false, None)

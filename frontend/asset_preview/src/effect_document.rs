@@ -491,6 +491,9 @@ impl EffectDocument {
             Default::default()
         }
     }
+    pub fn cancel_unconfirmed_author_draft(&mut self, ui: &mut DeclarativeUi) {
+        self.author.cancel_unconfirmed_draft(ui);
+    }
     pub fn has_unconfirmed_author_draft(&self) -> bool {
         self.active && self.author.has_unconfirmed_draft()
     }

@@ -269,52 +269,15 @@ pub(crate) mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use std::collections::BTreeMap;
     pub(crate) fn source() -> (Arc<SceneResourceSnapshot>, SceneComponentId) {
-        let mut ids = SequenceIdGenerator::new(8899);
-        let mut scene = SceneDocument::new("Worker");
-        let entity = scene.create_entity(&mut ids, None, "Grid").unwrap();
-        let id = ids.generate();
-        scene.entities.get_mut(&entity).unwrap().components.push(id);
-        scene.components.insert(
-            id,
-            SceneComponent {
-                id,
-                entity,
-                kind: ParametricMeshKind::Grid.default_mesh().into_component(),
-            },
-        );
-        let projection =
-            project_static_scene(&scene, &Default::default(), Default::default(), &|| false)
-                .unwrap();
-        let mut prepared = editor_resources::PreparedResources::default();
-        prepared.prepare_generated(&projection).unwrap();
+        let (source, id) = cell_player::scene::test_support::parameter_source();
         (
             Arc::new(SceneResourceSnapshot {
-                project: ids.generate(),
+                runtime: source,
                 project_revision: cell_project::ProjectRevision::new(1),
-                scene_asset: ids.generate(),
                 author_revision: 1,
                 author_dirty: false,
                 provenance: None,
-                scene,
-                resources: SceneProjectionResources {
-                    generated: projection.generated.clone(),
-                    ..Default::default()
-                },
-                effects: BTreeMap::new(),
-                effect_models: BTreeMap::new(),
-                materials: BTreeMap::new(),
-                textures: BTreeMap::new(),
-                animations: BTreeMap::new(),
-                gaussians: BTreeMap::new(),
-                audios: Default::default(),
-                blocks: BTreeMap::new(),
-                current_versions: BTreeMap::new(),
-                projection,
                 stats: Default::default(),
-                demand: cell_3d::display::ResourceDemand::FULL,
-                prepared,
-                residency_generation: 0,
-                readiness: BTreeMap::new(),
             }),
             id,
         )

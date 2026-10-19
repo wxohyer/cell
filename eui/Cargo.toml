@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+log = { workspace = true }
 cell_graphics = { workspace = true }
 cell_icons = { workspace = true }
 animation = { path = "../animation", default-features = false }
@@ -11,6 +12,7 @@ chrono = { workspace = true }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
 fontdue = { workspace = true }
+ttf-parser = { workspace = true }
 unicode-segmentation = { workspace = true }
 lru = { workspace = true }
 image = { workspace = true, features = ["png"] }

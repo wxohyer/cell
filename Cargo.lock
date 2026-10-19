@@ -482,6 +482,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint_compiler"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_definition",
+ "cell_blueprint_function",
+ "cell_id",
+]
+
+[[package]]
 name = "blueprint_definition"
 version = "0.1.0"
 dependencies = [
@@ -496,6 +506,7 @@ name = "blueprint_editor"
 version = "0.1.0"
 dependencies = [
  "blueprint",
+ "blueprint_compiler",
  "blueprint_definition",
  "cell_blueprint_function",
  "cell_blueprint_function_wasm",
@@ -541,6 +552,19 @@ dependencies = [
  "web-time",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "blueprint_program_codec"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_compiler",
+ "blueprint_definition",
+ "cell_blueprint_function",
+ "cell_id",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -632,6 +656,39 @@ dependencies = [
  "jobserver",
  "libc",
  "shlex",
+]
+
+[[package]]
+name = "cell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint",
+ "blueprint_definition",
+ "blueprint_program_codec",
+ "cell_3d",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
+ "cell_graphics",
+ "cell_player",
+ "cell_release",
+ "cell_resources",
+ "cell_runtime",
+ "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
+ "db",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "input",
+ "libc",
+ "log",
+ "math",
+ "pollster",
+ "render",
+ "rfd",
+ "serde_json",
 ]
 
 [[package]]
@@ -751,8 +808,10 @@ dependencies = [
  "anyhow",
  "asset_preview",
  "blueprint",
+ "blueprint_definition",
  "blueprint_editor",
  "blueprint_editor_frontend",
+ "blueprint_program_codec",
  "cell_3d",
  "cell_3d_tools",
  "cell_audio",
@@ -762,10 +821,16 @@ dependencies = [
  "cell_icons",
  "cell_id",
  "cell_permission",
+ "cell_player",
  "cell_project",
+ "cell_publish",
+ "cell_release",
+ "cell_resources",
  "cell_runtime",
  "cell_semantics",
  "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
  "console_error_panic_hook",
  "crc32fast",
  "db",
@@ -900,6 +965,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_player"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_compiler",
+ "blueprint_definition",
+ "cell_3d",
+ "cell_audio",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
+ "cell_graphics",
+ "cell_id",
+ "cell_resources",
+ "cell_runtime",
+ "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
+ "db",
+ "eui",
+ "eui_winit",
+ "input",
+ "js-sys",
+ "math",
+ "pollster",
+ "render",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "wasm-encoder",
+ "web-sys",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "cell_project"
 version = "0.1.0"
 dependencies = [
@@ -926,6 +1031,58 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "windows",
+]
+
+[[package]]
+name = "cell_publish"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "blueprint_compiler",
+ "blueprint_definition",
+ "blueprint_editor",
+ "blueprint_program_codec",
+ "cell_3d",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
+ "cell_id",
+ "cell_project",
+ "cell_release",
+ "cell_resources",
+ "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
+ "db",
+ "scene_editor",
+ "serde",
+ "serde_json",
+ "ui_editor",
+]
+
+[[package]]
+name = "cell_release"
+version = "0.1.0"
+dependencies = [
+ "cell_id",
+ "cell_storage",
+ "db",
+ "flate2",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "cell_resources"
+version = "0.1.0"
+dependencies = [
+ "cell_3d",
+ "cell_storage",
+ "db",
+ "pollster",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -961,6 +1118,25 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+]
+
+[[package]]
+name = "cell_ui"
+version = "0.1.0"
+dependencies = [
+ "blueprint_definition",
+ "cell_id",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cell_ui_eui"
+version = "0.1.0"
+dependencies = [
+ "cell_ui",
+ "eui",
+ "math",
 ]
 
 [[package]]
@@ -1683,9 +1859,8 @@ version = "0.1.0"
 dependencies = [
  "cell_3d",
  "cell_project",
+ "cell_resources",
  "cell_storage",
- "db",
- "pollster",
 ]
 
 [[package]]
@@ -1705,6 +1880,7 @@ name = "effect_render_shared"
 version = "0.1.0"
 dependencies = [
  "cell_3d",
+ "cell_player",
  "db",
  "editor_resources",
  "render",
@@ -1795,11 +1971,13 @@ dependencies = [
  "fontdue",
  "image",
  "input",
+ "log",
  "lru",
  "math",
  "quick-xml",
  "serde_json",
  "thiserror 2.0.20",
+ "ttf-parser 0.20.0",
  "unicode-segmentation",
  "uuid",
  "web-time",
@@ -4333,6 +4511,7 @@ dependencies = [
  "cell_3d",
  "cell_graphics",
  "cell_id",
+ "cell_player",
  "cell_project",
  "cell_semantics",
  "cell_storage",
@@ -4360,6 +4539,7 @@ dependencies = [
  "cell_3d",
  "cell_graphics",
  "cell_id",
+ "cell_player",
  "cell_project",
  "db",
  "editor_resources",
@@ -5099,6 +5279,8 @@ dependencies = [
  "cell_project",
  "cell_semantics",
  "cell_storage",
+ "cell_ui",
+ "cell_ui_eui",
  "chrono",
  "db",
  "eui",
@@ -5115,6 +5297,7 @@ version = "0.1.0"
 dependencies = [
  "cell_icons",
  "cell_id",
+ "cell_player",
  "cell_project",
  "cell_semantics",
  "db",

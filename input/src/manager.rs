@@ -27,6 +27,7 @@ pub struct InputManager {
     previous_trigger_states: HashMap<ActionId, TriggerState>,
     ui: UiInputCollector,
     pointer_scale_factor: f32,
+    window_focus: Option<bool>,
 }
 
 impl Default for InputManager {
@@ -44,11 +45,39 @@ impl Default for InputManager {
             previous_trigger_states: HashMap::new(),
             ui: UiInputCollector::default(),
             pointer_scale_factor: 1.0,
+            window_focus: None,
         }
     }
 }
 
 impl InputManager {
+    /// Seeds a newly attached host from an actual platform focus sample. An
+    /// already delivered focus event always wins; sampling never reorders it.
+    /// This only queues the ordinary Input fact and does not focus a window.
+    pub fn seed_window_focus(&mut self, focused: bool) -> bool {
+        if self.window_focus.is_some() {
+            return false;
+        }
+        self.observe_window_focus(focused);
+        true
+    }
+
+    /// Last platform focus fact, retained across ordinary input frame drains.
+    pub fn observed_window_focus(&self) -> Option<bool> {
+        self.window_focus
+    }
+
+    /// Records a platform-reported activation fact in the ordered Input stream.
+    /// Non-winit hosts use this same boundary; it never activates a window.
+    pub fn observe_window_focus(&mut self, focused: bool) {
+        self.window_focus = Some(focused);
+        if focused {
+            self.ui.focus_gained();
+        } else {
+            self.focus_lost();
+        }
+    }
+
     /// Number of ordered UI events collected since the previous frame.
     pub fn pending_ui_event_count(&self) -> usize {
         self.ui.pending_event_count()
@@ -353,8 +382,7 @@ impl InputManager {
                     return self.handle_input_event(InputEvent::TouchpadSwipe(delta));
                 }
             }
-            WindowEvent::Focused(false) => self.focus_lost(),
-            WindowEvent::Focused(true) => self.ui.focus_gained(),
+            WindowEvent::Focused(focused) => self.observe_window_focus(*focused),
             _ => {}
         }
         false
@@ -485,6 +513,24 @@ impl InputManager {
 
     pub fn pointer_position(&self) -> Option<Vec2> {
         self.cursor_position
+    }
+
+    /// Retire application interaction after an unpresentable UI candidate.
+    /// Real OS focus is unchanged; queued focus facts remain in canonical order.
+    pub fn retire_content_input(&mut self) {
+        self.cursor_position = None;
+        self.pressed_mouse_buttons.clear();
+        for context in &mut self.contexts {
+            context.cancel();
+        }
+        self.previous_actions.clear();
+        self.live_actions.clear();
+        self.live_action_owners.clear();
+        self.pending_edges.clear();
+        self.pending_chord_starts.clear();
+        self.trigger_runtimes.clear();
+        self.previous_trigger_states.clear();
+        self.ui.retire_content_input();
     }
 
     fn focus_lost(&mut self) {
@@ -978,6 +1024,45 @@ mod tests {
 
     fn key_event(key: KeyCode, state: ElementState) -> InputEvent {
         InputEvent::keyboard(key, state)
+    }
+
+    #[test]
+    fn display_failure_retires_held_content_without_forging_window_focus() {
+        let config = InputConfig {
+            contexts: vec![ContextConfig::new("game").with_action(
+                ActionConfig::new("held", ActionKind::Digital).with_binding(keyboard("Space")),
+            )],
+        };
+        let mut manager = InputManager::new();
+        manager.apply_config(config).unwrap();
+        manager.observe_window_focus(true);
+        manager.handle_input_event(key_event(KeyCode::Space, ElementState::Pressed));
+        manager.retire_content_input();
+        assert_eq!(manager.observed_window_focus(), Some(true));
+        let frame = manager.next_frame();
+        assert!(!frame.bool("held"));
+        assert!(!frame.just_triggered("held"));
+        assert!(!frame.just_released("held"));
+        assert_eq!(
+            frame
+                .ui()
+                .events()
+                .iter()
+                .filter_map(|event| {
+                    if let crate::UiInputEventKind::WindowFocus(value) = event.kind {
+                        Some(value)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>(),
+            vec![true]
+        );
+        manager.handle_input_event(key_event(KeyCode::Space, ElementState::Pressed));
+        assert!(
+            manager.next_frame().bool("held"),
+            "new input after qualification can start anew"
+        );
     }
 
     #[test]

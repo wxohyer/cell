@@ -6,9 +6,6 @@ description = "Authorized shared CPU resource representations for Cell editors"
 
 [dependencies]
 cell_3d = { workspace = true }
+cell_resources = { workspace = true }
 cell_project = { workspace = true }
 cell_storage = { workspace = true }
-db = { path = "../../db" }
-
-[dev-dependencies]
-pollster = { workspace = true }

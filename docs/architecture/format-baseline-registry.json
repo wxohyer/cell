@@ -1172,16 +1172,16 @@
     {
       "schema_id": "cell.run_release_report",
       "schema_version": 1,
-      "owner": "app/cell_editor/src/run_release.rs",
+      "owner": "publish/src/legacy_release.rs",
       "type": "RunReleaseReport",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "identity_constant": "RELEASE_REPORT_SCHEMA",
       "version_constant": "RELEASE_REPORT_VERSION",
-      "constant_source": "app/cell_editor/src/run_release.rs",
+      "constant_source": "publish/src/legacy_release.rs",
       "codec_sources": [
-        "app/cell_editor/src/run_release.rs"
+        "publish/src/legacy_release.rs"
       ],
       "decode_policy": "bounded_encode_only_saved_publication_inspection; exact_saved_document_and_blob_closure; no_author_or_execution_authority"
     },
@@ -1201,6 +1201,197 @@
         "blueprint_function_wasm/src/process/mod.rs"
       ],
       "decode_policy": "CELLIPC1_exact_magic_version_nonce_kind_state_bounded_32_byte_header_143_byte_job_policy1_ready_echo_sparse_slots_full_exit_before_untrusted_candidate"
+    },
+    {
+      "schema_id": "cell.runtime_package",
+      "schema_version": 1,
+      "owner": "release/src/manifest.rs",
+      "type": "Manifest",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "MANIFEST_SCHEMA_ID",
+      "version_constant": "MANIFEST_SCHEMA_VERSION",
+      "constant_source": "release/src/manifest.rs",
+      "codec_sources": [
+        "release/src/header.rs",
+        "release/src/manifest.rs",
+        "release/src/json.rs",
+        "release/src/reader.rs",
+        "release/src/writer.rs"
+      ],
+      "wire_encoding": "binary_header_and_strict_json_manifest",
+      "binary_header": {
+        "source": "release/src/header.rs",
+        "magic": "CELLAPP\\0",
+        "version_constant": "CONTAINER_VERSION",
+        "header_length_constant": "HEADER_LENGTH",
+        "header_length": 80,
+        "integer_encoding": "little_endian",
+        "manifest_offset": 80,
+        "manifest_sha256_range": [
+          40,
+          72
+        ],
+        "reserved_zero_range": [
+          72,
+          80
+        ]
+      },
+      "decode_policy": "CELLAPP_zero_80_byte_v1_header_exact_shell_bounds_strict_unique_JSON_preallocation_depth_string_item_collection_budgets; physical_manifest_SHA256_then_independently_recomputed_JCS_logical_content_id; exact_source_payload_relation_license_included_symbols_excluded; aligned_nonoverlapping_ranges_none_raw_deflate_StreamEnd_exact_input_output_and_dual_hashes; retained_payload_budget_leases; integrity_does_not_grant_execution; neutral_BehaviorRecord_program_and_binding_plan_chunk_relations_in_logical_identity_without_Blueprint_dependency"
+    },
+    {
+      "schema_id": "cell.blueprint_runtime_program",
+      "schema_version": 1,
+      "owner": "blueprint_codec/src/lib.rs",
+      "type": "ProgramEnvelope",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "PROGRAM_SCHEMA_ID",
+      "version_constant": "SCHEMA_VERSION",
+      "constant_source": "blueprint_codec/src/lib.rs",
+      "codec_sources": [
+        "blueprint_codec/src/lib.rs",
+        "blueprint_codec/src/preflight.rs",
+        "blueprint_codec/src/program.rs",
+        "blueprint_codec/src/special.rs",
+        "blueprint_codec/src/data.rs",
+        "blueprint_codec/src/convert.rs",
+        "blueprint_codec/src/candidate.rs"
+      ],
+      "decode_policy": "explicit_stable_JSON_DTO_v1_program_ABI1_no_Rust_memory_layout; bounded_recursive_unique_key_preflight_then_deny_unknown_fields; complete_exact_source_type_Host_function_library_contract_validation; PreparedProgram_rebuild_on_decode; no_author_presentation_or_process_handles_or_execution_grants"
+    },
+    {
+      "schema_id": "cell.blueprint_runtime_binding_plan",
+      "schema_version": 1,
+      "owner": "blueprint_codec/src/lib.rs",
+      "type": "BindingPlanEnvelope",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "BINDING_PLAN_SCHEMA_ID",
+      "version_constant": "SCHEMA_VERSION",
+      "constant_source": "blueprint_codec/src/lib.rs",
+      "codec_sources": [
+        "blueprint_codec/src/lib.rs",
+        "blueprint_codec/src/preflight.rs",
+        "blueprint_codec/src/program.rs",
+        "blueprint_codec/src/special.rs",
+        "blueprint_codec/src/data.rs",
+        "blueprint_codec/src/convert.rs",
+        "blueprint_codec/src/candidate.rs"
+      ],
+      "decode_policy": "explicit_stable_JSON_DTO_v1_program_ABI1; bounded_recursive_unique_key_preflight_then_deny_unknown_fields; validate_plan_against_compiled_program_exact_definition_binding_owner_target_kind_variables_import_signature_and_endpoint_identity; no_editor_state_or_execution_grants"
+    },
+    {
+      "schema_id": "cell.blueprint_runtime_source",
+      "schema_version": 1,
+      "owner": "blueprint_codec/src/source_metadata.rs",
+      "type": "SourceEnvelope",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "SOURCE_SCHEMA_ID",
+      "version_constant": "SCHEMA_VERSION",
+      "constant_source": "blueprint_codec/src/lib.rs",
+      "codec_sources": [
+        "blueprint_codec/src/source_metadata.rs",
+        "blueprint_codec/src/preflight.rs",
+        "blueprint_codec/src/convert.rs",
+        "blueprint_codec/src/data.rs"
+      ],
+      "decode_policy": "bounded_unique_strict_v1_source_marker_only; nonempty_unique_definition_list_same_published_BlueprintLibrary_resource_cross_checked_against_manifest_expected_exact_source; no_graph_type_author_body_program_ABI_or_execution"
+    },
+    {
+      "schema_id": "cell.scene_runtime",
+      "schema_version": 1,
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "type": "SceneRuntimeData",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "SCENE_RUNTIME_SCHEMA",
+      "version_constant": "SCENE_RUNTIME_VERSION",
+      "constant_source": "three_d/src/runtime/scene_data.rs",
+      "codec_sources": [
+        "three_d/src/runtime/scene_data.rs"
+      ],
+      "decode_policy": "strict_v1_runtime_only_scene_entities_components_hierarchy_camera_listener_exact_current_resource_versions_dependencies; no_author_Blueprint_attachment; RuntimeBehaviorLink_slot_definition_cross_checked_against_separate_compiled_binding_plan; metadata_topology_and_dependency_set_validated"
+    },
+    {
+      "schema_id": "cell.prefab_runtime",
+      "schema_version": 1,
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "type": "PrefabRuntimeData",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "PREFAB_RUNTIME_SCHEMA",
+      "version_constant": "SCENE_RUNTIME_VERSION",
+      "constant_source": "three_d/src/runtime/scene_data.rs",
+      "codec_sources": [
+        "three_d/src/runtime/scene_data.rs"
+      ],
+      "decode_policy": "strict_v1_runtime_only_scene_entities_components_hierarchy_camera_listener_exact_current_resource_versions_dependencies; no_author_Blueprint_attachment; RuntimeBehaviorLink_slot_definition_cross_checked_against_separate_compiled_binding_plan; metadata_topology_and_dependency_set_validated"
+    },
+    {
+      "schema_id": "cell.ui_runtime",
+      "schema_version": 1,
+      "owner": "ui/src/runtime_codec.rs",
+      "type": "RuntimeWire",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "UI_RUNTIME_SCHEMA_ID",
+      "version_constant": "UI_RUNTIME_SCHEMA_VERSION",
+      "constant_source": "ui/src/runtime_codec.rs",
+      "codec_sources": [
+        "ui/src/runtime_codec.rs",
+        "ui/src/runtime.rs",
+        "ui/src/validation.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "ui/src/runtime_codec.rs",
+          "type": "RuntimeWireRef",
+          "identity_type": "&str"
+        }
+      ],
+      "decode_policy": "bounded_unique_object_current_UI_runtime_only_tree_no_author_attachment; strict_nodes_public_slots_and_finite_values; nonempty_author_constructor_cache_rejected_values_only_in_compiled_instance_binding_plans; generic_exact_resource_references_verified_by_package_callback; EUI_widget_CSS_and_slot_semantics_use_single_shared_lowering"
+    },
+    {
+      "schema_id": "cell.runtime_publication_report",
+      "schema_version": 1,
+      "owner": "publish/src/build.rs",
+      "type": "PublicationReport",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "PUBLICATION_REPORT_SCHEMA",
+      "version_constant": "PUBLICATION_REPORT_VERSION",
+      "constant_source": "publish/src/build.rs",
+      "codec_sources": [
+        "publish/src/build.rs"
+      ],
+      "decode_policy": "encode_only_derived_scalar_runtime_publication_report_exact_saved_baseline_fingerprint_content_id_target_counts_no_author_paths_cursor_documents_permissions_or_grants"
+    },
+    {
+      "schema_id": "cell.raw_runtime_source",
+      "schema_version": 1,
+      "owner": "resources/src/runtime_source.rs",
+      "type": "RawRuntimeSource",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RAW_RUNTIME_SOURCE_SCHEMA_ID",
+      "version_constant": "RAW_RUNTIME_SOURCE_SCHEMA_VERSION",
+      "constant_source": "resources/src/runtime_source.rs",
+      "codec_sources": [
+        "resources/src/runtime_source.rs",
+        "three_d/src/bounded_json.rs"
+      ],
+      "decode_policy": "domain_neutral_ordered_raw_source_descriptor; strict_current_schema_no_paths_editor_or_execution_authority; shared_preallocation_duplicate_key_depth_string_item_parts_JSON_gate; source128MiB_part16MiB_parts128_descriptor64KiB_supported_bounds_can_only_tighten; exact_order_lengths_each_decoded_SHA256_and_whole_source_SHA256_before_domain_decode; caller_charges_retained_parts_plus_assembly_and_decoder_total_CPU"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1236,7 +1427,7 @@
       "reason": "Non-serialized in-memory parsed declarative EUI template grammar"
     },
     {
-      "owner": "frontend/ui/src/prepared_scene.rs",
+      "owner": "player/src/ui/prepared_scene.rs",
       "type": "PreparedUiDocument",
       "reason": "Non-serialized prepared view derived from current UI authority"
     },
@@ -1284,6 +1475,16 @@
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "type": "MemberDelta",
       "reason": "Internal schema-1 variable/interface field delta with complete owner/member references and before/after values; transition/apply_member validates version, scope and field kinds inside Project recovery/history, not an independent author file"
+    },
+    {
+      "owner": "release/src/manifest.rs",
+      "type": "DomainCodec",
+      "reason": "Nested domain codec identity/version requirement in cell.runtime_package Manifest; owning domain validates opaque runtime descriptor payload, not a separate envelope"
+    },
+    {
+      "owner": "release/src/manifest.rs",
+      "type": "ContractRequirement",
+      "reason": "Nested exact Host ABI contract identity/version/digest requirement in cell.runtime_package Manifest, not an independent stored envelope"
     }
   ],
   "codec_entrypoint_audit": [
@@ -1653,7 +1854,7 @@
       "policy": "compiler_only_fixed_typed_section_CELLBTF1_single_StaticAuthorValue_const_closed_declarations_defaults_full_tuple_budget_primitive_tags_unchanged_local_and_aggregate_allocation_before_copy_actual_library_numeric_normalization_no_guest_execution"
     },
     {
-      "owner": "app/cell_editor/src/run_release.rs",
+      "owner": "publish/src/legacy_release.rs",
       "format": "cell.run_release_report",
       "policy": "bounded_derived_saved_publication_report_encode_only; actual_project_revision_author_cursor_and_saved_versions_verified; carries_no_grants_secrets_engine_or_worker_state; CELLPKB1_is_the_portable_author_package"
     },
@@ -1666,6 +1867,51 @@
       "owner": "project/src/store.rs",
       "format": "cell.recent_projects",
       "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "release/src/manifest.rs",
+      "format": "cell.runtime_package",
+      "policy": "Header::encode/decode freeze CELLAPP_zero_80_byte_little_endian_v1_no_Serde_header; ReleaseIndex::decode verifies actual manifest hash, strict duplicate-key/raw-token preflight and typed references before JCS logical digest recomputation; encode_package uses serde_json_canonicalizer::to_vec once and self_verifies all chunks; Manifest::compute_content_id uses canonicalizer twice for license tuple sort and explicit logical projection; canonicalizer and Deserializer method calls manually reviewed because generic lexical inventory only matches serde_json/ron free functions; no domain parsing_Project_access_or_execution_permission; ResourceRecord.constructor_bindings exact_parent_mount_target_and_binding_chunk_content_tuples_are_in_JCS_identity_domain_loader_validates_actual_UI_and_program_identity"
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "format": "cell.blueprint_runtime_program",
+      "policy": "encode_program/decode_program encode validated complete executable graph/contract/source DTO and reconstruct original CompiledProgram through owning validation and PreparedProgram; encode_binding_plan/decode_binding_plan validate instance data against exact program; preflight::check explicitly owns Deserializer::from_slice duplicate-key and byte/depth/item scan; generated HostOperationSpecData.version is an internal ABI DTO owned by program envelope, not a separate file; Player independently authorizes exact function implementations"
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "format": "cell.blueprint_runtime_binding_plan",
+      "policy": "encode_program/decode_program encode validated complete executable graph/contract/source DTO and reconstruct original CompiledProgram through owning validation and PreparedProgram; encode_binding_plan/decode_binding_plan validate instance data against exact program; preflight::check explicitly owns Deserializer::from_slice duplicate-key and byte/depth/item scan; generated HostOperationSpecData.version is an internal ABI DTO owned by program envelope, not a separate file; Player independently authorizes exact function implementations"
+    },
+    {
+      "owner": "blueprint_codec/src/source_metadata.rs",
+      "format": "cell.blueprint_runtime_source",
+      "policy": "encode_source_metadata/decode_source_metadata preserve exact Published BlueprintLibrary DefinitionSourceKeys for type/interface-only dependencies; same bounded lexical_and_duplicate-key_preflight as program codec, strict envelope and manifest source crosscheck; marker is not executable code and decode_program rejects its schema"
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "format": "cell.scene_runtime",
+      "policy": "from_scene/from_prefab projects runtime fields and freezes exact resource dependency choices through shared domain reference scanner; encode/decode validate_complete_structure_and_exact_dependency_set; to_scene/to_prefab return data with no_author_attachment; runtime_behavior_slot_definition_requires_host_plan_crosscheck"
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "format": "cell.prefab_runtime",
+      "policy": "from_scene/from_prefab projects runtime fields and freezes exact resource dependency choices through shared domain reference scanner; encode/decode validate_complete_structure_and_exact_dependency_set; to_scene/to_prefab return data with no_author_attachment; runtime_behavior_slot_definition_requires_host_plan_crosscheck"
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "format": "cell.ui_runtime",
+      "policy": "encode_runtime bounded writer and decode_runtime bounded recursive strict JSON check_then_RuntimeWire; root/nodes/styles/public_slots retain visible result while omitting author Blueprint attachment; encode_and_decode_reject_nonempty_author_constructor_cache_and_use_only_separate_compiled_instance_plans; validate_runtime_references may run before_cache_removal_and_enumerates_every_instance_and_constructor_endpoint against package exact resource callback; shared UiTree EUI schema validation remains required at publish/player boundary"
+    },
+    {
+      "owner": "publish/src/build.rs",
+      "format": "cell.runtime_publication_report",
+      "policy": "PublicationReport::json requires current explicit schema identity/version and serializes only fixed_scalar_fields; build_from_compiled performs formal_program_binding_UI_Scene_function_archive_and_asset_codec_validation_then_cell_release_writer_full_readback; integrity_and_reports_never_grant_execution"
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "format": "cell.raw_runtime_source",
+      "policy": "for_bytes/validate preserve explicit_domain_format_and_business_order_part_tuples; encode/decode uses same_strict_3D_bounded_json_gate_no_second_parser; assemble_parts verifies all parts before contiguous allocation_then_whole_source_hash_and_cancellation; limits_do_not_override_container_VM_Bytes_or_total_CPU_budgets; small_and_large_sources_share_one_path"
     }
   ],
   "serialization_boundary_audit": [
@@ -2187,6 +2433,14 @@
     },
     {
       "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "literal_value_alias_proof",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_dto_or_third_party; decodes before/after NodeProperty from the Core Accepted complete SemanticDiff after unique full target and baseline property checks; canonical literal alias mirror reuses BlueprintSemanticAdapter::property_semantic_value with fixed pin and attachment ABI checks; no persistent body write or new envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
       "function": "project_moved_blueprint",
       "serde_call": "serde_json::from_str",
       "count": 1,
@@ -2210,7 +2464,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/run_compile.rs",
+      "owner": "publish/src/compile.rs",
       "function": "prepare_run_internal",
       "serde_call": "serde_json::to_vec",
       "count": 1,
@@ -2218,7 +2472,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/run_input.rs",
+      "owner": "publish/src/input.rs",
       "function": "resolve_asset",
       "serde_call": "serde_json::to_vec",
       "count": 1,
@@ -2226,11 +2480,11 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/runtime_scene_host.rs",
+      "owner": "resources/src/scene_budget.rs",
       "function": "descriptor",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_ephemeral_source_budget_measurement; sole shared SceneSourceBudget descriptor cost serializes existing sealed domain values only for retained allocation admission, no alternate storage or domain envelope; Player Host and Native prepare delegate to same accounting implementation",
       "families": []
     },
     {
@@ -3479,7 +3733,7 @@
       ]
     },
     {
-      "owner": "frontend/scene_view/src/scene_camera.rs",
+      "owner": "player/src/scene/camera.rs",
       "function": "<module>",
       "serde_call": "serde_json::to_string",
       "count": 1,
@@ -4646,7 +4900,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
       "function": "poll",
       "serde_call": "serde_json::from_str",
       "count": 3,
@@ -4767,7 +5021,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/run_release.rs",
+      "owner": "publish/src/legacy_release.rs",
       "function": "json",
       "serde_call": "serde_json::to_writer_pretty",
       "count": 2,
@@ -4811,7 +5065,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
       "function": "host_request",
       "serde_call": "serde_json::from_str",
       "count": 1,
@@ -4819,7 +5073,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
       "function": "number_request",
       "serde_call": "serde_json::from_str",
       "count": 1,
@@ -4827,7 +5081,7 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
       "function": "animator_request",
       "serde_call": "serde_json::from_str",
       "count": 1,
@@ -4853,6 +5107,209 @@
       "families": [
         "cell.recent_projects"
       ]
+    },
+    {
+      "owner": "release/src/reader.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "owned_envelope_codec; ReleaseIndex::decode consumes bounded physical-SHA-verified strict duplicate-key JSON value; typed Manifest denies unknown fields, verifies v1 identity/reference/range budgets and independently recomputes JCS content_id before exposing index; lazy domain payloads still require read_chunk and domain validators; no grants",
+      "families": [
+        "cell.runtime_package"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "encode_program",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec; validates original program and exact frozen library metadata before explicit runtime-only DTO encoding, then byte/depth/item/duplicate-key preflight; no author GraphPresentation or process state",
+      "families": [
+        "cell.blueprint_runtime_program"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "decode_program_candidate",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; preflight-bounded unique-key strict envelope with exact schema/version/ABI; reconstructs shared type tables/library call nodes, validates complete program and rebuilds PreparedProgram; metadata is not function execution authorization; private opaque typed candidate parses once and exposes only derived allocation charge before budgeted construction, prepared decoder consumes same candidate without a second parse",
+      "families": [
+        "cell.blueprint_runtime_program"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "encode_binding_plan",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec; validates exact source/binding/variable/import relationships against owning compiled program then encodes explicit instance-only DTO and rechecks encoded budgets",
+      "families": [
+        "cell.blueprint_runtime_binding_plan"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "decode_binding_plan",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; preflight-bounded strict instance envelope, exact schema/version/ABI, actual program-derived types and allowed sources then validate_plan before return",
+      "families": [
+        "cell.blueprint_runtime_binding_plan"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "validate_catalog",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_ephemeral_identity_key; after frozen catalog validation and actual function contract digest recomputation, serialize exact callable reference plus original package source only for duplicate detection; no independent persisted format or authorization",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/resource_snapshot.rs",
+      "function": "runtime_source_identity",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_ephemeral_source_stamp; existing source identity now has two explicit shapes for published/author roots using original exact per-resource proof tuples; only runtime cache provenance digest, no second author model, publication body or grant",
+      "families": []
+    },
+    {
+      "owner": "blueprint_codec/src/source_metadata.rs",
+      "function": "encode_source_metadata",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec; strict bounded source marker for same exact published BlueprintLibrary with unique definitions; independently verifies expected Manifest source, carries no program or execution authority",
+      "families": [
+        "cell.blueprint_runtime_source"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/source_metadata.rs",
+      "function": "decode_source_metadata",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; strict bounded source marker for same exact published BlueprintLibrary with unique definitions; independently verifies expected Manifest source, carries no program or execution authority",
+      "families": [
+        "cell.blueprint_runtime_source"
+      ]
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "owned_envelope_codec; Scene/Prefab runtime-only current schema and fixed resource dependencies, validated topology and no author Blueprint definitions; external runtime program/binding relationship remains a separate domain Host gate",
+      "families": [
+        "cell.scene_runtime",
+        "cell.prefab_runtime"
+      ]
+    },
+    {
+      "owner": "three_d/src/runtime/scene_data.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec; Scene/Prefab runtime-only current schema and fixed resource dependencies, validated topology and no author Blueprint definitions; external runtime program/binding relationship remains a separate domain Host gate",
+      "families": [
+        "cell.scene_runtime",
+        "cell.prefab_runtime"
+      ]
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "function": "encode_runtime",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "owned_envelope_codec; bounded strict current UI runtime tree with unique maps, exact constructor-source callback validation and no author behavior attachment; widget/style/slot semantics retain shared EUI adapter gate",
+      "families": [
+        "cell.ui_runtime"
+      ]
+    },
+    {
+      "owner": "ui/src/runtime_codec.rs",
+      "function": "decode_runtime",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; bounded strict current UI runtime tree with unique maps, exact constructor-source callback validation and no author behavior attachment; widget/style/slot semantics retain shared EUI adapter gate",
+      "families": [
+        "cell.ui_runtime"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "encode_host_contract",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_runtime_ABI_contract_projection; validates actual registered HostOperationSpec then encodes the same explicit HostOperationSpecData DTO as ProgramEnvelope, used by publisher and Player to compare stable contract digests; operation identity reuses domain identifier; no independent file envelope",
+      "families": [
+        "cell.blueprint_runtime_program"
+      ]
+    },
+    {
+      "owner": "publish/src/build.rs",
+      "function": "json",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_encode_only_derived_report; current identity/version, scalar baseline and content fingerprints, target and counts; no author documents paths cursors or execution approvals",
+      "families": [
+        "cell.runtime_publication_report"
+      ]
+    },
+    {
+      "owner": "blueprint_codec/src/lib.rs",
+      "function": "encode_function_implementation",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_exact_implementation_projection; reuse owning ImplementationRef explicit serde and bounded preflight for identical publisher/loader builtin declaration digest; no new envelope and actual registered implementation must still match",
+      "families": [
+        "cell.blueprint_runtime_program",
+        "cell.runtime_package"
+      ]
+    },
+    {
+      "owner": "publish/src/dynamic.rs",
+      "function": "publish_saved_main_with_dynamic",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_ephemeral_compile_cache_stamp; deterministic original saved root fingerprint plus ordered explicit dynamic selections and their independently frozen fingerprints; no new stored envelope or alternate content identity, merge compares same exact source bytes references blobs and baseline before formal compile",
+      "families": []
+    },
+    {
+      "owner": "player/src/scene/test_support.rs",
+      "function": "fixture",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_feature_gated_CPU_fixture; explicitly cfg(any(test,feature=test-support)) support module builds small typed validated static resource snapshot for frame regressions; no product input codec, author publication or execution permission; optional feature prevents treating it as test-only scanner exclusion",
+      "families": []
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_raw_runtime_source_envelope; bounded ordered source metadata with exact SHA256/len tuples, explicit domain format, strict current schema and shared preallocation duplicate-key budget gate; bytes remain separate container payload parts, no author path or execution grant",
+      "families": [
+        "cell.raw_runtime_source"
+      ]
+    },
+    {
+      "owner": "resources/src/runtime_source.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_raw_runtime_source_envelope; bounded ordered source metadata with exact SHA256/len tuples, explicit domain format, strict current schema and shared preallocation duplicate-key budget gate; bytes remain separate container payload parts, no author path or execution grant",
+      "families": [
+        "cell.raw_runtime_source"
+      ]
+    },
+    {
+      "owner": "app/cell/src/bundled.rs",
+      "function": "managed_project_declared",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded_existing_managed_bundle_receipt_presence_probe; at most 64KiB with duplicate-key and structure budget before Value parse; validates existing manager/schema/executable and fixed embedded-project declaration; never follows source_path or metadata-controlled IO paths, decodes release payload or grants execution; optional marker does not replace signature verification",
+      "families": []
     }
   ]
 }

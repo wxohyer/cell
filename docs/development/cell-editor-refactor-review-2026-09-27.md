@@ -120,9 +120,9 @@ Loader；磁盘缩略图仍是原始 RGBA 与按路径逐出，没有访问 LRU�
 
 ### R1：高斯共享缓存预算存在误拒绝风险（P2，代码推导，待运行复现）
 
-[资源缓存](../../editor/resources/src/resource_cache.rs#L402) 对所有 PLY/KSPLAT
+[资源缓存](../../resources/src/resource_cache.rs#L402) 对所有 PLY/KSPLAT
 按最大 500,000 点的双容量预留，而非先按有界头信息估计实际点数。
-[reserve](../../editor/resources/src/resource_cache.rs#L704) 会按这个上界拒绝
+[reserve](../../resources/src/resource_cache.rs#L704) 会按这个上界拒绝
 任务：默认 decoded 上限 768 MiB、约 600 MiB 已被活动消费者持有时，一个
 很小的 PLY 也可能在解码前被约 225 MiB 的预留阻挡。建议用受验证的来源头
 建立预算，输出仍按实际容量复核；本次未运行压力复现，不能当作已复现错误。

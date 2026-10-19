@@ -12,6 +12,7 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectRevision};
 use cell_runtime::RunState;
 use db::{AssetKind, BlobId};
+use std::time::Duration;
 
 #[derive(Default)]
 struct TestHost {
@@ -60,7 +61,7 @@ impl HostDispatcher for TestHost {
         self.retired.push(owner);
     }
 }
-impl ApplicationHost for TestHost {
+impl ApplicationHost<crate::run_input::FrozenRunAsset> for TestHost {
     fn prepare_asset(
         &mut self,
         _: OwnerHandle,

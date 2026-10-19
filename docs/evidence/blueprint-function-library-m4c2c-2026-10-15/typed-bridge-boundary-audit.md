@@ -1,5 +1,6 @@
 # M4C2C typed Task 桥边界只读审计
 
+> 2026-10-18 路径维护：共享函数执行实现已迁入 Player，源码链接转向当前同职责位置；本页历史基线和验收结论保持原记录。
 日期：2026-10-15。HEAD `eec8446750eba9f7e92f9adf925d651a28d0b4fc` + 当前未提交 C2C，工作目录 `/Volumes/App/worktrees/09ff/Cell`。本轮仅核读Core/Runtime/App/Native/Web实现、锁定Wasmtime源码与Root日志；没有修改源码、运行Cargo/Node、操作GUI或提交。仅生成本报告。
 
 结论：当前真实Scope/capture、完整Library source、grant检查、单个Native 36MiB caller峰值池、Store退出顺序、staged FIFO、成功/失败/取消的lease转移方向符合约定；没有把32MiB Store与36MiB DTO阶段叠加预约成68MiB。此前发现的 **P2 InvalidHandle错误分支遗漏**已由Root窄修，并由真实Native App catalog proof生命周期回归闭合。最终只读复核的当前实现blocker为 **0**；具体原发现、补丁和实际验证保留在第6节。后台桥验收与GUI/M4D作者值能力仍分列，不据此宣称它们完成。
@@ -9,14 +10,14 @@
 - [Runtime bridge:448](../../../runtime/src/bridge.rs) 调正式library_preflight，验证实际VM scope/call/binding；输入先validate_inputs_in、canonical admission、validate_value_for_instance，再dry projection及copy reservation。捕获的是原VM入参，外部算法不能提供issuer、TypeTable或来源授权。
 - [typed_tasks.rs:90](../../../runtime/src/typed_tasks.rs) prepare先completion_scope(ticket,true)，要求实际suspended library call为typed profile，capture.scope与原scope相同；在control reservation后才clone binding并移出capture。take inputs再次核验原ticket与精确binding，消费一次。
 - bridge对foreign/重复live ticket会cancel并丢弃新capture，不能覆盖旧permit；捕获随completion、VM completed/faulted、cancel、Owner retirement和stop清除。对应清理在bridge:681、scheduler:550/921/967/1242/1339。
-- App [function_tasks.rs:89](../../../app/cell_editor/src/application_runtime_host/function_tasks.rs) 核验Scope自身和EffectCallId.invocation，拒绝同effect重复task；[PreparedFunctionLibraries::resolve](../../../app/cell_editor/src/frozen_function_input.rs) 要求完整ExactCallableRef、真实CallableSpec、Task与active grant匹配。随后核验module digest、entry_key、ABI及实际profile。
+- App [function_tasks.rs:89](../../../player/src/application_runtime_host/function_tasks.rs) 核验Scope自身和EffectCallId.invocation，拒绝同effect重复task；[PreparedFunctionLibraries::resolve](../../../app/cell_editor/src/frozen_function_input.rs) 要求完整ExactCallableRef、真实CallableSpec、Task与active grant匹配。随后核验module digest、entry_key、ABI及实际profile。
 - Runtime stage前核验actual Program/Manifest receiver source，完整tuple preflight→reserve→project→validate_outputs_in→validate_value_for_instance；final commit前canonical/owner/source再次核验。Manifest比较完整来源与已授权声明，并要求receiving table的canonical Arc，不能按TypeId/shape/包摘要单独推断来源。
 
 这些门分别负责：Core可产生source-less候选；Runtime拥有实际Source/Owner/ticket；App持本次可撤销执行grant；已封口module/package只证明字节与合同，不授予当前Run执行权限。
 
 ## 2. 默认64MiB Run与caller峰值
 
-`RunLimits::default.live_bytes=64MiB`。App [typed.rs:88–99](../../../app/cell_editor/src/application_runtime_host/function_tasks/typed.rs) 在take输入、参数clone与Wire编码前预约SDK `HOST_STAGING_BYTES=36MiB`：Native overhead=0；Web额外8MiB + 4×module bytes，覆盖桥侧副本。Runtime捕获输入/control与后续projection scratch有各自credit，不被36MiB掩盖。
+`RunLimits::default.live_bytes=64MiB`。App [typed.rs:88–99](../../../player/src/application_runtime_host/function_tasks/typed.rs) 在take输入、参数clone与Wire编码前预约SDK `HOST_STAGING_BYTES=36MiB`：Native overhead=0；Web额外8MiB + 4×module bytes，覆盖桥侧副本。Runtime捕获输入/control与后续projection scratch有各自credit，不被36MiB掩盖。
 
 Native `submit_typed_leased` 把该caller credit包装在真实Job中；execute把Store限制为32MiB，返回Wire<=1MiB。只在raw response范围/长度核验、staging预约和复制后，调用 [native.rs Store.into_data](../../../blueprint_function_wasm/src/native.rs)，再decode_response。
 
@@ -42,7 +43,7 @@ Native job真实退出、输出drop与submit失败的DropSpy回归已核读；We
 
 ## 5. staged后的撤权与FIFO
 
-App每次 [typed::drain:152–165](../../../app/cell_editor/src/application_runtime_host/function_tasks/typed.rs) 重验当前Run/Instance和grant；revoked时cancel仍执行的平台Task，丢原Output/permit/shared中的staged成功，并保留Permission失败，不再次启动算法。实际Native包回归 `typed_revoked_staged_success_never_writes_author_variables` 在full FIFO中先staged成功再revoke，最终没有写成功变量且算法调用数仍1。
+App每次 [typed::drain:152–165](../../../player/src/application_runtime_host/function_tasks/typed.rs) 重验当前Run/Instance和grant；revoked时cancel仍执行的平台Task，丢原Output/permit/shared中的staged成功，并保留Permission失败，不再次启动算法。实际Native包回归 `typed_revoked_staged_success_never_writes_author_variables` 在full FIFO中先staged成功再revoke，最终没有写成功变量且算法调用数仍1。
 
 [complete_staged:265](../../../runtime/src/typed_tasks.rs) 先completion_preflight原ticket、absolute payload/live bytes、FIFO ready容量；Budget返回RetryableNotAccepted，尚未clone staged HostValues、没有重跑projection/guest。只有容量与资格通过才clone/canonical-admit并commit，一次移除原ticket、清permit候选与credit。
 
@@ -52,9 +53,9 @@ App每次 [typed::drain:152–165](../../../app/cell_editor/src/application_runt
 
 原采样App typed.rs SHA256 `0fa76ccb70c5dc3a2ef91082f9653a5213a73ba4944327e984796d8935c2b318` 在最终complete分支对所有InvalidHandle直接Ok(true)，删除pending并drop staged permit。Runtime [library_types.rs:29](../../../runtime/src/library_types.rs) 对missing/expired Manifest proof也返回InvalidHandle；已通过的 [typed_final_admission…:845](../../../runtime/src/typed_task_tests.rs) 在staged后drop实际Host candidate触发final admission失败，同时保留staged permit、credit和原host ticket，ready_count=0。两处组合构成活跃VM可能丢唯一Host pending的liveness遗漏。初报时只有源码与Runtime回归证据，未冒称已执行App反例。
 
-Root现修 [typed.rs:250](../../../app/cell_editor/src/application_runtime_host/function_tasks/typed.rs)：先释放成功Output、原permit及shared源候选，再用**原ticket**交付有界Unavailable/typed_source错误。失败completion仍使用 [scheduler.rs:371](../../../runtime/src/scheduler.rs) 的实际suspended binding、source attribution、completion_scope和FIFO/budget门；Err分支不再重新接纳已过期名义成功值。如果原票据真正late/consumed/retired，普通失败completion再返回InvalidHandle才移除；如果Budget/FIFO暂拒，work.failure保留并通过 [typed.rs:274](../../../app/cell_editor/src/application_runtime_host/function_tasks/typed.rs) 同ticket重试。该修复没有重派发guest、猜错误字符串或弱化Manifest。
+Root现修 [typed.rs:250](../../../player/src/application_runtime_host/function_tasks/typed.rs)：先释放成功Output、原permit及shared源候选，再用**原ticket**交付有界Unavailable/typed_source错误。失败completion仍使用 [scheduler.rs:371](../../../runtime/src/scheduler.rs) 的实际suspended binding、source attribution、completion_scope和FIFO/budget门；Err分支不再重新接纳已过期名义成功值。如果原票据真正late/consumed/retired，普通失败completion再返回InvalidHandle才移除；如果Budget/FIFO暂拒，work.failure保留并通过 [typed.rs:274](../../../player/src/application_runtime_host/function_tasks/typed.rs) 同ticket重试。该修复没有重派发guest、猜错误字符串或弱化Manifest。
 
-已核读 `root/app-source-retirement-fix-check.log`：cell_editor及受影响依赖check成功，8.22秒；这条日志只证明编译。随后独立Native App验证新增 [typed_staged_success_with_expired_catalog_proof_fails_original_live_ticket:735](../../../app/cell_editor/src/application_runtime_host/function_tasks/typed_tests.rs)：使用真实typed package、实际catalog/provider，先staged成功并占满FIFO，替换同完整内容且重新validate的LibrarySpec/LibraryCatalogEntry所有者，确认旧Weak proof自然过期、grant仍active、receiver Instance和原ticket仍live；不改Runtime manifest或伪造source。
+已核读 `root/app-source-retirement-fix-check.log`：cell_editor及受影响依赖check成功，8.22秒；这条日志只证明编译。随后独立Native App验证新增 [typed_staged_success_with_expired_catalog_proof_fails_original_live_ticket:735](../../../player/src/application_runtime_host/function_tasks/typed_tests.rs)：使用真实typed package、实际catalog/provider，先staged成功并占满FIFO，替换同完整内容且重新validate的LibrarySpec/LibraryCatalogEntry所有者，确认旧Weak proof自然过期、grant仍active、receiver Instance和原ticket仍live；不改Runtime manifest或伪造source。
 
 `app-native-typed-proof-final.log` 实际组7/7通过，0fail/ignored，1.15秒。新增项确认：原ticket收到Unavailable `cell.wasm.typed_source` 和 `frozen proof expired`，保完整callable/source attribution；原scope没有成功completion，Integer capture保持0，名义槽查询因过期proof被InvalidHandle拒绝；再完成旧ticket被拒说明失败已消费原票据；Host dispatch仍1，pending/retained/copy_bytes/pins最后为0。此前候选现有App实际路径与修复验证，当前该问题闭合。
 

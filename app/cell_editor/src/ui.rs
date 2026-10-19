@@ -3442,6 +3442,78 @@ impl CellEditor {
     }
 }
 
+impl CellEditor {
+    fn retire_unconfirmed_author_drafts_for_font_failure(&mut self) {
+        // A confirmed parameter has no local Draft and retains its submitted preview.
+        if self.scene_parameter_draft.is_some() {
+            self.cancel_scene_parameter_draft();
+        } else {
+            // Rejected/late BeginEdit can set blocked without owning the
+            // submitted preview. Retire only that empty editing qualification.
+            self.scene_parameter_blocked = false;
+            self.scene_ui.cancel_parameter_interaction();
+            self.scene_ui
+                .cancel_parameter_widgets(&mut self.declarative);
+        }
+        self.cancel_scene_create();
+        if let Some(id) = self.editor_titlebar.as_ref().map(|(id, _)| *id) {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(toolbar) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::titlebar_toolbar::TitlebarToolbar>(
+                    ) {
+                        toolbar.cancel_unconfirmed_draft();
+                    }
+                });
+        }
+        for form in [&mut self.blueprint_variables, &mut self.blueprint_functions]
+            .into_iter()
+            .flatten()
+        {
+            form.cancel_unconfirmed_draft(&mut self.declarative);
+        }
+        self.retire_unconfirmed_behavior_reuse_drafts();
+        self.hierarchy_views
+            .cancel(self.declarative.runtime_mut().scene_mut());
+        self.material_inspector.cancel_draft(&mut self.declarative);
+        self.recipe_inspector.cancel_draft(&mut self.declarative);
+        self.sync_material_overlay();
+        self.sync_recipe_candidate();
+        self.cancel_ui_resource_author_draft();
+        self.scene_ui.cancel_author_drafts(&mut self.declarative);
+        self.ui_inspector_rows
+            .cancel_focused_draft_for_transition(&mut self.declarative, &self.author_views);
+        self.author_views
+            .cancel_canvas_drafts(self.declarative.runtime_mut().scene_mut());
+        self.blueprint_inspector_rows
+            .cancel_focused_draft_for_transition(&mut self.declarative, &self.blueprint_views);
+        self.blueprint_views
+            .cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
+        self.editor_documents
+            .retire_unconfirmed_input_drafts(&mut self.declarative);
+        // Refresh existing projections in this non-content turn. Keep the
+        // established autosave quiet window and every actual pending command.
+        self.sync_author_interaction_hint();
+        self.application_run_ui.gate = self.current_live_gate();
+    }
+
+    fn retire_font_failed_runtime_surface(&mut self) {
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.surface_visible = false;
+            live.host.scene_host.cancel_camera_navigation();
+            live.scene_presentation.retire_input();
+            if let Some(owner) = live.focused.take() {
+                let _ = live.host.blur_owner(owner);
+            }
+            live.platform = Default::default();
+            live.flush_input = false;
+        }
+    }
+}
+
 impl EuiApplication for CellEditor {
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         #[cfg(feature = "pathtrace")]
@@ -3550,6 +3622,28 @@ impl EuiApplication for CellEditor {
 
     fn runtime_mut(&mut self) -> &mut UiRuntime {
         self.declarative.runtime_mut()
+    }
+
+    fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
+        // A presentation failure never cancels accepted Project commands or their
+        // Applied receipts. Only the unavailable view loses input qualification.
+        self.retire_unconfirmed_author_drafts_for_font_failure();
+        self.retire_font_failed_runtime_surface();
+        self.application_run_ui.status = format!("运行视图字体准备失败：{error}");
+    }
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .observe_suspended_window_focus(focused);
+        self.author_views.set_preview_host_window_focused(focused);
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.window_focused = focused;
+            if let Err(error) = live.host.observe_display_suspended_window_focus(focused) {
+                log::error!("failed to observe actual focus on suspended runtime UI: {error}");
+            }
+        }
+        self.retire_font_failed_runtime_surface();
     }
 
     fn input_config() -> InputConfig {
@@ -4052,11 +4146,6 @@ impl EuiApplication for CellEditor {
             };
             self.apply_project_outcome(outcome);
         }
-        if !self.package_picker.is_pending()
-            && let Some(bytes) = self.project_controller.take_package_export()
-        {
-            self.package_picker.save(bytes);
-        }
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;
             let outcome = match result {
@@ -4072,6 +4161,15 @@ impl EuiApplication for CellEditor {
                     })
                 }
                 Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
+                Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
+                    if cfg!(target_arch = "wasm32") {
+                        "已请求浏览器下载 .cellapp 已发布项目"
+                    } else {
+                        ".cellapp 已发布项目已保存，可使用 Cell 运行器打开"
+                    }
+                } else {
+                    "已取消保存已发布项目"
+                }),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);
@@ -4949,6 +5047,10 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
             changed = true;
         }
+        // This turn can receive a completed export after update's earlier poll.
+        // Handoff only after the final normal-frame receipt consumer, without
+        // keeping an extra redraw/pending gate alive while content is suspended.
+        self.handoff_ready_exports();
         changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
@@ -5038,6 +5140,21 @@ impl EuiApplication for CellEditor {
     }
 }
 
+impl CellEditor {
+    fn handoff_ready_exports(&mut self) {
+        if !self.package_picker.is_pending()
+            && let Some(bytes) = self.project_controller.take_package_export()
+        {
+            self.package_picker.save(bytes);
+        }
+        if !self.package_picker.is_pending()
+            && let Some(bytes) = self.project_controller.take_runtime_export()
+        {
+            self.package_picker.save_runtime(bytes);
+        }
+    }
+}
+
 impl CellEditorIds {
     fn from_output(output: &BuildOutput) -> Result<Self, DeclarativeError> {
         let id = |name: &str| {
@@ -5084,6 +5201,14 @@ impl CellEditorIds {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/scene_tests.rs"]
 mod scene_tests;
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "ui/font_failure_tests.rs"]
+mod font_failure_tests;
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "ui/publish_handoff_tests.rs"]
+mod publish_handoff_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/document_tabs_tests.rs"]

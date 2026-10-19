@@ -384,7 +384,9 @@ fn cover_managed_source_phase(
     let Some((entry, reserved)) = managed.as_mut() else {
         return Ok(None);
     };
-    let cache_bytes = cache.settled_residency_upper_bytes()?;
+    let cache_bytes = cache
+        .settled_residency_upper_bytes()
+        .map_err(editor_resources::into_project_error)?;
     let total = add(add(source_phase_peak, cache_bytes)?, *reserved)?;
     let scope = cache.managed_scope().ok_or_else(|| {
         error(

@@ -590,6 +590,11 @@ fn deferred_ui_logic_titlebar_save_publishes_owner_and_layout_reacquires_saved_i
     let cursor = source.author_cursor().unwrap();
     let published = source.current_explorer_snapshot().unwrap().generation;
     assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
+    let retained_layout_revision = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
     toolbar_activate(&mut app, PrimaryAction::UiSave);
     settle(&mut app, None);
     assert_eq!(
@@ -611,6 +616,14 @@ fn deferred_ui_logic_titlebar_save_publishes_owner_and_layout_reacquires_saved_i
     );
     assert_eq!(saved_history.redo_len, history.redo_len);
     assert!(!author(&app, ui).document.dirty);
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        retained_layout_revision,
+        "publishing in Logic retains the inactive Layout body, never a new author lease"
+    );
     let reads = observed.image_requests(ui);
     app.set_ui_author_surface(UiAuthorSurface::Layout).unwrap();
     settle(&mut app, None);
@@ -1502,9 +1515,14 @@ fn assert_runtime_viewport_matches_window(app: &mut CellEditor) {
                 .content_bounds()
         })
         .unwrap();
+    let geometry = app.application_run_ui.shared.borrow();
+    let live = geometry.as_ref().unwrap();
     assert!(
         (observed["viewport"]["width"].as_f64().unwrap() - f64::from(content.width())).abs() < 0.1,
-        "observed={observed}; content={content:?}"
+        "observed={observed}; content={content:?}; surface={:?}; regions={:?}; registered={:?}",
+        live.bounds,
+        live.regions,
+        live.host.observe_regions(live.run.observe().run)
     );
     assert!(
         (observed["viewport"]["height"].as_f64().unwrap() - f64::from(content.height())).abs()

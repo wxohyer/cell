@@ -1,5 +1,7 @@
 use super::*;
 use eui::{PointerState, TextEditState};
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 fn fixture() -> (PreparedUiDocument, UiNodeId, UiNodeId, UiNodeId) {
     let registry = WidgetFactoryRegistry::new();
@@ -437,7 +439,7 @@ fn current_ui_materializes_without_writing_author_bytes_or_losing_slots() {
         },
         ..Default::default()
     }
-    .into();
+    .into_stored();
     let node = document
         .add_node(
             document.root,
@@ -598,7 +600,7 @@ fn lowering_generated_hidden_wrapper_preserves_parent_slot_when_revealed() {
             root,
             0,
             button,
-            slot.into(),
+            slot.into_stored(),
             &registry,
             LayoutBudget::default(),
         )

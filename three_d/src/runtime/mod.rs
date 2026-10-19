@@ -186,3 +186,5 @@ mod tests {
 
 mod animation_state;
 pub use animation_state::{AnimatorPlayback, AnimatorPlaybackState, AnimatorTime};
+
+pub mod scene_data;

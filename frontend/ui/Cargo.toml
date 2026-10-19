@@ -5,6 +5,7 @@ edition = "2024"
 description = "UI editor presentation registration"
 
 [dependencies]
+cell_player = { workspace = true, features = ["ui"] }
 editor_ui_shared = { path = "../shared" }
 cell_id = { workspace = true, features = ["system-generator"] }
 cell_icons = { workspace = true, features = ["builtin"] }

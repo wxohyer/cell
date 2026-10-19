@@ -9,6 +9,7 @@ pathtrace = ["render/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
 
 [dependencies]
+cell_player = { workspace = true, features = ["scene"] }
 cell_3d = { workspace = true }
 cell_graphics = { workspace = true }
 cell_project = { workspace = true }
@@ -24,6 +25,7 @@ scene_editor = { path = "../../editor/scene" }
 wgpu = { workspace = true }
 
 [dev-dependencies]
+cell_player = { workspace = true, features = ["scene", "test-support"] }
 editor_ui_shared = { path = "../shared" }
 cell_id = { workspace = true, features = ["system-generator"] }
 input = { path = "../../input" }

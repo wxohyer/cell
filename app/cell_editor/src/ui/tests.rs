@@ -815,11 +815,8 @@ fn macos_uses_native_file_edit_and_help_menus() {
         "saved Native/Web exports belong after Save and before Project Settings",
     );
     for (command, title) in [
-        (
-            "file.export-saved-native-run",
-            "导出已保存运行包（Native）…",
-        ),
-        ("file.export-saved-web-run", "导出已保存运行包（Web）…"),
+        ("file.export-saved-native-run", "发布已保存项目（Native）…"),
+        ("file.export-saved-web-run", "发布已保存项目（Web 目标）…"),
     ] {
         let matching = groups[0]
             .items

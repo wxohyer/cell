@@ -15,6 +15,7 @@ struct Port {
     manifest: ProjectManifest,
     author_reads: Cell<usize>,
     commands: Cell<usize>,
+    mutate_during_saved_blob: Cell<bool>,
     root: AssetId,
     saved: Vec<u8>,
     draft: Vec<u8>,
@@ -39,6 +40,16 @@ fn object(storage: &MemoryStorage, bytes: &[u8]) -> BlobId {
 }
 impl Port {
     async fn external_archive(archive: &[u8], extra_current_package: Option<bool>) -> Self {
+        Self::external_archive_case(archive, extra_current_package, false).await
+    }
+    async fn external_call(archive: &[u8]) -> Self {
+        Self::external_archive_case(archive, None, true).await
+    }
+    async fn external_archive_case(
+        archive: &[u8],
+        extra_current_package: Option<bool>,
+        invoke: bool,
+    ) -> Self {
         use blueprint_editor::*;
         let package = FunctionPackageDocument::from_archive(archive).unwrap();
         let mut ids = SequenceIdGenerator::new(92_510_000);
@@ -67,6 +78,10 @@ impl Port {
             revision: package_revision.into_raw(),
         };
         let entries = package.catalog_entries(source).unwrap();
+        let callable = entries
+            .iter()
+            .find(|e| e.reference.identity.function_id == "concat")
+            .cloned();
         let adapter = BlueprintProjectAdapter::new();
         let mut document = decode_program(&adapter.create_document(root).unwrap()).unwrap();
         let BehaviorSource::Inline { definition } = &mut document.attachment.source else {
@@ -80,22 +95,120 @@ impl Port {
             callables: entries.into_iter().map(|e| e.reference).collect(),
             package_source: Some(source),
         });
-        let list = package
-            .library
-            .types
-            .iter()
-            .find(|d| matches!(d.body, TypeDeclarationKind::Array { .. }))
-            .expect("frozen typed fixture must contain an actual List");
-        let ty = PinType::LibraryType {
-            import,
-            type_id: list.id,
-        };
-        definition.variables.push(VariableDeclaration {
-            id: ids.generate(),
-            name: "Archive type only".into(),
-            data_type: ty,
-            default: AuthorValue::Array { ty, items: vec![] },
-        });
+        if invoke {
+            let graph = document.main_graph;
+            let begin = definition
+                .handlers
+                .iter()
+                .find(|handler| handler.host_event == "blueprint.ready")
+                .unwrap()
+                .entry;
+            let call = function_library::create_call(
+                definition,
+                graph,
+                callable.expect("sealed scalar probe concat"),
+                [200., 0.],
+            )
+            .unwrap();
+            let namespace = package.library.namespace;
+            let NodeProperty::LibraryCall(property) = &mut definition
+                .graphs
+                .iter_mut()
+                .find(|item| item.id == graph)
+                .unwrap()
+                .data
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == call)
+                .unwrap()
+                .property
+            else {
+                panic!()
+            };
+            for (key, text) in [("left", "已发布 Cell："), ("right", "真实外部函数🦀")]
+            {
+                property.input_overrides.insert(
+                    cell_blueprint_function::derive_port_id(
+                        namespace,
+                        "concat",
+                        cell_blueprint_function::CallablePortRole::Input,
+                        key,
+                    )
+                    .unwrap(),
+                    AuthorValue::String(text.into()),
+                );
+            }
+            let print = ids.generate();
+            let mut print_node = NodeData::new(print, NodeTemplate::PrintString);
+            print_node.property = NodeProperty::PrintString(PrintStringProperty {
+                text: "EXTERNAL_CALL_NOT_EXECUTED".into(),
+                print_to_screen: false,
+                print_to_log: true,
+                ..Default::default()
+            });
+            definition
+                .graphs
+                .iter_mut()
+                .find(|item| item.id == graph)
+                .unwrap()
+                .data
+                .push_node(print_node, [450., 0.]);
+            let output = cell_blueprint_function::derive_port_id(
+                namespace,
+                "concat",
+                cell_blueprint_function::CallablePortRole::Output,
+                "result",
+            )
+            .unwrap()
+            .to_string();
+            for (from, out, to, input) in [
+                (begin, "then", call, "exec"),
+                (call, "completed", print, "exec"),
+                (call, output.as_str(), print, "value"),
+            ] {
+                let data = &mut definition
+                    .graphs
+                    .iter_mut()
+                    .find(|item| item.id == graph)
+                    .unwrap()
+                    .data;
+                let pin = |id, key: &str| {
+                    let node = data.nodes.iter().find(|node| node.id == id).unwrap();
+                    (0..node.pin_count())
+                        .find(|i| {
+                            node.pin(*i).is_some_and(|pin| {
+                                pin.id == key
+                                    || pin.port.is_some_and(|port| port.to_string() == key)
+                            })
+                        })
+                        .map(|i| node.pins[i])
+                        .expect("formal author node pin")
+                };
+                data.connections.push(ConnectionData {
+                    from_node: from,
+                    from_pin: pin(from, out),
+                    to_node: to,
+                    to_pin: pin(to, input),
+                });
+            }
+        } else {
+            let list = package
+                .library
+                .types
+                .iter()
+                .find(|d| matches!(d.body, TypeDeclarationKind::Array { .. }))
+                .expect("frozen typed fixture must contain an actual List");
+            let ty = PinType::LibraryType {
+                import,
+                type_id: list.id,
+            };
+            definition.variables.push(VariableDeclaration {
+                id: ids.generate(),
+                name: "Archive type only".into(),
+                data_type: ty,
+                default: AuthorValue::Array { ty, items: vec![] },
+            });
+        }
         definition.validate(Default::default()).unwrap();
         let root_bytes = encode_program(&document).unwrap();
         let package_bytes = encode_function_package_document(&package).unwrap();
@@ -212,6 +325,7 @@ impl Port {
             manifest: ProjectManifest::new(project, "Static external archive"),
             author_reads: Cell::new(0),
             commands: Cell::new(0),
+            mutate_during_saved_blob: Cell::new(false),
             root,
             saved: root_bytes,
             draft: vec![],
@@ -231,6 +345,10 @@ impl Port {
             "project.domain.edit",
             "project.domain.commit",
             "project.resource.set_entrypoint",
+            "project.resource.rename",
+            "project.resource.move",
+            "project.resource.delete",
+            "project.resource.create",
         ] {
             catalog
                 .policies
@@ -301,10 +419,31 @@ impl Port {
             manifest: ProjectManifest::new(project, "Static release"),
             author_reads: Cell::new(0),
             commands: Cell::new(0),
+            mutate_during_saved_blob: Cell::new(false),
             root,
             saved: bytes,
             draft,
         }
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    async fn accept_metadata(&self, command: ProjectCommand) {
+        let mut a = self.authority.checkout();
+        let request = ProjectSessionEditRequest {
+            expected: a.edit_cursor(),
+            command: ProjectCommandRequest {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                expected_revision: a.revision(),
+                principal: self.principal.clone(),
+                label: "Saved publication metadata fixture".into(),
+                merge_key: None,
+                dry_run: false,
+                command,
+            },
+        };
+        assert_eq!(
+            a.accept_in_session(&request).await.status,
+            ProjectSessionEditStatus::AcceptedInSession
+        );
     }
     fn revision(&self) -> ProjectRevision {
         self.authority.borrow().revision()
@@ -407,6 +546,50 @@ impl ProjectSessionQueryPort for Port {
         Box::pin(async move {
             let a = self.authority.checkout();
             a.read_saved_author_document(&self.principal, &request, &context)
+                .await
+        })
+    }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            let a = self.authority.checkout();
+            a.saved_publication_snapshot(&self.principal, project, expected)
+                .await
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            let mut a = self.authority.checkout();
+            #[cfg(feature = "memory-authoring-test")]
+            if self.mutate_during_saved_blob.replace(false) {
+                let edit = ProjectSessionEditRequest {
+                    expected: a.edit_cursor(),
+                    command: ProjectCommandRequest {
+                        command_id: cell_id::SystemIdGenerator.generate(),
+                        expected_revision: a.revision(),
+                        principal: self.principal.clone(),
+                        label: "Concurrent accepted rename during saved publication".into(),
+                        merge_key: None,
+                        dry_run: false,
+                        command: ProjectCommand::RenameEntry {
+                            target: ProjectEntryRef::Asset { id: self.root },
+                            name: "Concurrent.scene".into(),
+                        },
+                    },
+                };
+                assert_eq!(
+                    a.accept_in_session(&edit).await.status,
+                    ProjectSessionEditStatus::AcceptedInSession
+                );
+            }
+            a.read_saved_publication_blob(&self.principal, &request, &context)
                 .await
         })
     }
@@ -756,5 +939,1096 @@ fn static_release_rejects_corrupt_extra_archive_after_valid_exact_historical_com
         assert_eq!(port.authority.borrow().state(), &before);
         assert_eq!(port.author_reads.get(), 0);
         assert_eq!(port.commands.get(), 0);
+    });
+}
+
+#[test]
+fn runtime_publication_uses_saved_scene_dto_and_keeps_dirty_authority_untouched() {
+    pollster::block_on(async {
+        let port = Port::new(true).await;
+        let before = port.authority.borrow().state().clone();
+        let history = port.authority.borrow().history_state();
+        let publication = cell_publish::build::publish_saved_main(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Published saved scene".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_ne!(&publication.cellapp[..8], b"CELLPKB1");
+        write_runtime_qa_package("saved-scene", &publication);
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        reader.verify_all(&OperationContext::default()).unwrap();
+        let manifest = &reader.index().manifest;
+        assert_eq!(manifest.application.entry_resource.asset, port.root);
+        assert_eq!(manifest.resources.len(), 1);
+        let record = &manifest.resources[0];
+        assert_eq!(
+            record.domain_codec.id,
+            cell_3d::runtime::scene_data::SCENE_RUNTIME_SCHEMA
+        );
+        let bytes = reader
+            .read_chunk(
+                &record.runtime_descriptor_chunk,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let scene =
+            cell_3d::runtime::scene_data::SceneRuntimeData::decode(&bytes, Default::default())
+                .unwrap();
+        assert_eq!(scene.name, "Saved static main");
+        assert!(scene.behavior.is_none());
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(!text.contains("Unsaved author body excluded"));
+        assert!(!text.contains("attachment"));
+        assert!(!text.contains("presentation"));
+        assert_eq!(publication.report.content_id, manifest.content_id);
+        assert!(!publication.report.creates_execution_approval);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.authority.borrow().history_state(), history);
+        assert_eq!(port.author_reads.get(), 0);
+        assert_eq!(port.commands.get(), 0);
+    });
+}
+
+#[test]
+fn runtime_publication_refuses_unsaved_sources_and_cancelled_reads_without_writes() {
+    pollster::block_on(async {
+        for saved in [false, true] {
+            let port = Port::new(saved).await;
+            let context = OperationContext::default();
+            if saved {
+                context.cancellation.cancel();
+            }
+            let result = cell_publish::build::publish_saved_main(
+                &port,
+                port.revision(),
+                cell_publish::build::PublishOptions {
+                    title: "Candidate".into(),
+                    target_profile: "native.raster".into(),
+                    target: LibraryTarget::Native,
+                    host_specs: &[],
+                    contracts: publication_contracts(),
+                    validate_ui: &|_| Ok(()),
+                    limits: Default::default(),
+                },
+                context,
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(port.commands.get(), 0);
+            assert_eq!(port.author_reads.get(), 0);
+        }
+    });
+}
+
+#[test]
+fn explicit_dynamic_set_freezes_actual_saved_roots_on_the_same_authority() {
+    pollster::block_on(async {
+        let port = Port::new(true).await;
+        let before = port.authority.borrow().state().clone();
+        let publication = cell_publish::build::publish_saved_main_with_dynamic(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Explicit dynamic release".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            &[cell_publish::build::DynamicResourceSelection {
+                id: "scene_choices".into(),
+                assets: vec![port.root],
+            }],
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        write_runtime_qa_package("dynamic-scene", &publication);
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        let sets = &reader.index().manifest.dynamic_resource_sets;
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].id, "scene_choices");
+        assert_eq!(
+            sets[0].resources,
+            vec![reader.index().manifest.application.entry_resource.clone()]
+        );
+        assert_eq!(reader.index().manifest.resources.len(), 1);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.author_reads.get(), 0);
+        assert_eq!(port.commands.get(), 0);
+    });
+}
+
+#[test]
+#[ignore = "requires actual CELL_TYPED_PARAMETER_TASK_PACKAGE; never synthesizes a guest"]
+fn runtime_publication_retains_actual_cellfn_and_license_without_editor_descriptor() {
+    pollster::block_on(async {
+        let archive = std::fs::read(
+            std::env::var("CELL_TYPED_PARAMETER_TASK_PACKAGE")
+                .expect("set frozen real cellfn fixture"),
+        )
+        .unwrap();
+        let actual = cell_blueprint_function_wasm::package::read_zip(&archive).unwrap();
+        let port = Port::external_archive(&archive, None).await;
+        let before = port.authority.borrow().state().clone();
+        let publication = cell_publish::build::publish_saved_main(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Exact external implementation".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        write_runtime_qa_package("external-function", &publication);
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        let manifest = &reader.index().manifest;
+        let record = manifest
+            .resources
+            .iter()
+            .find(|record| record.kind == "blueprint_function_package")
+            .unwrap();
+        assert_eq!(record.domain_codec.id, "cell.blueprint_function_package");
+        let bytes = reader
+            .read_chunk(
+                &record.runtime_descriptor_chunk,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        assert_eq!(&*bytes, archive.as_slice());
+        let independent = cell_blueprint_function_wasm::package::read_zip(&bytes).unwrap();
+        assert_eq!(independent.digest(), actual.digest());
+        assert_eq!(manifest.license_chunks.len(), 1);
+        let license = reader
+            .read_chunk(&manifest.license_chunks[0], &OperationContext::default())
+            .unwrap();
+        assert_eq!(
+            &*license,
+            actual.files()[&actual.manifest().license].as_ref()
+        );
+        assert!(!publication.report.creates_execution_approval);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.author_reads.get(), 0);
+        assert_eq!(port.commands.get(), 0);
+    });
+}
+
+#[test]
+fn runtime_publication_compiles_a_real_external_call_from_saved_project() {
+    pollster::block_on(async {
+        let archive = include_bytes!(
+            "../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+        );
+        let actual = cell_blueprint_function_wasm::package::read_zip(archive).unwrap();
+        assert_eq!(actual.library().id, "org.cell.probe");
+        let port = Port::external_call(archive).await;
+        let before = port.authority.borrow().state().clone();
+        let publication = cell_publish::build::publish_saved_main(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Saved external Task execution".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &blueprint::builtin_operation_specs(),
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        assert!(
+            reader
+                .index()
+                .manifest
+                .runtime_contract
+                .exact_function_implementations
+                .iter()
+                .any(|implementation| implementation.function_id == "concat")
+        );
+        let root = reader
+            .index()
+            .manifest
+            .resources
+            .iter()
+            .find(|record| record.key.asset == port.root)
+            .unwrap();
+        let program = reader
+            .read_chunk(
+                &root.behavior.as_ref().unwrap().program_chunk,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let program =
+            blueprint_program_codec::decode_program(&program, Default::default()).unwrap();
+        assert_eq!(program.required_library_calls.len(), 1);
+        assert!(!program.startup.is_empty());
+        assert!(!publication.report.creates_execution_approval);
+        write_runtime_qa_package("external-call", &publication);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.author_reads.get(), 0);
+        assert_eq!(port.commands.get(), 0);
+    });
+}
+
+/// Explicit test-agent handoff only; ordinary test runs have no filesystem output.
+fn write_runtime_qa_package(name: &str, publication: &cell_publish::build::RuntimePublication) {
+    let Some(directory) = std::env::var_os("CELL_PLAYER_QA_OUTPUT") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(directory);
+    assert!(
+        directory.is_absolute(),
+        "QA output must be an absolute task path"
+    );
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(format!("{name}.cellapp")),
+        &publication.cellapp,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join(format!("{name}.report.json")),
+        publication.report.json().unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn runtime_publication_rejects_altered_compiled_frozen_bytes_before_delivery() {
+    pollster::block_on(async {
+        let port = Port::new(true).await;
+        let frozen = crate::run_input::resolve_main(
+            &port,
+            port.revision(),
+            RunReadPolicy::SavedPublished,
+            Default::default(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let mut compiled = cell_publish::compile::prepare_run(
+            Arc::new(frozen),
+            &[],
+            crate::builtin_function_libraries::catalog(),
+        )
+        .unwrap();
+        let root = compiled.frozen.root;
+        Arc::make_mut(&mut compiled.frozen)
+            .assets
+            .get_mut(&root)
+            .unwrap()
+            .bytes = Arc::new(port.draft.clone());
+        let result = cell_publish::build::build_from_compiled(
+            &compiled,
+            &port,
+            cell_publish::build::PublishOptions {
+                title: "Corrupt candidate".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(port.commands.get(), 0);
+        assert_eq!(port.author_reads.get(), 0);
+    });
+}
+
+impl Port {
+    /// Reuses the existing formal author graph, then installs its documents as
+    /// real immutable saved revisions in a fresh Project authority.
+    async fn shared_ui_release() -> (
+        Self,
+        blueprint_editor::VariableId,
+        AssetId,
+        AssetId,
+        AssetId,
+    ) {
+        use ui_editor::layout_document::{IntoStoredSlot, UiLayoutNode};
+        let (source, variable, _) =
+            crate::application_runtime_host::tests::shared_children_fixture_with_output(true);
+        let mut ids = SequenceIdGenerator::new(92_615_000);
+        let project = source.frozen.project;
+        let principal = PrincipalContext::new(ids.generate());
+        let root = source.frozen.root.asset;
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let mut parent = adapter
+            .decode_layout(&source.frozen.assets[&source.frozen.root].bytes)
+            .unwrap();
+        let children = parent.nodes[&parent.root]
+            .children
+            .iter()
+            .map(|link| link.child)
+            .collect::<Vec<_>>();
+        assert_eq!(children.len(), 2);
+        let child_a = parent.nodes[&children[0]]
+            .resource_instance
+            .as_ref()
+            .unwrap()
+            .resource
+            .asset;
+        let child_b = parent.nodes[&children[1]]
+            .resource_instance
+            .as_ref()
+            .unwrap()
+            .resource
+            .asset;
+        let mut third = parent.nodes[&children[1]].clone();
+        third.id = ids.generate();
+        third.name = format!("Shared child third {}", third.id);
+        third.resource_instance.as_mut().unwrap().instance = ids.generate();
+        third.resource_instance.as_mut().unwrap().properties.clear();
+        for (index, value) in [(0, 5.), (1, 11.)] {
+            let mount = parent
+                .nodes
+                .get_mut(&children[index])
+                .unwrap()
+                .resource_instance
+                .as_mut()
+                .unwrap();
+            mount.resource.asset = child_a;
+            for property in mount.properties.values_mut() {
+                property.signature.qualified.owner_asset = child_a.into_raw();
+                property.value = blueprint_editor::AuthorValue::Number(value);
+            }
+        }
+        parent
+            .add_node(
+                parent.root,
+                2,
+                third,
+                eui::LinearSlot {
+                    grow: 1.,
+                    cross_align: eui::Align::Stretch,
+                    ..Default::default()
+                }
+                .into_stored(),
+                &eui::WidgetFactoryRegistry::default(),
+                Default::default(),
+            )
+            .unwrap();
+        let root_bytes = adapter.encode_layout(&parent).unwrap();
+        let library = source
+            .frozen
+            .assets
+            .values()
+            .find(|asset| asset.kind == blueprint_editor::library_document::library_asset_kind())
+            .unwrap()
+            .key
+            .asset;
+        let storage = MemoryStorage::default();
+        let mut catalog = ResourceCatalog::new(project, "Shared published UI");
+        for capability in ["project.view", "asset.view", "project.checkpoint"] {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        for asset in source.frozen.assets.values() {
+            let mut bytes = if asset.key.asset == root {
+                root_bytes.clone()
+            } else {
+                asset.bytes.as_ref().clone()
+            };
+            if asset.kind == AssetKind::Custom("ui".into()) && asset.key.asset != root {
+                let mut ui = adapter.decode_layout(&bytes).unwrap();
+                let mut label = UiLayoutNode::new("Label");
+                label.id = ids.generate();
+                label.text = if asset.key.asset == child_a {
+                    "Shared UI A - constructor 5 / 11".into()
+                } else {
+                    "Shared UI B - default".into()
+                };
+                ui.add_node(
+                    ui.root,
+                    0,
+                    label,
+                    eui::LinearSlot::default().into_stored(),
+                    &eui::WidgetFactoryRegistry::default(),
+                    Default::default(),
+                )
+                .unwrap();
+                bytes = adapter.encode_layout(&ui).unwrap();
+            }
+            let revision: AssetRevisionId = ids.generate();
+            let hash = object(&storage, &bytes);
+            catalog.assets.insert(asset.key.asset, serde_json::from_value(serde_json::json!({
+                "id":asset.key.asset,"kind":asset.kind,"path":asset.path,"display_name":"Saved UI source","tags":[],
+                "current_revision":revision,"created_at":"2026-10-18T00:00:00Z","updated_at":"2026-10-18T00:00:00Z"
+            })).unwrap());
+            catalog.revisions.insert(revision, serde_json::from_value(serde_json::json!({
+                "id":revision,"asset_id":asset.key.asset,"parent":null,"author":principal.principal(),
+                "created_at":"2026-10-18T00:00:00Z","message":"Saved shared UI baseline",
+                "blobs":[{"role":"content","blob":hash,"len":bytes.len()}]
+            })).unwrap());
+            storage
+                .write_atomic(
+                    &path(&format!("Content/{}", asset.path.as_str())),
+                    &bytes,
+                    &OperationContext::default(),
+                )
+                .unwrap();
+        }
+        let mut authority = Authority::create(
+            storage,
+            ProjectResourceState::new(catalog, BTreeMap::from([("main".into(), root)])).unwrap(),
+            ProjectAccessMode::Writable,
+            ids,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        authority
+            .register_domain_adapter(Arc::new(adapter))
+            .unwrap();
+        authority
+            .register_domain_adapter(Arc::new(
+                blueprint_editor::BlueprintLibraryProjectAdapter::new(),
+            ))
+            .unwrap();
+        authority
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![AssetKind::Custom("ui".into())],
+            })
+            .unwrap();
+        (
+            Self {
+                authority: TestSessionCell::new(authority),
+                principal,
+                manifest: ProjectManifest::new(project, "Shared published UI"),
+                author_reads: Cell::new(0),
+                commands: Cell::new(0),
+                mutate_during_saved_blob: Cell::new(false),
+                root,
+                saved: root_bytes,
+                draft: vec![],
+            },
+            variable,
+            child_a,
+            child_b,
+            library,
+        )
+    }
+}
+
+#[test]
+fn runtime_publication_keeps_shared_library_code_and_three_distinct_ui_mount_initializers() {
+    pollster::block_on(async {
+        let (port, variable, child_a, child_b, library) = Port::shared_ui_release().await;
+        let before = port.authority.borrow().state().clone();
+        let registry = eui::WidgetFactoryRegistry::default();
+        let validate_ui = |data: &cell_ui::runtime::UiRuntimeData<cell_release::ResourceKey>| {
+            cell_ui_eui::lowering::validate_public_slots(
+                &data.nodes,
+                &data.public_slots,
+                &registry,
+            )
+            .map_err(|error| error.to_string())?;
+            cell_ui_eui::lowering::UiTree {
+                root: data.root,
+                nodes: &data.nodes,
+                title: "",
+                stylesheet: &data.stylesheet,
+            }
+            .validate(&registry, Default::default())
+            .map_err(|error| error.to_string())
+        };
+        let specs = blueprint::builtin_operation_specs();
+        let frozen = crate::run_input::resolve_main(
+            &port,
+            port.revision(),
+            RunReadPolicy::SavedPublished,
+            Default::default(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let original_parent = ui_editor::UiProjectAdapter::new()
+            .decode_layout(&frozen.assets[&frozen.root].bytes)
+            .unwrap();
+        let target = *frozen.floating.get(&child_a).unwrap();
+        let compiled = cell_publish::compile::prepare_run(
+            Arc::new(frozen),
+            &specs,
+            crate::builtin_function_libraries::catalog(),
+        )
+        .unwrap();
+        let mut wrong_pin = original_parent
+            .nodes
+            .values()
+            .filter_map(|node| node.resource_instance.as_ref())
+            .find(|mount| mount.resource.asset == child_a)
+            .unwrap()
+            .properties
+            .clone();
+        let mut wrong_ids = SequenceIdGenerator::new(92_619_000);
+        for property in wrong_pin.values_mut() {
+            property
+                .signature
+                .declaration_source
+                .as_mut()
+                .unwrap()
+                .pinned_revision = Some(wrong_ids.generate::<AssetRevisionId>().into_raw());
+        }
+        assert!(
+            cell_publish::compile::constructor_overrides(&compiled, target, &wrong_pin).is_err(),
+            "explicit stale pins cannot normalize to current"
+        );
+        let publication = cell_publish::build::publish_saved_main(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Shared UI constructor release".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &specs,
+                contracts: publication_contracts(),
+                validate_ui: &validate_ui,
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        write_runtime_qa_package("shared-ui-constructors", &publication);
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        let manifest = &reader.index().manifest;
+        let parent = manifest
+            .resources
+            .iter()
+            .find(|record| record.key.asset == port.root)
+            .unwrap();
+        assert_eq!(parent.constructor_bindings.len(), 3);
+        let mut initializers = vec![];
+        for binding in &parent.constructor_bindings {
+            let target = manifest
+                .resources
+                .iter()
+                .find(|record| record.key == binding.target)
+                .unwrap();
+            let behavior = target.behavior.as_ref().unwrap();
+            let bytes = reader
+                .read_chunk(&behavior.program_chunk, &OperationContext::default())
+                .unwrap();
+            let program =
+                blueprint_program_codec::decode_program(&bytes, Default::default()).unwrap();
+            assert_eq!(program.owner.resource, library.into_raw());
+            assert_ne!(program.owner.resource, target.key.asset.into_raw());
+            let bytes = reader
+                .read_chunk(&binding.binding_plan_chunk, &OperationContext::default())
+                .unwrap();
+            let plan =
+                blueprint_program_codec::decode_binding_plan(&bytes, &program, Default::default())
+                    .unwrap();
+            if let Some(blueprint::Value::Float(value)) =
+                plan.initial_values.get(&variable).cloned()
+            {
+                initializers.push(value);
+            }
+        }
+        initializers.sort_by(f64::total_cmp);
+        assert_eq!(initializers, vec![5., 11.]);
+        let a = manifest
+            .resources
+            .iter()
+            .find(|record| record.key.asset == child_a)
+            .unwrap();
+        let b = manifest
+            .resources
+            .iter()
+            .find(|record| record.key.asset == child_b)
+            .unwrap();
+        let ap = blueprint_program_codec::decode_program(
+            &reader
+                .read_chunk(
+                    &a.behavior.as_ref().unwrap().program_chunk,
+                    &OperationContext::default(),
+                )
+                .unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        let bp = blueprint_program_codec::decode_program(
+            &reader
+                .read_chunk(
+                    &b.behavior.as_ref().unwrap().program_chunk,
+                    &OperationContext::default(),
+                )
+                .unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(ap.owner, bp.owner);
+        assert_ne!(a.key, b.key);
+        assert_eq!(
+            a.behavior.as_ref().unwrap().program_chunk,
+            b.behavior.as_ref().unwrap().program_chunk,
+            "shared code is stored once"
+        );
+        assert_ne!(
+            a.behavior.as_ref().unwrap().binding_plan_chunk,
+            b.behavior.as_ref().unwrap().binding_plan_chunk
+        );
+        let raw = reader
+            .read_chunk(
+                &parent.runtime_descriptor_chunk,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let ui: cell_ui::runtime::UiRuntimeData<cell_release::ResourceKey> =
+            cell_ui::runtime_codec::decode_runtime(&raw, Default::default()).unwrap();
+        assert!(
+            ui.nodes
+                .values()
+                .filter_map(|node| node.resource_instance.as_ref())
+                .all(|mount| mount.properties.is_empty())
+        );
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.commands.get(), 0);
+        assert_eq!(port.author_reads.get(), 0);
+    });
+}
+
+impl Port {
+    async fn large_raw_source(size: usize) -> (Self, AssetId) {
+        let base = Port::new(true).await;
+        let mut ids = SequenceIdGenerator::new(92_710_000);
+        // The parent folder enters the fixture through the same formal author
+        // command as the GUI. Never weaken the Project folder invariant.
+        let mut policies = base.authority.borrow().state().catalog.policies.clone();
+        policies
+            .insert(PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(base.principal.principal()),
+                "project.resource.create".parse().unwrap(),
+                db::project_scope(&base.authority.borrow().state().catalog).unwrap(),
+                Effect::Allow,
+            ))
+            .unwrap();
+        {
+            let mut authority = base.authority.checkout();
+            authority
+                .replace_policies_from_trusted_host(policies)
+                .await
+                .unwrap();
+            let request = ProjectCommandRequest {
+                command_id: ids.generate(),
+                expected_revision: authority.revision(),
+                principal: base.principal.clone(),
+                label: "Create source fixture Data folder".into(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::CreateFolder {
+                    parent: ProjectEntryRef::Project {
+                        id: base.manifest.project_id,
+                    },
+                    name: "Data".into(),
+                },
+            };
+            let result = authority.execute(&request).await;
+            assert_eq!(
+                result.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                result.diagnostics
+            );
+        }
+        let mut state = base.authority.borrow().state().clone();
+        let principal = base.principal.clone();
+        let manifest = base.manifest.clone();
+        let root = base.root;
+        let saved = base.saved.clone();
+        let draft = base.draft.clone();
+        let root_path = state.catalog.assets[&root].path.clone();
+        drop(base);
+        let asset: AssetId = ids.generate();
+        let revision: AssetRevisionId = ids.generate();
+        let mut bytes = vec![7u8; size];
+        if size > 17 * 1024 * 1024 {
+            bytes[17 * 1024 * 1024] = 19;
+        }
+        if size > 39 * 1024 * 1024 {
+            bytes[39 * 1024 * 1024] = 23;
+        }
+        let storage = MemoryStorage::default();
+        object(&storage, &saved);
+        storage
+            .write_atomic(
+                &path(&format!("Content/{}", root_path.as_str())),
+                &saved,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let hash = object(&storage, &bytes);
+        storage
+            .write_atomic(
+                &path("Content/Data/Large.bin"),
+                &bytes,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        state.catalog.assets.insert(
+            asset,
+            serde_json::from_value(
+                serde_json::json!({"id":asset,"kind":"binary","path":"Data/Large.bin",
+            "display_name":"Large frozen raw source","tags":[],"current_revision":revision,
+            "created_at":"2026-10-18T00:00:00Z","updated_at":"2026-10-18T00:00:00Z"}),
+            )
+            .unwrap(),
+        );
+        state.catalog.revisions.insert(revision,serde_json::from_value(serde_json::json!({"id":revision,"asset_id":asset,"parent":null,
+            "author":principal.principal(),"created_at":"2026-10-18T00:00:00Z","message":"Bounded large raw source",
+            "blobs":[{"role":"content","blob":hash,"len":bytes.len()}]})).unwrap());
+        let mut authority = Authority::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            ids,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        authority
+            .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
+            .unwrap();
+        authority
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![AssetKind::Scene],
+            })
+            .unwrap();
+        (
+            Self {
+                authority: TestSessionCell::new(authority),
+                principal,
+                manifest,
+                author_reads: Cell::new(0),
+                commands: Cell::new(0),
+                mutate_during_saved_blob: Cell::new(false),
+                root,
+                saved,
+                draft,
+            },
+            asset,
+        )
+    }
+}
+
+#[test]
+fn runtime_publication_chunks_a_real_40_mib_source_without_enlarging_container_limits() {
+    pollster::block_on(async {
+        let (port, asset) = Port::large_raw_source(40 * 1024 * 1024).await;
+        let before = port.authority.borrow().state().clone();
+        for limits in [
+            crate::run_input::RunInputLimits {
+                total_bytes: 32 * 1024 * 1024,
+                ..Default::default()
+            },
+            crate::run_input::RunInputLimits {
+                opaque_bytes: 16 * 1024 * 1024,
+                ..Default::default()
+            },
+        ] {
+            let error = crate::run_input::resolve_asset(
+                &port,
+                asset,
+                port.revision(),
+                RunReadPolicy::SavedPublished,
+                limits,
+                OperationContext::default(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code(), ProjectSessionErrorCode::BudgetExceeded);
+        }
+        let publication = cell_publish::build::publish_saved_main_with_dynamic(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Large raw runtime source".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            &[cell_publish::build::DynamicResourceSelection {
+                id: "raw_sources".into(),
+                assets: vec![asset],
+            }],
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        write_runtime_qa_package("large-raw-source", &publication);
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        let record = reader
+            .index()
+            .manifest
+            .resources
+            .iter()
+            .find(|record| record.key.asset == asset)
+            .unwrap();
+        assert_eq!(
+            record.domain_codec.id,
+            cell_resources::runtime_source::RAW_RUNTIME_SOURCE_SCHEMA_ID
+        );
+        let descriptor = reader
+            .read_chunk(
+                &record.runtime_descriptor_chunk,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let source = cell_resources::runtime_source::RawRuntimeSource::decode(
+            &descriptor,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(source.total_length, 40 * 1024 * 1024);
+        assert_eq!(source.parts.len(), 3);
+        let payloads = &record.variants[0].payload_chunks;
+        assert_eq!(payloads.len(), 3);
+        let chunks = payloads
+            .iter()
+            .map(|id| reader.read_chunk(id, &OperationContext::default()).unwrap())
+            .collect::<Vec<_>>();
+        assert!(chunks.iter().all(|chunk| chunk.len() <= 16 * 1024 * 1024));
+        let slices = chunks
+            .iter()
+            .map(|chunk| chunk.as_ref())
+            .collect::<Vec<_>>();
+        let assembled = source
+            .assemble_parts(&slices, Default::default(), &OperationContext::default())
+            .unwrap();
+        assert_eq!(assembled.len(), 40 * 1024 * 1024);
+        assert_eq!(assembled[17 * 1024 * 1024], 19);
+        assert_eq!(assembled[39 * 1024 * 1024], 23);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.author_reads.get(), 0);
+        assert_eq!(port.commands.get(), 0);
+    });
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn runtime_publication_ignores_accepted_entrypoint_paths_creation_and_deletion_until_save() {
+    pollster::block_on(async {
+        let port = Port::new(true).await;
+        let original = crate::run_input::resolve_main(
+            &port,
+            port.revision(),
+            RunReadPolicy::SavedPublished,
+            Default::default(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let project = port.manifest.project_id;
+        port.accept_metadata(ProjectCommand::RenameEntry {
+            target: ProjectEntryRef::Asset { id: port.root },
+            name: "Unsaved.scene".into(),
+        })
+        .await;
+        port.accept_metadata(ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project { id: project },
+            name: "Unsaved".into(),
+        })
+        .await;
+        port.accept_metadata(ProjectCommand::MoveEntries {
+            targets: vec![ProjectEntryRef::Asset { id: port.root }],
+            destination: ProjectEntryRef::Folder {
+                path: db::AssetPath::new("Unsaved").unwrap(),
+            },
+        })
+        .await;
+        port.accept_metadata(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: None,
+        })
+        .await;
+        port.accept_metadata(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Folder {
+                path: db::AssetPath::new("Unsaved").unwrap(),
+            },
+            name: "Created.scene".into(),
+            kind: AssetKind::Scene,
+        })
+        .await;
+        port.accept_metadata(ProjectCommand::DeleteEntries {
+            targets: vec![ProjectEntryRef::Asset { id: port.root }],
+        })
+        .await;
+        let before = port.authority.borrow().state().clone();
+        let history = port.authority.borrow().history_state();
+        let cursor = port.authority.borrow().edit_cursor();
+        let frozen = crate::run_input::resolve_main(
+            &port,
+            port.revision(),
+            RunReadPolicy::SavedPublished,
+            Default::default(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(frozen.root, original.root);
+        assert_eq!(frozen.assets, original.assets);
+        assert_eq!(frozen.fingerprint, original.fingerprint);
+        let publication = cell_publish::build::publish_saved_main(
+            &port,
+            port.revision(),
+            cell_publish::build::PublishOptions {
+                title: "Saved metadata only".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let reader = cell_release::ReleaseReader::open(
+            cell_release::SliceSource(&publication.cellapp),
+            0,
+            publication.cellapp.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            reader.index().manifest.application.entry_resource.asset,
+            port.root
+        );
+        assert_eq!(reader.index().manifest.resources.len(), 1);
+        assert_eq!(port.authority.borrow().state(), &before);
+        assert_eq!(port.authority.borrow().history_state(), history);
+        assert_eq!(port.authority.borrow().edit_cursor(), cursor);
+        assert!(
+            crate::run_input::resolve_main(
+                &port,
+                port.revision(),
+                RunReadPolicy::ConfirmedAuthor,
+                Default::default(),
+                Default::default()
+            )
+            .await
+            .is_err()
+        );
+    });
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn runtime_publication_rejects_an_accepted_metadata_change_during_saved_blob_read() {
+    pollster::block_on(async {
+        let port = Port::new(true).await;
+        let before_revision = port.revision();
+        let before_cursor = port.authority.borrow().edit_cursor();
+        port.mutate_during_saved_blob.set(true);
+        let result = cell_publish::build::publish_saved_main(
+            &port,
+            before_revision,
+            cell_publish::build::PublishOptions {
+                title: "Concurrent metadata".into(),
+                target_profile: "native.raster".into(),
+                target: LibraryTarget::Native,
+                host_specs: &[],
+                contracts: publication_contracts(),
+                validate_ui: &|_| Ok(()),
+                limits: Default::default(),
+            },
+            OperationContext::default(),
+        )
+        .await;
+        assert!(matches!(result, Err(error) if error.contains("作者游标")));
+        assert_eq!(port.revision(), before_revision);
+        assert_ne!(port.authority.borrow().edit_cursor(), before_cursor);
+        assert!(
+            port.authority.borrow().state().catalog.assets[&port.root]
+                .path
+                .as_str()
+                .ends_with("Concurrent.scene")
+        );
     });
 }

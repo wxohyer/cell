@@ -5,7 +5,11 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use fontdue::{Font, FontSettings};
+use super::{
+    cache::{FontCacheStats, ParsedFaceCache},
+    data::{FaceBytes, FaceData},
+};
+use fontdue::Font;
 
 use super::{FontId, FontLoadError};
 
@@ -185,7 +189,7 @@ struct FontFace {
     source: FontSourceKind,
     weight: FontWeight,
     style: FontStyle,
-    font: Arc<Font>,
+    data: Arc<FaceData>,
 }
 
 /// Registered font faces and their source metadata.
@@ -203,31 +207,11 @@ impl FontDatabase {
         self.faces.is_empty()
     }
 
-    fn register(
+    fn register_data(
         &mut self,
         family: String,
         source: FontSourceKind,
-        data: impl std::ops::Deref<Target = [u8]> + Send + Sync + 'static,
-        collection_index: u32,
-        weight: FontWeight,
-        style: FontStyle,
-    ) -> Result<FontId, FontLoadError> {
-        let font = Font::from_bytes(
-            data,
-            FontSettings {
-                collection_index,
-                ..FontSettings::default()
-            },
-        )
-        .map_err(FontLoadError::Invalid)?;
-        self.register_parsed(family, source, Arc::new(font), weight, style)
-    }
-
-    fn register_parsed(
-        &mut self,
-        family: String,
-        source: FontSourceKind,
-        font: Arc<Font>,
+        data: Arc<FaceData>,
         weight: FontWeight,
         style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
@@ -237,9 +221,26 @@ impl FontDatabase {
             source,
             weight,
             style,
-            font,
+            data,
         });
         Ok(FontId(index))
+    }
+
+    fn application_data(
+        &self,
+        bytes: &[u8],
+        collection_index: u32,
+    ) -> Result<Arc<FaceData>, FontLoadError> {
+        // Registration, not frame execution. Compare exact immutable bytes to reuse aliases and
+        // styles of the same face without relying on a lossy hash or a family-name cache key.
+        if let Some(face) = self
+            .faces
+            .iter()
+            .find(|face| face.data.same_application(bytes, collection_index))
+        {
+            return Ok(face.data.clone());
+        }
+        FaceData::new(FaceBytes::Application(Arc::from(bytes)), collection_index)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -256,12 +257,8 @@ impl FontDatabase {
         }
     }
 
-    pub(crate) fn font(&self, id: FontId) -> Option<&Font> {
-        self.faces.get(id.0 as usize).map(|face| face.font.as_ref())
-    }
-
-    pub(crate) fn fonts(&self) -> impl Iterator<Item = &Font> {
-        self.faces.iter().map(|face| face.font.as_ref())
+    fn data(&self, id: FontId) -> Option<&Arc<FaceData>> {
+        self.faces.get(id.0 as usize).map(|face| &face.data)
     }
 }
 
@@ -276,6 +273,7 @@ pub struct FontManager {
     built_in: Option<FontId>,
     system_fonts_registered: bool,
     defaults: [FontFamilyList; 5],
+    cache: Arc<ParsedFaceCache>,
 }
 
 impl FontManager {
@@ -285,11 +283,11 @@ impl FontManager {
     pub fn new() -> Self {
         let mut manager = Self::empty();
         manager.register_bundled_defaults();
-        if let Some(font) = builtin_font()
-            && let Ok(id) = manager.database.register_parsed(
+        if let Ok(data) = bundled_source(Bundled::Chinese)
+            && let Ok(id) = manager.database.register_data(
                 BUILTIN_FAMILY.to_owned(),
                 FontSourceKind::BuiltIn,
-                font,
+                data,
                 FontWeight::REGULAR,
                 FontStyle::Normal,
             )
@@ -300,24 +298,31 @@ impl FontManager {
     }
 
     fn register_bundled_defaults(&mut self) {
-        for (bytes, weight) in [
-            (UI_REGULAR_FONT, FontWeight::REGULAR),
-            (UI_SEMIBOLD_FONT, FontWeight::SEMIBOLD),
+        for (source, weight, monospace) in [
+            (Bundled::UiRegular, FontWeight::REGULAR, false),
+            (Bundled::UiSemibold, FontWeight::SEMIBOLD, false),
+            (Bundled::MonoRegular, FontWeight::REGULAR, true),
+            (Bundled::MonoSemibold, FontWeight::SEMIBOLD, true),
         ] {
-            if let Ok(id) = self.register_font_variant(UI_FAMILY, bytes, weight, FontStyle::Normal)
+            if let Ok(data) = bundled_source(source)
+                && let Ok(id) = self.database.register_data(
+                    if monospace {
+                        MONOSPACE_FAMILY
+                    } else {
+                        UI_FAMILY
+                    }
+                    .to_owned(),
+                    FontSourceKind::Application,
+                    data,
+                    weight,
+                    FontStyle::Normal,
+                )
             {
-                self.push_system_ui(id);
-            }
-        }
-
-        for (bytes, weight) in [
-            (MONOSPACE_REGULAR_FONT, FontWeight::REGULAR),
-            (MONOSPACE_SEMIBOLD_FONT, FontWeight::SEMIBOLD),
-        ] {
-            if let Ok(id) =
-                self.register_font_variant(MONOSPACE_FAMILY, bytes, weight, FontStyle::Normal)
-            {
-                self.push_monospace(id);
+                if monospace {
+                    self.push_monospace(id);
+                } else {
+                    self.push_system_ui(id);
+                }
             }
         }
     }
@@ -330,6 +335,7 @@ impl FontManager {
             monospace: Vec::new(),
             built_in: None,
             system_fonts_registered: false,
+            cache: ParsedFaceCache::shared(),
             defaults: std::array::from_fn(|index| {
                 if index == FontRole::Monospace as usize || index == FontRole::Code as usize {
                     FontFamilyList::monospace()
@@ -361,14 +367,7 @@ impl FontManager {
         family: impl Into<String>,
         bytes: &[u8],
     ) -> Result<FontId, FontLoadError> {
-        self.database.register(
-            family.into(),
-            FontSourceKind::Application,
-            bytes.to_vec(),
-            0,
-            FontWeight::REGULAR,
-            FontStyle::Normal,
-        )
+        self.register_font_variant(family, bytes, FontWeight::REGULAR, FontStyle::Normal)
     }
 
     pub fn register_font_variant(
@@ -378,11 +377,14 @@ impl FontManager {
         weight: FontWeight,
         style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
-        self.database.register(
+        let data = self.database.application_data(bytes, 0)?;
+        // Explicit application registration retains its synchronous fontdue validation/error
+        // contract. Builtin/system catalog registration deliberately does not expand outlines.
+        self.cache.acquire(&data)?;
+        self.database.register_data(
             family.into(),
             FontSourceKind::Application,
-            bytes.to_vec(),
-            0,
+            data,
             weight,
             style,
         )
@@ -394,11 +396,12 @@ impl FontManager {
         bytes: &[u8],
         collection_index: u32,
     ) -> Result<FontId, FontLoadError> {
-        self.database.register(
+        let data = self.database.application_data(bytes, collection_index)?;
+        self.cache.acquire(&data)?;
+        self.database.register_data(
             family.into(),
             FontSourceKind::Application,
-            bytes.to_vec(),
-            collection_index,
+            data,
             FontWeight::REGULAR,
             FontStyle::Normal,
         )
@@ -408,16 +411,16 @@ impl FontManager {
     pub(crate) fn register_system_face(
         &mut self,
         family: &str,
-        bytes: &[u8],
-        collection_index: u32,
+        database: Arc<fontdb::Database>,
+        id: fontdb::ID,
         weight: FontWeight,
         style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
-        self.database.register(
+        let data = super::data::system_data(database, id)?;
+        self.database.register_data(
             family.to_owned(),
             FontSourceKind::System,
-            bytes.to_vec(),
-            collection_index,
+            data,
             weight,
             style,
         )
@@ -452,8 +455,9 @@ impl FontManager {
         for id in chain {
             if self
                 .database
-                .font(id)
-                .is_some_and(|font| font.has_glyph(character))
+                .data(id)
+                .and_then(|data| data.covered(&[character]).ok())
+                .is_some_and(|coverage| coverage[0])
             {
                 return self.resolution_for(Some(id), !requested_ids.contains(&id));
             }
@@ -526,12 +530,109 @@ impl FontManager {
         result
     }
 
-    pub(crate) fn font(&self, id: FontId) -> Option<&Font> {
-        self.database.font(id)
+    pub(crate) fn font(&self, id: FontId) -> Result<Arc<Font>, FontLoadError> {
+        let source = self.database.data(id).ok_or(FontLoadError::Invalid(
+            "font identity is not registered in this atlas",
+        ))?;
+        self.cache.acquire(source)
     }
 
-    pub(crate) fn fonts(&self) -> impl Iterator<Item = &Font> {
-        self.database.fonts()
+    /// Process-wide parsed-outline cache only; the counts exclude glyph atlas and layout bytes.
+    pub fn parsed_font_cache_stats(&self) -> FontCacheStats {
+        self.cache.stats()
+    }
+
+    /// Explicit idle/pressure action. It never removes a catalog identity or caller-held Arc.
+    pub fn trim_unused_parsed_fonts(&self) -> usize {
+        self.cache.trim_unused()
+    }
+
+    #[cfg(test)]
+    pub(super) fn isolate_parsed_cache(&mut self) {
+        self.cache = ParsedFaceCache::isolated();
+    }
+
+    pub(crate) fn prepare_text(
+        &self,
+        text: &str,
+        chain: &[FontId],
+    ) -> Result<PreparedFonts, FontLoadError> {
+        let mut candidates = chain
+            .iter()
+            .copied()
+            .filter(|id| self.database.data(*id).is_some())
+            .collect::<Vec<_>>();
+        let mut last_error = FontLoadError::Invalid("no usable font face is registered");
+        loop {
+            if candidates.is_empty() {
+                return Err(last_error);
+            }
+            let mut selected = std::collections::HashMap::new();
+            let mut unresolved = text
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let mut invalid = Vec::new();
+            for id in &candidates {
+                if unresolved.is_empty() {
+                    break;
+                }
+                let data = self.database.data(*id).unwrap();
+                match data.covered(&unresolved) {
+                    Ok(covered) => {
+                        let mut remaining = Vec::new();
+                        for (character, covered) in unresolved.into_iter().zip(covered) {
+                            if covered {
+                                selected.insert(character, *id);
+                            } else {
+                                remaining.push(character);
+                            }
+                        }
+                        unresolved = remaining;
+                    }
+                    Err(error) => {
+                        invalid.push(*id);
+                        last_error = error;
+                    }
+                }
+            }
+            if !invalid.is_empty() {
+                candidates.retain(|id| !invalid.contains(id));
+                continue;
+            }
+            let last = *candidates.last().unwrap();
+            for character in unresolved {
+                selected.insert(character, last);
+            }
+            for character in text.chars().filter(|c| c.is_control()) {
+                selected.insert(character, candidates[0]);
+            }
+            let mut ids = selected.values().copied().collect::<Vec<_>>();
+            ids.sort_by_key(|id| id.0);
+            ids.dedup();
+            let mut fonts = Vec::new();
+            for id in &ids {
+                match self.font(*id) {
+                    Ok(font) => fonts.push(font),
+                    Err(error) => {
+                        invalid.push(*id);
+                        last_error = error;
+                    }
+                }
+            }
+            if !invalid.is_empty() {
+                drop(fonts);
+                candidates.retain(|id| !invalid.contains(id));
+                continue;
+            }
+            return Ok(PreparedFonts {
+                ids,
+                fonts,
+                selected,
+            });
+        }
     }
 
     pub fn register_system_fonts(&mut self) -> FontRegistrationReport {
@@ -608,20 +709,153 @@ fn deduplicate(ids: &mut Vec<FontId>) {
     ids.retain(|id| seen.insert(*id));
 }
 
-fn builtin_font() -> Option<Arc<Font>> {
-    static BUILTIN: OnceLock<Option<Arc<Font>>> = OnceLock::new();
-    BUILTIN
-        .get_or_init(|| {
-            Font::from_bytes(BUILTIN_FONT, FontSettings::default())
-                .ok()
-                .map(Arc::new)
-        })
+#[derive(Clone, Copy)]
+enum Bundled {
+    UiRegular,
+    UiSemibold,
+    MonoRegular,
+    MonoSemibold,
+    Chinese,
+}
+fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
+    static SOURCES: OnceLock<[Result<Arc<FaceData>, FontLoadError>; 5]> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        [
+            UI_REGULAR_FONT,
+            UI_SEMIBOLD_FONT,
+            MONOSPACE_REGULAR_FONT,
+            MONOSPACE_SEMIBOLD_FONT,
+            BUILTIN_FONT,
+        ]
+        .map(|bytes| FaceData::new(FaceBytes::Static(bytes), 0))
+    })[which as usize]
         .clone()
+}
+
+pub(super) struct PreparedFonts {
+    pub ids: Vec<FontId>,
+    pub fonts: Vec<Arc<Font>>,
+    pub selected: std::collections::HashMap<char, FontId>,
+}
+impl PreparedFonts {
+    pub fn dense_index(&self, character: char) -> usize {
+        self.ids
+            .iter()
+            .position(|id| Some(id) == self.selected.get(&character))
+            .unwrap_or(0)
+    }
+}
+#[cfg(test)]
+pub(super) fn test_font_bytes() -> &'static [u8] {
+    UI_REGULAR_FONT
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_catalog_and_cjk_coverage_do_not_expand_any_outlines() {
+        let mut manager = FontManager::new();
+        manager.cache = ParsedFaceCache::isolated();
+        assert_eq!(manager.database().len(), 5);
+        assert_eq!(
+            manager
+                .resolve_fallback(&FontRequest::default(), '中')
+                .source,
+            Some(FontSourceKind::BuiltIn)
+        );
+        assert_eq!(manager.parsed_font_cache_stats().parses, 0);
+        let prepared = manager
+            .prepare_text("Latin 123", &manager.resolve_chain(&FontRequest::default()))
+            .unwrap();
+        assert_eq!(prepared.fonts.len(), 1);
+        assert_eq!(manager.parsed_font_cache_stats().parses, 1);
+        assert_ne!(Some(prepared.ids[0]), manager.built_in);
+    }
+
+    #[test]
+    fn clone_keeps_local_registry_but_shares_selected_parsed_face() {
+        let mut manager = FontManager::new();
+        manager.cache = ParsedFaceCache::isolated();
+        let original = manager
+            .prepare_text("abc", &manager.resolve_chain(&FontRequest::default()))
+            .unwrap();
+        let mut cloned = manager.clone();
+        cloned.register_font("Local Only", UI_REGULAR_FONT).unwrap();
+        assert_eq!(cloned.database().len(), manager.database().len() + 1);
+        let request = FontRequest::families(FontFamilyList::new([FontFamily::named("Local Only")]));
+        assert_ne!(
+            manager.resolve_font(&request).family.as_deref(),
+            Some("Local Only")
+        );
+        let clone_prepared = cloned
+            .prepare_text("abc", &cloned.resolve_chain(&request))
+            .unwrap();
+        assert!(Arc::ptr_eq(&original.fonts[0], &clone_prepared.fonts[0]));
+        assert_eq!(manager.parsed_font_cache_stats().parses, 1);
+    }
+
+    #[test]
+    fn dense_layout_indices_are_not_stable_font_ids() {
+        let mut manager = FontManager::empty();
+        manager.cache = ParsedFaceCache::isolated();
+        manager.register_font("First", UI_REGULAR_FONT).unwrap();
+        let last = manager.register_font("Last", UI_SEMIBOLD_FONT).unwrap();
+        let prepared = manager.prepare_text("A", &[last]).unwrap();
+        assert_eq!(last.0, 1);
+        assert_eq!(prepared.ids, [last]);
+        assert_eq!(prepared.dense_index('A'), 0);
+        assert!(Arc::ptr_eq(
+            &prepared.fonts[0],
+            &manager.font(last).unwrap()
+        ));
+        drop(prepared);
+        manager.trim_unused_parsed_fonts();
+        assert!(manager.font(last).unwrap().has_glyph('A'));
+        assert_eq!(
+            manager
+                .resolve_font(&FontRequest::families(FontFamilyList::new([
+                    FontFamily::named("Last")
+                ])))
+                .font,
+            Some(last)
+        );
+    }
+
+    #[test]
+    fn coverage_agrees_with_fontdue_without_compiling_unused_faces() {
+        let source = bundled_source(Bundled::UiRegular).unwrap();
+        let samples = ['A', 'z', 'é', '中', '\u{0301}', '🦀', '\u{10ffff}'];
+        let coverage = source.covered(&samples).unwrap();
+        let font = fontdue::Font::from_bytes(UI_REGULAR_FONT, Default::default()).unwrap();
+        assert_eq!(coverage, samples.map(|character| font.has_glyph(character)));
+    }
+
+    #[test]
+    fn unavailable_first_face_reaches_valid_fallback_without_reusing_ids() {
+        let mut manager = FontManager::empty();
+        manager.cache = ParsedFaceCache::isolated();
+        let broken = manager
+            .database
+            .register_data(
+                "Broken".into(),
+                FontSourceKind::System,
+                Arc::new(FaceData {
+                    key: uuid::Uuid::new_v4(),
+                    collection_index: 0,
+                    bytes: FaceBytes::Application(Arc::from(&b"invalid font"[..])),
+                }),
+                FontWeight::REGULAR,
+                FontStyle::Normal,
+            )
+            .unwrap();
+        let good = manager.register_font("Good", UI_REGULAR_FONT).unwrap();
+        let prepared = manager.prepare_text("abc", &[broken, good]).unwrap();
+        assert_eq!(prepared.ids, [good]);
+        assert_eq!(broken.0, 0);
+        assert_eq!(good.0, 1);
+    }
 
     #[test]
     fn css_family_parser_preserves_named_and_generic_fallbacks() {

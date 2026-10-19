@@ -23,3 +23,7 @@ pub mod render_recipe;
 /// Version of the current complete Cell resource format.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 pub mod camera_controller;
+
+pub mod bounded_json;
+
+pub mod gaussian_decode;

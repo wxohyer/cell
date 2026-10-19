@@ -1,5 +1,7 @@
 # Blueprint函数库M6A证据：本版通过，Whole M6仍开放
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 2026-10-15。Root已在最终Web v3证据到齐后确认 **M6A通过、验收完成、commit_ready=true**。`phase_commit:null`，等待实际Git记录；没有预填SHA。**Whole M6未完成，M6B–E未实施**；Bridge Inspector新增能力仅Q只读方案，不在本版实施列表。
 
 当前结论以 [最终v3验收报告](final-v3-acceptance.md) 与 [receipt](receipt.json) 为准。基线HEAD为 `784f2da83e0f7ed6e845f8b82021f088ea1ff118`，Root [最终90源清单](source-final-m6a.json) 已 [逐项实算全符](source-final-m6a-verification.json)，`whole_current_source_frozen:true`；范围是基线树加清单覆盖的代码/测试/模板/JS/fixture/format及Cargo/toolchain，Markdown/evidence排除在代码冻结外。本整理只写新证据目录，未改源码、旧M5证据、其它docs，未运行Cargo/JS/GUI或提交。
@@ -56,4 +58,4 @@
 - [历史源快照](source-snapshots.json)与[旧快照相对最终源的差异](live-drift-observations.json)：差异不反向改写旧运行，也不否定最终90源复核。
 - [详细方法历史](methods-and-history.md)、[v1/P1历史](background-wake-v1-and-fairness-blocker.md)、[v2产品/退化/v3定向后继](background-v2-actual-runs-and-startup-regression.md)。
 
-Q原件根路径 [/Volumes/App/codex/cell/blueprint-function-library/m6](/Volumes/App/codex/cell/blueprint-function-library/m6)，整理生成物 [/Volumes/App/codex/cell/blueprint-function-library/m6/a1/evidence-assembly](/Volumes/App/codex/cell/blueprint-function-library/m6/a1/evidence-assembly)。文本副本只裁文件尾空白，空stream保持空；owner原JSON相对名字保留原Q语境，本目录导航用copied_path及相对链接。巨大WASM/binary/build不复制；三个原包字节及canonical/member身份已核实，未重封。
+Q原件根路径 `/Volumes/App/codex/cell/blueprint-function-library/m6`（本机已缺失），整理生成物 `/Volumes/App/codex/cell/blueprint-function-library/m6/a1/evidence-assembly`（本机已缺失）。文本副本只裁文件尾空白，空stream保持空；owner原JSON相对名字保留原Q语境，本目录导航用copied_path及相对链接。巨大WASM/binary/build不复制；三个原包字节及canonical/member身份已核实，未重封。

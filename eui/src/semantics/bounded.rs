@@ -121,6 +121,10 @@ impl SemanticsDispatchTicket {
     pub(crate) fn finish(&self, state: SemanticsDispatchStatus) {
         let mut current = self.0.borrow_mut();
         if matches!(*current, SemanticsDispatchStatus::Pending) {
+            crate::input_diagnostics::emit(
+                "semantics_receipt",
+                format_args!("status={state:?} claim=dispatch_not_business_result"),
+            );
             *current = state;
         }
     }

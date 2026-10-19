@@ -29,7 +29,7 @@ impl Fixture {
             PlatformKind::Windows,
         ));
         app.project_controller
-            .set_user_state_root_for_test(temporary.path().join("user-state"));
+            .set_isolated_user_state_provider_for_test(temporary.path().join("user-state"));
         let opened = app
             .project_controller
             .create_project(ProjectSelection::NativePath(

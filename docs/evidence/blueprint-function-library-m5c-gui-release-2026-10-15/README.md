@@ -1,5 +1,7 @@
 # M5C GUI 发布包与隔离冷缓存运行证据
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期2026-10-15；状态draft，`phase_commit: null`、`head_verified: false`。本目录精选Root实际GUI操作的原件，文档整合期间未改源码、未Cargo、未操作GUI。M5B静态publisher/Controller与第四轮完整App结果见 [M5B](../blueprint-function-library-m5b-2026-10-15/README.md)，M4是否总完成仍单独核对。
 
 ## 正式 GUI 导出的两个实际包
@@ -84,7 +86,7 @@ Root在Web完成FileSetMain、Save，并进入“文件→导出已保存运行�
 
 ## 身份、复制与限制
 
-[receipt](receipt.json)区分各项已验证边界；[manifest](manifest.json)逐份记录原绝对路径、原字节SHA与副本SHA。二进制包与图片按字节复制；文本仅裁去末尾空白并保留一个LF。原完整生成物在 [/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c](/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c) 和 [/Volumes/App/codex/cell/blueprint-function-library/m5](/Volumes/App/codex/cell/blueprint-function-library/m5)。
+[receipt](receipt.json)区分各项已验证边界；[manifest](manifest.json)逐份记录原绝对路径、原字节SHA与副本SHA。二进制包与图片按字节复制；文本仅裁去末尾空白并保留一个LF。原完整生成物在 `/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c`（本机已缺失） 和 `/Volumes/App/codex/cell/blueprint-function-library/m5`（本机已缺失）。
 
 本目录不复制本机完整app bundle、整个QA工程或Webdist作为仓库交付物，不声称自包含独立应用发行已完成。50项ignored未由fullApp执行，M4总阶段状态、最终commit、Web本地服务已由实际HTTP重放核验；其余完整发行门由Root整合后分别核对。
 

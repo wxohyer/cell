@@ -492,6 +492,62 @@ impl UiScene {
         self.build_semantics_tree()
     }
 
+    /// Invalidate display-qualified interaction without changing author state or OS focus.
+    pub fn retire_display_input(&mut self) {
+        if let Some(widget) = self.focus.current() {
+            self.retire_widget_edit_session(widget, true);
+        }
+        self.focus.invalidate_lease();
+        self.pending_keyboard_focus = None;
+        if let Some(path) = self.pointer_capture.take() {
+            let pointer = PointerState {
+                position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                ..Default::default()
+            };
+            let button = self.pointer_capture_button;
+            let mut cancelled = UiFrame::default();
+            dispatch_pointer_event_on_path(
+                self.root_mut(),
+                pointer,
+                button,
+                PointerEventKind::Cancel,
+                &path,
+                UiModifiers::default(),
+                &mut cancelled,
+            );
+        }
+        self.pointer_hover_path.clear();
+        self.last_pointer_position = None;
+        self.reset_clipboard_session();
+        self.dirty = true;
+        self.last_size = None;
+    }
+
+    /// Observe a real Host focus fact while display input is suspended.
+    pub fn observe_suspended_window_focus(&mut self, focused: bool) {
+        if self.window_focused != focused {
+            self.window_focused = focused;
+            self.focus.invalidate_lease();
+            self.dirty = true;
+        }
+    }
+
+    fn reject_unpresentable_transactions(&mut self, inputs: &[UiInputTransaction]) -> UiFrame {
+        for transaction in inputs {
+            if let Some(focused) = transaction.input.window_focused {
+                self.observe_suspended_window_focus(focused);
+            }
+            if let Some(action) = &transaction.accessibility {
+                action.reject(crate::SemanticsRejection::TargetUnavailable);
+            }
+        }
+        self.retire_display_input();
+        UiFrame {
+            window_focused: Some(self.window_focused),
+            ..UiFrame::default()
+        }
+    }
+
     pub fn font_atlas(&self) -> SharedFontAtlas {
         self.font.clone()
     }
@@ -723,6 +779,9 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
+        if self.font.borrow().last_error().is_some() {
+            return self.reject_unpresentable_transactions(&inputs);
+        }
         self.refresh_resource_dirtiness();
         let size_changed = self
             .last_size
@@ -822,7 +881,12 @@ impl UiScene {
         let mut transaction_layout_passes = 0;
         self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
-        for transaction in &inputs {
+        for (transaction_index, transaction) in inputs.iter().enumerate() {
+            // Layout may have measured failed text. Do not hit-test its fallback
+            // empty geometry, including after a preceding transaction relayout.
+            if self.font.borrow().last_error().is_some() {
+                return self.reject_unpresentable_transactions(&inputs[transaction_index..]);
+            }
             let input = &transaction.input;
             let scopes =
                 collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
@@ -2054,3 +2118,57 @@ mod navigation_delegate_tests {
 #[cfg(test)]
 #[path = "scene/performance_regression_tests.rs"]
 mod performance_regression_tests;
+
+#[cfg(test)]
+mod font_measurement_input_gate_tests {
+    use super::*;
+    #[test]
+    fn failed_measurement_rejects_pointer_and_ax_input_and_preserves_actual_focus_fact() {
+        let mut atlas = FontAtlas::with_manager(crate::FontManager::new());
+        atlas.layout_text("A", 18.0, Vec2::ZERO, None);
+        let mut limits = atlas.limits();
+        limits.max_glyphs = 1;
+        atlas.set_limits(limits).unwrap();
+        let atlas = Rc::new(RefCell::new(atlas));
+        let button = crate::Button::new("Unprepared glyphs");
+        let target = button.id();
+        let mut scene =
+            UiScene::with_shared_resources(button, atlas.clone(), UiTextureAtlas::default_shared());
+        let generation = scene.focus_generation();
+        let frame = scene.update_transactions(
+            Vec2::new(200., 80.),
+            vec![UiInputTransaction {
+                input: UiInput {
+                    window_focused: Some(true),
+                    pointer: Some(PointerState {
+                        position: Vec2::new(20., 20.),
+                        pressed: true,
+                        released: false,
+                    }),
+                    pointer_pressed: true,
+                    ..Default::default()
+                },
+                focus: None,
+                semantic: None,
+                accessibility: Some(crate::semantics::QueuedSemanticsAction::plain(
+                    crate::SemanticsActionRequest {
+                        target,
+                        action: crate::SemanticsAction::Activate,
+                    },
+                )),
+            }],
+            0.,
+        );
+        assert_eq!(
+            atlas.borrow().last_error(),
+            Some(crate::FontLoadError::AtlasCapacity)
+        );
+        assert!(frame.actions.is_empty());
+        assert!(frame.ui_events.is_empty());
+        assert!(frame.mesh.vertices.is_empty());
+        assert!(frame.mesh.glyphs.is_empty());
+        assert!(scene.is_window_focused());
+        assert!(scene.focus_generation() > generation);
+        assert!(scene.pointer_capture.is_none());
+    }
+}

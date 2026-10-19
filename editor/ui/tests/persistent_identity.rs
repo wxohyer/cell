@@ -1,5 +1,7 @@
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{
     UiProjectAdapter,
     layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode},
@@ -16,7 +18,7 @@ fn fixture() -> (UiProjectAdapter, LayoutDocument, ui_editor::UiNodeId) {
             document.root,
             0,
             node,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &registry,
             LayoutBudget::default(),
         )
@@ -94,7 +96,7 @@ fn deletion_branch_reopen_and_copy_never_reuse_persistent_identity() {
             document.root,
             0,
             UiLayoutNode::new("Button"),
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &registry,
             Default::default(),
         )

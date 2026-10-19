@@ -346,6 +346,16 @@ impl EffectAuthorInspector {
         self.message = Some(message);
         self.refresh(ui);
     }
+    /// Retire only an unsubmitted form. Unknown or accepted writes retain their
+    /// original source, candidate and eventual completion ownership.
+    pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if self.submitted || self.pending || self.unknown || !self.has_unconfirmed_draft() {
+            return false;
+        }
+        self.cancel_draft(ui);
+        self.refresh(ui);
+        true
+    }
     fn cancel_draft(&mut self, ui: &mut DeclarativeUi) {
         self.retire_inputs(ui);
         self.draft = self.baseline.as_ref().map(|b| b.definition.clone());

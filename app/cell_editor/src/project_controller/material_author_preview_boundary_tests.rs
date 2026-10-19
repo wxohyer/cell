@@ -144,6 +144,32 @@ impl ProjectSessionQueryPort for AuthorityPort {
             ))
         })
     }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        expected: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectSavedPublicationSnapshot> {
+        Box::pin(async move {
+            pollster::block_on(self.core()?.saved_publication_snapshot(
+                &self.principal,
+                project,
+                expected,
+            ))
+        })
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            pollster::block_on(self.core()?.read_saved_publication_blob(
+                &self.principal,
+                &request,
+                &context,
+            ))
+        })
+    }
     fn read_resource_blob(
         &self,
         request: ProjectResourceBlobRequest,
@@ -924,4 +950,45 @@ fn terminal_complete_source_error_is_not_disguised_as_parameters_loading() {
     controller.active_document = None;
     controller.clear_material_preview();
     port.busy_author.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn full_source_qualification_recovery_notifies_ready_and_terminal_error_without_autosave() {
+    let (_dir, mut controller, port, material, _) =
+        actual_authority_fixture("MaterialReadyNotification");
+    let original = wait_source(&mut controller, material);
+    let history = port.history_state().unwrap();
+    let reads = port.author_reads.load(Ordering::SeqCst);
+    // Keep the real sealed source. Only its fresh authority query is withheld;
+    // releasing the typed gate resumes actual Core validation, not fake Ready.
+    port.busy_authorization.store(true, Ordering::SeqCst);
+    assert!(controller.poll_author_material_preview().is_none());
+    assert!(controller.author_material_previews.awaiting_validation);
+    assert!(controller.author_material_preview_input(material).is_none());
+    port.busy_authorization.store(false, Ordering::SeqCst);
+    let ready = controller
+        .poll_author_material_preview()
+        .expect("fresh Ready must notify its consumer without another unrelated outcome");
+    assert!(ready.error_code.is_none());
+    let current = controller.author_material_preview_input(material).unwrap();
+    assert!(Arc::ptr_eq(&original, &current));
+    assert!(!controller.author_material_previews.awaiting_validation);
+    assert!(
+        controller.poll_author_material_preview().is_none(),
+        "a stable Ready source cannot emit an outcome on every poll"
+    );
+    assert_eq!(port.author_reads.load(Ordering::SeqCst), reads);
+    assert_eq!(port.history_state().unwrap(), history);
+    port.busy_authorization.store(true, Ordering::SeqCst);
+    assert!(controller.poll_author_material_preview().is_none());
+    assert!(controller.author_material_previews.awaiting_validation);
+    port.busy_authorization.store(false, Ordering::SeqCst);
+    port.deny_view(material);
+    assert!(
+        controller.poll_author_material_preview().is_some(),
+        "the same pending qualification must notify terminal rejection too"
+    );
+    assert!(controller.author_material_preview_input(material).is_none());
+    assert!(controller.author_material_preview_error(material).is_some());
+    assert!(controller.poll_author_material_preview().is_none());
 }

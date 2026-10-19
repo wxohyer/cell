@@ -13,8 +13,14 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
     use fontdb::{Database, Family, Query};
 
     let mut report = FontRegistrationReport::default();
-    let mut database = Database::new();
-    database.load_system_fonts();
+    static SYSTEM: std::sync::OnceLock<std::sync::Arc<Database>> = std::sync::OnceLock::new();
+    let database = SYSTEM
+        .get_or_init(|| {
+            let mut database = Database::new();
+            database.load_system_fonts();
+            std::sync::Arc::new(database)
+        })
+        .clone();
     if database.is_empty() {
         report
             .warnings
@@ -184,7 +190,7 @@ enum FontClass {
 #[cfg(not(target_arch = "wasm32"))]
 fn register_named(
     manager: &mut FontManager,
-    database: &fontdb::Database,
+    database: &std::sync::Arc<fontdb::Database>,
     registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
     family: &str,
     class: FontClass,
@@ -213,7 +219,7 @@ fn register_named(
 #[allow(clippy::too_many_arguments)]
 fn register_named_variant(
     manager: &mut FontManager,
-    database: &fontdb::Database,
+    database: &std::sync::Arc<fontdb::Database>,
     registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
     family: &str,
     class: FontClass,
@@ -256,7 +262,7 @@ struct FontRequest<'a> {
 #[cfg(not(target_arch = "wasm32"))]
 fn register_query(
     manager: &mut FontManager,
-    database: &fontdb::Database,
+    database: &std::sync::Arc<fontdb::Database>,
     registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
     query: fontdb::Query<'_>,
     request: FontRequest<'_>,
@@ -277,23 +283,17 @@ fn register_query(
         classify(manager, id, class);
         return;
     }
-    let registration = database.with_face_data(database_id, |bytes, face_index| {
-        manager.register_system_face(alias, bytes, face_index, weight, style)
-    });
-    match registration {
-        Some(Ok(id)) => {
+    match manager.register_system_face(alias, database.clone(), database_id, weight, style) {
+        Ok(id) => {
             registered.insert(database_id, id);
             classify(manager, id, class);
             report.registered += 1;
         }
-        Some(Err(error)) => {
+        Err(error) => {
             report.skipped += 1;
             report
                 .warnings
                 .push(format!("failed to register system font '{alias}': {error}"));
-        }
-        None => {
-            report.skipped += 1;
         }
     }
 }

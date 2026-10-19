@@ -15,7 +15,7 @@ fn app(temp: &tempfile::TempDir) -> CellEditor {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_user_state_root_for_test(temp.path().join("user-state"));
+        .set_isolated_user_state_provider_for_test(temp.path().join("user-state"));
     app
 }
 fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Build and atomically publish a local macOS development .app (ad-hoc signed)."""
 import argparse
+import contextlib
 import ctypes
+import dataclasses
 import datetime
 import hashlib
 import json
@@ -13,12 +15,18 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APPS = {'cell_editor': ('Cell Editor', 'cell_editor_desktop')}
+APPS = {'cell_editor': ('Cell Editor', 'cell_editor_desktop'),
+        'cell': ('Cell', 'cell')}
 MANAGER = 'cell.package_macos_app'
 BUILD_METADATA = Path('Contents/Resources/cell-dev-build.json')
+EMBEDDED_PROJECT = Path('Contents/Resources/Project.cellapp')
+# Match cell_release::ReaderLimits::default().max_package_bytes; the real
+# binary still enforces its complete format, profile and decoded-data budgets.
+MAX_CELLAPP_BYTES = 2 * 1024 * 1024 * 1024
 # Native app packaging only: leave workspace Debug/perf and Web builds unchanged.
 RELEASE_PROFILE_DEFAULTS = {
     'CARGO_PROFILE_RELEASE_DEBUG': '0',
@@ -43,6 +51,90 @@ class PackagingError(ValueError):
     """A bundle cannot safely be created or updated."""
 
 
+@dataclasses.dataclass(frozen=True)
+class EmbeddedProject:
+    source: Path
+    sha256: str
+    bytes: int
+
+    def receipt(self):
+        return {'relative_path': str(EMBEDDED_PROJECT),
+                'sha256': self.sha256, 'bytes': self.bytes}
+
+
+def validate_app_name(name):
+    if (not name or name != name.strip() or name in ('.', '..')
+            or any(character in '/\\:\u0085\u2028\u2029' or ord(character) < 32
+                   or ord(character) == 127 for character in name)
+            or len(name.encode('utf-8')) > 200):
+        raise PackagingError('--app-name must be a safe, nonempty single filename (at most 200 UTF-8 bytes)')
+    return name
+
+
+def file_stamp(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@contextlib.contextmanager
+def open_cellapp(path):
+    """Open a bounded regular file without following a last-component symlink."""
+    path = Path(path)
+    before = path.lstat()
+    if path.suffix != '.cellapp' or not stat.S_ISREG(before.st_mode):
+        raise PackagingError('--cellapp must be a regular, non-symlink .cellapp file')
+    if not 0 < before.st_size <= MAX_CELLAPP_BYTES:
+        raise PackagingError('--cellapp must contain 1 byte to 2 GiB')
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as source:
+        opened = os.fstat(source.fileno())
+        if not stat.S_ISREG(opened.st_mode) or file_stamp(opened) != file_stamp(before):
+            raise PackagingError('embedded project changed while opening its source')
+        yield source
+        if (file_stamp(os.fstat(source.fileno())) != file_stamp(opened)
+                or file_stamp(path.lstat()) != file_stamp(opened)):
+            raise PackagingError('embedded project changed while reading its source')
+
+
+def stream_cellapp(source, destination=None):
+    value, size = hashlib.sha256(), 0
+    for chunk in iter(lambda: source.read(1024 * 1024), b''):
+        size += len(chunk)
+        if size > MAX_CELLAPP_BYTES:
+            raise PackagingError('embedded project exceeds 2 GiB while reading')
+        value.update(chunk)
+        if destination is not None:
+            destination.write(chunk)
+    return value.hexdigest(), size
+
+
+def describe_cellapp(path):
+    path = Path(path).expanduser().absolute()
+    with open_cellapp(path) as source:
+        sha256, size = stream_cellapp(source)
+    return EmbeddedProject(path, sha256, size)
+
+
+def require_same_cellapp(expected):
+    actual = describe_cellapp(expected.source)
+    if actual.sha256 != expected.sha256 or actual.bytes != expected.bytes:
+        raise PackagingError('embedded project source changed during packaging')
+
+
+def verify_cellapp(binary, project):
+    """Use the actual packaged runtime's read-only verification; never mint a grant."""
+    subprocess.run([str(binary), '--verify', str(project)], check=True)
+
+
+def copy_cellapp(project, destination):
+    # Never hardlink or overwrite a file copied from the previous bundle. The
+    # exclusive new file must own its bytes before it can enter the signature.
+    with open_cellapp(project.source) as source, destination.open('xb') as output:
+        sha256, size = stream_cellapp(source, output)
+    if sha256 != project.sha256 or size != project.bytes:
+        raise PackagingError('embedded project source changed during copy')
+    require_same_cellapp(project)
+
+
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument('package', choices=APPS, nargs='?', default='cell_editor')
@@ -52,6 +144,8 @@ def parser():
     result.add_argument('--theme', choices=('dark', 'light'), default='light')
     result.add_argument('--output', type=Path, help='Parent output directory')
     result.add_argument('--bundle-id', help='Override the Bundle ID for an isolated QA app')
+    result.add_argument('--cellapp', type=Path, help='Embed a verified .cellapp in a standalone Cell app')
+    result.add_argument('--app-name', help='Embedded project app name (defaults to the .cellapp filename stem)')
     result.add_argument('--project', type=Path, help='Existing .cell directory opened by official Startup')
     result.add_argument('--access', choices=('writable', 'read-only'), help='Startup project access')
     result.add_argument('--automation-write', action='store_true',
@@ -60,9 +154,21 @@ def parser():
 
 
 def validate_options(args):
-    bundle_id = args.bundle_id or 'dev.cell.' + args.package.replace('_', '-')
+    if args.package != 'cell' and (args.cellapp is not None or args.app_name is not None):
+        raise PackagingError('--cellapp and --app-name are only supported by Cell')
+    if args.app_name is not None and args.cellapp is None:
+        raise PackagingError('--app-name requires --cellapp')
+    args.embedded_project = describe_cellapp(args.cellapp) if args.cellapp is not None else None
+    if args.embedded_project is not None:
+        args.app_name = validate_app_name(args.app_name if args.app_name is not None else args.cellapp.stem)
+        default_id = 'dev.cell.project.' + args.embedded_project.sha256[:24]
+    else:
+        default_id = 'dev.cell.' + args.package.replace('_', '-')
+    bundle_id = args.bundle_id or default_id
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle_id):
         raise PackagingError('--bundle-id must contain dot-separated ASCII identifier parts')
+    if args.package == 'cell' and (args.project is not None or args.access or args.automation_write):
+        raise PackagingError('--project, --access and --automation-write are only supported by Cell Editor')
     if args.access and args.project is None:
         raise PackagingError('--access requires --project')
     environment = {}
@@ -146,6 +252,21 @@ def verify_previous_signature(bundle):
         raise PackagingError('bundle has an invalid resource signature envelope')
     managed = ['Resources/Cell.icns', str(BUILD_METADATA.relative_to('Contents'))]
     build = json.loads((bundle / BUILD_METADATA).read_text())
+    project = bundle / EMBEDDED_PROJECT
+    if 'embedded_project' in build or project.exists():
+        record = build.get('embedded_project')
+        if (not isinstance(record, dict) or set(record) != {'relative_path', 'sha256', 'bytes'}
+                or record.get('relative_path') != str(EMBEDDED_PROJECT)
+                or not isinstance(record.get('sha256'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', record['sha256'])
+                or type(record.get('bytes')) is not int
+                or not 0 < record['bytes'] <= MAX_CELLAPP_BYTES
+                or not project.is_file() or project.is_symlink()):
+            raise PackagingError('managed embedded project or its receipt is missing or invalid')
+        actual = describe_cellapp(project)
+        if actual.sha256 != record['sha256'] or actual.bytes != record['bytes']:
+            raise PackagingError('managed embedded project differs from its signed receipt')
+        managed.append(str(EMBEDDED_PROJECT.relative_to('Contents')))
     expects_helper = 'native_function_helper' in build
     if expects_helper or (bundle / FUNCTION_MANIFEST).exists() or (bundle / FUNCTION_HELPER).exists():
         if not (bundle / FUNCTION_MANIFEST).is_file() or not (bundle / FUNCTION_HELPER).is_file():
@@ -196,6 +317,7 @@ def managed_path(relative, binary):
     return relative in {
         Path('Contents/Info.plist'), Path('Contents/MacOS') / binary,
         Path('Contents/Resources/Cell.icns'), BUILD_METADATA, FUNCTION_HELPER, FUNCTION_MANIFEST,
+        EMBEDDED_PROJECT,
     } or relative.parts[:2] == ('Contents', '_CodeSignature')
 
 
@@ -235,7 +357,8 @@ def rename_bundle(source, destination, *, swap=False):
 def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=False,
                    source_root=ROOT, signer=sign_bundle, verifier=verify_signature,
                    previous_verifier=verify_previous_signature,
-                   helper_source=None, helper_sha256=None, helper_verifier=verify_signature):
+                   helper_source=None, helper_sha256=None, helper_verifier=verify_signature,
+                   embedded_project=None, project_validator=verify_cellapp):
     """Stage all managed files; failure before publication leaves the old app intact."""
     bundle = Path(bundle).absolute()
     parent = bundle.parent
@@ -256,6 +379,12 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
             if not update:
                 raise PackagingError(f'{bundle} already exists; use --update for a managed bundle')
             old = validate_bundle(bundle, info['CFBundleIdentifier'], binary, source_root, previous_verifier)
+        if embedded_project is not None:
+            if binary != 'cell':
+                raise PackagingError('embedded projects require the Cell executable')
+            require_same_cellapp(embedded_project)
+            project_validator(binary_source, embedded_project.source)
+            require_same_cellapp(embedded_project)
         stage = Path(tempfile.mkdtemp(prefix=f'.{bundle.name}.stage-', dir=parent))
         if old is not None:
             copy_previous_bundle(bundle, stage, binary)
@@ -275,6 +404,18 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
             build = {**build, 'native_function_helper': manifest}
         shutil.copy2(binary_source, macos / binary)
         shutil.copy2(icon_source, resources / 'Cell.icns')
+        project = stage / EMBEDDED_PROJECT
+        if project.exists():
+            project.unlink()
+        build = {key: value for key, value in build.items() if key != 'embedded_project'}
+        if embedded_project is not None:
+            copy_cellapp(embedded_project, project)
+            project_validator(macos / binary, project)
+            copied = describe_cellapp(project)
+            if copied.sha256 != embedded_project.sha256 or copied.bytes != embedded_project.bytes:
+                raise PackagingError('staged embedded project changed during verification')
+            require_same_cellapp(embedded_project)
+            build['embedded_project'] = embedded_project.receipt()
         (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         build = {**build, 'schema_version': 1, 'managed_by': MANAGER,
                  'source_path': str(source_root.resolve()),
@@ -285,6 +426,12 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
         metadata = stage / BUILD_METADATA
         metadata.write_text(json.dumps(build, indent=2, ensure_ascii=False) + '\n')
         signer(stage)
+        # Updates preserve unrelated directory metadata, including the previous
+        # app root's timestamp. Publish a fresh root modification time after all
+        # nested writes so package-size observers can invalidate that aggregate.
+        # Only staging changes; verification/publication failure keeps the old app.
+        root_metadata = stage.stat()
+        os.utime(stage, ns=(root_metadata.st_atime_ns, time.time_ns()))
         checked_tree(stage)
         verifier(stage)
         if old is not None:
@@ -327,6 +474,8 @@ def main(argv=None):
         metadata = json.loads(subprocess.check_output(metadata_command, cwd=ROOT, env=cargo_environment))
         target = Path(metadata['target_directory'])
         name, binary = APPS[args.package]
+        if args.embedded_project is not None:
+            name = args.app_name
         output = args.output.expanduser() if args.output else Path('/Volumes/App/codex/cell/app-bundles')
         if output.is_symlink():
             raise PackagingError('--output must not be a symlink')
@@ -360,7 +509,8 @@ def main(argv=None):
         bundle = publish_bundle(bundle, binary_source=target / build['profile'] / binary,
                                 icon_source=ROOT / f'icons/assets/app/generated/cell-icon-app-{args.theme}.icns',
                                 info=info, build=build, update=args.update,
-                                helper_source=helper, helper_sha256=helper_sha256)
+                                helper_source=helper, helper_sha256=helper_sha256,
+                                embedded_project=args.embedded_project)
         print(bundle)
         return 0
     except (PackagingError, OSError, subprocess.CalledProcessError, ValueError) as error:

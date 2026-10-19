@@ -24,6 +24,48 @@ use winit::{
 const ROOT: NodeId = NodeId(0);
 type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
 type InitialTree = Arc<Mutex<Option<TreeUpdate>>>;
+
+/// Exactly the inputs of NodeMapping::convert_optional. No paint/lease revision
+/// stands in for a complete source tree; one previous snapshot is retained.
+struct ConversionSnapshot {
+    tree: Option<SemanticsNode>,
+    title: String,
+    scale: f64,
+}
+
+#[derive(Default)]
+struct SemanticConversionCache {
+    previous: Option<ConversionSnapshot>,
+}
+
+impl SemanticConversionCache {
+    fn convert_if_needed(
+        &mut self,
+        mapping: &mut NodeMapping,
+        tree: Option<&SemanticsNode>,
+        title: &str,
+        scale: f64,
+        force: bool,
+    ) -> Option<(HashMap<NodeId, Node>, NodeId)> {
+        let identical = self.previous.as_ref().is_some_and(|previous| {
+            previous.tree.as_ref() == tree
+                && previous.title == title
+                && previous.scale == scale
+                && scale.is_finite()
+                && scale > 0.0
+        });
+        if identical && !force {
+            return None;
+        }
+        let converted = mapping.convert_optional(tree, title, scale);
+        self.previous = Some(ConversionSnapshot {
+            tree: tree.cloned(),
+            title: title.to_owned(),
+            scale,
+        });
+        Some(converted)
+    }
+}
 #[derive(Default)]
 struct HostWake {
     proxy: Mutex<Option<EventLoopProxy<crate::HostUserEvent>>>,
@@ -74,6 +116,7 @@ pub(super) struct MacAccessibility {
     wake: Arc<HostWake>,
     active: bool,
     previous: HashMap<NodeId, Node>,
+    conversion_cache: SemanticConversionCache,
     initial_tree: InitialTree,
     // The raw NSView passed to AccessKit belongs to this retained window.
     window: Arc<Window>,
@@ -110,6 +153,7 @@ impl MacAccessibility {
             wake,
             active: false,
             previous: HashMap::new(),
+            conversion_cache: Default::default(),
             initial_tree,
             window: Arc::clone(window),
         })
@@ -127,25 +171,32 @@ impl MacAccessibility {
             events.raise();
         }
     }
-    pub fn collect_actions(&mut self, runtime: &mut eui::UiRuntime, event_count: usize) {
-        for request in std::mem::take(&mut *self.actions.lock().unwrap()) {
-            if let Some(request) = self.mapping.action(request) {
-                runtime.perform_semantics_action_after_input(request, event_count);
-            }
-        }
+    pub fn take_actions(&mut self) -> Vec<SemanticsActionRequest> {
+        std::mem::take(&mut *self.actions.lock().unwrap())
+            .into_iter()
+            .filter_map(|request| self.mapping.action(request))
+            .collect()
     }
-    pub fn publish(&mut self, scene: &eui::UiScene, changed: bool) {
+    pub fn should_publish(&self, changed: bool) -> bool {
+        changed || self.requested.load(Ordering::Acquire) || self.previous.is_empty()
+    }
+    pub fn publish(&mut self, tree: Option<&SemanticsNode>, _changed: bool) {
         let full = self.requested.swap(false, Ordering::AcqRel);
         self.active |= full;
-        if !full && !changed && !self.previous.is_empty() {
-            return;
-        }
-        let Some(tree) = scene.semantics_tree() else {
+        let title = self.window.title();
+        let scale = self.window.scale_factor();
+        let first_ready = self.initial_tree.lock().unwrap().is_none();
+        let Some((nodes, focus)) = self.conversion_cache.convert_if_needed(
+            &mut self.mapping,
+            tree,
+            &title,
+            scale,
+            full || first_ready || self.previous.is_empty(),
+        ) else {
+            // Preserve the previous converted map and prepared activation tree.
+            // Native focus notifications remain independent in observe_input.
             return;
         };
-        let (nodes, focus) =
-            self.mapping
-                .convert(&tree, &self.window.title(), self.window.scale_factor());
         let updates = nodes
             .iter()
             .filter(|(id, node)| full || self.previous.get(id) != Some(node))
@@ -160,7 +211,6 @@ impl MacAccessibility {
             tree_id: TreeId::ROOT,
             focus,
         };
-        let first_ready = self.initial_tree.lock().unwrap().is_none();
         *self.initial_tree.lock().unwrap() = Some(initial);
         if first_ready {
             log::debug!(target: "cell_host_trace", "AX prepared initial tree nodes={}", nodes.len());
@@ -202,9 +252,18 @@ impl NodeMapping {
             id
         })
     }
+    #[cfg(test)]
     fn convert(
         &mut self,
         tree: &SemanticsNode,
+        title: &str,
+        scale: f64,
+    ) -> (HashMap<NodeId, Node>, NodeId) {
+        self.convert_optional(Some(tree), title, scale)
+    }
+    fn convert_optional(
+        &mut self,
+        tree: Option<&SemanticsNode>,
         title: &str,
         scale: f64,
     ) -> (HashMap<NodeId, Node>, NodeId) {
@@ -212,11 +271,14 @@ impl NodeMapping {
         self.text_runs.clear();
         let mut nodes = HashMap::new();
         let mut focus = ROOT;
-        let child = self.node(tree, &mut nodes, &mut focus);
+        let children = tree
+            .map(|tree| self.node(tree, &mut nodes, &mut focus))
+            .into_iter()
+            .collect::<Vec<_>>();
         let mut root = Node::new(Role::Window);
         root.set_label(title);
         root.set_transform(accesskit::Affine::scale(scale));
-        root.set_children(vec![child]);
+        root.set_children(children);
         nodes.insert(ROOT, root);
         // Keep all nodes in the complete semantic tree, including scrollable offscreen nodes.
         // Removed widgets must release their mappings and reject late native actions. Platform
@@ -429,6 +491,193 @@ mod tests {
     use super::*;
     use eui::{Widget, WidgetSemantics};
     use math::{Rect, Vec2};
+
+    #[test]
+    fn complete_semantics_snapshot_reuses_conversion_only_for_identical_inputs() {
+        let mut cache = SemanticConversionCache::default();
+        let mut mapping = NodeMapping::default();
+        let original = source(WidgetId::new_v4());
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&original), "Lesson", 2.0, false)
+                .is_some()
+        );
+        let equal_snapshot = original.clone();
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&equal_snapshot), "Lesson", 2.0, false)
+                .is_none()
+        );
+        // Activation/full requests must not be swallowed by equality reuse.
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&equal_snapshot), "Lesson", 2.0, true)
+                .is_some()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&equal_snapshot), "Lesson", 2.0, false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn every_semantic_field_and_child_identity_order_invalidates_conversion() {
+        let mut original = source(WidgetId::new_v4());
+        original.children = vec![source(WidgetId::new_v4()), source(WidgetId::new_v4())];
+        let mutations: &[(&str, fn(&mut SemanticsNode))] = &[
+            ("id", |tree| tree.id = WidgetId::new_v4()),
+            ("owner", |tree| tree.owner = WidgetId::new_v4()),
+            ("clip", |tree| tree.clips_children = !tree.clips_children),
+            ("bounds", |tree| tree.bounds.max.x += 1.0),
+            ("enabled", |tree| tree.enabled = !tree.enabled),
+            ("focused", |tree| tree.focused = !tree.focused),
+            ("role", |tree| tree.semantics.role = SemanticsRole::Button),
+            ("label", |tree| {
+                tree.semantics.label = Some("Changed label".into())
+            }),
+            ("description", |tree| {
+                tree.semantics.description = Some("Changed description".into())
+            }),
+            ("value", |tree| {
+                tree.semantics.value = Some("Changed value".into())
+            }),
+            ("checked", |tree| {
+                tree.semantics.checked = Some(CheckedState::Mixed)
+            }),
+            ("selected", |tree| tree.semantics.selected = Some(true)),
+            ("expanded", |tree| tree.semantics.expanded = Some(true)),
+            ("sensitive", |tree| {
+                tree.semantics.sensitive = !tree.semantics.sensitive
+            }),
+            ("read_only", |tree| {
+                tree.semantics.read_only = !tree.semantics.read_only
+            }),
+            ("required", |tree| {
+                tree.semantics.required = !tree.semantics.required
+            }),
+            ("actions", |tree| tree.semantics.actions.clear()),
+            ("text_selection", |tree| {
+                tree.semantics.text_selection = Some((0, 1))
+            }),
+            ("child_value", |tree| {
+                tree.children[0].semantics.value = Some("Child changed".into())
+            }),
+            ("child_order", |tree| tree.children.swap(0, 1)),
+            ("child_removed", |tree| {
+                tree.children.pop();
+            }),
+            ("child_added", |tree| {
+                tree.children.push(source(WidgetId::new_v4()))
+            }),
+        ];
+        for (name, mutate) in mutations {
+            let mut cache = SemanticConversionCache::default();
+            let mut mapping = NodeMapping::default();
+            cache
+                .convert_if_needed(&mut mapping, Some(&original), "Lesson", 2.0, false)
+                .unwrap();
+            let mut changed = original.clone();
+            mutate(&mut changed);
+            assert!(
+                cache
+                    .convert_if_needed(&mut mapping, Some(&changed), "Lesson", 2.0, false)
+                    .is_some(),
+                "missed {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_scale_none_and_empty_tree_have_distinct_complete_keys() {
+        let mut cache = SemanticConversionCache::default();
+        let mut mapping = NodeMapping::default();
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Lesson", 2.0, false)
+                .is_some()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Lesson", 2.0, false)
+                .is_none()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Renamed", 2.0, false)
+                .is_some()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Renamed", 1.0, false)
+                .is_some()
+        );
+        let mut empty_group = source(WidgetId::new_v4());
+        empty_group.focused = false;
+        empty_group.semantics = WidgetSemantics::with_role(SemanticsRole::Group);
+        assert!(empty_group.children.is_empty());
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&empty_group), "Renamed", 1.0, false)
+                .is_some()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&empty_group), "Renamed", 1.0, false)
+                .is_none()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Renamed", 1.0, false)
+                .is_some()
+        );
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Renamed", 1.0, true)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn reused_snapshot_preserves_mapping_but_none_transition_retires_late_actions() {
+        let mut cache = SemanticConversionCache::default();
+        let mut mapping = NodeMapping::default();
+        let original = source(WidgetId::new_v4());
+        cache
+            .convert_if_needed(&mut mapping, Some(&original), "Lesson", 2.0, false)
+            .unwrap();
+        let old = mapping.ids[&original.id];
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, Some(&original), "Lesson", 2.0, false)
+                .is_none()
+        );
+        let focus_request = |target| ActionRequest {
+            action: Action::Focus,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: None,
+        };
+        assert!(mapping.action(focus_request(old)).is_some());
+        let (nodes, focus) = cache
+            .convert_if_needed(&mut mapping, None, "Lesson", 2.0, false)
+            .unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(focus, ROOT);
+        assert!(mapping.action(focus_request(old)).is_none());
+        assert!(
+            cache
+                .convert_if_needed(&mut mapping, None, "Lesson", 2.0, false)
+                .is_none()
+        );
+        assert!(mapping.action(focus_request(old)).is_none());
+        let replacement = source(WidgetId::new_v4());
+        cache
+            .convert_if_needed(&mut mapping, Some(&replacement), "Lesson", 2.0, false)
+            .unwrap();
+        assert_ne!(mapping.ids[&replacement.id], old);
+        assert!(mapping.action(focus_request(old)).is_none());
+    }
     #[test]
     fn initial_activation_returns_prepared_tree_and_still_wakes_host() {
         let update = TreeUpdate {
@@ -650,5 +899,28 @@ mod tests {
                 })
                 .is_none()
         );
+    }
+    #[test]
+    fn empty_embedded_surface_retires_real_actions_without_reusing_native_ids() {
+        let original = source(WidgetId::new_v4());
+        let mut mapping = NodeMapping::default();
+        mapping.convert_optional(Some(&original), "Running project", 2.0);
+        let old = mapping.id(original.id);
+        let (empty, focus) = mapping.convert_optional(None, "Stopped", 2.0);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(focus, ROOT);
+        assert!(
+            mapping
+                .action(ActionRequest {
+                    action: Action::Click,
+                    target_tree: TreeId::ROOT,
+                    target_node: old,
+                    data: None
+                })
+                .is_none()
+        );
+        let replacement = source(WidgetId::new_v4());
+        mapping.convert_optional(Some(&replacement), "Next project", 2.0);
+        assert_ne!(mapping.id(replacement.id), old);
     }
 }

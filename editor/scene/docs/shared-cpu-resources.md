@@ -1,6 +1,6 @@
 # 共享 CPU 资源
 
-[`editor_resources::resource_cache::ResourceCache`](../../resources/src/resource_cache.rs)
+[`editor_resources::resource_cache::ResourceCache`](../../../resources/src/resource_cache.rs)
 是宿主注入的共享服务；`ProjectController` 把同一 Arc 交给 Scene、Model、Material、Effect 与缩略图读取器。
 `load_with_cache` 仍先经 ProjectSession 授权完整descriptor/manifest、冻结精确引用，准备后再次核对根与版本。
 命中缓存不授予访问权限，也不掩盖调用方传入的污染previous块。

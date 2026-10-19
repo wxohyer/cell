@@ -1,0 +1,28 @@
+[package]
+name = "cell_publish"
+version = "0.1.0"
+edition = "2024"
+description = "Immutable Cell authoring compilation and runtime publication"
+readme = "README.md"
+
+[dependencies]
+blueprint = { path = "../blueprint" }
+blueprint_definition = { workspace = true }
+blueprint_compiler = { workspace = true }
+blueprint_editor = { path = "../editor/blueprint" }
+blueprint_program_codec = { workspace = true }
+ui_editor = { path = "../editor/ui" }
+scene_editor = { path = "../editor/scene" }
+cell_3d = { path = "../three_d" }
+cell_ui = { workspace = true }
+cell_ui_eui = { workspace = true }
+cell_project = { workspace = true }
+cell_storage = { workspace = true }
+cell_id = { workspace = true }
+cell_release = { workspace = true }
+cell_resources = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+cell_blueprint_function_wasm = { workspace = true }
+db = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

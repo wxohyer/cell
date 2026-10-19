@@ -1,5 +1,6 @@
 # M5B 正式路由、profile 与格式范围
 
+> 2026-10-18 路径维护：共享函数执行实现已迁入 Player，源码链接转向当前同职责位置；本页历史基线和验收结论保持原记录。
 状态：draft，`phase_commit: null`。完整 SHA256 与逐来源对比见 [source-identity.json](source-identity.json)。这里只核对 M5B route 与其已有支撑，不纳入 D4B Inspector、性能 probe、Project SavedOnly 实现或其它并行改动。原 full-run source record 保留其真实完整内容，其中附带的其它路径不变成本阶段修改清单。
 
 ## 正式菜单到已有文件保存器
@@ -24,7 +25,7 @@
 
 ## 精确 product profile predicate
 
-[application_runtime_host.rs](../../../app/cell_editor/src/application_runtime_host.rs) 提供组合根入口 `supports_function_release_profile`，直接委托 [function_tasks.rs](../../../app/cell_editor/src/application_runtime_host/function_tasks.rs) 的 `supports_release_profile`。代码对 `LibraryTarget::Native | LibraryTarget::Web` 使用 `matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)`；静态 publisher 与实际 dispatch 都调用同一个函数。
+[application_runtime_host.rs](../../../app/cell_editor/src/application_runtime_host.rs) 提供组合根入口 `supports_function_release_profile`，直接委托 [function_tasks.rs](../../../player/src/application_runtime_host/function_tasks.rs) 的 `supports_release_profile`。代码对 `LibraryTarget::Native | LibraryTarget::Web` 使用 `matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)`；静态 publisher 与实际 dispatch 都调用同一个函数。
 
 [section.rs](../../../blueprint_function_wasm/src/section.rs) 的常量来自 [Definition 常量](../../../blueprint_definition/src/function_library.rs)：
 

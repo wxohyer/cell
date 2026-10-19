@@ -8,6 +8,8 @@ description = "UI-neutral Cell UI document model and project adapter"
 memory-first-authoring = ["blueprint_editor/memory-first-authoring", "cell_project/memory-first-authoring"]
 
 [dependencies]
+cell_ui_eui = { workspace = true }
+cell_ui = { workspace = true }
 cell_id = { workspace = true, features = ["system-generator"] }
 blueprint_definition = { workspace = true }
 blueprint_editor = { workspace = true }

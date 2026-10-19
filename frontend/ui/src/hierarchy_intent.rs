@@ -1,5 +1,7 @@
 //! UI hierarchy drops resolved against an immutable author layout document.
 use editor_ui_shared::hierarchy_intent::HierarchyPlacement;
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 use ui_editor::{UiNodeId, layout_document::LayoutDocument};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +71,7 @@ mod tests {
                 doc.root,
                 0,
                 UiLayoutNode::new("Button"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -79,7 +81,7 @@ mod tests {
                 doc.root,
                 1,
                 UiLayoutNode::new("Button"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -89,7 +91,7 @@ mod tests {
                 doc.root,
                 2,
                 UiLayoutNode::new("Button"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )
@@ -99,7 +101,7 @@ mod tests {
                 doc.root,
                 3,
                 UiLayoutNode::new("VBox"),
-                AnchorSlot::default().into(),
+                AnchorSlot::default().into_stored(),
                 &registry,
                 LayoutBudget::default(),
             )

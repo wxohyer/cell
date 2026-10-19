@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
 #[test]
@@ -17,7 +19,7 @@ fn current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache
         doc.root,
         0,
         label,
-        eui::layout::OverlaySlot::default().into(),
+        eui::layout::OverlaySlot::default().into_stored(),
         &registry,
         budget,
     )
@@ -37,7 +39,7 @@ fn current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache
         doc.root,
         1,
         resource,
-        eui::layout::OverlaySlot::default().into(),
+        eui::layout::OverlaySlot::default().into_stored(),
         &registry,
         budget,
     )
@@ -119,7 +121,7 @@ fn copied_resource_instance_uses_complete_exact_pin_map_and_preserves_external_s
         doc.root,
         0,
         node,
-        eui::layout::OverlaySlot::default().into(),
+        eui::layout::OverlaySlot::default().into_stored(),
         &registry,
         budget,
     )
@@ -279,7 +281,7 @@ fn constructor_struct_copy_uses_library_declaration_namespace_not_ui_endpoint() 
         doc.root,
         0,
         node,
-        eui::layout::OverlaySlot::default().into(),
+        eui::layout::OverlaySlot::default().into_stored(),
         &registry,
         LayoutBudget::default(),
     )

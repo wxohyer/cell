@@ -1,6 +1,8 @@
 //! Typed, read-only UI Inspector projection from the one author document.
 //! Widget IDs, focus and edit leases belong to the mounted frontend view.
 use std::collections::BTreeSet;
+#[allow(unused_imports)]
+use ui_editor::layout_document::EuiSlotExt;
 
 use ui_editor::{
     UiNodeId,
@@ -695,7 +697,7 @@ mod tests {
     #[test]
     fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
         use super::*;
-        let mut slot = StoredSlot::from(eui::layout::AnchorSlot::default());
+        let mut slot = StoredSlot::from_eui(eui::layout::AnchorSlot::default());
         assert_eq!(anchor_preset_name(slot), "左上");
         if let StoredSlot::Anchor { x, y, .. } = &mut slot {
             *x = StoredAnchorAxis::Point {

@@ -51,16 +51,18 @@ fn fixture() -> (
     });
     let resource = frozen_reference(&frozen, asset, None).unwrap();
     let input = Arc::new(PreparedRunInput {
+        compiled: cell_publish::compile::CompiledRunInput {
+            library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
+            frozen,
+            entry: RunEntryKind::Ui,
+            programs: Default::default(),
+            binding_plans: Default::default(),
+            resources: vec![resource],
+            compiler_fingerprint: fingerprint,
+        },
         function_libraries: Arc::default(),
         sync_functions: Default::default(),
-        library_catalog: Arc::new(crate::builtin_function_libraries::catalog().to_vec()),
         trial_graph: None,
-        frozen,
-        entry: RunEntryKind::Ui,
-        programs: Default::default(),
-        binding_plans: Default::default(),
-        resources: vec![resource],
-        compiler_fingerprint: fingerprint,
         scenes: Default::default(),
     });
     let mut host = RuntimeUiHost::new(
@@ -119,7 +121,7 @@ fn extraction_is_fifo_once_and_create_does_not_install_or_attach_source() {
             BTreeMap::from([("resource".into(), Value::Resource(resource))]),
         )
         .unwrap();
-    assert!(host.ui.is_empty());
+    assert!(host.instance_count() == 0);
     let plans = host.take_plans(&session);
     assert_eq!(plans.len(), 2);
     let RuntimeUiPlan::Create(a) = &plans[0] else {
@@ -133,7 +135,7 @@ fn extraction_is_fifo_once_and_create_does_not_install_or_attach_source() {
     assert_eq!(a.resource, resource);
     assert_eq!(a.key, host.input.frozen.root);
     assert!(a.overrides.is_empty());
-    assert!(host.ui.is_empty());
+    assert!(host.instance_count() == 0);
     assert!(host.take_plans(&session).is_empty());
 }
 #[test]
@@ -147,12 +149,8 @@ fn paused_close_only_drain_preserves_waiting_create_fifo() {
             BTreeMap::from([("resource".into(), Value::Resource(resource))]),
         )
         .unwrap();
-    host.enqueue(Pending::Close(RuntimeUiClosePlan {
-        scope,
-        call: call(scope),
-        owner: scope.owner,
-    }))
-    .unwrap();
+    host.inject_pending_close(scope, call(scope), scope.owner)
+        .unwrap();
     let second = host
         .begin_task(
             &scope,
@@ -191,23 +189,39 @@ fn composite_mount_context_preserves_reservation_and_rejects_retired_generation(
         generation,
     };
     host.begin_mount_plan(&plan).unwrap();
-    assert_eq!(host.mount_target, Some((owner, "right".into())));
+    assert_eq!(host.active_mount_target(), Some((owner, "right".into())));
     host.end_mount_plan();
-    assert_eq!(host.mount_target, None);
-    assert_eq!(host.regions["right"].reserved, Some(owner));
+    assert_eq!(host.active_mount_target(), None);
+    assert_eq!(
+        host.observe_regions(owner.run)
+            .unwrap()
+            .iter()
+            .find(|r| r.name == "right")
+            .unwrap()
+            .reserved,
+        Some(owner)
+    );
     host.set_region_size("right", Vec2::new(800., 600.))
         .unwrap();
     assert!(host.begin_mount_plan(&plan).is_err());
-    assert_eq!(host.mount_target, None);
+    assert_eq!(host.active_mount_target(), None);
     session.destroy_owner(owner, &mut host).unwrap();
-    assert_eq!(host.regions["right"].reserved, None);
+    assert_eq!(
+        host.observe_regions(owner.run)
+            .unwrap()
+            .iter()
+            .find(|r| r.name == "right")
+            .unwrap()
+            .reserved,
+        None
+    );
 }
 
 #[test]
 fn region_observation_tracks_real_empty_reserved_mounted_and_retired_table() {
     let (mut host, mut session, scope, resource) = fixture();
     let initial = host.observe_regions(scope.run).unwrap();
-    assert_eq!(initial.len(), host.regions.len());
+    assert_eq!(initial.len(), 3);
     assert!(host.renderables().is_empty());
     assert!(initial.iter().all(|region| region.run == scope.run
         && region.available

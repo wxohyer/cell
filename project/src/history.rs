@@ -344,7 +344,7 @@ where
         Ok(session)
     }
 
-    async fn authoritative_receipt(
+    pub(crate) async fn authoritative_receipt(
         &self,
         candidate: Option<(&ProjectResourceState, ProjectRevision)>,
     ) -> Result<
@@ -418,6 +418,11 @@ where
 
     pub fn state(&self) -> &ProjectResourceState {
         &self.state
+    }
+
+    /// Last published resource metadata. Accepted author changes remain separate.
+    pub(crate) fn saved_publication_state(&self) -> &ProjectResourceState {
+        self.published_state.as_ref().unwrap_or(&self.state)
     }
 
     pub fn storage(&self) -> &S {

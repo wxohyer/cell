@@ -99,6 +99,15 @@ pub(super) fn dispatch_pointer_event_on_path(
     modifiers: UiModifiers,
     frame: &mut UiFrame,
 ) {
+    crate::input_diagnostics::emit(
+        "pointer_target",
+        format_args!(
+            "kind={kind:?} button={button:?} position={:?} target={:?} path_depth={}",
+            pointer.position,
+            path.last(),
+            path.len()
+        ),
+    );
     let Some(&target) = path.last() else {
         // A disabled surface in an opted-in local layer blocks the gesture
         // without delivering capture/bubble events to a camera ancestor.
@@ -521,6 +530,17 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
 }
 
 pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId) {
+    if crate::input_diagnostics::enabled() {
+        for action in output.actions.iter().take(64) {
+            crate::input_diagnostics::emit(
+                "widget_action",
+                format_args!(
+                    "owner={owner:?} source={:?} kind={:?} sensitive={}",
+                    action.source, action.kind, action.sensitive
+                ),
+            );
+        }
+    }
     frame.clipboard_intents.extend(output.clipboard_intents);
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {

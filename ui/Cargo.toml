@@ -1,0 +1,11 @@
+[package]
+name = "cell_ui"
+version = "0.1.0"
+edition = "2024"
+description = "Platform-neutral Cell UI identities, document values and runtime data"
+
+[dependencies]
+cell_id = { workspace = true, features = ["system-generator"] }
+blueprint_definition = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -45,7 +45,7 @@
 | 基线中的 EditorToolbar 是 app 私有通用包装（现已下沉到 [EditToolbar](../../eui_components/src/edit_toolbar.rs)，旧转发文件已删除）；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
 | [BuildOutput](../../eui/src/declarative/builder.rs) 保留 ID/命令/绑定；根 DeclarativeUi 不自动接收动态子模板命令，主题 prepare/apply 当前为 crate 内部 API | 做一次共用模板实例挂载；EUI 仅补通用最小接入 API，保留焦点和 Widget 身份 |
 | [缩略图控制器](../../app/cell_editor/src/project_controller/asset_thumbnails.rs) 当前只有 16 MiB/128 项内存缓存；[请求键](../../frontend/asset_preview/src/asset_thumbnail.rs) 含全局 ProjectRevision，默认输出 192×192 | 新增派生文件缓存；分开内容键与授权/请求键，取消无关项目修订造成的整批失效 |
-| [ResourceCache](../../editor/resources/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
+| [ResourceCache](../../resources/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
 | [DeviceResources](../../render/src/core/device_resources.rs)、[静态辅助池](../../render/src/three_d/auxiliary.rs) 已共享几何、纹理、采样器、部分 pipeline/layout/studio；[material_key](../../render/src/three_d/shared_resources.rs) 仍分配 serial | 保留现有 GPU 基础，逐步补不可变材质 uniform/bind group 共池；不笼统宣称 GPU 已全量共享 |
 | Model/Material 文档 inactive 时释放预览资源，Scene 已有按文档缓存 | 统一“隐藏暂停、打开保留租约、关闭退租”的规则，并保留内存压力下明确降级 |
 | Prefab 只读预览没有实际文档分支；已有 Prefab Project Adapter 属于作者能力 | Prefab 预览单独补齐；预览归 `asset_preview`，Definition 编辑归 Scene 前端 |

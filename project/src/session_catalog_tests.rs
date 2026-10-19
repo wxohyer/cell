@@ -1,4 +1,5 @@
 use super::*;
+use crate::ProjectEntryRef;
 use cell_id::SequenceIdGenerator;
 use cell_permission::{Effect, PolicyRule, SubjectSelector};
 use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
@@ -666,5 +667,187 @@ fn unsupported_versions_and_revoked_checkpoint_fail_without_losing_author_or_all
         assert_eq!(f.session.edit_cursor(), cursor);
         let mut ids = f.session.ids.clone();
         assert_eq!(ids.generate::<crate::ProjectCommandId>(), next);
+    });
+}
+
+#[test]
+fn saved_publication_metadata_and_deleted_blob_stay_on_the_published_root_until_save() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.accept(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(f.asset),
+        })
+        .await;
+        f.save().await;
+        let project = f.session.state.catalog.project_id;
+        let expected = f.session.revision();
+        let baseline = f
+            .session
+            .saved_publication_snapshot(&f.principal, project, expected)
+            .await
+            .unwrap();
+        let saved_asset = baseline.catalog.assets[&f.asset].clone();
+        let head = f.head();
+        f.accept(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(f.other),
+        })
+        .await;
+        f.accept(ProjectCommand::RenameEntry {
+            target: ProjectEntryRef::Asset { id: f.asset },
+            name: "Unsaved.bin".into(),
+        })
+        .await;
+        f.accept(ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project { id: project },
+            name: "Unsaved".into(),
+        })
+        .await;
+        f.accept(ProjectCommand::MoveEntries {
+            targets: vec![ProjectEntryRef::Asset { id: f.asset }],
+            destination: ProjectEntryRef::Folder {
+                path: AssetPath::new("Unsaved").unwrap(),
+            },
+        })
+        .await;
+        f.accept(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Folder {
+                path: AssetPath::new("Unsaved").unwrap(),
+            },
+            name: "Created.bin".into(),
+            kind: AssetKind::Binary,
+        })
+        .await;
+        f.accept(ProjectCommand::DeleteEntries {
+            targets: vec![ProjectEntryRef::Asset { id: f.asset }],
+        })
+        .await;
+        let state = f.session.state.clone();
+        let history = f.session.history_state();
+        let cursor = f.session.edit_cursor();
+        let frozen = f
+            .session
+            .saved_publication_snapshot(&f.principal, project, expected)
+            .await
+            .unwrap();
+        assert_eq!(frozen.catalog, baseline.catalog);
+        assert_eq!(frozen.entrypoints, baseline.entrypoints);
+        assert_eq!(frozen.entrypoints["main"], f.asset);
+        let request = crate::ProjectResourceBlobRequest {
+            project,
+            asset: f.asset,
+            revision: saved_asset.current_revision.unwrap(),
+            role: "content".into(),
+            max_bytes: 1024,
+            expected_project_revision: Some(expected),
+        };
+        assert_eq!(
+            f.session
+                .read_saved_publication_blob(&f.principal, &request, &OperationContext::default())
+                .await
+                .unwrap()
+                .bytes,
+            b"0"
+        );
+        assert!(
+            f.session
+                .read_resource_blob(&f.principal, &request, &OperationContext::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(f.session.state, state);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.session.edit_cursor(), cursor);
+        assert_eq!(f.head(), head);
+        f.save().await;
+        let saved = f
+            .session
+            .saved_publication_snapshot(&f.principal, project, f.session.revision())
+            .await
+            .unwrap();
+        assert_eq!(saved.entrypoints["main"], f.other);
+        assert!(!saved.catalog.assets.contains_key(&f.asset));
+        assert!(
+            saved
+                .catalog
+                .assets
+                .values()
+                .any(|asset| asset.path.as_str() == "Unsaved/Created.bin")
+        );
+        assert!(
+            f.session
+                .saved_publication_snapshot(&f.principal, project, expected)
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn saved_publication_uses_current_asset_permission_and_preserves_cancellation() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.accept(ProjectCommand::RenameEntry {
+            target: ProjectEntryRef::Asset { id: f.asset },
+            name: "Unsaved.bin".into(),
+        })
+        .await;
+        let snapshot = f
+            .session
+            .saved_publication_snapshot(
+                &f.principal,
+                f.session.state.catalog.project_id,
+                f.session.revision(),
+            )
+            .await
+            .unwrap();
+        let request = crate::ProjectResourceBlobRequest {
+            project: snapshot.catalog.project_id,
+            asset: f.asset,
+            revision: snapshot.catalog.assets[&f.asset].current_revision.unwrap(),
+            role: "content".into(),
+            max_bytes: 1024,
+            expected_project_revision: Some(f.session.revision()),
+        };
+        assert!(
+            f.session
+                .read_saved_publication_blob(&f.principal, &request, &OperationContext::default())
+                .await
+                .is_ok()
+        );
+        // Simulate the trusted authority receiving a current permission revocation;
+        // the preserved Published catalog still contains the original Allow.
+        f.session
+            .state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&f.session.state.catalog, f.asset).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        let error = f
+            .session
+            .read_saved_publication_blob(&f.principal, &request, &OperationContext::default())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            crate::ProjectSessionErrorCode::PermissionDenied
+        );
+        let cancelled = OperationContext::default();
+        cancelled.cancellation.cancel();
+        assert_eq!(
+            f.session
+                .read_saved_publication_blob(&f.principal, &request, &cancelled)
+                .await
+                .unwrap_err()
+                .code(),
+            crate::ProjectSessionErrorCode::Cancelled
+        );
     });
 }

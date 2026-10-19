@@ -128,6 +128,22 @@ impl AssetThumbnailState {
             || self.coordinator.next_candidate().is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn io_pending_for_test(&self) -> bool {
+        self.read_in_flight() || self.cache_writes.is_pending() || self.write_queue.has_work()
+    }
+
+    #[cfg(test)]
+    pub(super) fn presentation_only_pending_for_test(&self) -> bool {
+        let metadata_pending = self.coordinator.scope().is_none()
+            && !self.coordinator.raw_interest().is_empty()
+            && self
+                .coordinator
+                .interest_context()
+                .is_some_and(|context| context.project.is_some() && context.revision.is_some());
+        !self.io_pending_for_test() && !metadata_pending && self.needs_background_poll()
+    }
+
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
             || (self.coordinator.scope().is_none()

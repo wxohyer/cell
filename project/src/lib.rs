@@ -164,7 +164,9 @@ pub use resource_operation::{
     ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
     ProjectResourceTombstone, ProjectWorkingCopy,
 };
-pub use resource_read::{ProjectResourceBlob, ProjectResourceBlobRequest};
+pub use resource_read::{
+    ProjectResourceBlob, ProjectResourceBlobRequest, ProjectSavedPublicationSnapshot,
+};
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session_port::{
     ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,

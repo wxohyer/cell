@@ -96,6 +96,22 @@ impl UiRuntime {
         Ok(ticket)
     }
 
+    /// Retire unpublished interaction; accepted author Commands are not owned here.
+    pub fn retire_display_input(&mut self) {
+        for transaction in self.events.drain(..) {
+            if let Some(action) = transaction.accessibility {
+                action.reject(crate::SemanticsRejection::TargetUnavailable);
+            }
+        }
+        for (_, action) in self.platform_actions.drain(..) {
+            action.reject(crate::SemanticsRejection::TargetUnavailable);
+        }
+        self.pointer_position = None;
+        self.pointer_down = false;
+        self.delta_seconds = 0.0;
+        self.scene.retire_display_input();
+    }
+
     /// 访问场景以读取布局或层级信息。
     pub fn scene(&self) -> &UiScene {
         &self.scene
@@ -379,6 +395,25 @@ impl UiRuntime {
     }
 }
 
+/// Converts one canonical Input event using the exact same semantic mapping as
+/// `UiRuntime::update_with_input`. This adapter exposes no Widget identities,
+/// accessibility grants or platform key codes. Application commands return None.
+pub fn canonical_input_event(event: &UiInputEvent) -> Option<(UiInput, Vec<UiEventKind>)> {
+    let transaction = transaction_from_event(event)?;
+    let mut events = transaction.semantic.unwrap_or_default();
+    match transaction.focus {
+        Some(UiFocusRequest::Next) => {
+            events.push(UiEventKind::FocusNavigation(input::UiFocusNavigation::Next))
+        }
+        Some(UiFocusRequest::Previous) => events.push(UiEventKind::FocusNavigation(
+            input::UiFocusNavigation::Previous,
+        )),
+        Some(UiFocusRequest::Widget(_)) => return None,
+        None => {}
+    }
+    Some((transaction.input, events))
+}
+
 fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
     let mut input = UiInput {
         pointer: event.pointer_position.map(|position| PointerState {
@@ -492,6 +527,49 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
 mod tests {
     use super::*;
     use crate::widgets::{Panel, Text, TextInput, TextStyle};
+
+    #[test]
+    fn canonical_adapter_preserves_ime_navigation_and_omits_application_commands() {
+        let event = |kind| UiInputEvent {
+            kind,
+            pointer_position: Some(Vec2::new(4., 8.)),
+            pointer_down: true,
+            secondary_pointer_down: false,
+            modifiers: UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        let (pointer, ime) =
+            canonical_input_event(&event(UiInputEventKind::Ime(input::UiImePreedit {
+                text: "拼音".into(),
+                cursor: Some((0, 6)),
+            })))
+            .unwrap();
+        assert!(pointer.pointer.unwrap().pressed);
+        assert!(
+            matches!(&ime[..], [UiEventKind::Ime(value)] if value.preedit == "拼音" && value.cursor == Some((0,6)))
+        );
+        let (_, navigation) = canonical_input_event(&event(UiInputEventKind::Key {
+            key: UiInputKey::Tab,
+            pressed: true,
+            repeat: false,
+        }))
+        .unwrap();
+        assert!(matches!(
+            &navigation[..],
+            [UiEventKind::FocusNavigation(
+                input::UiFocusNavigation::Previous
+            )]
+        ));
+        assert!(
+            canonical_input_event(&event(UiInputEventKind::Command {
+                command: UiInputCommand::Undo,
+                text: None
+            }))
+            .is_none()
+        );
+    }
 
     #[test]
     fn update_resets_transient_flags() {

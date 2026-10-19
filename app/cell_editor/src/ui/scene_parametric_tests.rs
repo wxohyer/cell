@@ -639,3 +639,497 @@ fn parametric_dimension_gizmo_updates_draft_and_confirms_one_command() {
         original
     );
 }
+
+/// A display fault cannot own or cancel an already confirmed Project command.
+/// The default memory-first edit is AcceptedInSession; durable publication is
+/// separately proved by consumption of real SaveAll work and immutable saved bytes.
+#[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[test]
+fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_content_frames() {
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        ProjectAuthorDocumentRequest, ProjectChange, ProjectCommand, ProjectRevision,
+        ProjectSavedAuthorDocumentRequest,
+    };
+    use cell_storage::OperationContext;
+    use eui_winit::EuiApplication;
+    use std::time::{Duration, Instant};
+
+    // This is deliberately not the Scene settle/update helper: once the display
+    // fails, only the production non-presenting Host service may consume work.
+    fn service_until(app: &mut CellEditor, ready: impl Fn(&CellEditor) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            EuiApplication::service_host_work(app);
+            if ready(app) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "font-fault service did not finish: pending={}, author={}, publication={}, scene={}",
+                app.project_controller.has_pending_operation(),
+                app.project_controller.has_pending_author_operation(),
+                app.project_controller.has_pending_publication(),
+                app.project_controller.scene_status(),
+            );
+            std::thread::yield_now();
+        }
+    }
+    fn local_idle(app: &CellEditor) -> bool {
+        !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.has_pending_publication()
+    }
+    fn actual_font_fault(app: &mut CellEditor) {
+        // Use the same shared runtime atlas and real checked capacity failure.
+        // No fake Project receipt, production debug API, or GPU is involved.
+        let shared = app.declarative.runtime().font_atlas();
+        let error = {
+            let mut atlas = shared.borrow_mut();
+            atlas.set_scale_factor(1.0);
+            let size = atlas.limits().max_dimension as f32 + 1.0;
+            let failed = atlas.layout_text("A", size, Vec2::ZERO, None);
+            assert_eq!(failed.error(), Some(eui::FontLoadError::AtlasCapacity));
+            atlas
+                .take_error()
+                .expect("real failed layout must latch its error")
+        };
+        assert_eq!(error, eui::FontLoadError::AtlasCapacity);
+        // These are the production Host's local display-retirement and app hook.
+        // Host OS input/AX/menu delivery itself belongs to the separate Host/GUI tests.
+        app.declarative.runtime_mut().retire_display_input();
+        EuiApplication::ui_preparation_failed(app, error);
+        assert!(app.application_run_ui.status.contains("字体准备失败"));
+    }
+
+    let mut f = Fixture::new("FontFaultLateSessionSave");
+    let component = create(&mut f.app, SceneCreateKind::Cube);
+    let baseline = f.app.project_controller.save_project();
+    settle(&mut f.app, Some(baseline));
+    // Keep the existing autosave scheduler out of the explicit save assertion;
+    // this established test hook does not block recovery I/O or formal SaveAll.
+    f.app
+        .project_controller
+        .hold_background_publication_for_test(true);
+    let scene = f.app.project_controller.active_scene_asset().unwrap();
+    let session = f.app.project_controller.automation_session().unwrap();
+    let project = session.manifest().project_id;
+    let cursor_before = session.edit_cursor().unwrap();
+    let history_before = session.history_state().unwrap();
+    let revision_before = revision(&f.app);
+    let published_before = session.current_explorer_snapshot().unwrap().generation;
+    assert!(
+        session
+            .session_is_fully_published(project, cursor_before)
+            .unwrap()
+    );
+    let length = f
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-geometry-length")
+        .unwrap();
+
+    // Confirm once through the existing action -> Draft -> Project Command path.
+    // The real first-writer barrier delays execution, not an invented success.
+    let release = f.app.project_controller.pause_writer_for_test();
+    queue_frame(
+        &mut f.app,
+        &Default::default(),
+        vec![
+            UiAction::new(length, UiActionKind::EditStarted),
+            UiAction::new(length, UiActionKind::ValueChanged).with_value(UiActionValue::Number(8.)),
+            UiAction::new(length, UiActionKind::EditConfirmed),
+        ],
+    );
+    assert!(f.app.project_controller.has_pending_author_operation());
+    assert!(f.app.scene_parameter_draft.is_none());
+    assert_eq!(session.edit_cursor().unwrap(), cursor_before);
+    let submitted_preview = f.app.editor_documents.active_scene_parameter_preview();
+    assert!(submitted_preview.is_some());
+    // A late BeginEdit is refused while the real author writer is pending. Its
+    // blocked flag is no ownership proof for the already submitted preview.
+    assert!(
+        f.app
+            .scene_parameter_action(&UiAction::new(length, UiActionKind::EditStarted))
+    );
+    assert!(f.app.scene_parameter_blocked);
+    assert!(f.app.scene_parameter_draft.is_none());
+    assert_eq!(
+        f.app.editor_documents.active_scene_parameter_preview(),
+        submitted_preview
+    );
+    actual_font_fault(&mut f.app);
+    assert_eq!(
+        f.app.editor_documents.active_scene_parameter_preview(),
+        submitted_preview
+    );
+    assert!(!EuiApplication::can_close_host_window(&mut f.app));
+    assert!(f.app.project_controller.has_pending_author_operation());
+    assert_eq!(session.history_state().unwrap(), history_before);
+    release.send(()).unwrap();
+    service_until(&mut f.app, |app| {
+        local_idle(app)
+            && app
+                .project_controller
+                .scene_snapshot()
+                .is_some_and(|snapshot| snapshot.author_revision == revision_before + 1)
+            && session.author_cursor().is_ok()
+    });
+    let accepted = session.edit_cursor().unwrap();
+    assert_eq!(accepted.session, cursor_before.session);
+    assert_eq!(accepted.seq, cursor_before.seq + 1);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        history_before.undo_len + 1
+    );
+    let accepted_history = session.history_state().unwrap();
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published_before
+    );
+    assert!(
+        !session
+            .session_is_fully_published(project, accepted)
+            .unwrap()
+    );
+    let expected = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    assert!(
+        matches!(&expected.components[&component].kind, SceneComponentKind::CubeMesh(mesh) if mesh.length == 8.)
+    );
+    let author = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project,
+            asset: scene,
+            expected_project_revision: ProjectRevision::new(published_before),
+            max_bytes: 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+
+    // SessionSave has its own queue; pause_writer_for_test does NOT pause it.
+    // Enqueue once through the native menu's unique ProjectController delegate and
+    // deliver the completed receipt only
+    // after the display fault. The cfg(test) native menu shim itself would drain
+    // poll_async before returning, so its actual click is a separate GUI gate.
+    // This proves late consumption, not wall-clock order
+    // of the underlying storage commit relative to the second font-fault call.
+    let saving = f.app.project_controller.save_project();
+    assert!(saving.error_code.is_none(), "{saving:?}");
+    f.app.apply_project_outcome(saving);
+    assert!(f.app.project_controller.has_pending_publication());
+    actual_font_fault(&mut f.app);
+    service_until(&mut f.app, |app| {
+        local_idle(app)
+            && session
+                .session_is_fully_published(project, accepted)
+                .is_ok_and(|saved| saved)
+    });
+    let published = session.current_explorer_snapshot().unwrap().generation;
+    assert!(published > published_before);
+    assert_eq!(session.edit_cursor().unwrap(), accepted);
+    // Explicit SaveAll uses the canonical Checkpoint history policy: it adds
+    // one reversible UndoSave, independently of the one accepted domain edit.
+    let saved_history = session.history_state().unwrap();
+    assert_eq!(saved_history.undo_len, accepted_history.undo_len + 1);
+    assert_eq!(saved_history.redo_len, accepted_history.redo_len);
+    let saved_author = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project,
+            asset: scene,
+            expected_project_revision: ProjectRevision::new(published),
+            max_bytes: 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    assert!(!saved_author.document.dirty);
+    assert_eq!(saved_author.document.bytes, author.document.bytes);
+    // Review the actual top history entry without applying it. A second author
+    // edit would expose a Semantic change, whereas UndoSave only restores the
+    // previous saved revision and the same accepted body as dirty.
+    let undo_save = pollster::block_on(session.prepare_session_edit(
+        cell_id::SystemIdGenerator.generate(),
+        ProjectCommand::Undo,
+        "只读审阅字体故障后的保存历史".into(),
+        ProjectRevision::new(published),
+        accepted,
+    ))
+    .unwrap();
+    assert_eq!(
+        undo_save.preview().changes,
+        vec![
+            ProjectChange::AssetRevisionChanged {
+                asset: scene,
+                before: saved_author.saved_revision,
+                after: author.saved_revision,
+            },
+            ProjectChange::WorkingCopyChanged {
+                asset: scene,
+                dirty: true,
+            },
+        ]
+    );
+    drop(undo_save);
+    let saved = pollster::block_on(
+        session.read_saved_author_document(
+            ProjectSavedAuthorDocumentRequest {
+                project,
+                asset: scene,
+                revision: saved_author
+                    .saved_revision
+                    .expect("real save must publish an immutable asset revision"),
+                expected_project_revision: ProjectRevision::new(published),
+                max_bytes: 1024 * 1024,
+            },
+            OperationContext::default(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(saved.bytes.as_slice(), author.document.bytes.as_slice());
+
+    // Repeated service is observation, not a retry of either command.
+    for _ in 0..8 {
+        EuiApplication::service_host_work(&mut f.app);
+    }
+    assert_eq!(session.edit_cursor().unwrap(), accepted);
+    assert_eq!(session.history_state().unwrap(), saved_history);
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published
+    );
+    assert!(EuiApplication::can_close_host_window(&mut f.app));
+    drop(session);
+    let closed = f.app.project_controller.close_project();
+    assert!(closed.error_code.is_none(), "{closed:?}");
+    f.app.apply_project_outcome(closed);
+    service_until(&mut f.app, |app| {
+        local_idle(app) && app.project_controller.current_project_id().is_none()
+    });
+    let opened = f
+        .app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            f._temporary
+                .path()
+                .join("FontFaultLateSessionSave.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    f.app.apply_project_outcome(opened);
+    service_until(&mut f.app, |app| {
+        local_idle(app) && app.project_controller.current_project_id() == Some(project)
+    });
+    let opened = f.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    f.app.apply_project_outcome(opened);
+    service_until(&mut f.app, |app| {
+        local_idle(app)
+            && app
+                .project_controller
+                .scene_snapshot()
+                .is_some_and(|snapshot| snapshot.scene_asset == scene && snapshot.scene == expected)
+    });
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        expected
+    );
+    assert!(EuiApplication::can_close_host_window(&mut f.app));
+}
+
+#[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[test]
+fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
+    use super::super::font_failure_tests::session_read;
+    use eui_winit::EuiApplication;
+    let mut f = Fixture::new("FontFaultUnconfirmedParameter");
+    let component = create(&mut f.app, SceneCreateKind::Cube);
+    f.app
+        .project_controller
+        .hold_background_publication_for_test(true);
+    let session = f.app.project_controller.automation_session().unwrap();
+    let before = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    let cursor = session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor());
+    let history = session_read(&mut f.app, "Scene history", || session.history_state());
+    let head = session_read(&mut f.app, "Scene published Head", || {
+        session.current_explorer_snapshot()
+    })
+    .generation;
+    let length = f
+        .app
+        .scene_ui
+        .component_control_id(component, "scene-geometry-length")
+        .unwrap();
+    fn frame(app: &mut CellEditor, input: &mut UiInputCollector) -> Vec<UiAction> {
+        let mut normalized = input::InputManager::new().next_frame_with_delta(0.);
+        *normalized.ui_mut() = input.next_frame_with_delta(None, 0.);
+        app.process_input(&normalized, SIZE);
+        let frame = app.update(normalized.ui(), SIZE);
+        let actions = frame.actions.clone();
+        app.process_frame(frame, SIZE);
+        actions
+    }
+    let mut input = UiInputCollector::default();
+    input.focus_gained();
+    frame(&mut f.app, &mut input);
+    // Use the real retained row and scroll policy, as the Numeric interaction
+    // regression above does; no manufactured author UiAction enters this case.
+    for _ in 0..12 {
+        let point = f
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .semantics_tree()
+            .and_then(|tree| {
+                tree.find(length)
+                    .map(|node| node.bounds.min + Vec2::new(40., 15.))
+            });
+        if point.is_some_and(|point| {
+            f.app.declarative.runtime().scene().hit_test_widget(point) == Some(length)
+        }) {
+            break;
+        }
+        input.pointer_moved(Vec2::new(1100., 650.));
+        input.scroll(Vec2::new(0., 160.));
+        frame(&mut f.app, &mut input);
+    }
+    let point = f
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .semantics_tree()
+        .unwrap()
+        .find(length)
+        .unwrap()
+        .bounds
+        .min
+        + Vec2::new(40., 15.);
+    assert_eq!(
+        f.app.declarative.runtime().scene().hit_test_widget(point),
+        Some(length)
+    );
+    input.pointer_moved(point);
+    input.primary_pressed();
+    let mut actions = frame(&mut f.app, &mut input);
+    // InputNumber begins pointer dragging on Down and emits ValueChanged
+    // during a held horizontal move. Release would Confirm, so keep the real
+    // capture held across the font-failure retirement boundary.
+    input.pointer_moved(point + Vec2::new(64., 0.));
+    actions.extend(frame(&mut f.app, &mut input));
+    assert!(
+        actions
+            .iter()
+            .any(|action| action.source == length && action.kind == UiActionKind::EditStarted)
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|action| action.source == length && action.kind == UiActionKind::ValueChanged)
+    );
+    assert!(
+        !actions
+            .iter()
+            .any(|action| action.source == length && action.kind == UiActionKind::EditConfirmed)
+    );
+    assert!(f.app.scene_parameter_draft.is_some());
+    assert!(f.app.scene_ui.parameter_editing());
+    assert!(
+        f.app
+            .editor_documents
+            .active_scene_parameter_preview()
+            .is_some()
+    );
+    assert_eq!(
+        f.app.author_start_gate(),
+        crate::application_run_control::AuthorStartGate::DraftActive
+    );
+    assert_eq!(
+        session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor()),
+        cursor
+    );
+    assert_eq!(
+        session_read(&mut f.app, "Scene history", || session.history_state()),
+        history
+    );
+    let focused = f.app.declarative.runtime().scene().is_window_focused();
+    assert!(focused);
+    let atlas = f.app.declarative.runtime().font_atlas();
+    let error = {
+        let mut atlas = atlas.borrow_mut();
+        atlas.set_scale_factor(1.);
+        let size = atlas.limits().max_dimension as f32 + 1.;
+        let layout = atlas.layout_text("A", size, Vec2::ZERO, None);
+        assert_eq!(layout.error(), Some(eui::FontLoadError::AtlasCapacity));
+        atlas.take_error().unwrap()
+    };
+    f.app.declarative.runtime_mut().retire_display_input();
+    EuiApplication::ui_preparation_failed(&mut f.app, error);
+    assert!(f.app.scene_parameter_draft.is_none());
+    assert!(!f.app.scene_parameter_blocked);
+    assert!(!f.app.scene_ui.parameter_editing());
+    assert!(
+        f.app
+            .editor_documents
+            .active_scene_parameter_preview()
+            .is_none()
+    );
+    assert!(
+        !f.app
+            .scene_ui
+            .has_unconfirmed_author_draft(f.app.declarative.runtime().scene())
+    );
+    assert_eq!(
+        f.app.declarative.runtime().scene().is_window_focused(),
+        focused
+    );
+    assert_eq!(
+        f.app.author_start_gate(),
+        crate::application_run_control::AuthorStartGate::Ready
+    );
+    assert_eq!(
+        f.app.application_run_ui.gate,
+        crate::application_run_control::AuthorStartGate::Ready
+    );
+    for _ in 0..8 {
+        EuiApplication::service_host_work(&mut f.app);
+    }
+    assert!(!f.app.project_controller.has_pending_author_operation());
+    assert_eq!(
+        session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor()),
+        cursor
+    );
+    assert_eq!(
+        session_read(&mut f.app, "Scene history", || session.history_state()),
+        history
+    );
+    assert_eq!(
+        session_read(&mut f.app, "Scene published Head", || session
+            .current_explorer_snapshot())
+        .generation,
+        head
+    );
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        before
+    );
+}

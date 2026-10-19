@@ -1,20 +1,21 @@
 # cell_3d
 
-`cell_3d` 拥有平台无关的三维作者数据、确定性派生与纯校验。所有 Cell 自有三维描述
+`cell_3d` 拥有平台无关的三维作者数据、运行发行 DTO、确定性派生与纯校验。作者文档和资源描述
 以当前完整结构为唯一基线：必填明确格式身份，资源描述与 Scene/Prefab 作者信封统一使用
 `schema_version: 1`，不写入格式代际标记。缺失必填字段、错误身份或非当前版本会被拒绝；正常 codec 不隐式转换旧正文。
 
 `SceneDocument::new` / `PrefabDocument::new` 直接创建完整当前格式。Scene 包含稳定 Entity、
 Component 和 Prefab instance ID，唯一 Transform、层级、真实资源引用、稳定材质绑定、
 行为 attachment、四种独立灯光、Camera、AudioSource/AudioListener、参数化 Mesh/Curve 和三种独立控制器配置。
-Prefab 保留基于所属 AssetId 的原始根派生规则，内嵌 Scene 与外层同属新基线。
+Prefab 保留基于所属 AssetId 的原始根派生规则，内嵌 Scene 与外层同属当前作者基线。
 具体作者结构见[场景层级与组件](../docs/architecture/scene-hierarchy-and-components.md)。
 
 `camera_controller` 定义 `OrbitCameraController`、`PlanarMoveCameraController`、
 `FlyCameraController`。配置严格校验有限值、范围和非零方向；同 Entity 最多一个 Camera、
 一个控制器，控制器依赖同实体 Camera。删除 Camera 级联删除控制器并清空对应主引用；
 Project Adapter 负责引用、权限、Diff 和原子事务。配置没有第二份 eye/rotation、输入轴、
-速度或惯性状态。纯配置可编解码不代表运行导航已开放或验收。字段与边界见[控制器配置](docs/camera-controllers.md)。
+速度或惯性状态。运行导航由共享 Player 的临时运行状态和宿主输入适配实现；
+纯配置编解码不代表 Native/Web 操作已验收。字段与边界见[控制器配置](docs/camera-controllers.md)。
 
 持久修改由 [`scene_editor`](../editor/scene/README.md) 的 Project Adapter 经权限、Revision、
 事务与恢复边界执行；本 crate 不提供第二个项目写入入口。领域错误不依赖 ProjectSession、
@@ -59,7 +60,9 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 
 `display` 提供 GPU 无关的临时显示请求。`picking` 提供射线、AABB 和三角形最近命中，
 见[拾取](docs/picking.md)。`gaussian` 保存各向异性高斯与球谐颜色的纯数据和预算，来源
-见[模型预览器](../docs/development/model-previewer.md)。这些模块不拥有作品写入或运行时钟。
+见[模型预览器](../docs/development/model-previewer.md)。`gaussian_decode` 拥有唯一有界 PLY/SPLAT/KSplat
+来源 decoder 与容量预检，工具与发布运行资源读取共享该实现，不引入文件或 Project IO。
+这些模块不拥有作品写入或运行时钟。
 
 `render_recipe` 提供当前渲染请求的纯参数DTO、临时工作室灯光与展示构件、8灯组／8展示预设和有界几何生成。
 它还提供独立 `RenderRecipeAsset` 作者 envelope 与稳定 Model/环境 AssetRef，settings 复用五组已有参数，
@@ -132,3 +135,27 @@ Prefab 不可拥有主监听器。删除组件/实体清除主引用，复制与
 
 所有三维格式统一以当前完整结构的 schema 1 为起点，不保留旧版文档迁移或兼容读取入口。
 版本登记与当前结构合同见[格式基线](../docs/architecture/format-baseline.md)。
+
+## 发布运行描述
+
+`runtime::scene_data` 提供 `cell.scene_runtime` / `cell.prefab_runtime` v1 的
+`SceneRuntimeData` / `PrefabRuntimeData`。这是独立发行描述，显式保留实体、组件、层级、
+主相机、监听器与全部领域参数；作者 `attachment.source` 中的蓝图正文不进入 DTO，
+`RuntimeBehaviorLink` 仅保存 slot/definition，供发布 envelope 的已编译 Program 与
+BindingPlan 交叉核验。`to_scene` / `to_prefab` 重用既有领域校验和投影数据，不构造编辑 Session。
+
+AssetId 型浮动引用通过 DTO 的 `current_versions` 固定；`dependencies` 保留当前与历史 pin
+的完整直接引用和领域种类。解码重算直接依赖并比较，拒绝缺失、额外、重复或冲突条目，不回退到
+当前作者 Catalog。跨资源的精确传递闭包与 Prefab 版本选择由
+`cell_resources::scene_release` 统一组装，复用本 crate 的领域 codec 与投影算法。`document::resource_refs` 是 Project 发现与发布共用的唯一纯引用扫描。
+`AssetDocument::freeze_runtime_references` 通过既有 `bind` 操作固定静态资产的浮动引用，
+保留已有历史 pin，原作者文档保持不变。
+
+Scene/Prefab 和 Effect JSON 共用有界流式预检：在 DTO 构造前限制字节、深度、值数、总文字、
+单字符串、对象与数组条目，并拒绝所有层级的重复（含转义同名）JSON key。CPU/GPU 资源预算、
+精确来源授权与发行平台能力仍由上层资源准备及 Player 准入门执行，JSON 校验不授予权限。
+
+发行 DTO、纯投影、Gaussian decoder 与资源引用扫描均已由共享资源准备和 Player 使用；
+本 crate 不拥有项目授权、作者历史、运行窗口或 GPU 设备。当前源码接入不等于完整 P4
+平台验收：Native/Web 实际运行、独立可执行文件分发和启动/体积/性能结果按
+[实施记录](../docs/development/cell-player-implementation-progress.md)分别核验。

@@ -445,6 +445,7 @@ pub async fn freeze_author_material(
             depth: 8,
             references: limits.resources,
             document_bytes: limits.descriptor_bytes,
+            opaque_bytes: limits.descriptor_bytes,
             total_bytes: limits.descriptor_bytes,
         },
         context.clone(),

@@ -2312,9 +2312,22 @@ fn library_binding_graph_diff_proof(
         let SemanticChange::PropertyChanged {
             target,
             property,
-            before: Some(SemanticValue::Text(before)),
-            after: Some(SemanticValue::Text(after)),
+            before: Some(before_value),
+            after: Some(after_value),
         } = change
+        else {
+            return false;
+        };
+        if property.as_str() == "blueprint.value" {
+            return literal_value_alias_proof(
+                baseline,
+                &graph_diff,
+                target,
+                before_value,
+                after_value,
+            );
+        }
+        let (SemanticValue::Text(before), SemanticValue::Text(after)) = (before_value, after_value)
         else {
             return false;
         };
@@ -2330,21 +2343,99 @@ fn library_binding_graph_diff_proof(
         match property.as_str() {
             "behavior.node_title" | "behavior.node_enabled" | "behavior.node_presentation" => true,
             "behavior.node_property" => {
-                let (
-                    Ok(blueprint_editor::NodeProperty::LibraryCall(before)),
-                    Ok(blueprint_editor::NodeProperty::LibraryCall(after)),
-                ) = (
+                let (Ok(before), Ok(after)) = (
                     serde_json::from_str::<blueprint_editor::NodeProperty>(before),
                     serde_json::from_str::<blueprint_editor::NodeProperty>(after),
-                )
-                else {
+                ) else {
                     return false;
                 };
-                before.import == after.import && before.function_id == after.function_id
+                let Some(stored) = baseline.document.node(node) else {
+                    return false;
+                };
+                if stored.property != before {
+                    return false;
+                }
+                match (&before, &after) {
+                    (
+                        blueprint_editor::NodeProperty::LibraryCall(before),
+                        blueprint_editor::NodeProperty::LibraryCall(after),
+                    ) => before.import == after.import && before.function_id == after.function_id,
+                    _ => literal_property_keeps_binding_shape(stored.template, &before, &after),
+                }
             }
             _ => false,
         }
     })
+}
+/// The generic semantic value is a mirror of the authoritative typed property,
+/// not another edit to ignore. Require exactly one matching canonical field and
+/// derive both mirror values with the domain's existing semantic projection.
+fn literal_value_alias_proof(
+    baseline: &BlueprintAuthorSnapshot,
+    diff: &cell_semantics::SemanticDiff,
+    target: &cell_semantics::SemanticRef,
+    before_value: &SemanticValue,
+    after_value: &SemanticValue,
+) -> bool {
+    let Some((owner, graph, node)) = blueprint_editor::parse_node_target(target) else {
+        return false;
+    };
+    if owner != baseline.asset.into_raw() || graph != baseline.graph {
+        return false;
+    }
+    let Some(stored) = baseline.document.node(node) else {
+        return false;
+    };
+    let mut properties = diff.changes.iter().filter_map(|change| match change {
+        SemanticChange::PropertyChanged {
+            target: candidate,
+            property,
+            before: Some(SemanticValue::Text(before)),
+            after: Some(SemanticValue::Text(after)),
+        } if candidate == target && property.as_str() == "behavior.node_property" => {
+            Some((before, after))
+        }
+        _ => None,
+    });
+    let Some((before, after)) = properties.next() else {
+        return false;
+    };
+    if properties.next().is_some() {
+        return false;
+    }
+    let (Ok(before), Ok(after)) = (
+        serde_json::from_str::<blueprint_editor::NodeProperty>(before),
+        serde_json::from_str::<blueprint_editor::NodeProperty>(after),
+    ) else {
+        return false;
+    };
+    stored.property == before
+        && literal_property_keeps_binding_shape(stored.template, &before, &after)
+        && blueprint_editor::BlueprintSemanticAdapter::property_semantic_value(&before)
+            == *before_value
+        && blueprint_editor::BlueprintSemanticAdapter::property_semantic_value(&after)
+            == *after_value
+}
+/// These literal templates have fixed pin types and no Binding/Variable/resource
+/// identity. Keep the whole attachment-shell proof above and the canonical scalar
+/// receipt replay below; same enum variant alone is not sufficient (FormatText,
+/// Object and all declaration/call properties still require a complete image).
+fn literal_property_keeps_binding_shape(
+    template: blueprint_editor::NodeTemplate,
+    before: &blueprint_editor::NodeProperty,
+    after: &blueprint_editor::NodeProperty,
+) -> bool {
+    use blueprint_editor::{NodeProperty as P, NodeTemplate as T};
+    match (template, before, after) {
+        (T::Float, P::Float(a), P::Float(b)) => a.is_finite() && b.is_finite(),
+        (T::Integer, P::Integer(_), P::Integer(_)) | (T::Boolean, P::Boolean(_), P::Boolean(_)) => {
+            true
+        }
+        (T::String | T::Text | T::Name, P::Text(_), P::Text(_)) => true,
+        (T::Color, P::Color(a), P::Color(b)) => a.iter().chain(b).all(|value| value.is_finite()),
+        (T::Vector, P::Vector(a), P::Vector(b)) => a.iter().chain(b).all(|value| value.is_finite()),
+        _ => false,
+    }
 }
 async fn read_blueprint_delivery(
     session: &dyn ProjectSessionPort,
@@ -3617,6 +3708,124 @@ impl ProjectController {
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+    #[test]
+    fn binding_shape_proof_accepts_only_matching_fixed_type_literals() {
+        use blueprint_editor::{NodeProperty as P, NodeTemplate as T};
+        for (template, before, after) in [
+            (T::Float, P::Float(0.5), P::Float(0.75)),
+            (T::Integer, P::Integer(1), P::Integer(2)),
+            (T::Boolean, P::Boolean(false), P::Boolean(true)),
+            (T::String, P::Text("a".into()), P::Text("b".into())),
+            (T::Color, P::Color([0.; 4]), P::Color([1.; 4])),
+            (T::Vector, P::Vector([0.; 3]), P::Vector([1.; 3])),
+        ] {
+            assert!(literal_property_keeps_binding_shape(
+                template, &before, &after
+            ));
+        }
+        for (template, before, after) in [
+            (T::Float, P::Float(0.5), P::Integer(1)),
+            (T::Float, P::Float(0.5), P::Float(f64::NAN)),
+            (
+                T::FormatText,
+                P::Text("{one}".into()),
+                P::Text("{one}{two}".into()),
+            ),
+            (T::Object, P::Object("one".into()), P::Object("two".into())),
+            (
+                T::GetBinding,
+                P::Binding(None),
+                P::Binding(Some(cell_id::SystemIdGenerator.generate())),
+            ),
+            (
+                T::GetVariable,
+                P::Variable(None),
+                P::Variable(Some(cell_id::SystemIdGenerator.generate())),
+            ),
+            (T::Color, P::Color([0.; 4]), P::Color([f32::INFINITY; 4])),
+        ] {
+            assert!(!literal_property_keeps_binding_shape(
+                template, &before, &after
+            ));
+        }
+    }
+    #[test]
+    fn literal_alias_requires_one_exact_canonical_property_with_matching_mirror() {
+        use blueprint_editor::{NodeProperty as P, NodeTemplate as T};
+        let project = cell_id::SystemIdGenerator.generate();
+        let asset: AssetId = cell_id::SystemIdGenerator.generate();
+        let graph = GraphTarget::Definition {
+            definition: cell_id::SystemIdGenerator.generate(),
+            graph: cell_id::SystemIdGenerator.generate(),
+        };
+        let mut document = BlueprintEditor::new();
+        let node = document.add_node(T::Float, math::Vec2::ZERO);
+        document.node_mut(node).unwrap().property = P::Float(0.5);
+        let baseline = BlueprintAuthorSnapshot {
+            graph,
+            project,
+            asset,
+            project_revision: ProjectRevision::new(1),
+            document_revision: 4,
+            document: Arc::new(document),
+            attachment_slot: None,
+            author_definition: None,
+            library_bindings: None,
+            spatial_local_choices: Vec::new(),
+            dirty: false,
+            #[cfg(feature = "memory-authoring-test")]
+            edit_cursor: None,
+        };
+        let target = blueprint_editor::node_semantic_ref(asset.into_raw(), graph, node);
+        let canonical = SemanticChange::PropertyChanged {
+            target: target.clone(),
+            property: blueprint_name("behavior.node_property"),
+            before: Some(SemanticValue::Text(
+                serde_json::to_string(&P::Float(0.5)).unwrap(),
+            )),
+            after: Some(SemanticValue::Text(
+                serde_json::to_string(&P::Float(0.75)).unwrap(),
+            )),
+        };
+        let mirror = SemanticChange::PropertyChanged {
+            target: target.clone(),
+            property: blueprint_name("blueprint.value"),
+            before: Some(SemanticValue::Number(0.5)),
+            after: Some(SemanticValue::Number(0.75)),
+        };
+        let diff = cell_semantics::SemanticDiff {
+            changes: vec![canonical.clone(), mirror.clone()],
+        };
+        assert!(library_binding_graph_diff_proof(&baseline, &diff));
+        let verify = |changes| {
+            library_binding_graph_diff_proof(&baseline, &cell_semantics::SemanticDiff { changes })
+        };
+        assert!(!verify(vec![mirror.clone()]));
+        assert!(!verify(vec![
+            canonical.clone(),
+            canonical.clone(),
+            mirror.clone()
+        ]));
+        let mut forged = mirror.clone();
+        if let SemanticChange::PropertyChanged { after, .. } = &mut forged {
+            *after = Some(SemanticValue::Number(99.));
+        }
+        assert!(!verify(vec![canonical.clone(), forged]));
+        let mut foreign = mirror.clone();
+        if let SemanticChange::PropertyChanged { target, .. } = &mut foreign {
+            *target = blueprint_editor::node_semantic_ref(
+                cell_id::SystemIdGenerator.generate::<AssetId>().into_raw(),
+                graph,
+                node,
+            );
+        }
+        assert!(!verify(vec![canonical.clone(), foreign]));
+        let mut unknown = mirror;
+        if let SemanticChange::PropertyChanged { property, .. } = &mut unknown {
+            *property = blueprint_name("blueprint.unknown_scalar");
+        }
+        assert!(!verify(vec![canonical, unknown]));
+    }
     #[test]
     fn graph_selection_has_no_fabricated_identity_before_an_author_read() {
         let controller = ProjectController::new();

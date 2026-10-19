@@ -1,4 +1,6 @@
 //! UI author projections. The controller exclusively owns document transactions.
+#[allow(unused_imports)]
+use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 #[path = "author_view/preview_semantics.rs"]
 pub(super) mod preview_semantics;
 #[path = "ui_widget_palette.rs"]
@@ -5054,7 +5056,7 @@ mod tests {
             doc.root,
             1,
             panel,
-            eui::AnchorSlot::default().into(),
+            eui::AnchorSlot::default().into_stored(),
             &WidgetFactoryRegistry::new(),
             LayoutBudget::default(),
         )

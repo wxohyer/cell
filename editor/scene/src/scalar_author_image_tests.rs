@@ -112,9 +112,7 @@ fn fixture() -> (
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     assert_eq!(projection.draws.len(), 1);
     let snapshot = SceneResourceSnapshot {
-        project,
         project_revision: published_revision,
-        scene_asset,
         author_revision: 7,
         author_dirty: false,
         provenance: Some(crate::SceneSnapshotProvenance {
@@ -135,18 +133,6 @@ fn fixture() -> (
                 },
             )]),
         }),
-        scene,
-        resources,
-        effects: Default::default(),
-        effect_models: Default::default(),
-        materials: Default::default(),
-        textures: Default::default(),
-        animations: Default::default(),
-        gaussians: Default::default(),
-        audios: Default::default(),
-        blocks,
-        current_versions: BTreeMap::from([(model_asset, model_version)]),
-        projection,
         stats: SceneSnapshotStats {
             descriptor_bytes_read: 111,
             resource_bytes_read: 48,
@@ -157,10 +143,29 @@ fn fixture() -> (
             payload_role_validations: 2,
             ..Default::default()
         },
-        demand: cell_3d::display::ResourceDemand::FULL,
-        prepared: Default::default(),
-        residency_generation: 5,
-        readiness: BTreeMap::from([(model_version, SceneResourceReadiness::Ready)]),
+        runtime: std::sync::Arc::new(editor_resources::scene::SceneRuntimeSnapshot {
+            project,
+            scene_asset,
+            scene,
+            resources,
+            effects: Default::default(),
+            effect_models: Default::default(),
+            materials: Default::default(),
+            textures: Default::default(),
+            animations: Default::default(),
+            gaussians: Default::default(),
+            audios: Default::default(),
+            blocks,
+            current_versions: BTreeMap::from([(model_asset, model_version)]),
+            projection,
+            demand: cell_3d::display::ResourceDemand::FULL,
+            prepared: Default::default(),
+            residency_generation: 5,
+            readiness: BTreeMap::from([(model_version, SceneResourceReadiness::Ready)]),
+            root_kind: editor_resources::scene::SceneRootKind::Scene,
+            source_identity: None,
+            effect_version_aliases: Default::default(),
+        }),
     };
     let mut changed = snapshot.scene.clone();
     changed

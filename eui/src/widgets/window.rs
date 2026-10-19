@@ -987,6 +987,13 @@ impl Widget for Window {
         let event = Window::update_interaction(self, interaction);
         let mut output = WidgetUpdate {
             cursor_icon: self.cursor_icon(),
+            // Routed events must request the child arrangement before this frame
+            // is painted and mark_clean retires the retained dirty bit. Bounds
+            // alone update the window chrome, not its hosted runtime viewport.
+            layout_requested: event.moved
+                || event.resized
+                || event.collapsed.is_some()
+                || event.closed,
             ..WidgetUpdate::default()
         };
         if event.moved {
@@ -1424,6 +1431,60 @@ mod tests {
             let window = widget.as_any().downcast_ref::<Window>().unwrap();
             assert!(!window.resizing && !window.dragging && !window.pointer_down);
         });
+    }
+    #[test]
+    fn routed_window_geometry_rearranges_content_immediately_and_idle_stays_clean() {
+        let (mut scene, id) = routed_window();
+        let assert_content =
+            |scene: &crate::UiScene| {
+                scene.with_widget(id, |widget| {
+                let window = widget.as_any().downcast_ref::<Window>().unwrap();
+                assert_eq!(window.content().bounds(), window.content_bounds(),
+                    "routed geometry must arrange the actual child viewport in the same frame");
+            }).unwrap();
+            };
+        assert_content(&scene);
+        let start = corner(&scene, id);
+        pointer(&mut scene, start, true, true, false);
+        let end = start - Vec2::new(40., 30.);
+        let resized = pointer(&mut scene, end, true, false, false);
+        assert!(
+            resized
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Resized)
+        );
+        assert!(resized.timings.layout_passes > 0);
+        assert_content(&scene);
+        pointer(&mut scene, end, false, false, true);
+        let title = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Window>()
+                    .unwrap()
+                    .title_bar_bounds()
+            })
+            .unwrap();
+        let start = title.min + Vec2::new(80., 12.);
+        pointer(&mut scene, start, true, true, false);
+        let end = start + Vec2::new(25., 20.);
+        let moved = pointer(&mut scene, end, true, false, false);
+        assert!(
+            moved
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+        );
+        assert!(moved.timings.layout_passes > 0);
+        assert_content(&scene);
+        pointer(&mut scene, end, false, false, true);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let idle = scene.update(Vec2::new(800., 600.), Default::default());
+        assert_eq!(
+            idle.timings.layout_passes, 0,
+            "an unchanged window must not relayout every frame"
+        );
     }
     #[test]
     fn routed_capture_cancellation_ends_resize_and_a_new_gesture_can_start() {

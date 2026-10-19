@@ -1,5 +1,7 @@
 # M4C2C Core library projection 独立验证
 
+2026-10-19 路径复核：文中标为“本机已缺失”的生成物已无法在原位置读取。历史运行结果由当时的记录描述；仓库内已复制的证据仍按原链接访问。
+
 日期：2026-10-15。基线 `eec8446750eba9f7e92f9adf925d651a28d0b4fc`（M4C2B 已提交），当前 C2C 未提交。本代理只新增 [blueprint/src/library_projection_tests.rs](../../../blueprint/src/library_projection_tests.rs)，不修改实现、module接线、SDK、Runtime或App。Root完成ProjectionFailure Budget分类、2MiB constructor scratch成本及module接线后才开始执行。
 
 **当前同源结果：Native 8 passed / 0 failed / 0 ignored；实际 Chrome/WBT同体8 passed / 0 failed / 0 ignored。** 没有在这些实际路径上发现Core实现缺陷。首轮编译只因新测试缺LibraryPackageSource导入失败，修正测试后通过；没有为通过测试修改实现或弱化来源、预算、完整tuple断言。
@@ -38,7 +40,7 @@ TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp \
 cargo test --locked --offline -p blueprint --lib library_projection
 ```
 
-日志：[core-projection-native-frozen.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2c/core-projection-native-frozen.log)，8 passed / 0 failed / 0 ignored / 183 filtered。`core-projection-first.log`保留新测试缺import的原始编译错误；`second.log`是较早6项通过；`final.log`是新增到8项后的第一轮通过。Root随后格式化实现导致采样SHA改变，因此必要地再跑一次当前来源Native窄门，并非无故重复扩大套件。
+日志：core-projection-native-frozen.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2c/core-projection-native-frozen.log`）（本机已缺失），8 passed / 0 failed / 0 ignored / 183 filtered。`core-projection-first.log`保留新测试缺import的原始编译错误；`second.log`是较早6项通过；`final.log`是新增到8项后的第一轮通过。Root随后格式化实现导致采样SHA改变，因此必要地再跑一次当前来源Native窄门，并非无故重复扩大套件。
 
 同体真实Chrome命令增加：
 
@@ -49,7 +51,7 @@ WASM_BINDGEN_USE_CHROME=1
 WASM_BINDGEN_TEST_TIMEOUT=120
 ```
 
-仍使用上述三个Cargo目录环境及 `--locked --offline`，命令为 `cargo test -p blueprint --target wasm32-unknown-unknown --lib library_projection`。日志 [core-projection-chrome.log](/Volumes/App/codex/cell/blueprint-function-library/m4c2c/core-projection-chrome.log) 明确 `Running headless tests in Chrome`，8 passed / 0 failed / 0 ignored / 43 filtered。新增文件的test/WBT标注复用同一个函数体，不用另一个浏览器简化fixture代替。
+仍使用上述三个Cargo目录环境及 `--locked --offline`，命令为 `cargo test -p blueprint --target wasm32-unknown-unknown --lib library_projection`。日志 core-projection-chrome.log（原路径 `/Volumes/App/codex/cell/blueprint-function-library/m4c2c/core-projection-chrome.log`）（本机已缺失） 明确 `Running headless tests in Chrome`，8 passed / 0 failed / 0 ignored / 43 filtered。新增文件的test/WBT标注复用同一个函数体，不用另一个浏览器简化fixture代替。
 
 owned-file rustfmt（skip_children=true）与diff check通过。当前源SHA256：
 

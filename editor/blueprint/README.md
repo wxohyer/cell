@@ -1,6 +1,7 @@
 # blueprint_editor
 
-平台无关的 Blueprint 可视模型、类型化图编辑、作者命令规划、编译与 Project 领域适配。
+平台无关的 Blueprint 可视模型、类型化图编辑、作者命令规划与 Project 领域适配。
+纯编译已下沉至 [blueprint_compiler](../blueprint_compiler/README.md)，本包保留兼容重导出。
 生产模块不创建窗口、不拥有作品保存、Undo/Redo、权限或 Revision；这些职责归统一 ProjectSession。
 
 ## 当前文件格式
@@ -115,7 +116,8 @@ Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定
 事件 Handler 共享唯一 main_event_graph，首次事件创建建立该画布，参数化事件入口直接提供真实数据输出。
 Function/Task/Command 图保持独立作用域；没有事件的 Definition 可使用 `main_event_graph=None`。
 
-编译只通过 `compile_definition` / `compile_definition_with_types`，从当前 Definition、
+编译通过共享 `blueprint_compiler` 的 `compile_definition` / `compile_definition_with_types`，
+本包同名出口只重导出唯一实现；从当前 Definition、
 必填的精确 `DefinitionSourceKey`、抽象绑定类别、类型化导入和宿主目录构建共享运行程序。
 Slot 初值、实际对象与资源绑定由组合根生成独立 `InstanceBindingPlan`；编译器不接受具体实例初值/绑定。
 已公开的接口同时登记类型化签名；无公开接口的程序与零端口接口均合法。

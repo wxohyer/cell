@@ -1,0 +1,41 @@
+# blueprint_compiler
+
+平台无关的 Blueprint 纯编译服务。编辑器预览与发布构建复用唯一实现；独立 Cell 运行器消费
+编译结果，通常不需要链接此制作侧 crate。
+
+## 职责与输入
+
+- `compile_definition` / `compile_definition_with_types` 接收冻结的 `BlueprintDefinition`、完整
+  `DefinitionSourceKey`、抽象绑定类别、已解析公开接口、宿主签名与可信函数库目录，输出
+  `blueprint::CompiledProgram`。不接收具体 Owner 对象或 Slot 实例初值。
+- `typed_compiler` 负责精确来源限定的类型表、作者值与公开接口 literal 转换。
+- `function_library` 重导出 SDK 的只读 `LibraryCatalogEntry`，拥有精确合同/发布来源校验及函数调用编译；
+  目录必须由组合根从可信实现构造，作者快照不会授予执行权限。
+- `node_lowering` 直接将普通 `NodeData` 转成运行节点；不临时创建 `BlueprintEditor`。
+- `trial_definition` 仅构造一次试跑入口的临时依赖闭包，不改写作者文档。
+
+生产依赖只有 `blueprint`、`blueprint_definition` 与 `cell_blueprint_function` 的纯合同能力；
+不依赖 Project、存储、EUI、Widget、具体编辑器或应用。作者命令、函数调用节点创建、导入、
+重绑定及持久化仍由 `blueprint_editor` 的 Project Adapter 拥有。
+
+## 运行数据与表现
+
+当前内存运行数据沿用唯一 `CompiledProgram`，包括图、入口、变量/类型、精确函数来源、绑定
+类别及运行仍使用的 SourceMap。节点坐标、尺寸、折叠组、注释及连线路径不进入运行图；稳定
+Node/Pin/Graph 身份与当前源映射继续保留，不能把运行所用身份当调试数据删除。发行 DTO codec
+在发布格式阶段落实，不将进程内 Rust 对象当文件格式。
+
+兼容期间 `blueprint_editor::program_compiler`、`typed_compiler` 和只读库目录 API 仅重导出此处
+实现；现有调用方不需要同时迁移。移除兼容出口的门槛见
+[阶段计划](../../docs/development/cell-player-refactor-plan.md)。
+
+## 验证
+
+```bash
+cargo test --locked -p blueprint_compiler -p blueprint_editor
+cargo check --locked -p blueprint_compiler -p blueprint_editor --target wasm32-unknown-unknown
+```
+
+纯包回归覆盖无编辑器的编译/实际 VM 执行、作者不变、表现不影响逻辑、错误节点身份与精确来源。
+作者命令、函数库绑定及图试跑的既有集成回归留在 `blueprint_editor`，经兼容出口调用同一编译器。
+运行器产品窗口、发布文件和性能验收另属后续阶段。

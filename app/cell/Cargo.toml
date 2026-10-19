@@ -1,0 +1,39 @@
+[package]
+name = "cell"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Cell 已发布项目的独立光栅运行器"
+
+[dependencies]
+blueprint = { workspace = true }
+blueprint_definition = { workspace = true }
+blueprint_program_codec = { workspace = true }
+cell_release = { workspace = true }
+cell_storage = { workspace = true }
+cell_resources = { workspace = true }
+cell_player = { workspace = true, features = ["hosts"] }
+cell_ui = { workspace = true }
+cell_ui_eui = { workspace = true }
+cell_graphics = { workspace = true }
+eui_components = { workspace = true }
+cell_3d = { workspace = true }
+cell_runtime = { workspace = true }
+cell_blueprint_function = { workspace = true, default-features = false }
+cell_blueprint_function_wasm = { workspace = true }
+db = { workspace = true }
+eui = { path = "../../eui" }
+eui_winit = { workspace = true }
+input = { path = "../../input" }
+log = { workspace = true }
+math = { path = "../../math" }
+render = { path = "../../render" }
+anyhow = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+rfd = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

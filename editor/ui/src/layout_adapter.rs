@@ -1,6 +1,8 @@
 //! Current UI baseline Project integration.
 use super::*;
 use crate::layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
+#[allow(unused_imports)]
+use crate::layout_document::{EuiSlotExt, IntoStoredSlot};
 use crate::layout_document::{
     LayoutBudget, LayoutDocument, LayoutFragment, ReparentLayout, StoredSlot, UiLayoutNode,
 };
@@ -1444,7 +1446,7 @@ mod tests {
             doc.root,
             0,
             node,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &WidgetFactoryRegistry::default(),
             LayoutBudget::default(),
         )
@@ -1779,7 +1781,7 @@ mod tests {
             doc.root,
             1,
             second_node,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &WidgetFactoryRegistry::default(),
             LayoutBudget::default(),
         )
@@ -1882,7 +1884,7 @@ mod tests {
             doc.root,
             1,
             node,
-            eui::OverlaySlot::default().into(),
+            eui::OverlaySlot::default().into_stored(),
             &registry,
             LayoutBudget::default(),
         )

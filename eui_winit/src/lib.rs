@@ -6,9 +6,17 @@
 
 mod accessibility;
 mod clipboard;
+mod input_trace;
+#[cfg(target_os = "macos")]
+mod macos_font_fault_title;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_dialog;
 mod platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod startup_visibility;
+mod ui_font_preparation;
 mod ui_preparation_retry;
 
 pub use platform::{
@@ -37,7 +45,7 @@ pub use render::{FramePolicy, UiDebugMode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{Color, CurrentSurfaceTexture};
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-use winit::platform::macos::WindowAttributesExtMacOS;
+use winit::platform::macos::{EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::WindowEvent,
@@ -130,6 +138,10 @@ enum HostUserEvent {
 
 /// Background producers only wake the owning Host; application work runs at its safe point.
 pub type HostWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+
+/// A non-owning attachment to the exact window that hosts this application.
+#[cfg(not(target_arch = "wasm32"))]
+pub type NativeHostWindow = std::sync::Weak<winit::window::Window>;
 
 fn application_waker(
     proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
@@ -338,6 +350,13 @@ impl FrameOutput {
     }
 }
 
+fn drain_external_image_retirements(
+    app: &mut impl EuiApplication,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+) {
+    app.retire_external_images(images);
+}
+
 /// A GPU frame acquired by the host, before the UI composition pass.
 ///
 /// Producers write display-transformed premultiplied color into registered
@@ -359,6 +378,10 @@ pub struct UiGpuFrame<'a> {
     pub scale_factor: f32,
 }
 
+fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> bool {
+    hint.unwrap_or(mesh_changed)
+}
+
 /// Application contract for the shared EUI host.
 ///
 /// Raw `WindowEvent` values intentionally do not cross this boundary. Apps
@@ -372,6 +395,30 @@ pub trait EuiApplication: 'static {
     fn runtime(&self) -> &UiRuntime;
 
     fn runtime_mut(&mut self) -> &mut UiRuntime;
+
+    /// The platform accessibility surface may come from an embedded running
+    /// scene rather than the application's status/control UiRuntime.
+    fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+        self.runtime().scene().semantics_tree()
+    }
+
+    /// Optional semantic-change hint independent from paint mesh rebuilding.
+    /// None preserves the existing mesh_changed policy. A paint cache without a
+    /// complete semantics stamp must return Some(true), including on paint hits.
+    fn accessibility_update_hint(&self) -> Option<bool> {
+        None
+    }
+
+    /// Preserve native accessibility arrival order relative to canonical Input.
+    /// Embedded runtimes override only this routing boundary, not key/IME rules.
+    fn perform_accessibility_action_after_input(
+        &mut self,
+        request: eui::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.runtime_mut()
+            .perform_semantics_action_after_input(request, event_count);
+    }
 
     /// Aggregate registered renderer preferences before requesting the window device.
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
@@ -397,10 +444,44 @@ pub trait EuiApplication: 'static {
 
     fn set_host_waker(&mut self, _wake: HostWaker) {}
 
+    /// Native platform adapters can bind dialogs to their real Host window.
+    /// The weak attachment grants no input/activation authority and owns no window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attach_host_window(&mut self, _window: NativeHostWindow) {}
+
     /// Services queued application control work even while surface drawing is paused.
     /// Return true when projections changed and a normal input/layout pass is needed.
     fn service_host_work(&mut self) -> bool {
         false
+    }
+
+    /// A whole UI/font candidate failed. The Host suspends content input and
+    /// publication, but continues accepted control work and GPU retirement.
+    /// The default does not stop an editor Project or discard accepted writes.
+    fn ui_preparation_failed(&mut self, _error: eui::FontLoadError) {}
+
+    /// Optional one-shot, input-free replacement after application failure cleanup.
+    /// A complete replacement must pass the same font and GPU preparation gates.
+    /// Returning None keeps the failed content suspended without polling retries.
+    fn ui_preparation_recovery_frame(&mut self, _size: Vec2) -> Option<FrameOutput> {
+        None
+    }
+
+    /// The Host still observes actual OS focus while content dispatch is suspended.
+    /// This is a platform fact, not a request to focus the window or a content action.
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.runtime_mut()
+            .scene_mut()
+            .observe_suspended_window_focus(focused);
+    }
+
+    /// Unregister application-owned external images retired by control work.
+    /// Runs on this window's Host even when drawing is hidden or unavailable.
+    /// Only drain registrations here: do not create targets, wait for GPU or destroy textures.
+    fn retire_external_images(
+        &mut self,
+        _images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
     }
 
     /// Consume only GPU completion receipts after the Host polls its device.
@@ -622,16 +703,29 @@ fn trace_window_event(window: &Window, event: &WindowEvent, scheduler: &FrameSch
         WindowEvent::ModifiersChanged(_) => "ModifiersChanged".into(),
         WindowEvent::MouseInput { .. } => "MouseInput".into(),
         WindowEvent::CursorMoved { .. } => "CursorMoved".into(),
+        WindowEvent::CloseRequested => "CloseRequested".into(),
         _ => return,
     };
     log::debug!(target: "cell_host_trace", "window={:?} event={} scheduler={:?}", window.id(), kind, scheduler);
 }
 
+/// Shared desktop recipe: do not request ignoring other active applications.
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_event_loop_builder() -> winit::event_loop::EventLoopBuilder<HostUserEvent> {
+    #[allow(unused_mut)]
+    let mut builder = EventLoop::<HostUserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    builder.with_activate_ignoring_other_apps(false);
+    builder
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
-    let _ = env_logger::try_init();
-    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    let _ = env_logger::Builder::from_env(env_logger::Env::default())
+        .format_timestamp_millis()
+        .try_init();
+    let event_loop = desktop_event_loop_builder().build()?;
     install_native_menu_event_handler(&event_loop);
     let accessibility_proxy = event_loop.create_proxy();
     let attributes = desktop_window_attributes(&spec);
@@ -655,6 +749,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
+    #[cfg(target_os = "macos")]
+    let mut native_menu_retired = false;
     let mut scheduler = FrameScheduler::default();
     let mut application_work = PendingApplicationWork::default();
     // Keep the scheduler active until the first RedrawRequested is delivered.
@@ -666,6 +762,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     event_loop.run(move |event, target| match event {
         Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, WindowEvent::Destroyed) {
+                retire_native_menu(
+                    &mut native_menu,
+                    &mut native_menu_retired,
+                    NativeMenuExitEvent::WindowDestroyed { primary: true },
+                );
+            }
             let activity = scheduler.handle_window_event(&event);
             if activity == ActivityTransition::Paused { state.app.gpu_surface_unavailable(); }
             if request_redraw_on_resume(activity, || {
@@ -695,6 +799,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 scheduler.set_frame_policy(state.app.frame_policy());
                                 scheduler.set_continuous_redraw(state.animations_active);
                             }
+                            Err(HostRenderError::Font) => {
+                                scheduler.set_frame_policy(FramePolicy::Dirty);
+                                scheduler.set_continuous_redraw(false);
+                            }
                             Err(HostRenderError::Resources(error)) => {
                                 log::error!("GPU frame submission rejected: {error}");
                             }
@@ -722,13 +830,18 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
-            #[cfg(target_os = "macos")]
-            if native_menu.is_none() && !native_menu_groups.is_empty() {
-                match install_macos_menu(&native_menu_groups) {
-                    Ok(menu) => native_menu = Some(menu),
-                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
-                }
+            if let Some(focused) = state.publish_startup_visibility() {
+                scheduler.handle_window_event(&WindowEvent::Focused(focused));
             }
+            #[cfg(target_os = "macos")]
+            with_live_native_menu(native_menu_retired, || {
+                if native_menu.is_none() && !native_menu_groups.is_empty() {
+                    match install_macos_menu(&native_menu_groups) {
+                        Ok(menu) => native_menu = Some(menu),
+                        Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                    }
+                }
+            });
             if request_redraw_on_resume(scheduler.set_suspended(false), || window.request_redraw())
             {
                 state.reset_frame_clock();
@@ -736,6 +849,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            log::debug!(target: "cell_host_trace", "window={:?} native_menu command={} mono_ms={:.3}", window.id(), command, frame_time_seconds() * 1000.0);
             if command == "cell.host.quit" {
                 if state.app.can_close_host_window() { target.exit(); }
                 else { state.advance_frame(); window.request_redraw(); }
@@ -766,7 +880,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 }
             }
             #[cfg(target_os = "macos")]
-            {
+            with_live_native_menu(native_menu_retired, || {
                 let latest = state.app.native_menu_groups();
                 if latest != native_menu_groups {
                     native_menu_groups = latest;
@@ -782,7 +896,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                         }
                     };
                 }
-            }
+            });
             scheduler.request_redraw_if_due(&window);
             let pending = state.poll_gpu_completions(scheduler.is_active());
             target.set_control_flow(application_work.preserve_queued_turn(completion_control_flow(
@@ -791,6 +905,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 Instant::now(),
             )));
         }
+        #[cfg(target_os = "macos")]
+        Event::LoopExiting => retire_native_menu(
+            &mut native_menu,
+            &mut native_menu_retired,
+            NativeMenuExitEvent::LoopExiting,
+        ),
         _ => {}
     })?;
     Ok(())
@@ -806,8 +926,10 @@ struct DesktopWindowHost<U: MultiWindowEuiApplication> {
 /// Launches a desktop EUI application with independently rendered auxiliary windows.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
-    let _ = env_logger::try_init();
-    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    let _ = env_logger::Builder::from_env(env_logger::Env::default())
+        .format_timestamp_millis()
+        .try_init();
+    let event_loop = desktop_event_loop_builder().build()?;
     install_native_menu_event_handler(&event_loop);
     let accessibility_proxy = event_loop.create_proxy();
     #[allow(deprecated)]
@@ -843,6 +965,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         .native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
+    #[cfg(target_os = "macos")]
+    let mut native_menu_retired = false;
     let mut next_host_id = 1_u64;
     window.request_redraw();
 
@@ -851,6 +975,16 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     event_loop.run(move |event, target| match event {
         Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } => {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, WindowEvent::Destroyed) {
+                retire_native_menu(
+                    &mut native_menu,
+                    &mut native_menu_retired,
+                    NativeMenuExitEvent::WindowDestroyed {
+                        primary: window_id == primary_window,
+                    },
+                );
+            }
             if matches!(event, WindowEvent::CloseRequested) {
                 if window_id == primary_window {
                     let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
@@ -905,6 +1039,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                         .set_frame_policy(host.state.app.frame_policy());
                                     host.scheduler
                                         .set_continuous_redraw(host.state.animations_active);
+                                }
+                                Err(HostRenderError::Font) => {
+                                    host.scheduler.set_frame_policy(FramePolicy::Dirty);
+                                    host.scheduler.set_continuous_redraw(false);
                                 }
                                 Err(HostRenderError::Resources(error)) => {
                                     log::error!("GPU frame submission rejected: {error}");
@@ -976,13 +1114,17 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                         state
                             .accessibility
                             .set_event_loop_proxy(accessibility_proxy.clone());
+                        let mut scheduler = FrameScheduler::default();
+                        if let Some(focused) = state.publish_startup_visibility() {
+                            scheduler.handle_window_event(&WindowEvent::Focused(focused));
+                        }
                         window.request_redraw();
                         windows.insert(
                             window_id,
                             DesktopWindowHost {
                                 host_id,
                                 state,
-                                scheduler: FrameScheduler::default(),
+                                scheduler,
                             },
                         );
                     }
@@ -1003,13 +1145,18 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         Event::Resumed => {
             #[cfg(target_os = "macos")]
-            if native_menu.is_none() && !native_menu_groups.is_empty() {
-                match install_macos_menu(&native_menu_groups) {
-                    Ok(menu) => native_menu = Some(menu),
-                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
+            with_live_native_menu(native_menu_retired, || {
+                if native_menu.is_none() && !native_menu_groups.is_empty() {
+                    match install_macos_menu(&native_menu_groups) {
+                        Ok(menu) => native_menu = Some(menu),
+                        Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                    }
                 }
-            }
+            });
             for host in windows.values_mut() {
+                if let Some(focused) = host.state.publish_startup_visibility() {
+                    host.scheduler.handle_window_event(&WindowEvent::Focused(focused));
+                }
                 if request_redraw_on_resume(host.scheduler.set_suspended(false), || {
                     host.state.window.request_redraw()
                 }) {
@@ -1019,6 +1166,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            log::debug!(target: "cell_host_trace", "native_menu primary={:?} command={} mono_ms={:.3}", primary_window, command, frame_time_seconds() * 1000.0);
             if command == "cell.host.quit" {
                 let allowed = windows.values_mut().all(|host| host.state.app.can_close_host_window());
                 if allowed { target.exit(); }
@@ -1057,23 +1205,25 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             }
             #[cfg(target_os = "macos")]
-            if let Some(primary) = windows.get(&primary_window) {
-                let latest = primary.state.app.native_menu_groups();
-                if latest != native_menu_groups {
-                    native_menu_groups = latest;
-                    native_menu = if native_menu_groups.is_empty() {
-                        None
-                    } else {
-                        match install_macos_menu(&native_menu_groups) {
-                            Ok(menu) => Some(menu),
-                            Err(error) => {
-                                log::error!("failed to refresh macOS application menu: {error}");
-                                None
+            with_live_native_menu(native_menu_retired, || {
+                if let Some(primary) = windows.get(&primary_window) {
+                    let latest = primary.state.app.native_menu_groups();
+                    if latest != native_menu_groups {
+                        native_menu_groups = latest;
+                        native_menu = if native_menu_groups.is_empty() {
+                            None
+                        } else {
+                            match install_macos_menu(&native_menu_groups) {
+                                Ok(menu) => Some(menu),
+                                Err(error) => {
+                                    log::error!("failed to refresh macOS application menu: {error}");
+                                    None
+                                }
                             }
-                        }
-                    };
+                        };
+                    }
                 }
-            }
+            });
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
                 host.scheduler.request_redraw_if_due(&host.state.window);
@@ -1085,9 +1235,57 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
             target.set_control_flow(application_work.preserve_queued_turn(control_flow));
         }
+        #[cfg(target_os = "macos")]
+        Event::LoopExiting => retire_native_menu(
+            &mut native_menu,
+            &mut native_menu_retired,
+            NativeMenuExitEvent::LoopExiting,
+        ),
         _ => {}
     })?;
     Ok(())
+}
+
+/// Only the application's primary window or the whole loop retires its menu.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug)]
+enum NativeMenuExitEvent {
+    WindowDestroyed { primary: bool },
+    LoopExiting,
+}
+
+/// Drop the existing owner before returning to AppKit's nested menu loop. Muda's
+/// native menu references already cancel tracking in Drop; no native pointer is kept.
+#[cfg(any(target_os = "macos", test))]
+fn retire_native_menu<T>(menu: &mut Option<T>, retired: &mut bool, event: NativeMenuExitEvent) {
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=received retired={} has_menu={}",
+        *retired, menu.is_some());
+    if matches!(
+        event,
+        NativeMenuExitEvent::WindowDestroyed { primary: false }
+    ) {
+        return;
+    }
+    // Close installation before Drop, including any native callbacks it queues.
+    *retired = true;
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=before_take has_menu={}", menu.is_some());
+    let taken = menu.take();
+    let had_menu = taken.is_some();
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=owner_taken had_menu={had_menu}");
+    drop(taken);
+    log::debug!(target: "cell_host_trace",
+        "native_menu_exit event={event:?} phase=owner_dropped had_menu={had_menu}");
+}
+
+/// Both Resumed installation and AboutToWait refresh obey the same irreversible gate.
+#[cfg(any(target_os = "macos", test))]
+fn with_live_native_menu(retired: bool, update: impl FnOnce()) {
+    if !retired {
+        update();
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1223,6 +1421,23 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
         self.app.service_host_work()
     }
 
+    fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
+        self.app.ui_preparation_failed(error);
+    }
+    fn ui_preparation_recovery_frame(&mut self, size: Vec2) -> Option<FrameOutput> {
+        self.app.ui_preparation_recovery_frame(size)
+    }
+    fn suspended_ui_window_focus(&mut self, focused: bool) {
+        self.app.suspended_ui_window_focus(focused);
+    }
+
+    fn retire_external_images(
+        &mut self,
+        images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
+        self.app.retire_external_images(images);
+    }
+
     fn retire_gpu_receipts(&mut self) -> bool {
         self.app.retire_gpu_receipts()
     }
@@ -1259,6 +1474,21 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn take_clipboard_text(&mut self) -> Option<String> {
         self.app.take_clipboard_text()
+    }
+
+    fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+        self.app.accessibility_tree()
+    }
+    fn accessibility_update_hint(&self) -> Option<bool> {
+        self.app.accessibility_update_hint()
+    }
+    fn perform_accessibility_action_after_input(
+        &mut self,
+        request: eui::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.app
+            .perform_accessibility_action_after_input(request, event_count);
     }
 
     fn clipboard_context(
@@ -1680,6 +1910,10 @@ mod web {
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
                             }
+                            Err(HostRenderError::Font) => {
+                                self.scheduler.set_frame_policy(FramePolicy::Dirty);
+                                self.scheduler.set_continuous_redraw(false);
+                            }
                             Err(HostRenderError::Resources(error)) => {
                                 if state.gpu_submission_deferred {
                                     // A tracked in-flight frame owns the retry wake. This is
@@ -1844,7 +2078,7 @@ mod web {
         }
     }
 
-    fn set_startup_status(message: &str) {
+    pub(super) fn set_startup_status(message: &str) {
         if GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Failed) {
             return;
         }
@@ -1857,6 +2091,11 @@ mod web {
                     ("wasm", "正在点亮思维引擎")
                 } else if message.starts_with("Initializing graphics") {
                     ("graphics", "正在铺开星图")
+                } else if message.starts_with("UI 字体准备失败") {
+                    if let Some(body) = document.body() {
+                        let _ = body.remove_attribute("data-eui-ready");
+                    }
+                    ("font-error", "字体准备失败")
                 } else if message.starts_with("GPU ready") {
                     ("workspace", "正在打开你的小天地")
                 } else {
@@ -1874,7 +2113,7 @@ mod web {
         }
     }
 
-    fn clear_startup_status() {
+    pub(super) fn clear_startup_status() {
         if !GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Ready) {
             return;
         }
@@ -2023,6 +2262,7 @@ impl OverlayTitleBarInteraction {
 #[derive(Debug)]
 enum HostRenderError {
     Surface(CurrentSurfaceTexture),
+    Font,
     Resources(render::core::resource_budget::ResourceBudgetError),
 }
 
@@ -2167,6 +2407,10 @@ fn host_viewport_target(logical_size: Vec2) -> Vec2 {
 }
 
 struct HostState<'a, U: EuiApplication> {
+    input_trace: input_trace::InputTrace,
+    mesh_provenance: input_trace::MeshProvenance,
+    #[cfg(not(target_arch = "wasm32"))]
+    startup_visibility: startup_visibility::StartupVisibility,
     #[cfg(not(target_arch = "wasm32"))]
     _gpu_completion: GpuCompletionGuard,
     window: Arc<Window>,
@@ -2184,6 +2428,10 @@ struct HostState<'a, U: EuiApplication> {
     animations_active: bool,
     gpu_submission_deferred: bool,
     ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
+    ui_font_preparation: ui_font_preparation::UiFontPreparation,
+    ui_font_previous_title: Option<String>,
+    #[cfg(target_os = "macos")]
+    ui_font_native_title: macos_font_fault_title::FontFaultTitle,
     viewport_preparation: HostViewportPreparation,
     #[cfg(target_arch = "wasm32")]
     deferred_surface_configuration: DeferredSurfaceConfiguration,
@@ -2221,6 +2469,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         title_bar_style: WindowTitleBarStyle,
         mut app: U,
     ) -> Result<Self, (anyhow::Error, U)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        app.attach_host_window(Arc::downgrade(&window));
         #[cfg(target_arch = "wasm32")]
         let _ = title_bar_style;
         #[cfg(target_os = "macos")]
@@ -2289,6 +2539,18 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
 
         // Keep CPU atlas growth within the actual device limit before any upload.
+        let font_limits = {
+            let shared = app.runtime().font_atlas();
+            let mut font = shared.borrow_mut();
+            let mut limits = font.limits();
+            limits.max_dimension = limits
+                .max_dimension
+                .min(bootstrap.context.caps().max_texture_dimension_2d);
+            font.set_limits(limits)
+        };
+        if let Err(error) = font_limits {
+            return Err((error.into(), app));
+        }
         let image_limits = {
             let images = app.runtime().image_atlas();
             let mut images = images.borrow_mut();
@@ -2299,6 +2561,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             images.set_limits(limits)
         };
         if let Err(error) = image_limits {
+            return Err((error.into(), app));
+        }
+        let initial_font_error = {
+            let atlas = app.runtime().font_atlas();
+            let error = atlas.borrow_mut().take_error();
+            error
+        };
+        if let Some(error) = initial_font_error {
             return Err((error.into(), app));
         }
         app.runtime_mut().set_scale_factor(scale);
@@ -2328,6 +2598,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Err(error) => return Err((error.into(), app)),
         };
         let mut state = Self {
+            input_trace: Default::default(),
+            mesh_provenance: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            startup_visibility: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             _gpu_completion: gpu_completion,
             window,
@@ -2345,6 +2619,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             animations_active: false,
             gpu_submission_deferred: false,
             ui_preparation_retry: Default::default(),
+            ui_font_preparation: Default::default(),
+            ui_font_previous_title: None,
+            #[cfg(target_os = "macos")]
+            ui_font_native_title: Default::default(),
             viewport_preparation: HostViewportPreparation {
                 target: Some(host_viewport_target(logical_size)),
                 ..Default::default()
@@ -2368,9 +2646,27 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             accessibility,
         };
         state.update_ui(&InputFrame::default());
-        #[cfg(target_os = "macos")]
-        state.window.set_visible(true);
         Ok(state)
+    }
+
+    /// Called only inside the installed desktop event handler, after AX and the
+    /// host waker attach. Repeated Resumed events never reactivate the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn publish_startup_visibility(&mut self) -> Option<bool> {
+        let window = &self.window;
+        let focused = self.startup_visibility.publish(
+            || {
+                #[cfg(target_os = "macos")]
+                window.set_visible(true);
+            },
+            || window.has_focus(),
+            &mut self.input,
+        );
+        if let Some(focused) = focused {
+            log::debug!(target: "cell_host_trace", "window={:?} startup handler_ready=true visible={:?} actual_focus={} input_focus={:?} mono_ms={:.3}", window.id(), window.is_visible(), focused, self.input.observed_window_focus(), frame_time_seconds() * 1000.0);
+            window.request_redraw();
+        }
+        focused
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2379,8 +2675,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
-        self.accessibility
-            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        let before = self.input.pending_ui_event_count();
+        self.route_pending_accessibility();
         self.clipboard.collect_commands(&mut self.input);
         self.clipboard.observe_input(event);
         self.accessibility.observe_input(event);
@@ -2389,6 +2685,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         self.input.handle_window_event(event);
+        if input_trace::InputTrace::enabled()
+            && let Some(kind) = input_trace::kind(event)
+        {
+            self.input_trace.received(
+                kind,
+                frame_time_seconds() * 1000.0,
+                before,
+                self.input.pending_ui_event_count(),
+                self.window.has_focus(),
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2463,14 +2770,61 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        self.accessibility
-            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        self.route_pending_accessibility();
         self.clipboard.collect_commands(&mut self.input);
-        let input = self.input.next_frame_with_delta(delta);
+        let mut input = self.input.next_frame_with_delta(delta);
+        self.input_trace.begin(input.ui_mut());
+        let _trace_scope = eui::input_diagnostics::scoped_batch(input.ui().diagnostic_batch());
+        self.input_trace.log_received(
+            self.window.id(),
+            input.ui().events().len(),
+            frame_time_seconds() * 1000.0,
+        );
         self.update_ui(&input);
     }
 
+    fn route_pending_accessibility(&mut self) {
+        if self.ui_font_preparation.error().is_some() {
+            drop(self.accessibility.take_actions());
+            return;
+        }
+        let requests = self.accessibility.take_actions();
+        let position = self.input.pending_ui_event_count();
+        for request in requests.iter().take(if input_trace::InputTrace::enabled() {
+            64
+        } else {
+            0
+        }) {
+            self.input_trace.received(
+                "accessibility",
+                frame_time_seconds() * 1000.0,
+                position,
+                position,
+                self.window.has_focus(),
+            );
+            log::debug!(target: "cell_host_trace", "window={:?} AX received target={:?} kind={:?} at_input={} actual_focus={} mono_ms={:.3}", self.window.id(), request.target, request.action.kind(), position, self.window.has_focus(), frame_time_seconds() * 1000.0);
+        }
+        route_accessibility_actions(&mut self.app, requests, position);
+    }
+
     fn update_ui(&mut self, input: &InputFrame) {
+        if self.ui_font_preparation.error().is_some() {
+            ui_font_preparation::forward_actual_focus(
+                &mut self.app,
+                Some(input.ui()),
+                self.input.observed_window_focus(),
+            );
+            self.input.retire_content_input();
+            for completion in self.clipboard.take_completions() {
+                self.app.complete_clipboard(completion);
+            }
+            self.try_font_recovery();
+            return;
+        }
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
         for completion in self.clipboard.take_completions() {
             self.app.complete_clipboard(completion);
         }
@@ -2487,6 +2841,39 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
             .then(frame_time_seconds);
         let frame = self.app.update(input.ui(), self.logical_size);
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
+        if input_trace::InputTrace::enabled()
+            && (!input.ui().events().is_empty() || !frame.actions.is_empty())
+        {
+            eui::input_diagnostics::emit(
+                "app_result",
+                format_args!(
+                    "window={:?} mono_ms={:.3} actual_focus={} input_focus={:?} actions={} ui_events={} mesh_changed={}",
+                    self.window.id(),
+                    frame_time_seconds() * 1000.0,
+                    self.window.has_focus(),
+                    self.input.observed_window_focus(),
+                    frame.actions.len(),
+                    frame.ui_events.len(),
+                    frame.mesh_changed
+                ),
+            );
+            for action in frame.actions.iter().take(64) {
+                eui::input_diagnostics::emit(
+                    "ui_action",
+                    format_args!(
+                        "window={:?} source={:?} kind={:?} sensitive={}",
+                        self.window.id(),
+                        action.source,
+                        action.kind,
+                        action.sensitive
+                    ),
+                );
+            }
+        }
         let ui_timings = frame.timings;
         for report in &frame.clipboard_reports {
             if matches!(
@@ -2501,18 +2888,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 );
             }
         }
-        // Cursor feedback must not wait for author-command processing or mesh uploads.
-        // None means this frame did not evaluate a cursor; preserve the previous one.
-        if let Some(cursor) = frame.cursor_icon {
-            self.apply_cursor(cursor);
-        }
+        let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
         let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
+        let output = self.app.process_frame(frame, self.logical_size);
+        if let Some(error) = self.take_font_error(Some(input)) {
+            self.reject_font_candidate(error);
+            return;
+        }
+        // Requests already accepted by this coherent CPU frame retain their
+        // one-shot completion path even if subsequent GPU admission is Busy.
         for request in requests {
             self.clipboard.execute(request, &self.window);
         }
-        let output = self.app.process_frame(frame, self.logical_size);
         #[cfg(target_os = "macos")]
         if let Some(guard) = &self.title_bar_zoom_guard {
             guard.update_regions(
@@ -2528,9 +2917,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui_timings.layout.as_secs_f64() * 1000., ui_timings.interaction.as_secs_f64() * 1000.,
             ui_timings.mesh.as_secs_f64() * 1000.);
 
-        self.clipboard.publish(self.app.clipboard_context());
-        self.accessibility
-            .publish(self.app.runtime().scene(), output.mesh_changed);
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
@@ -2539,9 +2925,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || self.accessibility.needs_frame()
             || self.app.runtime().needs_frame()
             || self.app.needs_continuous_redraw();
-        self.renderer.set_debug_mode(self.app.ui_debug_mode());
         self.renderer.begin_frame();
 
+        self.mesh_provenance
+            .observe_cpu(output.mesh_changed, self.input_trace.batch);
         let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
         let had_pending_frames = self
             .bootstrap
@@ -2556,7 +2943,21 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         ) {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
+                if mesh.is_some() {
+                    // Retries preserve the batch that actually produced this CPU mesh.
+                    self.mesh_provenance.preparation_succeeded();
+                }
                 self.ui_preparation_retry.prepared();
+                if let Some(cursor) = cursor {
+                    self.apply_cursor(cursor);
+                }
+                self.clipboard.publish(self.app.clipboard_context());
+                let app = &self.app;
+                self.accessibility.publish(
+                    accessibility_changed(app.accessibility_update_hint(), output.mesh_changed),
+                    || app.accessibility_tree(),
+                );
+                self.apply_ime(ime);
             }
             Err(error) => {
                 // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
@@ -2579,7 +2980,97 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
         }
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
-        self.apply_ime(ime);
+    }
+
+    fn take_font_error(&mut self, input: Option<&InputFrame>) -> Option<eui::FontLoadError> {
+        ui_font_preparation::take_font_error(
+            &mut self.app,
+            input.map(InputFrame::ui),
+            self.input.observed_window_focus(),
+        )
+    }
+
+    fn reject_font_candidate(&mut self, error: eui::FontLoadError) {
+        let first = self.ui_font_preparation.reject(error);
+        self.input.retire_content_input();
+        self.app.runtime_mut().retire_display_input();
+        self.clipboard.publish(None);
+        self.accessibility.publish(true, || None);
+        drop(self.accessibility.take_actions());
+        self.apply_ime(None);
+        self.animations_active = false;
+        self.ui_preparation_retry.prepared();
+        if first {
+            self.ui_font_previous_title = Some(self.window.title());
+            self.window.set_title(&format!("UI 字体准备失败：{error}"));
+            #[cfg(target_os = "macos")]
+            if let Err(chrome_error) = self.ui_font_native_title.reveal(&self.window) {
+                log::error!("font failure native title could not be revealed: {chrome_error}");
+            }
+            log::error!("UI candidate rejected; content input suspended: {error}");
+            #[cfg(target_arch = "wasm32")]
+            web::set_startup_status(&format!("UI 字体准备失败：{error}"));
+            self.app.ui_preparation_failed(error);
+            // One possible explicit application cleanup frame. No unchanged-content retry.
+            self.window.request_redraw();
+        }
+    }
+
+    fn try_font_recovery(&mut self) {
+        if !self.ui_font_preparation.begin_recovery() {
+            return;
+        }
+        let Some(output) = self.app.ui_preparation_recovery_frame(self.logical_size) else {
+            return;
+        };
+        if let Some(error) = self.take_font_error(None) {
+            self.reject_font_candidate(error);
+            return;
+        }
+        self.renderer.begin_frame();
+        match self.renderer.prepare_frame(
+            &self.bootstrap.context,
+            &self.app.runtime().font_atlas(),
+            &self.app.runtime().image_atlas(),
+            Some(output.mesh.as_ref()),
+        ) {
+            Ok(()) => {
+                self.has_uploaded_mesh = true;
+                self.mesh_provenance.observe_cpu(true, None);
+                self.mesh_provenance.preparation_succeeded();
+                self.ui_font_preparation.replacement_prepared();
+            }
+            Err(error) => {
+                // This is not an ordinary content retry: input remains suspended.
+                log::error!("UI failure status frame could not be prepared: {error}");
+            }
+        }
+    }
+
+    fn complete_font_recovery(&mut self) {
+        if self.ui_font_preparation.error().is_none() {
+            return;
+        }
+        if !self.ui_font_preparation.recovered() {
+            return;
+        }
+        self.input.retire_content_input();
+        self.clipboard.publish(self.app.clipboard_context());
+        if let Some(title) = self.ui_font_previous_title.take() {
+            self.window.set_title(&title);
+        }
+        #[cfg(target_os = "macos")]
+        if let Err(error) = self
+            .ui_font_native_title
+            .restore_after_recovery(&self.window)
+        {
+            log::error!("recovered UI native title chrome could not be restored: {error}");
+        }
+        let app = &self.app;
+        self.accessibility
+            .publish(true, || app.accessibility_tree());
+        #[cfg(target_arch = "wasm32")]
+        web::clear_startup_status();
     }
 
     fn apply_cursor(&mut self, cursor: CursorIcon) {
@@ -2685,7 +3176,30 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || readback_generation_submitted(self.readback_generation, demand)
     }
 
+    fn drain_retired_images(&mut self) {
+        let before = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(|| self.renderer.external_images().stats());
+        drain_external_image_retirements(&mut self.app, self.renderer.external_images_mut());
+        if let Some(before) = before
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            let after = self.renderer.external_images().stats();
+            if before != after {
+                let usage = self
+                    .bootstrap
+                    .context
+                    .device_resources()
+                    .budget()
+                    .usage_summary();
+                log::debug!(target: "cell_load_metrics",
+                    "event=external_retired window={:?} registered_images_before={} registered_bytes_before={} registered_images_after={} registered_bytes_after={} device_physical_declared_bytes={} submitted_frames={} inflight_physical_bytes=unrecorded scope=registry_and_device_ledger_not_rss",
+                    self.window.id(), before.images, before.bytes, after.images, after.bytes, usage.physical_bytes, usage.submitted_frames);
+            }
+        }
+    }
+
     fn collect_resource_completions(&mut self, drawing_allowed: bool) {
+        self.drain_retired_images();
         let receipts_changed = self.app.retire_gpu_receipts();
         let completed = self
             .uploads
@@ -2815,6 +3329,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        // Control work may have stopped the producer after the last poll. Drain
+        // before a new producer and even before the font-failure early return.
+        self.drain_retired_images();
+        if !self.ui_font_preparation.can_render() {
+            return Err(HostRenderError::Font);
+        }
         self.gpu_submission_deferred = false;
         self.resource_ready_pending = false;
         if let Some(error) = host_submission_admission(self.bootstrap.context.device_resources()) {
@@ -2887,6 +3407,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 self.arm_resource_completion_wake();
                 return Err(HostRenderError::Resources(error));
             }
+        }
+        // Debug GPU representation is created only at a real admitted render demand. The
+        // viewport above is coherent; a failure never encodes the requested mode as success.
+        // Creation uses mapped initial uniforms and adds no submission of its own.
+        if let Err(error) = self.renderer.try_set_debug_mode(self.app.ui_debug_mode()) {
+            self.defer_gpu_submission(error);
+            log::debug!(target: "cell_host_trace", "window={:?} UI debug preparation rejected: {error}", self.window.id());
+            return Err(HostRenderError::Resources(error));
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(size) = self.deferred_surface_configuration.take_ready(
@@ -3061,6 +3589,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.readback_was_pending |= self.submitted_readback_pending();
         context.queue().present(output);
+        self.complete_font_recovery();
+        if input_trace::InputTrace::enabled() {
+            log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
+        }
         self.upload_completion_generation = completed_generation;
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {
@@ -3212,6 +3744,36 @@ mod ui_preparation_retry_gpu_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn semantic_hint_preserves_legacy_policy_and_can_refresh_an_unchanged_mesh() {
+        assert!(!super::accessibility_changed(None, false));
+        assert!(super::accessibility_changed(None, true));
+        assert!(super::accessibility_changed(Some(true), false));
+        assert!(super::accessibility_changed(Some(true), true));
+        assert!(!super::accessibility_changed(Some(false), true));
+    }
+
+    #[test]
+    fn legacy_app_defaults_to_the_original_mesh_driven_accessibility_policy() {
+        struct Legacy;
+        impl super::EuiApplication for Legacy {
+            fn init() -> Self {
+                Self
+            }
+            fn runtime(&self) -> &eui::UiRuntime {
+                unreachable!("no runtime needed for read-only default hint")
+            }
+            fn runtime_mut(&mut self) -> &mut eui::UiRuntime {
+                unreachable!("no runtime needed for read-only default hint")
+            }
+            fn process_frame(&mut self, frame: eui::UiFrame, _: math::Vec2) -> super::FrameOutput {
+                super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+            }
+        }
+        use super::EuiApplication;
+        assert_eq!(Legacy.accessibility_update_hint(), None);
+    }
+
     #[test]
     fn blueprint_drag_cursor_maps_to_native_grabbing() {
         assert_eq!(
@@ -3944,6 +4506,72 @@ mod tests {
     }
 
     #[test]
+    fn auxiliary_destruction_keeps_application_menu_and_refresh_live() {
+        struct MenuOwner(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Drop for MenuOwner {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut menu = Some(MenuOwner(drops.clone()));
+        let mut retired = false;
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: false },
+        );
+        let mut refreshes = 0;
+        with_live_native_menu(retired, || refreshes += 1);
+        assert_eq!(refreshes, 1);
+        assert!(menu.is_some());
+        assert_eq!(drops.get(), 0);
+    }
+
+    #[test]
+    fn primary_destruction_retires_menu_before_late_refreshes() {
+        struct MenuOwner(std::rc::Rc<std::cell::Cell<usize>>);
+        impl Drop for MenuOwner {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut menu = Some(MenuOwner(drops.clone()));
+        let mut retired = false;
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: true },
+        );
+        assert_eq!(drops.get(), 1);
+        with_live_native_menu(retired, || panic!("late Resumed must not install a menu"));
+        with_live_native_menu(retired, || {
+            panic!("late AboutToWait must not refresh a menu")
+        });
+        retire_native_menu(&mut menu, &mut retired, NativeMenuExitEvent::LoopExiting);
+        assert_eq!(drops.get(), 1);
+    }
+
+    #[test]
+    fn loop_exit_without_installed_menu_still_blocks_late_installation() {
+        let mut menu: Option<()> = None;
+        let mut retired = false;
+        retire_native_menu(&mut menu, &mut retired, NativeMenuExitEvent::LoopExiting);
+        with_live_native_menu(retired, || {
+            panic!("exit before Resumed cannot later install a menu")
+        });
+        retire_native_menu(
+            &mut menu,
+            &mut retired,
+            NativeMenuExitEvent::WindowDestroyed { primary: true },
+        );
+        with_live_native_menu(retired, || {
+            panic!("Destroyed after LoopExiting must stay retired")
+        });
+    }
+
+    #[test]
     fn native_menu_item_carries_dynamic_state_and_accelerator() {
         let item = NativeMenuItem::new("edit.undo", "Undo")
             .with_enabled(false)
@@ -4013,3 +4641,73 @@ mod web_gpu_startup_tests {
 
 #[cfg(test)]
 mod application_work_tests;
+
+fn route_accessibility_actions(
+    app: &mut impl EuiApplication,
+    requests: Vec<eui::SemanticsActionRequest>,
+    event_count: usize,
+) {
+    for request in requests {
+        app.perform_accessibility_action_after_input(request, event_count);
+    }
+}
+
+#[cfg(test)]
+mod embedded_accessibility_tests {
+    use super::*;
+    struct Embedded {
+        status: UiRuntime,
+        running: UiRuntime,
+    }
+    impl EuiApplication for Embedded {
+        fn init() -> Self {
+            Self {
+                status: UiRuntime::new(eui::UiScene::new(eui::Label::new("Launcher"))),
+                running: UiRuntime::new(eui::UiScene::new(eui::Button::new(
+                    "Actual project action",
+                ))),
+            }
+        }
+        fn runtime(&self) -> &UiRuntime {
+            &self.status
+        }
+        fn runtime_mut(&mut self) -> &mut UiRuntime {
+            &mut self.status
+        }
+        fn accessibility_tree(&self) -> Option<eui::SemanticsNode> {
+            self.running.scene().semantics_tree()
+        }
+        fn perform_accessibility_action_after_input(
+            &mut self,
+            request: eui::SemanticsActionRequest,
+            event_count: usize,
+        ) {
+            self.running
+                .perform_semantics_action_after_input(request, event_count);
+        }
+        fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
+            FrameOutput::new(frame.mesh, frame.mesh_changed)
+        }
+    }
+    #[test]
+    fn embedded_accessibility_routes_real_actions_without_touching_status_runtime() {
+        let mut app = Embedded::init();
+        app.running.update(Vec2::new(320., 100.));
+        let target = app.running.scene().root().id();
+        assert!(app.accessibility_tree().unwrap().find(target).is_some());
+        assert_ne!(target, app.runtime().scene().root().id());
+        route_accessibility_actions(
+            &mut app,
+            vec![eui::SemanticsActionRequest {
+                target,
+                action: eui::SemanticsAction::Activate,
+            }],
+            0,
+        );
+        assert!(!app.status.has_pending_input_transactions());
+        assert!(app.running.has_pending_input_transactions());
+        let frame = app.running.update(Vec2::new(320., 100.));
+        assert!(frame.actions.iter().any(|action| action.source == target));
+        assert!(!app.status.has_pending_input_transactions());
+    }
+}

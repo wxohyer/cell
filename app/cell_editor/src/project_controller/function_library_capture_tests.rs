@@ -18,7 +18,10 @@ fn imported_fixture() -> (
             destination: ProjectEntryRef::Project { id: project },
             revision,
             name: "CaptureProbe.cellfn".into(),
-            bytes: include_bytes!("../../fixtures/function-library-probe.cellfn").to_vec(),
+            bytes: include_bytes!(
+                "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            )
+            .to_vec(),
         },
     );
     assert!(result.error_code.is_none(), "{result:?}");
@@ -410,7 +413,8 @@ fn real_imported_package_same_mode_review_is_empty_before_apply() {
     let saved = controller.save_project();
     assert!(saved.error_code.is_none(), "{saved:?}");
     settle(&mut controller);
-    drop(controller);
+    let source = controller.session.as_ref().unwrap().clone();
+    crate::project_controller::tests::retire_controller_for_reopen(controller, source);
     let mut reopened = ProjectController::new();
     let opened = reopened.open_project(ProjectSelection::NativePath(
         directory
@@ -432,7 +436,19 @@ fn assert_real_imported_mode_review(controller: &ProjectController, asset: Asset
     use cell_id::IdGeneratorExt;
     let snapshot = controller.blueprint_snapshot().unwrap().clone();
     let session = controller.session.as_ref().unwrap().clone();
-    let cursor = session.edit_cursor().unwrap();
+    // The preceding author receipt can settle before its disposable readers
+    // release the real Session gate. Retry only this immutable cursor query;
+    // the reviewed command below still uses the one captured source/baseline.
+    let cursor = pollster::block_on(crate::run_input::read_with_backoff(
+        &OperationContext::default(),
+        || std::future::ready(session.edit_cursor()),
+    ))
+    .unwrap_or_else(|error| {
+        panic!(
+            "capture review cursor admission failed: {error:?}; {}",
+            controller.source_busy_observation_for_test()
+        )
+    });
     let before = session
         .session_author_image(
             controller.current_project_id().unwrap(),

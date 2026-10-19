@@ -42,7 +42,7 @@ impl QueryPort {
         // This validates the actual archive and its static Rust SDK metadata.
         // It never creates an engine or invokes a guest export.
         let descriptor = FunctionPackageDocument::from_archive(include_bytes!(
-            "../fixtures/function-library-probe.cellfn"
+            "../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
         ))
         .unwrap();
         let bytes = blueprint_editor::encode_function_package_document(&descriptor).unwrap();

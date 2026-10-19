@@ -54,7 +54,8 @@ mod resource_snapshot;
 mod scene_read_port;
 pub use resource_snapshot::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
-    SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotRequest, SceneSnapshotStats,
+    SceneResourceSnapshot, SceneRootKind, SceneRuntimeSnapshot, SceneSnapshotLimits,
+    SceneSnapshotRequest, SceneSnapshotStats,
 };
 pub use scene_read_port::{
     ProjectSceneReadPort, SceneAuthorInput, SceneProjectionCatalog, SceneReadBlob,

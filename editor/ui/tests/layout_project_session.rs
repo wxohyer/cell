@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+#[allow(unused_imports)]
+use ui_editor::layout_document::IntoStoredSlot;
 
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
@@ -249,8 +251,10 @@ fn current_resource_slots_use_formal_commands_undo_conflict_and_save_reopen() {
                 ),
                 (
                     name("ui.slot"),
-                    UiProjectAdapter::slot_value(&eui::layout::OverlaySlot::default().into())
-                        .unwrap(),
+                    UiProjectAdapter::slot_value(
+                        &eui::layout::OverlaySlot::default().into_stored(),
+                    )
+                    .unwrap(),
                 ),
             ]),
             2,

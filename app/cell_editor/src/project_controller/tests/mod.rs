@@ -621,6 +621,7 @@ fn browser_state_controller(
     let project = session.manifest().project_id;
     let mut controller = ProjectController {
         package_export: None,
+        runtime_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
             Default::default(),
         )),
@@ -1232,6 +1233,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
 
     let mut controller = ProjectController {
         package_export: None,
+        runtime_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
             Default::default(),
         )),
@@ -1760,6 +1762,33 @@ pub(crate) fn drain_scene_tasks(
     outcomes
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BackgroundPollReasonForTest {
+    Controller(&'static str),
+    ProjectBrowserThumbnails,
+}
+
+#[derive(Debug)]
+pub(crate) struct BackgroundPollObservationForTest {
+    reasons: Vec<BackgroundPollReasonForTest>,
+    source_reads: bool,
+    thumbnail_io: bool,
+    thumbnail_presentation_only: bool,
+}
+
+impl BackgroundPollObservationForTest {
+    pub(crate) fn blocks_author_boundary(&self) -> bool {
+        self.source_reads
+            || self.thumbnail_io
+            || self.reasons.iter().any(|reason| match reason {
+                BackgroundPollReasonForTest::Controller(_) => true,
+                BackgroundPollReasonForTest::ProjectBrowserThumbnails => {
+                    !self.thumbnail_presentation_only
+                }
+            })
+    }
+}
+
 impl ProjectController {
     // Test awaiters must not read a non-blocking author cursor while a real
     // preview/thumbnail reader still owns the shared Session read gate.
@@ -1767,9 +1796,88 @@ impl ProjectController {
         self.background_read_in_flight()
     }
 
+    pub(crate) fn background_poll_observation_for_test(&self) -> BackgroundPollObservationForTest {
+        let mut background_reasons = vec![
+            ("recent", self.recent_projects.is_pending()),
+            ("tasks", self.tasks.is_pending()),
+            ("publication", self.session_save_pending()),
+            ("author_material", self.material_author_read_requested()),
+            ("author_recipe", self.render_recipe_author_read_requested()),
+            ("author_effect", self.effect_author_read_requested()),
+            ("queued_material", self.material_author_queued()),
+            ("queued_recipe", self.render_recipe_author_queued()),
+            ("queued_effect", self.effect_author_queued()),
+            ("queued_scene", self.scene.queued_edit.is_some()),
+            ("images", self.images.is_pending()),
+            (
+                "material_author_preview",
+                self.author_material_previews.needs_background_poll(),
+            ),
+            (
+                "material_draft_preview",
+                self.material_draft_previews.is_pending(),
+            ),
+            ("material_preview", self.material_previews.is_pending()),
+            ("model_preview", self.model_previews.is_pending()),
+            ("recipe_preview", self.recipe_previews.is_pending()),
+            ("scene_refresh", self.scene.refresh_requested),
+            (
+                "scene_plan",
+                self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended,
+            ),
+            ("ui_refresh", self.ui_author.refresh_requested),
+            ("blueprint_refresh", self.blueprint_refresh_needed()),
+            ("user_state_writer", !self.browser_state_writer.is_idle()),
+            ("breakpoints", self.breakpoint_background_pending()),
+            (
+                "user_state_warnings",
+                !self.browser_state_warnings.is_empty(),
+            ),
+            ("user_state_poll", self.browser_state_poll_pending),
+        ];
+        #[cfg(feature = "memory-authoring-test")]
+        background_reasons.extend([
+            ("activation", self.authoring_activation_retry_pending()),
+            ("deferred_scene", self.scene.deferred_snapshot.is_some()),
+            ("recovery", self.session_recovery.has_work()),
+        ]);
+        #[cfg(feature = "pathtrace")]
+        background_reasons.push(("recipe_trace", self.recipe_traces.is_pending()));
+        let mut reasons = background_reasons
+            .into_iter()
+            .filter_map(|(name, pending)| {
+                pending.then_some(BackgroundPollReasonForTest::Controller(name))
+            })
+            .collect::<Vec<_>>();
+        if self.asset_thumbnails.needs_background_poll() {
+            reasons.push(BackgroundPollReasonForTest::ProjectBrowserThumbnails);
+        }
+        let production_pending = self.needs_background_poll();
+        if !self.blueprint_author_has_error() {
+            // Without an errored Blueprint source probe these are UI-owned
+            // pending handles, retired only by Controller polling. Catch a new
+            // unobserved production reason instead of silently skipping it.
+            assert_eq!(production_pending, !reasons.is_empty());
+        } else if production_pending {
+            // Error recovery probes a nonblocking Session cursor. Its worker
+            // can release the gate between samples, so retain that uncertainty
+            // as blocking debt rather than comparing two non-atomic queries.
+            reasons.push(BackgroundPollReasonForTest::Controller(
+                "source_probe_pending",
+            ));
+        }
+        BackgroundPollObservationForTest {
+            reasons,
+            source_reads: self.background_read_in_flight(),
+            thumbnail_io: self.asset_thumbnails.io_pending_for_test(),
+            thumbnail_presentation_only: self.asset_thumbnails.presentation_only_pending_for_test(),
+        }
+    }
+
     pub(crate) fn source_busy_observation_for_test(&self) -> String {
+        let background = self.background_poll_observation_for_test();
         format!(
-            "project={:?} binding={} root_pending={} author_pending={} background_reads={} recovery={:?}",
+            "project={:?} binding={} root_pending={} author_pending={} background_reads={} background={background:?} recovery={:?}",
             self.current_project_id(),
             self.session_binding_generation,
             self.has_pending_operation(),
@@ -4418,6 +4526,8 @@ pub(crate) mod fixture_author_reads {
             fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
             fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
             fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
+            fn saved_publication_snapshot(&self, project: db::ProjectId, expected: ProjectRevision) -> ProjectSessionFuture<'_, cell_project::ProjectSavedPublicationSnapshot>;
+            fn read_saved_publication_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
             fn read_resource_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
             fn read_asset_metadata(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision) -> ProjectSessionFuture<'_, AuthorizedAssetEntry>;
             fn query_assets(&self, request: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage>;
@@ -4528,6 +4638,20 @@ pub(crate) mod fixture_author_reads {
             fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
         }
     }
+}
+
+/// Install the fixture's real store before any Session identity is activated.
+/// Wrapping create/open results here avoids retiring a second handle to one Core.
+pub(crate) fn install_store_provider_for_ui_test(
+    controller: &mut ProjectController,
+    provider: cell_project::ProjectStoreProviderHandle,
+) {
+    assert!(
+        controller.session.is_none(),
+        "install before first create/open"
+    );
+    assert!(!controller.has_pending_operation() && !controller.has_pending_publication());
+    controller.provider = Some(provider);
 }
 
 /// Test-only transport instrumentation over the same real session and manifest.

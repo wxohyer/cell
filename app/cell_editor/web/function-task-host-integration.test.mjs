@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import {WasmTaskExecutor} from "../../../blueprint_function_wasm/web/runner.js";
 
-const source=await fs.readFile(new URL("./function-tasks.js",import.meta.url),"utf8");
+const source=await fs.readFile(new URL("../../../player/web/function-tasks.js",import.meta.url),"utf8");
 const instantiate=new Function("load","document","location",source.replace("import(url.href)","load(url.href)").replace(/^export /gm,"")+"\nreturn {createFunctionTasks,submitHostFunctionTask,setFunctionTaskWake,takeFunctionHostRequest,replyFunctionHostRequest,takeFunctionTask,closeFunctionTasks};");
 const digest=`sha256:${"a".repeat(64)}`,bytes=new Uint8Array([0,97,115,109,1,0,0,0]);
 const request=new TextEncoder().encode(JSON.stringify({wire_version:1,inputs:{},parameters:{}}));

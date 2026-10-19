@@ -105,6 +105,23 @@ impl BehaviorReuseUi {
     }
 }
 impl CellEditor {
+    /// This older form path has no per-request submitted/unknown marker. A
+    /// drained task alone cannot prove that its source model was never sent.
+    /// Keep that original model/lease and retire only unconfirmed composition;
+    /// the existing user Cancel and matched Project result remain authoritative.
+    pub(super) fn retire_unconfirmed_behavior_reuse_drafts(&mut self) {
+        if let Some(form) = self.behavior_reuse.form.as_mut() {
+            form.retire_input_composition(&mut self.declarative);
+            form.retire_source_composition(self.declarative.runtime_mut().scene_mut());
+        }
+        if let Some(view) = self.behavior_reuse.source_view.as_ref() {
+            view.retire_source_composition(self.declarative.runtime_mut().scene_mut());
+        }
+        if let Some(slot) = self.behavior_reuse.slot_ui.as_mut() {
+            slot.retire_input_composition(&mut self.declarative);
+        }
+    }
+
     pub(super) fn open_behavior_reuse(&mut self) -> Result<(), String> {
         self.behavior_reuse.opened = true;
         if self.behavior_reuse.library_name.is_empty() {

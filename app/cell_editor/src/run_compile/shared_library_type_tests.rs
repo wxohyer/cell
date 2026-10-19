@@ -1,6 +1,7 @@
 //! Actual saved Library/Shared endpoint readers, not a signature equality stand-in.
 use super::*;
 use blueprint_editor::function_library::*;
+use ui_editor::layout_document::IntoStoredSlot;
 
 struct Fixture {
     input: FrozenRunInput,
@@ -509,7 +510,7 @@ fn actual_composite_host_applies_forwarded_public_constructor_to_its_child_insta
                     cross_align: eui::Align::Stretch,
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 Default::default(),
             )
@@ -535,18 +536,20 @@ fn actual_composite_host_applies_forwarded_public_constructor_to_its_child_insta
         .map(|key| frozen_reference(&f.input, key.asset, key.pinned).unwrap())
         .collect();
     let input = Arc::new(PreparedRunInput {
-        frozen: Arc::new(f.input),
-        entry: RunEntryKind::Ui,
-        programs: BTreeMap::from([(f.provider_ui, provider), (f.forward_ui, forward)]),
-        binding_plans: BTreeMap::from([
-            (f.provider_ui, provider_plan),
-            (f.forward_ui, forward_plan),
-        ]),
-        library_catalog: Arc::new(f.catalog),
+        compiled: cell_publish::compile::CompiledRunInput {
+            frozen: Arc::new(f.input),
+            entry: RunEntryKind::Ui,
+            programs: BTreeMap::from([(f.provider_ui, provider), (f.forward_ui, forward)]),
+            binding_plans: BTreeMap::from([
+                (f.provider_ui, provider_plan),
+                (f.forward_ui, forward_plan),
+            ]),
+            library_catalog: Arc::new(f.catalog),
+            resources,
+            compiler_fingerprint: db::BlobId::for_bytes(b"actual-forwarded-constructor"),
+        },
         function_libraries: Arc::default(),
         sync_functions: Default::default(),
-        resources,
-        compiler_fingerprint: db::BlobId::for_bytes(b"actual-forwarded-constructor"),
         scenes: BTreeMap::new(),
         trial_graph: None,
     });

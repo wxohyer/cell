@@ -41,11 +41,72 @@ pub struct ProjectResourceBlob {
     pub bytes: Vec<u8>,
 }
 
+/// Trusted composition view of the saved metadata root. This is not an
+/// execution grant; each selected blob still requires current asset.view.
+#[derive(Clone, Debug)]
+pub struct ProjectSavedPublicationSnapshot {
+    pub project_revision: ProjectRevision,
+    pub catalog: db::ResourceCatalog,
+    pub entrypoints: std::collections::BTreeMap<String, AssetId>,
+}
+
 impl<S, G> ProjectResourceSession<S, G>
 where
     S: AsyncStorage,
     G: IdGenerator + Clone,
 {
+    /// Read the last published metadata root from this authority, never the
+    /// accepted author Catalog or an independently reopened storage Session.
+    pub async fn saved_publication_snapshot(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        expected: ProjectRevision,
+    ) -> Result<ProjectSavedPublicationSnapshot, ProjectSessionPortError> {
+        if self.recovery_required() {
+            return Err(error(
+                ProjectSessionErrorCode::RecoveryRequired,
+                "recover before saved publication read",
+            ));
+        }
+        if project != self.state().catalog.project_id {
+            return Err(error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "saved publication belongs to another project",
+            ));
+        }
+        if expected != self.revision() {
+            return Err(error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "saved publication baseline changed",
+            ));
+        }
+        crate::external_plan::authorize(self.state(), principal, "project.view", None)
+            .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+        self.authoritative_receipt(None).await.map_err(|_| {
+            error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "saved publication Head changed",
+            )
+        })?;
+        let state = self.saved_publication_state();
+        Ok(ProjectSavedPublicationSnapshot {
+            project_revision: self.revision(),
+            catalog: state.catalog.clone(),
+            entrypoints: state.entrypoints.clone(),
+        })
+    }
+
+    pub async fn read_saved_publication_blob(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectResourceBlobRequest,
+        context: &OperationContext,
+    ) -> Result<ProjectResourceBlob, ProjectSessionPortError> {
+        self.read_resource_blob_in(principal, request, context, true)
+            .await
+    }
+
     /// Reads only the named block, without creating a working copy, cache, or history entry.
     /// Hosts bind `principal` to their session identity and retain exclusive operation ownership
     /// until this future completes or is dropped. Read-only managed sessions are supported.
@@ -55,6 +116,22 @@ where
         request: &ProjectResourceBlobRequest,
         context: &OperationContext,
     ) -> Result<ProjectResourceBlob, ProjectSessionPortError> {
+        self.read_resource_blob_in(principal, request, context, false)
+            .await
+    }
+
+    async fn read_resource_blob_in(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectResourceBlobRequest,
+        context: &OperationContext,
+        saved: bool,
+    ) -> Result<ProjectResourceBlob, ProjectSessionPortError> {
+        let state = if saved {
+            self.saved_publication_state()
+        } else {
+            self.state()
+        };
         context.check(0).map_err(storage_error)?;
         if self.recovery_required() {
             return Err(error(
@@ -90,14 +167,13 @@ where
                 "resource snapshot project revision is stale",
             ));
         }
-        if !self.state().catalog.assets.contains_key(&request.asset) {
+        if !state.catalog.assets.contains_key(&request.asset) {
             return Err(error(
                 ProjectSessionErrorCode::NotFound,
                 "resource asset is not active",
             ));
         }
-        let revision = self
-            .state()
+        let revision = state
             .catalog
             .revisions
             .get(&request.revision)
@@ -180,7 +256,7 @@ where
         // A read-only session may share storage with another writer. Reject a Head switch
         // during I/O; never return bytes labelled with the old project generation.
         if request.role == "content" {
-            self.validate_resource_document(request.asset, &bytes)
+            self.validate_resource_document(state, request.asset, &bytes)
                 .await
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }

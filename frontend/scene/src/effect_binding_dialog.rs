@@ -672,6 +672,13 @@ impl EffectBindingDialog {
             )
         }
     }
+    /// Confirmation already transfers a complete request to Project and closes
+    /// this dialog. An open dialog owns only an unconfirmed local binding Draft.
+    pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) {
+        if self.open {
+            self.close(ui);
+        }
+    }
     fn close(&mut self, ui: &mut DeclarativeUi) {
         self.open = false;
         self.show(ui, false);

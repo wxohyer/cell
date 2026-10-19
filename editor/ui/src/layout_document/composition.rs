@@ -1,5 +1,7 @@
 use super::*;
 use crate::behavior::{UiBehaviorResource, UiBehaviorTarget};
+#[allow(unused_imports)]
+use crate::layout_document::IntoStoredSlot;
 use blueprint_definition::{BehaviorAttachment, BehaviorSource, DefinitionLimits};
 use db::AssetKind;
 
@@ -290,185 +292,48 @@ impl LayoutDocument {
         &self,
         registry: &WidgetFactoryRegistry,
     ) -> Result<(), LayoutError> {
-        if self.public_slots.len() > 256 {
-            return Err(error(
-                "public_slots",
-                "public slot declaration budget exceeds 256",
-            ));
-        }
-        let mut instances = BTreeSet::new();
+        cell_ui::validation::validate_composition_values(&self.nodes, &self.public_slots)
+            .map_err(|e| error(e.field, e.reason))?;
         for node in self.nodes.values() {
             if let Some(r) = &node.resource_instance {
-                if node.tag != RESOURCE_INSTANCE_TAG
-                    || !node.text.is_empty()
-                    || !node.attributes.is_empty()
-                {
-                    return Err(error(
-                        "resource_instance",
-                        "resource instance cannot contain builtin properties or copied resource body",
-                    ));
-                }
-                if r.resource.expected_kind != Some(AssetKind::Custom("ui".into()))
-                    || !instances.insert(r.instance)
-                {
+                if r.resource.expected_kind != Some(AssetKind::Custom("ui".into())) {
                     return Err(error(
                         "resource_instance",
                         "UI resource kind and unique persistent instance identity required",
                     ));
                 }
-                if r.properties.len() > 256 {
-                    return Err(error("properties", "constructor property budget exceeded"));
-                }
-                for (id, property) in &r.properties {
-                    if *id != property.signature.qualified.export
-                        || property.signature.qualified.owner_asset != r.resource.asset.into_raw()
-                        || property.signature.kind != blueprint_definition::InterfaceKind::Property
-                        || property.signature.inputs.len() != 1
-                    {
+                for property in r.properties.values() {
+                    if property.signature.qualified.owner_asset != r.resource.asset.into_raw() {
                         return Err(error(
                             "properties",
                             "constructor key/endpoint/signature must identify a writable public Property",
                         ));
                     }
-                    property
-                        .signature
-                        .validate()
-                        .map_err(|e| error("properties", e.to_string()))?;
-                    if property.signature.declaration_source.is_none()
-                        || matches!(
-                            property.signature.inputs[0].data_type,
-                            blueprint_definition::PinType::Handle
-                                | blueprint_definition::PinType::Resource
-                                | blueprint_definition::PinType::Object
-                                | blueprint_definition::PinType::Any
-                                | blueprint_definition::PinType::Flow
-                        )
-                    {
-                        return Err(error(
-                            "properties",
-                            "constructor needs an exact declaration-source signature and persistent value type; runtime handles use runtime injection",
-                        ));
-                    }
-                    // Handles and private binding references cannot be serialized constructor arguments.
-                    validate_constructor_literal(&property.value)?;
                 }
-                if node.children.iter().any(|l| l.public_slot.is_none()) {
-                    return Err(error(
-                        "public_slot",
-                        "every caller content edge must name a public slot",
-                    ));
-                }
-            } else if node.tag == RESOURCE_INSTANCE_TAG {
-                return Err(error(
-                    "resource_instance",
-                    "reserved resource tag requires typed resource payload",
-                ));
             }
         }
-        let mut names = BTreeSet::new();
-        let mut targets = BTreeSet::new();
-        for (id, slot) in &self.public_slots {
-            if *id != slot.id
-                || slot.name.trim().is_empty()
-                || slot.name.len() > 1024
-                || !names.insert(&slot.name)
-                || !targets.insert(slot.target)
+        cell_ui_eui::lowering::validate_public_slots(&self.nodes, &self.public_slots, registry)?;
+        for slot in self
+            .public_slots
+            .values()
+            .filter(|s| s.cardinality == UiSlotCardinality::Single)
+        {
+            let target = &self.nodes[&slot.target];
+            let child = &self.nodes[&target.children[0].child];
+            let bound = |targets: &BTreeMap<blueprint_definition::BindingId, UiBehaviorTarget>| {
+                targets
+                    .values()
+                    .any(|t| matches!(t,UiBehaviorTarget::Widget{node} if *node==child.id))
+            };
+            if self
+                .attachment
+                .as_ref()
+                .is_some_and(|a| bound(&a.slot.targets))
             {
                 return Err(error(
                     "public_slots",
-                    "slot identity, name and target must be unique",
+                    "replaceable default content cannot be a private behavior target",
                 ));
-            }
-            let target = self
-                .nodes
-                .get(&slot.target)
-                .ok_or_else(|| error("public_slots", "target node missing"))?;
-            if target.resource_instance.is_some() {
-                return Err(error(
-                    "public_slots",
-                    "a public slot must target a local builtin container",
-                ));
-            }
-            let desc = registry
-                .descriptor(&target.tag)
-                .ok_or_else(|| error("public_slots", "unknown slot container"))?;
-            let layout = registry
-                .layout_descriptor(&target.tag)
-                .ok_or_else(|| error("public_slots", "missing slot layout"))?;
-            let expected = match layout.child_slot {
-                SlotParentKind::Anchor => UiSlotLayout::Anchor,
-                SlotParentKind::Overlay => UiSlotLayout::Overlay,
-                SlotParentKind::HorizontalLinear | SlotParentKind::VerticalLinear => {
-                    UiSlotLayout::Linear
-                }
-                SlotParentKind::Grid => UiSlotLayout::Grid,
-                SlotParentKind::Dock => UiSlotLayout::Dock,
-                SlotParentKind::Wrap => UiSlotLayout::Wrap,
-                SlotParentKind::None => UiSlotLayout::Content,
-                SlotParentKind::Unsupported => {
-                    return Err(error("public_slots", "unsupported container layout"));
-                }
-            };
-            if slot.layout != expected {
-                return Err(error(
-                    "public_slots",
-                    "declared slot layout differs from actual container contract",
-                ));
-            }
-            match slot.cardinality {
-                UiSlotCardinality::Single => {
-                    if desc.child_policy != WidgetChildPolicy::Single
-                        || target.children.len() != 1
-                        || slot.layout != UiSlotLayout::Content
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "single slot requires a real single-content container with its default child",
-                        ));
-                    }
-                    let child = self
-                        .nodes
-                        .get(&target.children[0].child)
-                        .ok_or_else(|| error("public_slots", "default content node missing"))?;
-                    if child.resource_instance.is_some()
-                        || !matches!(child.tag.as_str(), "AnchorPanel" | "OverlayPanel")
-                        || !child.children.is_empty()
-                        || !child.text.is_empty()
-                        || !child.attributes.is_empty()
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "single-slot default content must be an empty panel",
-                        ));
-                    }
-                    let bound =
-                        |targets: &BTreeMap<blueprint_definition::BindingId, UiBehaviorTarget>| {
-                            targets.values().any(
-                                |t| matches!(t,UiBehaviorTarget::Widget{node} if *node==child.id),
-                            )
-                        };
-                    if self
-                        .attachment
-                        .as_ref()
-                        .is_some_and(|a| bound(&a.slot.targets))
-                    {
-                        return Err(error(
-                            "public_slots",
-                            "replaceable default content cannot be a private behavior target",
-                        ));
-                    }
-                }
-                UiSlotCardinality::Multiple => {
-                    if !matches!(
-                        desc.child_policy,
-                        WidgetChildPolicy::Multiple | WidgetChildPolicy::KeyedMultiple
-                    ) {
-                        return Err(error(
-                            "public_slots",
-                            "multiple slot requires a real multi-child container",
-                        ));
-                    }
-                }
             }
         }
         if let Some(a) = &self.attachment {
@@ -502,47 +367,6 @@ impl LayoutDocument {
         Ok(self.lower_root_unchecked(root))
     }
 }
-fn validate_constructor_literal(
-    value: &blueprint_definition::AuthorValue,
-) -> Result<(), LayoutError> {
-    use blueprint_definition::AuthorValue;
-    let mut pending = vec![(value, 0usize)];
-    let mut count = 0usize;
-    while let Some((value, depth)) = pending.pop() {
-        count += 1;
-        if count > 4096 || depth > 32 {
-            return Err(error(
-                "properties",
-                "constructor value exceeds 4096 items or depth 32",
-            ));
-        }
-        match value {
-            AuthorValue::Binding(_) | AuthorValue::None => {
-                return Err(error(
-                    "properties",
-                    "constructor values cannot contain private binding handles",
-                ));
-            }
-            AuthorValue::Number(n) if !n.is_finite() => {
-                return Err(error("properties", "constructor number must be finite"));
-            }
-            AuthorValue::Array { items, .. } => {
-                pending.extend(items.iter().map(|v| (v, depth + 1)));
-            }
-            AuthorValue::Struct { fields, .. } => {
-                pending.extend(fields.values().map(|v| (v, depth + 1)));
-            }
-            AuthorValue::Color(v) if v.iter().any(|n| !n.is_finite()) => {
-                return Err(error("properties", "constructor color must be finite"));
-            }
-            AuthorValue::Vector(v) if v.iter().any(|n| !n.is_finite()) => {
-                return Err(error("properties", "constructor vector must be finite"));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -573,7 +397,7 @@ mod tests {
             doc.root,
             0,
             node,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -635,7 +459,7 @@ mod tests {
             doc.root,
             0,
             n,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -683,7 +507,7 @@ mod tests {
                 node: frame,
                 content: default,
             },
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )
@@ -760,7 +584,7 @@ mod tests {
             doc.root,
             0,
             n,
-            OverlaySlot::default().into(),
+            OverlaySlot::default().into_stored(),
             &registry,
             budget,
         )

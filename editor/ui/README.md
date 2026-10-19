@@ -134,3 +134,13 @@ constructor set/reset 与资源 rebind 的来源发现使用临时关系投影�
 正式 reducer 仍从原 bytes 和 expected revision 执行并验证完整候选。UI 组合操作明确走
 完整 Adapter，避免先检查旧增量缓存而挡住修复。GUI 复合 Inspector、窗口运行和磁盘冷重开
 验收另行记录，这些规则不声明窗口验收完成。
+
+## UI 数据下沉
+
+稳定 `UiNodeId` / `UiInstanceId` / `UiPublicSlotId`、节点与父边、Slot 纯值、资源实例与公开
+Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源引用类型别名继续提供原路径。
+作者 `LayoutDocument`、严格 codec、EUI 注册表/CSS/布局语义适配、行为与 Project Command
+仍归本包。树结构校验委派 `cell_ui::runtime::validate_structure`，EUI 控件规则只有既有一套实现。
+
+因中立 Slot 不依赖 EUI，EUI 值转换现通过 `layout_document::IntoStoredSlot::into_stored`
+以及 `EuiSlotExt` / `EuiLayoutConvert` 扩展 trait 完成；存储枚举及 serde 形状保持。

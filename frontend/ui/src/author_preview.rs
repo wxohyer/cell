@@ -1,4 +1,6 @@
 //! Retained author preview built directly from IR. All geometry comes from EUI.
+#[allow(unused_imports)]
+use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
 pub mod automation;
 use automation::PreviewInput;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -809,7 +811,7 @@ mod tests {
                 doc.root,
                 0,
                 UiLayoutNode::new("Label"),
-                eui::OverlaySlot::default().into(),
+                eui::OverlaySlot::default().into_stored(),
                 &registry,
                 budget,
             )
@@ -897,7 +899,7 @@ mod tests {
                     },
                     ..Default::default()
                 }
-                .into(),
+                .into_stored(),
                 &registry,
                 budget,
             )

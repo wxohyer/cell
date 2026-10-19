@@ -80,6 +80,16 @@ impl TryFrom<Request> for CheckedRequest {
 pub trait Transport {
     fn instances(&mut self) -> Result<Vec<Instance>, BridgeError>;
     fn select_instance(&mut self, selected: Option<&str>) -> Result<Instance, BridgeError>;
+    fn sessions(&mut self) -> Result<Vec<Instance>, BridgeError> {
+        Err(BridgeError::unsupported(
+            "this transport does not discover headless sessions",
+        ))
+    }
+    fn select_session(&mut self, _selected: &str) -> Result<Instance, BridgeError> {
+        Err(BridgeError::unsupported(
+            "this transport does not connect headless sessions",
+        ))
+    }
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply;
     fn wait_operation(&mut self, instance: &Instance, operation: &str, timeout_ms: u64) -> Reply;
 }
@@ -103,6 +113,14 @@ impl Transport for NativeTransport {
                 error
             }
         })
+    }
+
+    fn sessions(&mut self) -> Result<Vec<Instance>, BridgeError> {
+        automation::sessions()
+    }
+
+    fn select_session(&mut self, selected: &str) -> Result<Instance, BridgeError> {
+        automation::select_session(selected)
     }
 
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply {

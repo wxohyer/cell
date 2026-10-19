@@ -9,7 +9,9 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
-C2 连接写包括 prepare/apply、保存与 Undo/Redo；独立可写会话、完整 MCP 和运行控制尚未开放。
+C4a 已接入长期独立可写会话，本轮 macOS 实现与验收见
+[C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
+分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；完整 MCP 和运行控制尚未开放。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -80,9 +82,50 @@ saved 投影经过当前 Principal/策略过滤与有界分页，
 独立模式的 `attach` 确认本次只读绑定，并支持状态、能力、资产/领域/入口查询；`instances`
 仍用于连接实例发现，不接受 `--project`。checked prepare/apply、保存、历史、
 operation、运行、视图和项目生命周期均返回 Unsupported（退出码 5）；CLI 在项目打开前
-拒绝不支持的请求，raw `request` 不能绕过。`--session`、`session serve` 与独立写入属于 C4。
+拒绝不支持的请求，raw `request` 不能绕过。C4a 的独立写入通过下节长寿命会话接入，
+`--project PATH` 本身继续只读，不能隐式取得 writer。
 只读 Host 不抢占现有 writer lease，不隐式保存或丢弃 retained 作者状态；实际并行读取、来源
 隔离与文件不变证据见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
+
+## 独立可写长会话（C4a）
+
+本节描述 C4a 的接入合同，本轮 macOS 实际验收见 [C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)，
+不从命令示例推导已通过验收。先以前台进程明确打开 writer，再从另一 CLI 进程精确连接：
+
+```bash
+export CELL_EDITOR_AUTOMATION_DIR=/Volumes/App/codex/Cell-editor-cli/c4/c4a/endpoints
+cell_editor_cli --json session serve --project /Volumes/App/codex/Cell-editor-cli/c4/c4a/qa/Author.cell --write
+cell_editor_cli --json session list
+cell_editor_cli --session SESSION_STARTUP_ID --json attach
+cell_editor_cli --session SESSION_STARTUP_ID --json project info
+cell_editor_cli --session SESSION_STARTUP_ID --json capabilities
+```
+
+任务专用 endpoint 目录的父目录须已存在；Host 创建/核验私有目录及同用户 socket，路径应保持
+在平台 Unix socket 长度限制内。所有本轮客户端使用同一 `CELL_EDITOR_AUTOMATION_DIR`；
+未设置时保留原 GUI 注册表位置与发现行为，已运行 GUI 不会自动迁移到新目录。
+
+`session serve` 必须同时给出 `--project PATH --write`，不接受 `--source`；启动输出和
+`session list` 的 `sessions` 列表提供实际启动身份，条目为原 `Instance`，新增
+`host_kind:"headless_session"`、`project` 与 `writable:true`。`--session` 精确选择该启动身份，与 `--instance`、
+`--project` 互斥；默认发现与 `--instance` 继续只选择 GUI，不能自动切到另一个 writer。
+GUI 或另一 writer 已占正式租约时独立 writer 明确失败，不抢占或按路径自动接管。
+
+启动事件的 `value.session.instance.instance` 为传给 `--session` 的启动 ID。
+`value.session` 同时声明实际 `host_kind:"headless_session"`、`access:"writable"`、
+`author_mode:"session"`、`automatic_save:false` 和 `recovery_flush:true`；自动恢复材料刷新
+与显式保存分别执行，`recovery_flush:true` 只说明启用调度，不能当作某一 cursor 已同步的证明。
+
+长会话复用同一个 ProjectSession 与 automation engine，保留原 opaque prepared/operation
+registry。查询、严格 checked prepare/apply、save、Undo/Redo 使用后文同一输入与 context
+合同；每次客户端进程退出不销毁服务端 prepared/operation，也不保存、撤销或重放已交接命令。
+`--source author|saved` 仍只属于 `--project` 的独立只读调用；`--session` 的作者来源为原活动会话。
+
+向服务进程发送 SIGINT/SIGTERM 请求停止时，Host 先停止接纳新工作并排空已交接结果，
+再检查完整 Session/cursor 是否已 Published。未发布目录/设置、dirty 或未知结果会阻止释放
+Session，诊断写 stderr 后继续服务；通过另一 `--session` 客户端完成显式保存，再重新请求停止。
+不能以仅 dirty 文档为空或客户端断开推断 writer 可释放。完整 close/save/discard/recover 选择
+属于 C4b，batch 与三域编辑等价属于 C4c。
 
 ## 读取与回执命令
 
@@ -129,7 +172,7 @@ cell_editor_cli --instance INSTANCE_ID --json operation wait OPERATION_ID --time
 
 ## 严格作者命令（C2）
 
-这些命令连接选定 GUI 的原 Session。写入前 CLI 要求 `capabilities` 声明
+这些命令连接选定 GUI 或 `--session` 长会话的原 Session。写入前 CLI 要求 `capabilities` 声明
 `strict_author_context:true` 和 `checked_request_method:"checked"`；旧 Host 返回不支持，
 不会接收随后作者请求。缺少 `expected_context` 的分组命令返回输入错误（退出码 2），
 未包装的 raw 旧写返回不支持（退出码 5）。
@@ -166,8 +209,8 @@ Host 校验原 startup、Session generation、ProjectId、published revision、a
 CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果。
 
 项目打开/创建、运行/视图控制、operation ack，以及完整 MCP 仍在连接前拒绝，raw `request`
-无法绕过。`--project` 仅提供上节 C3 的单次只读入口；`--session`、`session serve` 和
-`headless` 未开放，当前不隐式创建或接管可写会话。
+无法绕过。`--project` 仅提供上节 C3 的单次只读入口；独立 writer 必须显式
+`session serve --project PATH --write` 并通过精确 `--session` 连接，不隐式创建或接管可写会话。
 
 ## 等待、输出与退出码
 
@@ -182,7 +225,7 @@ CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果
 等待中断连、Host 回执无效或返回其它 operation 时保留原 operation 身份并报告结果未确定，
 不能将连接错误当作原操作确定失败。
 
-脚本应使用 `--json`。stdout 只输出一个既有 `cell.automation_cli_reply` v1 JSON 信封，
+脚本应使用 `--json`。普通调用 stdout 只输出一个既有 `cell.automation_cli_reply` v1 JSON 信封，
 `value` 保留原结果或类型化错误；诊断写 stderr。其外层形状如下：
 
 ```json
@@ -192,6 +235,15 @@ CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果
   "value": {}
 }
 ```
+
+前台 `session serve --json` 在同一 stdout 流按 JSONL 输出生命周期事件，每行仍为上述
+原 v1 信封。启动并 flush 后为 `value:{event:"session_started",session:...}`；拒绝停止为
+`value:{event:"session_close_refused",instance:...,error:...}`，此时 Host 仍在服务；只有完整
+发布并释放后才输出 `value:{event:"session_stopped",instance:...}`。启动事件不代表之后的
+作者修改已保存，close-refused 也不是原写请求的确定失败。没有固定排空超时或超时丢弃写 future。
+当前 Native 5 秒 read timeout 为单次读取期限；完整解码前持续缓慢发送的同用户连接仍可能
+延迟停止。C4a 的正常/已准入队列排空验收不提供这种连接下的关闭时间上限；绝对整帧期限与
+暂停读取消在 C4b 接入。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -212,7 +264,9 @@ C1 需同时验证参数/输入预算/白名单、真实 binary 的 stdout/退�
 
 C2 的严格 context、分类准入与真实连接写验收见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
 C3 独立只读实现与验收状态见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)，
-不以本 README 的接口说明推导已通过测试。C4 双模式长会话/恢复/关闭仍属后续工作。
+不以本 README 的接口说明推导已通过测试。C4a 长会话门禁见
+[C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
+分别在 C4b/C4c 验收。
 `.cellapp` 发布与作者运行复用已有 Publish/Player；已发布包仍使用
 [`cell`](../cell/README.md) 的检查和运行入口。配方渲染仍遵守
 [专用 CLI](../cell_editor/docs/render-recipe-cli.md)的 GPU、预算和输出合同。

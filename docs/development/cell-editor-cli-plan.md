@@ -1,6 +1,6 @@
 # Cell Editor CLI 分阶段实施计划
 
-版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）**。
+版本：V2，2026-10-19。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a 已完成本轮 macOS 验收**。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -135,6 +135,10 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
 
 ## 6. C4：独立编辑、保存、恢复闭环
 
+用户已授权依次完成 C4a、C4b、C4c；每阶段实现、测试、实际运行和文档同步后独立提交，
+阶段之间继续推进。当前 C4a 的门禁与事实登记见 [C4a 记录](cell-editor-cli-c4a-evidence.md)，
+未完成的 C4b/C4c 不计入 C4a 交付结论。
+
 ### C4a 长寿命会话与统一作者命令
 
 - `session serve --project ... --write` 前台持有正式可写 Session，复用 provider registry/lease。
@@ -142,6 +146,8 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
   不把只提供 project path 当成隐式打开/接管另一个 writer。
 - prepare、apply、operation、save、Undo/Redo 均进入 C2 共用层；同一会话内保留 opaque plan。
 - GUI 已占写租约时拒绝独立 writer；连接原 GUI 的能力继续可用。
+- 本阶段只提供安全停止保护：排空已交接结果后核完整 Session/cursor 的 fully-published
+  判据；未发布或未知状态保留 Host。完整保存/放弃/恢复选择在 C4b 完成。
 
 ### C4b 关闭、恢复与失败结果
 
@@ -155,6 +161,8 @@ Controller。调度复用 ProjectTaskHost；GUI 的 Draft gate 通过窄分类�
   未发布状态要求明确保存/放弃；无法确定写结果时保留原 Session 和请求，继续查询/恢复。
 - 客户端断开不中断已交接命令；取消只停新工作并排空既有结果。服务终止、恢复材料刷新、
   旧 session 退休复用原生命周期，停止信号不直接 drop 写 future。
+- Native ingress 增加绝对整帧期限和暂停读取消，补 C4a 单次 read timeout 下缓慢未解码
+  连接可能延迟 close 的限制；不能取消或丢失已进入原 engine 的作者操作。
 - 通过正式候选发现、校验和用户明确选择完成恢复，保留外改与损坏材料诊断。
   若当前端口缺少关闭/丢弃能力，先在相应现有权威层补窄合同，不能在 CLI 删除恢复文件实现。
 
@@ -288,5 +296,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1 已完成连接 GUI 的只读查询，C2 及后续阶段尚未实现；“已有共享基础”只减少待做工作，
-不替代 CLI 接线、运行与验收。完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。
+C1/C2/C3/C4a 已完成各自记录的范围，C4b/C4c 和 C5–C7 仍须按阶段完成；
+“已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
+完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

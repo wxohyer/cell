@@ -99,6 +99,26 @@ fn operation_class(operation: &str) -> OperationClass {
         _ => OperationClass::AuthorWrite,
     }
 }
+fn headless_request_supported(request: &Request) -> bool {
+    match request {
+        Request::Checked { request, .. } => headless_request_supported(request),
+        Request::Attach
+        | Request::State
+        | Request::Capabilities
+        | Request::Catalog { .. }
+        | Request::Query { .. }
+        | Request::Discover { .. }
+        | Request::Prepare { .. }
+        | Request::Apply { .. }
+        | Request::Operation { .. }
+        | Request::OperationAck { .. }
+        | Request::Entrypoint { .. }
+        | Request::SaveAll { .. }
+        | Request::SaveDocument { .. }
+        | Request::History { .. } => true,
+        _ => false,
+    }
+}
 fn requires_author_context(request: &Request) -> bool {
     matches!(
         request,
@@ -464,6 +484,17 @@ impl Automation {
         let server = Server::start(wake.clone())?;
         Self::with_transport(server, wake)
     }
+    /// Bind a windowless service to one retained Provider Session before publishing ingress.
+    pub fn start_headless(
+        wake: Arc<dyn Fn() + Send + Sync>,
+        project: db::ProjectId,
+        writable: bool,
+    ) -> Result<Self, BridgeError> {
+        Self::with_transport(
+            Server::start_headless(wake.clone(), project, writable)?,
+            wake,
+        )
+    }
     /// The execution/receipt owner is independent of its ingress transport.
     pub fn with_transport(
         transport: impl AutomationTransport + 'static,
@@ -505,6 +536,29 @@ impl Automation {
     }
     pub fn is_mutating(&self) -> bool {
         self.mutating
+    }
+    /// Establish a transport admission barrier before draining already queued requests.
+    pub fn set_accepting_requests(&mut self, accepting: bool) {
+        self.server.set_accepting_requests(accepting);
+    }
+    /// A Host may release its original Session only after all admitted work and
+    /// typed receipts have been consumed. Client disconnection does not affect this gate.
+    pub fn close_is_drained(&self) -> bool {
+        !self.server.has_pending_requests()
+            && !self.has_work()
+            && self.private_reads_in_flight == 0
+            && self.runtime_pending.is_empty()
+            && self.runtime_preflights.is_empty()
+            && self.lifecycle_pending.is_empty()
+            && self.completed_results.is_empty()
+            && !self
+                .receipts
+                .values()
+                .any(|receipt| matches!(receipt.state, OperationState::Pending))
+    }
+    /// Indeterminate original writes retain their source even after a worker returns.
+    pub fn has_unresolved_project_results(&self) -> bool {
+        !self.unresolved_sources.is_empty()
     }
     pub fn take_completed_results(&mut self) -> Vec<CompletedProjectResult> {
         std::mem::take(&mut self.completed_results)
@@ -969,6 +1023,13 @@ impl Automation {
             return Err(BridgeError::new(
                 "authentication_required",
                 "attach grant missing or expired",
+            ));
+        }
+        if self.instance().host_kind == HostKind::HeadlessSession
+            && !headless_request_supported(&envelope.request)
+        {
+            return Err(BridgeError::unsupported(
+                "this request requires another Host capability",
             ));
         }
         if (requires_author_context(&envelope.request)
@@ -3954,6 +4015,10 @@ mod acknowledgement_tests {
         app.pump(context(&session, 0), &mut |_| panic!("no view"));
         assert_eq!(app.receipts.len(), 5);
         assert_eq!(app.unresolved_sources.len(), 5);
+        assert!(
+            app.has_unresolved_project_results(),
+            "close must retain indeterminate original writes"
+        );
         assert!(
             app.unresolved_sources
                 .values()

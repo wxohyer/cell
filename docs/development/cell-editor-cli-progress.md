@@ -6,7 +6,9 @@
 实际运行与文档同步后独立提交。**C1：独立 CLI 与 attach 只读查询已完成**。
 C2 已完成最小接入：产品会话出口、严格作者 context 与共享 transport；状态和证据单列于
 [C2 记录](cell-editor-cli-c2-evidence.md)。C3 独立只读实现与本轮 macOS 验收已完成，证据单列于
-[C3 记录](cell-editor-cli-c3-evidence.md)；C4–C7 尚未实现。C1/C2 不等于双模式作者编辑完成。
+[C3 记录](cell-editor-cli-c3-evidence.md)。C4a 长寿命可写会话已完成本轮 macOS 验收，当前结果见
+[C4a 记录](cell-editor-cli-c4a-evidence.md)；C4b 关闭/恢复和 C4c batch/三域等价后续依次完成，
+各阶段独立验证与提交。C5–C7 尚未实现。C1–C3 不等于双模式作者编辑完成。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`。开始时保留已有 V2 plan、重审记录和导航改动。
@@ -166,7 +168,8 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 
 - C2 已完成最小 D1–D3 接入，见 [C2 记录](cell-editor-cli-c2-evidence.md)；其结果不回写 C1 历史。
 - C3 已完成独立 ReadOnly Host、author/saved 来源与受当前权限过滤的查询；本轮 macOS 实施与验收见 [C3 记录](cell-editor-cli-c3-evidence.md)。
-- C4：长期可写 Session、Command、保存、Undo/Redo、恢复、关闭与 batch。
+- C4a 已完成：长期可写 Session、统一 Command、保存与 Undo/Redo；实施/验收见 [C4a 记录](cell-editor-cli-c4a-evidence.md)。
+- C4b：完整关闭/恢复与失败结果；C4c：batch 与三域端到端等价。阶段之间按已批准范围继续推进。
 - C5：已有 `.cellapp` 发布、资源导入/`.cellpack` 交换与 recipe 能力接入。
 - C6：已有 Run 控制、作者冻结到 Player 的来源/授权与机器观察接入。
 - C7：CLI 安装/平台与首版完整验收。

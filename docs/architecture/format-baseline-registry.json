@@ -2161,11 +2161,13 @@
     },
     {
       "owner": "app/cell_editor/src/automation/native.rs",
-      "function": "instances",
+      "function": "registered_instances",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
+      "review": "owned_instance_codec; decodes bounded same-user private registry metadata, validates Instance identity and endpoint permissions before GUI/headless filtering; metadata does not grant Session authority",
+      "families": [
+        "cell.automation_instance"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/native.rs",
@@ -2177,11 +2179,13 @@
     },
     {
       "owner": "app/cell_editor/src/automation/native.rs",
-      "function": "start",
+      "function": "start_bound",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
+      "review": "owned_instance_codec; publishes the original v1 Instance with exact startup and optional typed headless project/writable binding; GUI omits new default metadata fields; no Project state or authorization grant is serialized",
+      "families": [
+        "cell.automation_instance"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
@@ -5324,7 +5328,7 @@
       "function": "write",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "envelope; emits existing cell.automation_cli_reply version 1, one JSON value on stdout with original Host result or typed error",
+      "review": "envelope; emits existing cell.automation_cli_reply version 1 with original Host result or typed error; ordinary requests emit one JSON line, foreground serve emits one envelope per lifecycle event using the same writer",
       "families": [
         "cell.automation_cli_reply"
       ]
@@ -5393,6 +5397,27 @@
       "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "nested_dto_error_code; maps only the existing stable ProjectStoreErrorCode enum to its serialized string for the original BridgeError projection; no Store state, Catalog or permissions are serialized",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "validate_attached_instance",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_instance_binding; decodes the original Instance nested in a headless Attach reply, validates full v1 identity and equality with the selected startup/project/access metadata before accepting the grant; never substitutes project path or PID for host identity",
+      "families": [
+        "cell.automation_instance",
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/headless.rs",
+      "function": "open",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_error_code; maps only ProjectStoreErrorCode to its stable serialized code in BridgeError after the formal writable Provider open; no Store, Catalog, recovery material or permission data is serialized",
       "families": [
         "cell.automation_reply"
       ]

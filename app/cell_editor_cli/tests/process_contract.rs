@@ -59,14 +59,20 @@ fn unsupported_modes_and_legacy_aliases_fail_before_connecting() {
     ] {
         assert_eq!(run(&["--json", command], b"").0, 5, "{command}");
     }
-    assert_eq!(run(&["--json", "session", "serve", "--write"], b"").0, 5);
+    assert_eq!(run(&["--json", "session", "serve", "--write"], b"").0, 2);
     assert_eq!(
         run(
-            &["--json", "--session", "unavailable", "project", "info"],
+            &[
+                "--json",
+                "--session",
+                "00000000-0000-4000-8000-000000000001",
+                "project",
+                "info"
+            ],
             b""
         )
         .0,
-        5
+        6
     );
 }
 
@@ -200,4 +206,70 @@ fn independent_input_and_capability_rejections_precede_project_open() {
         5
     );
     assert_eq!(run(&["--json", "--project", missing, "--help"], b"").0, 0);
+}
+
+#[test]
+fn session_selector_and_serve_validation_precede_host_open() {
+    let missing = "/Volumes/App/codex/Cell-editor-cli/c4/c4a/no-such-project/Project.cell";
+    for args in [
+        vec!["--json", "session", "serve", "--project", missing],
+        vec!["--json", "session", "serve", "--write"],
+        vec![
+            "--json",
+            "session",
+            "serve",
+            "--project",
+            missing,
+            "--write",
+            "--source",
+            "author",
+        ],
+        vec![
+            "--json",
+            "session",
+            "serve",
+            "--project",
+            missing,
+            "--write",
+            "--file",
+            "-",
+        ],
+        vec![
+            "--json",
+            "--session",
+            "stale",
+            "--instance",
+            "gui",
+            "attach",
+        ],
+        vec![
+            "--json",
+            "--session",
+            "stale",
+            "--project",
+            missing,
+            "attach",
+        ],
+        vec![
+            "--json",
+            "--session",
+            "stale",
+            "--source",
+            "saved",
+            "attach",
+        ],
+        vec!["--json", "--session", "stale", "session", "list"],
+    ] {
+        let (exit, value, _) = run(&args, b"");
+        assert_eq!(exit, 2, "{args:?}: {value}");
+        assert_eq!(value["error"]["code"], "invalid_request");
+    }
+    for input in [
+        br#"{"method":"state","extra":true}"#.as_slice(),
+        br#"{"method":"state","method":"state"}"#,
+        br#"{"method":"checked","expected_context":{},"request":{"method":"save_all","expected_revision":0}}"#,
+    ] {
+        let (exit, _, _) = run(&["--json", "--session", "stale", "request"], input);
+        assert_eq!(exit, 2, "{input:?}");
+    }
 }

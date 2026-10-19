@@ -30,6 +30,10 @@ Scalar/Typed/Buffer Web 已分别通过实际运行与同项目冷重开复跑�
 控制器整合测试在 `src/project_controller/tests/`，Workbench 整合测试在
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 蓝图作者读取的来源校验、有界重试与缓存租约见[读取租约契约](docs/blueprint-read-leases.md)。
+GUI 与独立 CLI 的产品 Session 装配统一由 `session_api` 提供；长寿命无窗口 Host 位于
+`headless`，使用原 automation engine、共享授权适配与 `session_recovery_host` 调度，作品
+正文/历史/恢复权威仍在 ProjectSession。C4a 的实现和实际验收状态见
+[阶段记录](../../docs/development/cell-editor-cli-c4a-evidence.md)，完整关闭/恢复与三域等价分别在 C4b/C4c 验收。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。

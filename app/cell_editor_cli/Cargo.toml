@@ -2,7 +2,7 @@
 name = "cell_editor_cli"
 version = "0.1.0"
 edition = "2024"
-description = "Context-checked Editor client and independent read-only project CLI"
+description = "Context-checked Editor client and independent project session CLI"
 
 [dependencies]
 cell_editor = { workspace = true }
@@ -11,3 +11,6 @@ cell_project = { workspace = true }
 db = { workspace = true }
 pollster = { workspace = true }
 uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

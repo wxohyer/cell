@@ -1,6 +1,6 @@
 use super::protocol::*;
 pub(super) use super::transport::Incoming;
-use super::transport::{AutomationTransport, REQUEST_QUEUE_CAPACITY};
+use super::transport::{AutomationTransport, REQUEST_QUEUE_CAPACITY, TransportAdmission};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -12,11 +12,11 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub(super) struct Server {
@@ -25,12 +25,24 @@ pub(super) struct Server {
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     registry: PathBuf,
+    admission: Arc<TransportAdmission>,
+    active: Arc<AtomicUsize>,
 }
 fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 fn private_dir() -> Result<PathBuf, BridgeError> {
-    let dir = PathBuf::from("/tmp").join(format!("cell-editor-baseline-1-{}", uid()));
+    // Explicit per-task registries keep controllable endpoints with QA artifacts.
+    // The unset default remains interoperable with already running GUI instances.
+    let dir = std::env::var_os("CELL_EDITOR_AUTOMATION_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp").join(format!("cell-editor-baseline-1-{}", uid())));
+    if !dir.is_absolute() {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "automation registry must be an absolute path",
+        ));
+    }
     private_dir_at(dir)
 }
 fn private_dir_at(dir: PathBuf) -> Result<PathBuf, BridgeError> {
@@ -134,6 +146,8 @@ fn serve(
     queue: SyncSender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
     stop: Arc<AtomicBool>,
+    startup: &str,
+    admission: &TransportAdmission,
 ) {
     let mut response_started = false;
     let result: Result<(), BridgeError> = (|| {
@@ -151,11 +165,18 @@ fn serve(
             .ok_or_else(|| BridgeError::new("invalid_request", "empty request"))?;
         let envelope = super::editor_ui_protocol::decode_envelope(&bytes)?;
         envelope.validate()?;
+        if envelope.instance != startup {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "request belongs to another host startup",
+            ));
+        }
         let request_id = envelope.request_id.clone();
         let (response, rx) = mpsc::sync_channel(1);
-        let reply = match queue.try_send(Incoming { envelope, response }) {
+        let reply = match admission.enqueue(&queue, Incoming { envelope, response }) {
             Ok(()) => {
                 wake();
+                let started = Instant::now();
                 loop {
                     match rx.recv_timeout(Duration::from_millis(100)) {
                         Ok(v) => break v,
@@ -165,11 +186,14 @@ fn serve(
                         Err(_) if stop.load(Ordering::Acquire) => {
                             break Err(BridgeError::new("instance_changed", "host stopped"));
                         }
+                        Err(_) if started.elapsed() >= Duration::from_secs(30) => {
+                            break Err(BridgeError::new("transport", "host response timed out; query the original operation before retrying").with_operation(request_id.clone()));
+                        }
                         Err(_) => {}
                     }
                 }
             }
-            Err(_) => Err(BridgeError::new("busy", "host request queue is full")),
+            Err(error) => Err(error),
         };
         let response = ResponseEnvelope::new(Some(request_id.clone()), reply);
         let mut bytes=encode_bounded(&response,MAX_RESULT_BYTES).unwrap_or_else(|_| {
@@ -192,6 +216,19 @@ fn serve(
 }
 impl Server {
     pub fn start(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, BridgeError> {
+        Self::start_bound(wake, None)
+    }
+    pub fn start_headless(
+        wake: Arc<dyn Fn() + Send + Sync>,
+        project: db::ProjectId,
+        writable: bool,
+    ) -> Result<Self, BridgeError> {
+        Self::start_bound(wake, Some((project, writable)))
+    }
+    fn start_bound(
+        wake: Arc<dyn Fn() + Send + Sync>,
+        binding: Option<(db::ProjectId, bool)>,
+    ) -> Result<Self, BridgeError> {
         let dir = private_dir()?;
         let id = uuid::Uuid::new_v4().to_string();
         let socket = dir.join(format!("{id}.sock"));
@@ -223,6 +260,13 @@ impl Server {
                 )
             },
             socket: socket.display().to_string(),
+            host_kind: if binding.is_some() {
+                HostKind::HeadlessSession
+            } else {
+                HostKind::Gui
+            },
+            project: binding.map(|(project, _)| project),
+            writable: binding.map(|(_, writable)| writable),
         };
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = fs::OpenOptions::new()
@@ -234,27 +278,46 @@ impl Server {
         let (tx, incoming) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
+        let startup = instance.instance.clone();
+        let admission = Arc::new(TransportAdmission::new());
+        let active = Arc::new(AtomicUsize::new(0));
+        let worker_admission = admission.clone();
+        let worker_active = active.clone();
         let worker = thread::spawn(move || {
-            let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             while !worker_stop.load(Ordering::Acquire) {
+                // Accept and count under the same barrier used by enqueue/close.
+                // Pausing waits for every accepted stream to enter the drain count.
+                let accepting = worker_admission.accepting.lock().unwrap();
+                if !*accepting {
+                    drop(accepting);
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        if active.load(Ordering::Acquire) >= 8 {
+                        if worker_active.load(Ordering::Acquire) >= 8 {
                             continue;
                         }
-                        active.fetch_add(1, Ordering::AcqRel);
+                        worker_active.fetch_add(1, Ordering::AcqRel);
+                        drop(accepting);
                         let (tx, wake, stop, active) = (
                             tx.clone(),
                             wake.clone(),
                             worker_stop.clone(),
-                            active.clone(),
+                            worker_active.clone(),
                         );
+                        let startup = startup.clone();
+                        let admission = worker_admission.clone();
                         thread::spawn(move || {
-                            serve(stream, tx, wake, stop);
+                            serve(stream, tx, wake.clone(), stop, &startup, &admission);
+                            // Response bytes (or determinate disconnect) are delivered
+                            // before Host may observe the transport as fully drained.
                             active.fetch_sub(1, Ordering::AcqRel);
+                            wake();
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        drop(accepting);
                         thread::sleep(Duration::from_millis(10))
                     }
                     Err(_) => break,
@@ -267,6 +330,8 @@ impl Server {
             stop,
             worker: Some(worker),
             registry,
+            admission,
+            active,
         })
     }
 }
@@ -276,7 +341,15 @@ impl AutomationTransport for Server {
     }
 
     fn try_recv(&mut self) -> Result<Incoming, mpsc::TryRecvError> {
-        self.incoming.try_recv()
+        let incoming = self.incoming.try_recv()?;
+        self.admission.received();
+        Ok(incoming)
+    }
+    fn set_accepting_requests(&mut self, accepting: bool) {
+        self.admission.set_accepting(accepting);
+    }
+    fn has_pending_requests(&self) -> bool {
+        self.admission.has_pending() || self.active.load(Ordering::Acquire) != 0
     }
 }
 impl Drop for Server {
@@ -312,18 +385,27 @@ fn verify_private_file(path: &Path, socket: bool) -> Result<(), BridgeError> {
     }
     Ok(())
 }
-pub fn instances() -> Result<Vec<Instance>, BridgeError> {
+fn registered_instances() -> Result<Vec<Instance>, BridgeError> {
     let mut result = Vec::new();
     for file in fs::read_dir(private_dir()?)?.take(256) {
         let path = file?.path();
         if path.extension().is_none_or(|v| v != "json") {
             continue;
         }
-        verify_private_file(&path, false)?;
-        if fs::metadata(&path)?.len() > 16384 {
+        if let Err(error) = verify_private_file(&path, false) {
+            // Hosts may retire while discovery enumerates their registry entries.
+            if error.code == "transport" {
+                continue;
+            }
+            return Err(error);
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.len() > 16384 {
             continue;
         }
-        let bytes = fs::read(&path)?;
+        let Ok(bytes) = fs::read(&path) else { continue };
         if bytes.len() > 16384 {
             continue;
         }
@@ -331,6 +413,7 @@ pub fn instances() -> Result<Vec<Instance>, BridgeError> {
             continue;
         };
         if instance.validate().is_err()
+            || path.file_stem().and_then(|v| v.to_str()) != Some(instance.instance.as_str())
             || verify_private_file(Path::new(&instance.socket), true).is_err()
         {
             continue;
@@ -342,6 +425,48 @@ pub fn instances() -> Result<Vec<Instance>, BridgeError> {
     }
     result.sort_by_key(|i| i.started_unix_ms);
     Ok(result)
+}
+/// Legacy GUI discovery stays GUI-only, including explicit `--instance` selection.
+pub fn instances() -> Result<Vec<Instance>, BridgeError> {
+    Ok(registered_instances()?
+        .into_iter()
+        .filter(|i| i.host_kind == HostKind::Gui)
+        .collect())
+}
+pub fn sessions() -> Result<Vec<Instance>, BridgeError> {
+    Ok(registered_instances()?
+        .into_iter()
+        .filter(|i| i.host_kind == HostKind::HeadlessSession)
+        .collect())
+}
+pub fn select_session(id: &str) -> Result<Instance, BridgeError> {
+    uuid::Uuid::parse_str(id).map_err(|_| {
+        BridgeError::new(
+            "invalid_request",
+            "session selector must be an exact startup UUID",
+        )
+    })?;
+    let instance = sessions()?
+        .into_iter()
+        .find(|instance| instance.instance == id)
+        .ok_or_else(|| {
+            BridgeError::new(
+                "instance_changed",
+                "selected headless session startup is unavailable",
+            )
+        })?;
+    // Registry/PID liveness alone cannot prove the listening host's startup.
+    request(&instance, Request::Attach).map_err(|error| {
+        if error.code == "transport" {
+            BridgeError::new(
+                "instance_changed",
+                "selected headless session endpoint is unavailable",
+            )
+        } else {
+            error
+        }
+    })?;
+    Ok(instance)
 }
 fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Reply {
     instance.validate()?;
@@ -393,7 +518,36 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
     response.reply
 }
 pub fn request(instance: &Instance, request: Request) -> Reply {
-    request_with_exchange(request, |grant, request| exchange(instance, grant, request))
+    request_with_exchange(request, |grant, request| {
+        let attaching = matches!(request, Request::Attach);
+        let reply = exchange(instance, grant, request)?;
+        if attaching && instance.host_kind == HostKind::HeadlessSession {
+            validate_attached_instance(instance, &reply)?;
+        }
+        Ok(reply)
+    })
+}
+fn validate_attached_instance(
+    expected: &Instance,
+    attached: &serde_json::Value,
+) -> Result<(), BridgeError> {
+    let actual: Instance = serde_json::from_value(
+        attached.get("instance").cloned().unwrap_or_default(),
+    )
+    .map_err(|_| {
+        BridgeError::new(
+            "instance_changed",
+            "headless attach omitted its host binding",
+        )
+    })?;
+    actual.validate()?;
+    if &actual != expected {
+        return Err(BridgeError::new(
+            "instance_changed",
+            "headless attach binding differs from selected startup",
+        ));
+    }
+    Ok(())
 }
 fn request_with_exchange(
     request: Request,
@@ -427,6 +581,192 @@ fn request_with_exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn until(mut condition: impl FnMut() -> bool) {
+        let started = Instant::now();
+        while !condition() {
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "transport condition timed out"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    #[test]
+    fn close_barrier_drains_accepted_readers_and_socket_replies_before_retirement() {
+        let mut server = Server::start(Arc::new(|| {})).unwrap();
+        let mut stream = UnixStream::connect(&server.instance.socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        until(|| server.active.load(Ordering::Acquire) == 1);
+        server.set_accepting_requests(false);
+        assert!(server.has_pending_requests());
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: server.instance.instance.clone(),
+            grant: None,
+            request: Request::Attach,
+        };
+        let mut bytes = serde_json::to_vec(&envelope).unwrap();
+        bytes.push(b'\n');
+        stream.write_all(&bytes).unwrap();
+        let reply: ResponseEnvelope = serde_json::from_slice(
+            &read_line(&mut BufReader::new(stream), MAX_RESULT_BYTES)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        reply.validate(&envelope.request_id).unwrap();
+        assert_eq!(reply.reply.unwrap_err().code, "busy");
+        assert!(matches!(server.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        until(|| !server.has_pending_requests());
+
+        server.set_accepting_requests(true);
+        let instance = server.instance.clone();
+        let client = thread::spawn(move || request(&instance, Request::Attach));
+        let mut incoming = None;
+        until(|| {
+            incoming = server.try_recv().ok();
+            incoming.is_some()
+        });
+        server.set_accepting_requests(false);
+        // The queue is empty after consumption, but response delivery is still live.
+        assert!(server.has_pending_requests());
+        let payload = "r".repeat(2 * 1024 * 1024);
+        incoming
+            .unwrap()
+            .response
+            .send(Ok(serde_json::json!({"payload":payload})))
+            .unwrap();
+        assert_eq!(
+            client.join().unwrap().unwrap()["payload"]
+                .as_str()
+                .unwrap()
+                .len(),
+            payload.len()
+        );
+        until(|| !server.has_pending_requests());
+    }
+    fn project() -> db::ProjectId {
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator)
+    }
+    #[test]
+    fn headless_registry_is_private_bound_and_excluded_from_gui_discovery() {
+        let server = Server::start_headless(Arc::new(|| {}), project(), true).unwrap();
+        let instance = server.instance.clone();
+        assert_eq!(instance.host_kind, HostKind::HeadlessSession);
+        assert_eq!(instance.writable, Some(true));
+        assert!(instance.project.is_some());
+        assert_eq!(
+            fs::metadata(&instance.socket).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&server.registry).unwrap().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(server.registry.parent().unwrap())
+                .unwrap()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert!(
+            instances()
+                .unwrap()
+                .iter()
+                .all(|i| i.instance != instance.instance)
+        );
+        assert!(sessions().unwrap().iter().any(|i| i == &instance));
+        let gui = Server::start(Arc::new(|| {})).unwrap();
+        assert_eq!(
+            select_session(&gui.instance.instance).unwrap_err().code,
+            "instance_changed"
+        );
+        assert_eq!(
+            select_session("partial-id").unwrap_err().code,
+            "invalid_request"
+        );
+        let selected = instance.instance.clone();
+        let client = thread::spawn(move || select_session(&selected));
+        let incoming = server
+            .incoming
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(incoming.envelope.request, Request::Attach));
+        assert!(incoming.envelope.grant.is_none());
+        incoming
+            .response
+            .send(Ok(
+                serde_json::json!({"instance":instance,"grant":"existing-host-grant"}),
+            ))
+            .unwrap();
+        assert_eq!(client.join().unwrap().unwrap(), instance);
+        let socket = instance.socket.clone();
+        let registry = server.registry.clone();
+        drop(server);
+        assert!(!Path::new(&socket).exists());
+        assert!(!registry.exists());
+        assert_eq!(
+            select_session(&instance.instance).unwrap_err().code,
+            "instance_changed"
+        );
+    }
+    #[test]
+    fn stale_startup_is_rejected_before_host_admission_and_same_uid_peer_is_required() {
+        let server = Server::start(Arc::new(|| {})).unwrap();
+        let mut stale = server.instance.clone();
+        stale.instance = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            request(&stale, Request::Attach).unwrap_err().code,
+            "instance_changed"
+        );
+        assert!(matches!(
+            server.incoming.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        let (one, two) = UnixStream::pair().unwrap();
+        assert!(same_user(&one));
+        assert!(same_user(&two));
+    }
+    #[test]
+    fn stale_socket_with_live_pid_is_not_a_selected_session() {
+        let mut server = Server::start_headless(Arc::new(|| {}), project(), true).unwrap();
+        server.stop.store(true, Ordering::Release);
+        server.worker.take().unwrap().join().unwrap();
+        // The PID and registry are still live; only the listener has retired.
+        assert!(sessions().unwrap().iter().any(|i| i == &server.instance));
+        assert_eq!(
+            select_session(&server.instance.instance).unwrap_err().code,
+            "instance_changed"
+        );
+    }
+    #[test]
+    fn headless_attach_cannot_rebind_selected_startup_project_or_access() {
+        let server = Server::start_headless(Arc::new(|| {}), project(), true).unwrap();
+        let expected = &server.instance;
+        validate_attached_instance(expected, &serde_json::json!({"instance":expected})).unwrap();
+        for field in ["instance", "project", "writable", "host_kind"] {
+            let mut value = serde_json::to_value(expected).unwrap();
+            value[field] = match field {
+                "instance" => serde_json::json!(uuid::Uuid::new_v4().to_string()),
+                "project" => serde_json::json!(project()),
+                "writable" => serde_json::json!(false),
+                _ => serde_json::json!("gui"),
+            };
+            assert!(
+                validate_attached_instance(expected, &serde_json::json!({"instance":value}))
+                    .is_err()
+            );
+        }
+        assert!(
+            validate_attached_instance(expected, &serde_json::json!({"grant":"no binding"}))
+                .is_err()
+        );
+    }
     #[test]
     fn concurrent_registry_creation_always_observes_private_permissions() {
         let temp = tempfile::tempdir().unwrap();
@@ -581,6 +921,9 @@ mod tests {
                     executable: String::new(),
                     build: String::new(),
                     socket: socket.display().to_string(),
+                    host_kind: HostKind::Gui,
+                    project: None,
+                    writable: None,
                 };
                 let target = if ack {
                     Request::OperationAck {

@@ -1,4 +1,4 @@
-//! GUI-connected and independent read-only Cell Editor CLI.
+//! GUI/session-connected and independent Cell Editor CLI.
 //! Every raw/convenience request crosses the same strict typed facade.
 pub mod args;
 pub mod backend;
@@ -35,6 +35,16 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             return transport
                 .instances()
                 .map(|instances| json!({"instances": instances}));
+        }
+        Command::SessionList => {
+            return transport
+                .sessions()
+                .map(|sessions| json!({"sessions": sessions}));
+        }
+        Command::SessionServe => {
+            return Err(BridgeError::unsupported(
+                "session serve requires the native foreground process Host",
+            ));
         }
         _ => {}
     }
@@ -87,9 +97,11 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     if args.project.is_some() {
         request.require_local_read()?;
     }
-    let instance = transport
-        .select_instance(args.instance.as_deref())
-        .map_err(|error| retain_operation(error, operation.as_deref()))?;
+    let instance = match args.session.as_deref() {
+        Some(session) => transport.select_session(session),
+        None => transport.select_instance(args.instance.as_deref()),
+    }
+    .map_err(|error| retain_operation(error, operation.as_deref()))?;
     if request.requires_checked_host() {
         // This is capability negotiation only. The supplied source baseline is
         // never read again or replaced by a client-side "latest" snapshot.

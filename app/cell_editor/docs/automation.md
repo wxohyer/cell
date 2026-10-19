@@ -3,6 +3,10 @@
 本机端点属于运行中 `CellEditor` Host，所有作品查询和修改复用该窗口已有的唯一
 `ProjectSessionHandle`。桥接进程不打开项目、不创建第二个可写会话、不接受调用者自报的 Principal。
 协议版本为 `1`；C2 在该基线内升级作者输入为严格 context 合同，旧弱写明确拒绝。
+C4a 的独立 CLI 另提供长期无窗口 Host，复用本协议和原 engine；启动、精确 `--session`
+选择及阶段验收见 [CLI README](../../cell_editor_cli/README.md)和
+[C4a 记录](../../../docs/development/cell-editor-cli-c4a-evidence.md)。本页的 Bridge/MCP 仍描述
+连接 GUI 的入口，不能据此推导无窗口 Host 具有全部 runtime/view/import 能力。
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
 `blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。
@@ -24,6 +28,13 @@ Host 安装后台唤醒器后创建 Unix 本地监听器。注册表位于 `/tmp
 socket 和实例 JSON 为 `0600`。客户端、服务端均验证
 Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可执行文件与构建身份（版本、二进制长度和修改时间）；PID 不是
 单独的身份凭据。退出清理自己的注册项；崩溃留下的无效项不会成为新的写会话。
+
+Native Host/客户端允许以 `CELL_EDITOR_AUTOMATION_DIR` 显式选择任务专用的绝对私有目录；
+本机新生成物按约定放在 `/Volumes/App/codex` 下，并保持在 Unix socket 长度限制内。未设置
+保留上述短 IPC 默认位置，以连接已有 GUI。原 Instance v1 可携带 headless 的
+`host_kind:"headless_session"`、`project` 与 `writable`；GUI 的默认字段省略，原形状保持。
+GUI 发现只返回 GUI，独立 `session list` 只返回 headless；headless attach 另核对完整 Instance
+与所选 startup/project/access 一致，注册表元数据不授予作品权限。
 
 零个或多个实例时显式选择启动 ID；任何连接失败都不会自动启动或接管另一编辑器。
 

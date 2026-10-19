@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a 已完成本轮 macOS 验收**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -84,6 +84,33 @@ Adapter 执行正文、引用、领域关系和存储对象完整性校验，不
 checked 作者写、保存/历史、operation、runtime、view 与生命周期不在独立模式开放；CLI
 在打开项目前拒绝它们。`--session` 和 `session serve` 仍属于 C4，长期 writer、恢复 flush、
 关闭与双模式编辑等价尚未由本阶段实现。连接 GUI 的 C2 checked 合同保持原路径。
+
+## C4a 长寿命 writer 接入（2026-10-19–20）
+
+本节描述 C4a 当前接入，实际门禁和候选身份见
+[C4a 记录](../development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复及 batch/三域等价
+分别归 C4b/C4c，不能由本节说明推导验收完成。
+
+`cell_editor::headless::HeadlessHost` 经正式 Desktop Provider 打开 Writable Session，调用
+同一 `session_api` 产品装配与 authoring capability 检查；不构造 ProjectController、Browser、
+Widget、runtime、GPU 或音频 Host。无窗口 loop 泵入原 Automation engine，使用原 prepared/
+operation registry、完整 context 和原 Command/Session save/history。GUI/Headless 的本地
+delegation 规则共用窄 `automation::authorization`，Session 仍独立核对授权和来源。
+
+Native 原 Instance v1 增加明确 headless 元数据：`host_kind:"headless_session"`、ProjectId
+与 writable；GUI 默认字段省略，保留原序列化形状。`instances`/默认选择只枚举 GUI，
+`session list` 只枚举 headless，`--session` 选择确切启动 ID 并复核 attach 回来的同一
+Instance。项目路径、PID 或旧启动 ID 均不能代替活跃 Host 身份或正式 writer lease。
+
+原 Controller 的恢复调度器提升为共享 `session_recovery_host`，GUI 与 Headless 继续使用
+同一调度协议；恢复帧、cursor、ack 和发布权威仍由 ProjectSession 管理。Headless 逐项消费
+原 completed receipt，用实际接受/发布回执推进同一恢复调度，不从冷 cursor 猜测保存前缀。
+默认显式 save 发布、后台恢复 flush；这两者不能合并成“apply 已耐久”的结论。
+
+SIGINT/SIGTERM 只请求停止，Host 先关新作者准入、排空原写结果和恢复 I/O，再核
+`check_session_fully_published` 的确切项目与 cursor。未发布目录/设置、未知写结果或失败
+保留原 Session 和 endpoint，允许客户端继续查询/保存；不直接 drop 写 future，不以 dirty
+文档列表代替完整发布证明。C4a 只包含该保护，C4b 才验收完整 close/save/discard/recovery。
 
 ## 1. 结论与范围
 

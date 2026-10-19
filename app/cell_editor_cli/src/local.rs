@@ -49,6 +49,9 @@ impl LocalTransport {
                     .unwrap_or_default(),
                 build: env!("CARGO_PKG_VERSION").into(),
                 socket: String::new(),
+                host_kind: cell_editor::automation::protocol::HostKind::Gui,
+                project: None,
+                writable: None,
             },
         }
     }

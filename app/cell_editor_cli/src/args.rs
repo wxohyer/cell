@@ -7,13 +7,15 @@ use std::path::PathBuf;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
-pub const HELP: &str = "Cell Editor CLI — connect to a GUI or read an independent project
+pub const HELP: &str = "Cell Editor CLI — connect to a GUI/session or host an independent project
 
 Usage:
-  cell_editor_cli [--json] [--instance ID | --project PATH [--source author|saved]] COMMAND [OPTIONS]
+  cell_editor_cli [--json] [--instance ID | --session ID | --project PATH [--source author|saved]] COMMAND [OPTIONS]
 
 Commands:
-  instances                  List running Editor instances
+  instances                  List running GUI Editor instances
+  session list               List running headless author sessions
+  session serve              Serve --project PATH --write in the foreground
   attach                     Inspect the selected connection
   project info               Read current project state
   capabilities               Discover the selected Host's capabilities
@@ -36,14 +38,16 @@ Commands:
 
 Options (separate option and value with a space):
   --json                     Structured output; logs remain on stderr
-  --instance ID              Select an exact Editor startup ID
+  --instance ID              Select an exact GUI Editor startup ID
+  --session ID               Select an exact live headless session startup ID
+  --write                    Required explicit access for session serve
   --project PATH             Open a native project read-only, without a GUI
   --source author|saved      Project source (default: author); requires --project
   --file PATH                JSON input file; '-' means stdin (default)
   --timeout-ms N             Wait budget, 0..30000 ms (default: 30000)
   --no-wait                  Return the original operation receipt without waiting
 
---json, --instance, --project and --source may appear before or after the command. --file and
+--json, --instance, --session, --project and --source may appear before or after the command. --file and
 --no-wait are available only for JSON-input commands. --timeout-ms is available
 for those commands or operation wait, and cannot be combined with --no-wait.
 Project and input paths retain the operating system's native path encoding.
@@ -52,7 +56,14 @@ C3 --project reads only: attach, project info, capabilities, asset list, domain
 query/discover (query validates the selected document), and entrypoint. It opens a ReadOnly
 Session lazily, after strict input validation. --source author reads current
 author documents; saved reads the saved publication. Local authoring and operation
-commands, --session, session serve, preview perform, and MCP are unavailable.
+commands are unavailable for --project alone. session serve --project PATH --write
+holds a writable Session until clean shutdown. SIGINT/SIGTERM drain commands and
+refuse shutdown while dirty or unknown; save through --session then signal again.
+Serve stdout is lifecycle JSONL with --json: session_started (session metadata),
+session_close_refused (error, continues serving), session_stopped (clean release).
+Each event uses the normal cell.automation_cli_reply envelope.
+--session requires an exact ID from session list/startup output; GUI discovery never
+selects a headless Host. Batch, recovery/discard, preview perform and MCP are unavailable.
 Connected authoring commands
 require the original query context and a Host declaring strict_author_context.
 Prepare/save/history retain the original expected_revision field. Apply takes
@@ -67,6 +78,7 @@ with a pending receipt returns the undetermined-result exit code (7).
 pub struct CliArgs {
     pub json: bool,
     pub instance: Option<String>,
+    pub session: Option<String>,
     pub project: Option<PathBuf>,
     pub source: ProjectSource,
     pub command: Command,
@@ -93,6 +105,8 @@ pub enum Command {
     Help,
     Version,
     Instances,
+    SessionList,
+    SessionServe,
     Attach,
     ProjectInfo,
     Capabilities,
@@ -188,6 +202,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut args = args.into_iter();
     let mut json = false;
     let mut instance = None;
+    let mut session = None;
+    let mut write = false;
     let mut project = None;
     let mut source = None;
     let mut input = None;
@@ -259,18 +275,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             Some("--help" | "-h") => set_flag(&mut help, "--help")?,
             Some("--version" | "-V") => set_flag(&mut version, "--version")?,
             Some("--session") => {
-                return Err(ParseError::unavailable(
-                    "--session requires C4; use --instance for a GUI or --project for an independent read",
-                ));
+                if session.is_some() {
+                    return Err(ParseError::invalid("--session may be specified only once"));
+                }
+                session = Some(text_value(&mut args, "--session")?);
             }
-            Some(value) if value.starts_with("--session=") => {
-                return Err(ParseError::unavailable(
-                    "--session requires C4; headless session connections are not available",
-                ));
-            }
+            Some("--write") => set_flag(&mut write, "--write")?,
             _ if arg.as_encoded_bytes().starts_with(b"-") => {
                 // The command itself is unavailable; do not reinterpret its
-                // future options (for example `session serve --write`) as a
+                // future options (for example `session recover --discard`) as a
                 // current command or give it a dispatchable fallback.
                 if let Err(error) = parse_command(&words)
                     && error.kind == ParseErrorKind::Unavailable
@@ -333,31 +346,55 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             "--no-wait and --timeout-ms cannot be combined",
         ));
     }
-    if instance.is_some() && project.is_some() {
+    if usize::from(instance.is_some())
+        + usize::from(session.is_some())
+        + usize::from(project.is_some())
+        > 1
+    {
         return Err(ParseError::invalid(
-            "--instance and --project are mutually exclusive",
+            "--instance, --session and --project are mutually exclusive",
         ));
     }
     if source.is_some() && project.is_none() {
         return Err(ParseError::invalid("--source requires --project"));
     }
-    if project.is_some() && matches!(command, Command::Instances) {
-        return Err(ParseError::invalid("instances does not accept --project"));
-    }
-    if instance.is_some() && matches!(command, Command::Instances) {
+    if matches!(command, Command::Instances | Command::SessionList)
+        && (instance.is_some() || session.is_some() || project.is_some())
+    {
         return Err(ParseError::invalid(
-            "instances lists all instances and does not accept --instance",
+            "discovery commands do not accept a target selector",
         ));
     }
-    if words.is_empty() && !help && !version && (instance.is_some() || project.is_some()) {
+    if matches!(command, Command::SessionServe) {
+        if project.is_none() || !write {
+            return Err(ParseError::invalid(
+                "session serve requires --project PATH --write",
+            ));
+        }
+        if source.is_some() {
+            return Err(ParseError::invalid(
+                "session serve does not accept --source",
+            ));
+        }
+    } else if write && !matches!(command, Command::Help) {
         return Err(ParseError::invalid(
-            "a command is required after --instance or --project",
+            "--write is only available for session serve",
+        ));
+    }
+    if words.is_empty()
+        && !help
+        && !version
+        && (instance.is_some() || session.is_some() || project.is_some())
+    {
+        return Err(ParseError::invalid(
+            "a command is required after a target selector",
         ));
     }
 
     Ok(CliArgs {
         json,
         instance,
+        session,
         project,
         source: source.unwrap_or_default(),
         command,
@@ -407,6 +444,8 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         [] | ["help"] => Command::Help,
         ["version"] => Command::Version,
         ["instances"] => Command::Instances,
+        ["session", "list"] => Command::SessionList,
+        ["session", "serve"] => Command::SessionServe,
         ["attach"] => Command::Attach,
         ["project", "info"] => Command::ProjectInfo,
         ["capabilities"] => Command::Capabilities,
@@ -560,14 +599,81 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_modes_never_produce_dispatchable_arguments() {
+    fn headless_session_syntax_requires_explicit_writer_and_exact_selector() {
+        let serve =
+            arguments(&["session", "serve", "--project", "Project.cell", "--write"]).unwrap();
+        assert_eq!(serve.command, Command::SessionServe);
+        assert_eq!(serve.project, Some(PathBuf::from("Project.cell")));
+        assert_eq!(
+            arguments(&["session", "list"]).unwrap().command,
+            Command::SessionList
+        );
+        let before =
+            arguments(&["--session", "exact-startup", "--json", "project", "info"]).unwrap();
+        let after =
+            arguments(&["project", "info", "--session", "exact-startup", "--json"]).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(before.session.as_deref(), Some("exact-startup"));
         for input in [
-            vec!["--session", "headless-a", "project", "info"],
             vec!["session", "serve", "--project", "Project.cell"],
             vec!["session", "serve", "--write"],
-            vec!["preview", "perform"],
-            vec!["mcp"],
+            vec![
+                "session",
+                "serve",
+                "--project",
+                "Project.cell",
+                "--write",
+                "--source",
+                "author",
+            ],
+            vec![
+                "session",
+                "serve",
+                "--project",
+                "Project.cell",
+                "--write",
+                "--file",
+                "-",
+            ],
+            vec![
+                "session",
+                "serve",
+                "--project",
+                "Project.cell",
+                "--write",
+                "--no-wait",
+            ],
+            vec![
+                "session",
+                "serve",
+                "--project",
+                "Project.cell",
+                "--write",
+                "--timeout-ms",
+                "0",
+            ],
+            vec!["--write", "project", "info"],
+            vec!["--session", "s", "--instance", "g", "project", "info"],
+            vec!["--session", "s", "--project", "p", "project", "info"],
+            vec!["--session", "s", "--source", "saved", "project", "info"],
+            vec!["--session", "s", "--session", "s", "attach"],
+            vec!["--session", "s", "instances"],
+            vec!["--session", "s", "session", "list"],
+            vec!["--session", "s"],
+            vec!["--session"],
+            vec!["--session=s", "project", "info"],
         ] {
+            assert_eq!(
+                arguments(&input).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_modes_never_produce_dispatchable_arguments() {
+        for input in [vec!["preview", "perform"], vec!["mcp"]] {
             let error = arguments(&input).unwrap_err();
             assert_eq!(error.kind, ParseErrorKind::Unavailable, "{input:?}");
             assert_eq!(error.exit_code(), 5);

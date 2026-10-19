@@ -1,10 +1,15 @@
-//! Feature-gated recovery scheduling beside, never inside, the author command gate.
+//! Shared GUI/headless recovery scheduling beside, never inside, the author command gate.
 //! The authoritative frames and acknowledgment remain in the one ProjectSession.
-use super::*;
 use cell_project::{
     ProjectEditCursor, ProjectEditSessionId, ProjectSessionEditResult,
     session_autosave::{AutosavePolicy, SessionAutosaveScheduler as CoreAutosaveScheduler},
 };
+use cell_project::{
+    ProjectSessionErrorCode, ProjectSessionHandle, ProjectSessionPortError,
+    task_host::{ProjectTaskDispatch, ProjectTaskHost},
+};
+use db::ProjectId;
+use web_time::Instant;
 
 struct RecoveryEvent {
     through: u64,
@@ -291,19 +296,19 @@ impl RecoveryProject {
 }
 
 #[cfg(test)]
-pub(super) struct RecoveryDrainObservation {
-    pub(super) project: ProjectId,
-    pub(super) edit_session: ProjectEditSessionId,
-    pub(super) task_host_pending: bool,
-    pub(super) pending_through: Option<u64>,
-    pub(super) observation_catchup_pending: bool,
-    pub(super) retired: bool,
-    pub(super) retirement_retry: bool,
-    pub(super) latest_edit_seq: u64,
-    pub(super) recovery_synced_seq: u64,
-    pub(super) saved_through_seq: u64,
-    pub(super) observed_edit_seq: u64,
-    pub(super) observed_published_seq: Option<u64>,
+pub(crate) struct RecoveryDrainObservation {
+    pub(crate) project: ProjectId,
+    pub(crate) edit_session: ProjectEditSessionId,
+    pub(crate) task_host_pending: bool,
+    pub(crate) pending_through: Option<u64>,
+    pub(crate) observation_catchup_pending: bool,
+    pub(crate) retired: bool,
+    pub(crate) retirement_retry: bool,
+    pub(crate) latest_edit_seq: u64,
+    pub(crate) recovery_synced_seq: u64,
+    pub(crate) saved_through_seq: u64,
+    pub(crate) observed_edit_seq: u64,
+    pub(crate) observed_published_seq: Option<u64>,
 }
 
 #[cfg(test)]
@@ -330,7 +335,7 @@ impl std::fmt::Debug for RecoveryDrainObservation {
 }
 
 #[derive(Default)]
-pub(super) struct SessionRecoveryHost {
+pub(crate) struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
     bindings: Vec<RecoveryBinding>,
     #[cfg(test)]
@@ -341,18 +346,18 @@ impl SessionRecoveryHost {
     /// Isolate tests of unsaved author state from independent autosave timing.
     /// Recovery work and explicit saves still use their original paths.
     #[cfg(test)]
-    pub(super) fn hold_background_publication_for_test(&mut self, hold: bool) {
+    pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
         self.background_publication_held = hold;
     }
 
     #[cfg(test)]
-    pub(super) fn background_publication_held_for_test(&self) -> bool {
+    pub(crate) fn background_publication_held_for_test(&self) -> bool {
         self.background_publication_held
     }
 
-    /// Controller-owned recovery tasks can contend with a newly wrapped provider.
+    /// Host-owned recovery tasks can contend with a newly wrapped provider.
     /// This only delays admission; it does not equate their Session identities.
-    pub(super) fn has_pending_io(&self) -> bool {
+    pub(crate) fn has_pending_io(&self) -> bool {
         self.projects
             .iter()
             .any(|state| state.tasks.is_pending() || state.pending_through.is_some())
@@ -360,7 +365,7 @@ impl SessionRecoveryHost {
 
     /// Exact-source recovery work may briefly own the resource mutex while
     /// freezing or acknowledging its batch. Dirty state/timers are not work.
-    pub(super) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
+    pub(crate) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
         self.projects.iter().any(|state| {
             ProjectSessionHandle::ptr_eq(&state.session, source) && state.tasks.is_pending()
         })
@@ -368,7 +373,7 @@ impl SessionRecoveryHost {
 
     /// A trusted binding may reattach the same original provider. Late accepted
     /// receipts never activate it; keep its scheduler and outstanding tasks intact.
-    pub(super) fn activate(&mut self, source: &ProjectSessionHandle) {
+    pub(crate) fn activate(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
         if let Some(binding) = self.bindings.iter_mut().find(|binding| {
             binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
@@ -395,14 +400,14 @@ impl SessionRecoveryHost {
 
     /// Only a successful capability probe proving no Session authority may
     /// remove an unclassified binding. Never discard an existing receipt owner.
-    pub(super) fn forget_published_binding(&mut self, source: &ProjectSessionHandle) {
+    pub(crate) fn forget_published_binding(&mut self, source: &ProjectSessionHandle) {
         self.bindings
             .retain(|binding| !ProjectSessionHandle::ptr_eq(&binding.session, source));
     }
 
     /// Detach only the exact original provider. Core validates its complete
     /// project/edit-session/cursor identity before its final reference is removed.
-    pub(super) fn retire(&mut self, source: &ProjectSessionHandle) {
+    pub(crate) fn retire(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
         for binding in &mut self.bindings {
             if binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
@@ -425,7 +430,7 @@ impl SessionRecoveryHost {
         self.bindings.retain_mut(|binding| !binding.try_retire());
     }
 
-    pub(super) fn take_save_due(
+    pub(crate) fn take_save_due(
         &mut self,
         project: ProjectId,
         interaction_active: bool,
@@ -452,7 +457,7 @@ impl SessionRecoveryHost {
             },
         ))
     }
-    pub(super) fn save_failed(&mut self, project: ProjectId, cursor: ProjectEditCursor) {
+    pub(crate) fn save_failed(&mut self, project: ProjectId, cursor: ProjectEditCursor) {
         if let Some(state) = self
             .projects
             .iter_mut()
@@ -462,7 +467,7 @@ impl SessionRecoveryHost {
             state.scheduler.save_failed(cursor.seq, now_ms);
         }
     }
-    pub(super) fn restored(
+    pub(crate) fn restored(
         &mut self,
         project: ProjectId,
         session: ProjectSessionHandle,
@@ -517,7 +522,7 @@ impl SessionRecoveryHost {
         self.retry_retirements();
         Ok(())
     }
-    pub(super) fn accepted(
+    pub(crate) fn accepted(
         &mut self,
         project: ProjectId,
         session: ProjectSessionHandle,
@@ -572,7 +577,7 @@ impl SessionRecoveryHost {
         self.retry_retirements();
     }
 
-    pub(super) fn published(
+    pub(crate) fn published(
         &mut self,
         project: ProjectId,
         session: &ProjectSessionHandle,
@@ -597,7 +602,7 @@ impl SessionRecoveryHost {
         self.retry_retirements();
     }
 
-    pub(super) fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
+    pub(crate) fn tick(&mut self, _current_project: Option<ProjectId>) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
             if let Some(error) = state.tick(state.now_ms()) {
@@ -611,7 +616,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(super) fn tick_after_for_test(&mut self, elapsed_ms: u64) -> Option<String> {
+    pub(crate) fn tick_after_for_test(&mut self, elapsed_ms: u64) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
             if let Some(error) = state.tick(elapsed_ms) {
@@ -622,7 +627,7 @@ impl SessionRecoveryHost {
         warning
     }
 
-    pub(super) fn has_work(&self) -> bool {
+    pub(crate) fn has_work(&self) -> bool {
         self.projects.iter().any(RecoveryProject::has_work)
             || self
                 .bindings
@@ -631,7 +636,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(super) fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
+    pub(crate) fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
         self.projects
             .iter()
             .any(|state| ProjectSessionHandle::ptr_eq(&state.session, source))
@@ -644,7 +649,7 @@ impl SessionRecoveryHost {
     /// Observe all original-source records without cloning their authority handles.
     /// No record means no recovery owner, never a saved or synced baseline.
     #[cfg(test)]
-    pub(super) fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
+    pub(crate) fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
         self.projects
             .iter()
             .map(|state| RecoveryDrainObservation {
@@ -665,7 +670,7 @@ impl SessionRecoveryHost {
     }
 
     #[cfg(test)]
-    pub(super) fn synced_seq(
+    pub(crate) fn synced_seq(
         &self,
         project: ProjectId,
         edit_session: ProjectEditSessionId,
@@ -686,7 +691,8 @@ mod accepted_ordering_tests {
     use super::*;
     use cell_id::IdGeneratorExt;
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
+        ProjectLocator, ProjectStoreProvider,
     };
     use std::time::Duration;
 

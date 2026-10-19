@@ -2,12 +2,12 @@
 use super::*;
 use cell_id::IdGeneratorExt;
 use cell_project::{
-    ProjectCommandResult, ProjectHistoryState, ProjectSessionAdapterPort,
-    ProjectSessionCommandPort, ProjectSessionEditStatus, ProjectSessionExternalPort,
-    ProjectSessionFuture, ProjectSessionQueryPort,
+    ProjectCommand, ProjectCommandResult, ProjectExplorerSnapshot, ProjectHistoryState,
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionEditStatus,
+    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
 };
 use std::sync::{
-    Condvar, Mutex,
+    Arc, Condvar, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
@@ -583,4 +583,39 @@ fn restore_reused_epoch_on_new_provider_keeps_original_and_exact_restore_keeps_t
     assert!(f.host.projects[0].retired);
     assert_eq!(f.host.projects[0].pending_through, Some(2));
     assert_eq!(f.port.proof_count(), 1);
+}
+
+#[test]
+fn explicit_save_only_polling_flushes_recovery_without_consuming_publication_ticket() {
+    let mut f = Fixture::new(1);
+    f.host.projects[0].scheduler =
+        SessionAutosaveScheduler::from_clean_cursor(AutosavePolicy::default(), 0);
+    assert!(f.host.projects[0].scheduler.accepted(1, 0));
+    let (sender, completion) = std::sync::mpsc::channel();
+    f.host.projects[0]
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    // Recovery polling may run after both timers expire. It must still leave
+    // the explicit publication decision to its Host.
+    let elapsed = AutosavePolicy::default()
+        .idle_ms
+        .max(AutosavePolicy::default().recovery_flush_ms)
+        + 1;
+    assert!(f.host.tick_after_for_test(elapsed).is_none());
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(f.host.has_pending_io());
+    assert!(f.host.tick_after_for_test(elapsed + 1).is_none());
+    assert!(!f.host.has_pending_io());
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+    let state = &mut f.host.projects[0];
+    assert_eq!(state.scheduler.recovery_synced_seq(), 1);
+    assert_eq!(state.scheduler.saved_through_seq(), 0);
+    assert_eq!(state.scheduler.take_save_due(elapsed + 1, false), Some(1));
+    assert!(
+        f.host.has_work(),
+        "unsaved work is distinct from in-flight I/O"
+    );
+    assert_eq!(f.port.proof_count(), 0);
 }

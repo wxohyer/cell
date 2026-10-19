@@ -1,5 +1,7 @@
 //! Local automation is a transport into the running Host's sole project session.
 //! GUI composition calls `pump` at a safe point; socket threads never operate on Widgets.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(crate) mod authorization;
 pub mod breakpoint_protocol;
 pub use breakpoint_protocol::BreakpointIntent;
 pub mod debug_output;
@@ -30,10 +32,10 @@ pub use engine::{
     HostContext, OperationClass,
 };
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub use native::{instances, request};
+pub use native::{instances, request, select_session, sessions};
 pub use protocol::{
-    BridgeError, EditorMode, Envelope, Instance, OperationState, PreviewAction, Reply, Request,
-    ViewIntent,
+    BridgeError, EditorMode, Envelope, HostKind, Instance, OperationState, PreviewAction, Reply,
+    Request, ViewIntent,
 };
 #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
 pub fn instances() -> Result<Vec<Instance>, BridgeError> {

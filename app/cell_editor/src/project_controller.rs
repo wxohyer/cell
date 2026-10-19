@@ -24,16 +24,14 @@ mod scene_read_retry;
 pub(crate) use scene_loading::step_scene_plan_while_busy;
 pub(crate) use scene_read_retry::RetryingSceneReadPort;
 mod scoped_invalidation;
-#[cfg(feature = "memory-authoring-test")]
-mod session_recovery_host;
 #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "project_controller/session_retirement_tests.rs"]
 mod session_retirement_tests;
 #[cfg(feature = "memory-authoring-test")]
+use crate::session_recovery_host::SessionRecoveryHost;
+#[cfg(feature = "memory-authoring-test")]
 use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
-#[cfg(feature = "memory-authoring-test")]
-use session_recovery_host::SessionRecoveryHost;
 mod author_graph;
 mod behavior_author;
 mod blueprint_author;

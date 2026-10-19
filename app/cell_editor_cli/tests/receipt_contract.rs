@@ -10,6 +10,8 @@ use std::{collections::VecDeque, ffi::OsString};
 
 struct Fake {
     selections: usize,
+    sessions_selected: Vec<String>,
+    session_discoveries: usize,
     requests: Vec<Value>,
     waits: Vec<(String, u64)>,
     replies: VecDeque<Reply>,
@@ -19,6 +21,8 @@ impl Fake {
     fn new(reply: Value, waited: Reply) -> Self {
         Self {
             selections: 0,
+            sessions_selected: vec![],
+            session_discoveries: 0,
             requests: vec![],
             waits: vec![],
             replies: VecDeque::from([Ok(reply)]),
@@ -36,6 +40,9 @@ fn instance() -> Instance {
         executable: "qa".into(),
         build: "qa".into(),
         socket: "unused".into(),
+        host_kind: cell_editor::automation::protocol::HostKind::Gui,
+        project: None,
+        writable: None,
     }
 }
 impl Transport for Fake {
@@ -45,6 +52,21 @@ impl Transport for Fake {
     fn select_instance(&mut self, _: Option<&str>) -> Result<Instance, BridgeError> {
         self.selections += 1;
         Ok(instance())
+    }
+    fn sessions(&mut self) -> Result<Vec<Instance>, BridgeError> {
+        self.session_discoveries += 1;
+        Ok(vec![instance()])
+    }
+    fn select_session(&mut self, selected: &str) -> Result<Instance, BridgeError> {
+        self.sessions_selected.push(selected.into());
+        if selected == "missing" {
+            Err(BridgeError::new(
+                "instance_unavailable",
+                "no matching live headless session",
+            ))
+        } else {
+            Ok(instance())
+        }
     }
     fn request(&mut self, _: &Instance, request: ReadRequest) -> Reply {
         self.requests
@@ -418,4 +440,78 @@ fn independent_reads_and_rejections_share_the_strict_dispatch_path() {
     assert_eq!(outcome.exit_code, 0);
     assert_eq!(fake.selections, 1);
     assert_eq!(fake.requests, vec![json!({"method":"state"})]);
+}
+
+#[test]
+fn headless_checked_write_uses_same_codec_original_context_and_receipt() {
+    let mut fake = Fake::new(
+        json!({"strict_author_context":true,"checked_request_method":"checked"}),
+        Ok(
+            json!({"operation":"original-operation","receipt":{"state":"completed","result":{"status":"accepted_in_session"}}}),
+        ),
+    );
+    fake.replies.push_back(Ok(pending()));
+    let request = checked_apply();
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let outcome = run_with_transport(
+        parsed(&["--session", "exact-startup", "request"]),
+        &mut bytes.as_slice(),
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 0, "{:?}", outcome.value);
+    assert_eq!(fake.selections, 0);
+    assert_eq!(fake.sessions_selected, ["exact-startup"]);
+    assert_eq!(
+        fake.requests,
+        vec![json!({"method":"capabilities"}), request]
+    );
+    assert_eq!(fake.waits, vec![("original-operation".into(), 30000)]);
+}
+
+#[test]
+fn session_selection_is_exact_and_never_falls_back_to_gui() {
+    let mut fake = Fake::new(json!({}), Ok(json!({})));
+    let outcome = run_with_transport(
+        parsed(&[
+            "--session",
+            "missing",
+            "operation",
+            "get",
+            "original-operation",
+        ]),
+        &mut &b""[..],
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 7);
+    assert_eq!(outcome.value["error"]["operation"], "original-operation");
+    assert_eq!(fake.selections, 0);
+    assert_eq!(fake.sessions_selected, ["missing"]);
+    assert!(fake.requests.is_empty());
+    assert!(fake.waits.is_empty());
+}
+
+#[test]
+fn session_discovery_has_no_selection_or_author_dispatch() {
+    let mut fake = Fake::new(json!({}), Ok(json!({})));
+    let outcome = run_with_transport(parsed(&["session", "list"]), &mut &b""[..], &mut fake);
+    assert_eq!(outcome.exit_code, 0);
+    assert!(outcome.value["sessions"].is_array());
+    assert_eq!(fake.session_discoveries, 1);
+    assert_eq!(fake.selections, 0);
+    assert!(fake.sessions_selected.is_empty());
+    assert!(fake.requests.is_empty());
+}
+
+#[test]
+fn headless_invalid_input_precedes_any_selection() {
+    let mut fake = Fake::new(json!({}), Ok(json!({})));
+    let outcome = run_with_transport(
+        parsed(&["--session", "exact-startup", "request"]),
+        &mut &br#"{"method":"state","extra":true}"#[..],
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 2);
+    assert_eq!(fake.selections, 0);
+    assert!(fake.sessions_selected.is_empty());
+    assert!(fake.requests.is_empty());
 }

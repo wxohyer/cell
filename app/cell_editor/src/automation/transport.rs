@@ -9,7 +9,8 @@ use super::protocol::*;
 use std::sync::mpsc::{SyncSender, TryRecvError};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{
-    Arc,
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
     mpsc::{self, Receiver, TrySendError},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +33,61 @@ pub struct Incoming {
 pub trait AutomationTransport: Send {
     fn instance(&self) -> &Instance;
     fn try_recv(&mut self) -> Result<Incoming, TryRecvError>;
+    /// A close barrier: after pausing returns, no later enqueue may be admitted.
+    /// Previously admitted delivery remains readable and must be drained by Host.
+    fn set_accepting_requests(&mut self, accepting: bool);
+    /// Includes admitted ingress and any transport response delivery still active.
+    fn has_pending_requests(&self) -> bool;
+}
+
+/// Serializes admission with Host close, shared by in-process and Unix ingress.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct TransportAdmission {
+    pub accepting: Mutex<bool>,
+    queued: AtomicUsize,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl TransportAdmission {
+    pub fn new() -> Self {
+        Self {
+            accepting: Mutex::new(true),
+            queued: AtomicUsize::new(0),
+        }
+    }
+    pub fn enqueue(
+        &self,
+        queue: &SyncSender<Incoming>,
+        incoming: Incoming,
+    ) -> Result<(), BridgeError> {
+        let accepting = self.accepting.lock().unwrap();
+        if !*accepting {
+            return Err(BridgeError::new(
+                "busy",
+                "host is closing; request was not admitted",
+            ));
+        }
+        // Increment before publishing: the Host may consume immediately on another thread.
+        self.queued.fetch_add(1, Ordering::AcqRel);
+        if let Err(error) = queue.try_send(incoming) {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
+            return Err(match error {
+                TrySendError::Full(_) => BridgeError::new("busy", "host request queue is full"),
+                TrySendError::Disconnected(_) => {
+                    BridgeError::new("instance_changed", "host stopped")
+                }
+            });
+        }
+        Ok(())
+    }
+    pub fn set_accepting(&self, accepting: bool) {
+        *self.accepting.lock().unwrap() = accepting;
+    }
+    pub fn received(&self) {
+        self.queued.fetch_sub(1, Ordering::AcqRel);
+    }
+    pub fn has_pending(&self) -> bool {
+        self.queued.load(Ordering::Acquire) != 0
+    }
 }
 
 /// Host-owned, bounded in-process ingress, useful for a windowless Host or tests.
@@ -44,6 +100,7 @@ pub trait AutomationTransport: Send {
 pub struct InProcessTransport {
     instance: Instance,
     incoming: Receiver<Incoming>,
+    admission: Arc<TransportAdmission>,
 }
 
 #[derive(Clone)]
@@ -51,6 +108,7 @@ pub struct InProcessTransport {
 pub struct InProcessClient {
     queue: SyncSender<Incoming>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    admission: Arc<TransportAdmission>,
 }
 
 /// Single-consumer delivery. A disconnected response means that the caller must
@@ -81,9 +139,24 @@ impl InProcessTransport {
                 .unwrap_or_default(),
             build: format!("cell_editor {} in-process", env!("CARGO_PKG_VERSION")),
             socket: format!("in-process://{id}"),
+            host_kind: HostKind::Gui,
+            project: None,
+            writable: None,
         };
         let (queue, incoming) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
-        (Self { instance, incoming }, InProcessClient { queue, wake })
+        let admission = Arc::new(TransportAdmission::new());
+        (
+            Self {
+                instance,
+                incoming,
+                admission: admission.clone(),
+            },
+            InProcessClient {
+                queue,
+                wake,
+                admission,
+            },
+        )
     }
 }
 
@@ -94,7 +167,15 @@ impl AutomationTransport for InProcessTransport {
     }
 
     fn try_recv(&mut self) -> Result<Incoming, TryRecvError> {
-        self.incoming.try_recv()
+        let incoming = self.incoming.try_recv()?;
+        self.admission.received();
+        Ok(incoming)
+    }
+    fn set_accepting_requests(&mut self, accepting: bool) {
+        self.admission.set_accepting(accepting);
+    }
+    fn has_pending_requests(&self) -> bool {
+        self.admission.has_pending()
     }
 }
 
@@ -109,14 +190,8 @@ impl InProcessClient {
         let envelope = super::editor_ui_protocol::decode_envelope(&bytes)?;
         let request_id = envelope.request_id.clone();
         let (response, receiver) = mpsc::sync_channel(1);
-        self.queue
-            .try_send(Incoming { envelope, response })
-            .map_err(|error| match error {
-                TrySendError::Full(_) => BridgeError::new("busy", "host request queue is full"),
-                TrySendError::Disconnected(_) => {
-                    BridgeError::new("instance_changed", "host stopped")
-                }
-            })?;
+        self.admission
+            .enqueue(&self.queue, Incoming { envelope, response })?;
         (self.wake)();
         Ok(PendingResponse {
             request_id,
@@ -160,6 +235,47 @@ mod tests {
             grant: None,
             request: Request::Attach,
         }
+    }
+
+    #[test]
+    fn close_barrier_preserves_full_queue_and_refusal_can_resume_admission() {
+        let (mut transport, client) = InProcessTransport::new(Arc::new(|| {}));
+        let mut admitted = Vec::new();
+        for _ in 0..REQUEST_QUEUE_CAPACITY {
+            admitted.push(client.enqueue(envelope(transport.instance())).unwrap());
+        }
+        transport.set_accepting_requests(false);
+        assert!(transport.has_pending_requests());
+        assert_eq!(
+            client
+                .enqueue(envelope(transport.instance()))
+                .err()
+                .unwrap()
+                .code,
+            "busy"
+        );
+        for (index, pending) in admitted.into_iter().enumerate() {
+            let incoming = transport.try_recv().unwrap();
+            assert_eq!(incoming.envelope.request_id, pending.request_id());
+            incoming.response.send(Ok(json!(index))).unwrap();
+            assert_eq!(pending.try_recv().unwrap().unwrap(), json!(index));
+            assert_eq!(
+                transport.has_pending_requests(),
+                index + 1 < REQUEST_QUEUE_CAPACITY
+            );
+        }
+        assert!(!transport.has_pending_requests());
+        transport.set_accepting_requests(true);
+        let pending = client.enqueue(envelope(transport.instance())).unwrap();
+        assert!(transport.has_pending_requests());
+        transport
+            .try_recv()
+            .unwrap()
+            .response
+            .send(Ok(json!("resumed")))
+            .unwrap();
+        assert_eq!(pending.try_recv().unwrap().unwrap(), json!("resumed"));
+        assert!(!transport.has_pending_requests());
     }
 
     #[test]

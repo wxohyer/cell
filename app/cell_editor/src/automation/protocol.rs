@@ -443,11 +443,43 @@ impl Instance {
                 "automation instance format mismatch",
             ));
         }
+        match self.host_kind {
+            HostKind::Gui if self.project.is_some() || self.writable.is_some() => {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "GUI registry cannot bind a headless project",
+                ));
+            }
+            HostKind::HeadlessSession
+                if self.project.is_none()
+                    || self.writable.is_none()
+                    || uuid::Uuid::parse_str(&self.instance).is_err() =>
+            {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "headless registry requires an exact startup, project and access binding",
+                ));
+            }
+            _ => {}
+        }
         Ok(())
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostKind {
+    #[default]
+    Gui,
+    HeadlessSession,
+}
+impl HostKind {
+    fn is_gui(&self) -> bool {
+        *self == Self::Gui
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Instance {
     pub schema_id: String,
@@ -458,6 +490,13 @@ pub struct Instance {
     pub executable: String,
     pub build: String,
     pub socket: String,
+    /// Absent on the original GUI registry wire, preserving its strict v1 codec.
+    #[serde(default, skip_serializing_if = "HostKind::is_gui")]
+    pub host_kind: HostKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<db::ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writable: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
@@ -491,6 +530,31 @@ pub fn capabilities() -> Value {
 mod tests {
     use super::*;
     #[test]
+    fn gui_instance_wire_is_unchanged_and_headless_binding_is_complete() {
+        let wire = serde_json::json!({"schema_id":INSTANCE_SCHEMA_ID,"protocol":PROTOCOL_VERSION,"instance":"original-gui","pid":1,"started_unix_ms":0,"executable":"editor","build":"v1","socket":"/private/gui.sock"});
+        let mut instance: Instance = serde_json::from_value(wire.clone()).unwrap();
+        instance.validate().unwrap();
+        assert_eq!(instance.host_kind, HostKind::Gui);
+        assert_eq!(serde_json::to_value(&instance).unwrap(), wire);
+        instance.host_kind = HostKind::HeadlessSession;
+        assert!(instance.validate().is_err());
+        instance.instance = uuid::Uuid::new_v4().to_string();
+        instance.project = Some(cell_id::IdGeneratorExt::generate(
+            &mut cell_id::SystemIdGenerator,
+        ));
+        assert!(instance.validate().is_err());
+        instance.writable = Some(false);
+        instance.validate().unwrap();
+        let encoded = serde_json::to_value(&instance).unwrap();
+        assert_eq!(encoded["host_kind"], "headless_session");
+        assert_eq!(
+            serde_json::from_value::<Instance>(encoded).unwrap(),
+            instance
+        );
+        instance.host_kind = HostKind::Gui;
+        assert!(instance.validate().is_err());
+    }
+    #[test]
     fn envelope_cannot_accept_self_reported_principal() {
         let input = serde_json::json!({"schema_id":REQUEST_SCHEMA_ID,"version":1,"instance":"instance","request_id":"id","grant":"grant","principal":"admin","request":{"method":"state"}});
         assert!(serde_json::from_value::<Envelope>(input).is_err());
@@ -516,6 +580,9 @@ mod tests {
             executable: String::new(),
             build: String::new(),
             socket: String::new(),
+            host_kind: HostKind::Gui,
+            project: None,
+            writable: None,
         };
         request.validate().unwrap();
         reply.validate("id").unwrap();

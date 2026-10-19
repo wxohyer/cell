@@ -161,7 +161,8 @@ fn result_exit_code(value: &Value) -> u8 {
     }
 }
 
-/// Reuse the registered Bridge reply envelope. JSON stdout is one complete line;
+/// Reuse the registered Bridge reply envelope. Each JSON reply is one complete line;
+/// foreground serving emits a sequence of lifecycle replies with this same envelope.
 /// human output uses readable formatting without replacing any Host result fields.
 pub fn write(outcome: &CliOutcome, json_output: bool, writer: &mut impl Write) -> io::Result<()> {
     if json_output {

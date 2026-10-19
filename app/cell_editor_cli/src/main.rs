@@ -1,3 +1,5 @@
+mod serve;
+
 use cell_editor::automation::BridgeError;
 use cell_editor_cli::{
     args, backend::NativeTransport, local::LocalTransport, output, run_with_transport,
@@ -12,6 +14,7 @@ fn main() -> std::process::ExitCode {
         Ok(args) => {
             let json_output = args.json;
             let outcome = match args.project.clone() {
+                Some(_) if args.command == args::Command::SessionServe => serve::run(&args),
                 Some(path) => {
                     let mut local = LocalTransport::new(path, args.source);
                     run_with_transport(args, &mut std::io::stdin().lock(), &mut local)

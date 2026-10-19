@@ -35,6 +35,8 @@ pub mod frozen_sync_input;
 mod function_library_catalog;
 pub mod function_package_execution;
 mod function_package_picker;
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+pub mod headless;
 mod library_diagnostics;
 pub mod material_draft_input;
 mod output_service;
@@ -59,6 +61,8 @@ mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 pub mod session_api;
+#[cfg(feature = "memory-authoring-test")]
+pub(crate) mod session_recovery_host;
 mod spatial_author_document;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_session;

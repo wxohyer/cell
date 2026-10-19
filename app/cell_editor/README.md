@@ -182,6 +182,10 @@ UI 使用与实际运行相同的 EUI 注册表验证；Blueprint、UI、Scene/P
 
 Native 保存窗口使用 `.cellapp`，禁止写入 `.cell` 工程内部，以同目录暂存与原子替换交付；
 取消不写包，失败清理暂存。浏览器制作端使用明确的 `.cellapp` 下载窗口。
+资源包与运行包的保存交接在正常UI turn末次异步结果消费之后执行，核验晚于本帧早期update完成时
+也无需再点击一次工作区来唤醒保存窗口。两类交接均保留原picker busy门，运行包另经精确
+Project/Session身份检查交付一次，
+不增加持续轮询，也不在字体失败暂停内容的服务turn中打开对话框。
 Native 目标文件供独立 Cell 加载，运行器实现与实际验收按 P4c 推进；
 Web 目标包输出不等于已完成网页运行器嵌入，后者属于 P6。
 实际阶段证据见[实施记录](../../docs/development/cell-player-implementation-progress.md)。

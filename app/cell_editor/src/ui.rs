@@ -4146,16 +4146,6 @@ impl EuiApplication for CellEditor {
             };
             self.apply_project_outcome(outcome);
         }
-        if !self.package_picker.is_pending()
-            && let Some(bytes) = self.project_controller.take_package_export()
-        {
-            self.package_picker.save(bytes);
-        }
-        if !self.package_picker.is_pending()
-            && let Some(bytes) = self.project_controller.take_runtime_export()
-        {
-            self.package_picker.save_runtime(bytes);
-        }
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;
             let outcome = match result {
@@ -5057,6 +5047,10 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
             changed = true;
         }
+        // This turn can receive a completed export after update's earlier poll.
+        // Handoff only after the final normal-frame receipt consumer, without
+        // keeping an extra redraw/pending gate alive while content is suspended.
+        self.handoff_ready_exports();
         changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
@@ -5146,6 +5140,21 @@ impl EuiApplication for CellEditor {
     }
 }
 
+impl CellEditor {
+    fn handoff_ready_exports(&mut self) {
+        if !self.package_picker.is_pending()
+            && let Some(bytes) = self.project_controller.take_package_export()
+        {
+            self.package_picker.save(bytes);
+        }
+        if !self.package_picker.is_pending()
+            && let Some(bytes) = self.project_controller.take_runtime_export()
+        {
+            self.package_picker.save_runtime(bytes);
+        }
+    }
+}
+
 impl CellEditorIds {
     fn from_output(output: &BuildOutput) -> Result<Self, DeclarativeError> {
         let id = |name: &str| {
@@ -5196,6 +5205,10 @@ mod scene_tests;
 #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui/font_failure_tests.rs"]
 mod font_failure_tests;
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "ui/publish_handoff_tests.rs"]
+mod publish_handoff_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/document_tabs_tests.rs"]

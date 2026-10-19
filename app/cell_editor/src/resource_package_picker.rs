@@ -52,12 +52,44 @@ impl ExportKind {
 struct State {
     pending: bool,
     result: Option<Result<PackageFileResult, String>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    test_save_selection: Option<Option<std::path::PathBuf>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    test_save_requests: usize,
 }
 
 #[derive(Default)]
 pub(crate) struct ResourcePackagePicker(Arc<Mutex<State>>);
 
 impl ResourcePackagePicker {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn select_next_save_for_test(&self, path: Option<std::path::PathBuf>) {
+        let mut state = self.0.lock().unwrap();
+        assert!(
+            state.test_save_selection.is_none(),
+            "one test choice per request"
+        );
+        state.test_save_selection = Some(path);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn save_requests_for_test(&self) -> usize {
+        self.0.lock().unwrap().test_save_requests
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn hold_pending_for_test(&self) {
+        let mut state = self.0.lock().unwrap();
+        assert!(!state.pending && state.result.is_none());
+        state.pending = true;
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn finish_held_pending_for_test(&self) {
+        let mut state = self.0.lock().unwrap();
+        assert!(state.pending && state.result.is_none());
+        state.result = Some(Ok(PackageFileResult::Saved(false)));
+    }
     pub fn is_pending(&self) -> bool {
         self.0.lock().unwrap().pending
     }
@@ -121,14 +153,32 @@ impl ResourcePackagePicker {
         self.0.lock().unwrap().pending = true;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let path = rfd::FileDialog::new()
-                .set_title(match kind {
-                    ExportKind::Resources => "将资源包保存到项目外",
-                    ExportKind::Runtime => "保存已发布项目",
-                })
-                .set_file_name(kind.file_name())
-                .add_filter(kind.label(), &[kind.extension()])
-                .save_file();
+            let choose = || {
+                rfd::FileDialog::new()
+                    .set_title(match kind {
+                        ExportKind::Resources => "将资源包保存到项目外",
+                        ExportKind::Runtime => "保存已发布项目",
+                    })
+                    .set_file_name(kind.file_name())
+                    .add_filter(kind.label(), &[kind.extension()])
+                    .save_file()
+            };
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            let path = {
+                let choice = {
+                    let mut state = self.0.lock().unwrap();
+                    let choice = state.test_save_selection.take();
+                    if choice.is_some() {
+                        state.test_save_requests += 1;
+                    }
+                    choice
+                };
+                // Unconfigured tests retain the real dialog behavior, never a
+                // silent fake success. The one-time seam replaces selection only.
+                choice.unwrap_or_else(choose)
+            };
+            #[cfg(not(test))]
+            let path = choose();
             if let Some(mut path) = path {
                 if path.extension().is_none() {
                     path.set_extension(kind.extension());

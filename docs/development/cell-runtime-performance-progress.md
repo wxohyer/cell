@@ -10,8 +10,8 @@
 | A 交互可靠性 | 完成，提交 `92681369` | A2最终前台10/后台10首击及生命周期、Editor/真实原生多窗调用方通过；A1回归与修复证据保留 |
 | B 字体工作集 | 完成，提交 `6f3fa9b9` | 最终同源包60秒932.0 MB，较A2下降约54%；原生提示实机可见，成功状态页后还原标题栏 |
 | C 准备与退休 | 完成，提交 `273451c9` | 单worker CPU准备、实际图像退休与非阻塞文件选择；真实面板退出修复、同进程十轮和Editor重开通过；完整性能预算仍未达 |
-| D 无变化复用 | 实现与实际运行验收完成（本次提交） | 两层合成缓存、Mac精确AX转换复用、调试管线按需创建；菜单展开后退出、播放/暂停/继续、Stop/Cancel/同窗重开和Editor调用方通过；未减少模拟唤醒 |
-| E 整体验收 | 待前序完成 | 同源Release、EngineLesson/Editor调用方、平台验证、文档收尾 |
+| D 无变化复用 | 完成，提交 `4197cfaa` | 两层合成缓存、Mac精确AX转换复用、调试管线按需创建；菜单展开后退出、播放/暂停/继续、Stop/Cancel/同窗重开和Editor调用方通过；未减少模拟唤醒 |
+| E 整体验收 | 当前边界完成（本次提交） | 同源Release、保存面板无额外输入自然出现、取消/保存/新发布文件校验与EngineLesson实际运行通过；平台与性能未达项保留 |
 
 ## 调度与源码所有权
 
@@ -39,7 +39,7 @@ B第一段在任务目录保存候选源码，附原始及新字节摘要；A提
 | --- | ---: | --- |
 | 独立平台默认字体footprint | 1,462,257,224 B、20 faces、887 ms | B Release目录2,933,240 B、20 faces／parsed=0、53 ms；不是实际文本工作集 |
 | 空通用Cell footprint | 1,598,523,528 B | B本轮5/15秒377,259,304／377,193,768 B；正常退出，视觉待验 |
-| EngineLesson GUI稳态footprint | 历史约1,918 MB；本轮A2同口径60秒2,036.7 MB | 旧B同口径60秒917.3 MB；最终同源B 932.0 MB，较A2下降约54%，高于900 MB争取目标 |
+| EngineLesson GUI稳态footprint | 历史约1,918 MB；本轮A2同口径60秒2,036.7 MB | 最终B 932.0 MB、最终D单次929.1 MB；900 MB目标未过，D额外降低内存未证 |
 | EngineLesson headless footprint | 1,605,961,600 B | B约501,171,304 B，同12000ticks正常退出；与GUI口径分列 |
 | 首完整课件App CPU更新 | 276.032 ms | 待A/后序阶段测量 |
 | 真实启动至可交互/输入延迟 | 上轮工具前台变化干扰，未获得可靠产品基线 | 本轮独立记录产品事件时间与工具耗时 |
@@ -762,3 +762,55 @@ UI均值仅观察少0.159747毫秒，单对诊断开启样本且输入非零行�
 对照已完成，900MB、减少模拟／呈现唤醒、完整启动／输入P95和CUA复合读取路径仍是明确限制，
 不因阶段验收而写为已达标。独立逻辑时钟、字体后端替换和未实施的descriptor复用继续按原方案
 后续评估；本次不迁移格式、不降画质，也不为工具失败叠加未证实的生产补丁。
+
+## E 发布完成后的保存窗口交接
+
+D以`4197cfaa`提交，最终tree `1cc499da50107078744b509b060e5d8bf4a71d6b`；最终fmt、docs、
+worktree/index diff检查通过，18项冻结源码全部匹配，12个暂存文件与实际验证源一致。最终实际
+进程73744／74090／74990／75122／75191均真实退出0，App／Helpers无残留，限时保活已结束；
+原QA52文件未变，正常session新增文件单列。原件见`D/final-index-gates.json`、
+`D/final-actual-matrix.json`、`D/final-performance.json`和`D/final-cleanup.json`。
+
+在干净D提交上严格核对E候选五文件：四个既有文件preimage精确相同、新测试文件不存在，全部
+candidate SHA匹配后才复制，保留原始备份，收据`E/integration-receipt.json`。生产改动只把原两类
+导出结果take→picker交接移到正常`process_frame`最后一次`poll_async`之后，沿用原优先级、busy门、
+发布器、精确Runtime Project／Session检查及原文件IO回执；不增加waker、计时器、Command或状态机。
+测试选择路径／取消和任务完成观察均仅cfg(test)接入，后续仍须真实保存面板和实际发布字节验证。
+
+环境检查及受跟踪LFS实体检查通过。新增发布交接3项、原saved-run导出4项（含同ProjectId换Session）
+和原picker／原子写入4项均实际通过；Native `cell_editor --all-targets`与Wasm库检查通过。
+命令及原始日志见`E/automatic-gates.json`，未将编译完成或零匹配filter计作测试通过。
+Wasm检查只代表静态平台兼容，不代表浏览器运行验收。
+
+实际发布使用原EngineLesson作者工程的任务副本；复制时1265文件逐个SHA一致，原工程不直接打开，
+QA和用户态均位于E目录。正式Release Editor独立打包，保留D程序包；面板自然出现的观察在一次发布
+触发后只读CG窗口／像素，不用额外输入、Bridge查询或AX激活刺激下一帧，以免掩盖交接时序。
+
+正式Release Editor构建／打包成功，程序包92,130,290字节，main
+`933bc7b17ee9939b534d1b37b594a2253435b57e52787b74ea15b3155900e977`，helper仍为固定
+`167e4c3df970dd5f9f8ff1f95c60879183fd588d64b1989f4bb2139acb75830d`，详见
+`E/editor-artifact.json`。严格deep签名通过；这份Release包与D的Debug QA包
+用途／配方不同，不能混比体积。源码输入2465项由`E/package-input-source.json`冻结并复核一致。
+
+实际Editor进程77436在EngineLesson副本上先后两次触发正式`file.export-saved-native-run`。
+每次触发后均没有追加空白点击、按键、Bridge或AX查询，保存面板自然可见。首次被动观察只按
+Editor PID筛CG窗口，漏掉系统原生面板；主窗截图也不包含它。整屏截图明确显示“保存已发布项目”，
+sample主线程位于NSSavePanel.runModal，两者相互印证，不把过滤漏检或30秒观察预算当作产品弹框
+延迟。之后才做面板输入：第一次取消并回到工作台，第二次标准AX设置目录／文件名并精确读回后保存。
+原文件IO回执显示“.cellapp 已发布项目已保存，可使用Cell运行器打开”。最终Editor真实退出0。
+
+产物`E/published/EngineLesson.cellapp`为8,792,376字节，SHA256
+`fe183b163ac39562540ec18c53fa714c63dd2bf39dda04a45c994b4517ddc0f3`，与此前已验收课件逐字节
+相同，内容仍为b0f…。正式Cell cfa7的`--inspect`／`--verify`均0。E未修改播放器或下层发布／运行
+格式，直接用同一正式Cell、显式指定新文件路径运行：新进程77961实际加载该文件，完整显示模型／
+中文，首击定位360°，播放、476°暂停且一秒后保持、继续到530°并改变模型，正常退出0。
+主控复核了保存面板、360°及继续画面；本轮未追加人工听声确认，原音频载荷与此前课件完全相同。
+
+实际矩阵见`E/final-actual-matrix.json`，新文件与校验见`E/published-artifact.json`。
+原作者工程1265文件及QA既有1265文件post-SHA均未变，QA仅新增两个正常session文件。Editor包7文件
+封印及strict签名复核通过；最终App／Helpers无残留，任务保活已清理，无新增匹配崩溃报告，见
+`E/final-cleanup.json`。E不新增另一套发布器或会话权威，仍沿原Project Command／Session与发布链路。
+
+本轮完成macOS Native当前实现边界；Wasm只完成编译检查，浏览器及其他桌面实机不在本轮通过项。
+900MB、低唤醒、完整启动／输入P95和CUA复合查询限制仍以D的记录为准。Editor原有同步文件面板
+未整体迁移，不将本次正常取消／保存／退出扩写为所有模态退出组合都已覆盖。

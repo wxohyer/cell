@@ -3719,6 +3719,18 @@ impl ProjectController {
             .hold_background_publication_for_test(hold);
     }
 
+    /// Observe only the exact in-flight controller task queue in CPU regressions.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_project_task_completion_waker_for_test(&self, wake: eui_winit::HostWaker) {
+        assert!(
+            self.tasks.is_pending(),
+            "bind the current controller task, not an idle host"
+        );
+        // Bind only this controller task host. Recent/session-save task hosts
+        // have independent queues even when their worker threads share a name.
+        self.tasks.set_completion_waker(Some(wake));
+    }
+
     /// A deterministic first-writer barrier for real host interaction regressions.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn pause_writer_for_test(&mut self) -> std::sync::mpsc::Sender<()> {

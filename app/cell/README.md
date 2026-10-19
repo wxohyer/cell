@@ -17,7 +17,13 @@
 已实现 `.cellapp` 范围读取、完整性核验、领域 DTO 解码、精确行为/实例/来源/构造覆盖交叉校验，
 以及共享 Player 的 Native 窗口壳。窗口提供打开、停止、暂停与继续；业务 Host、UI 输入、运行推进、
 Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的编译、测试与真实窗口证据由
-[实施记录](../../docs/development/cell-player-implementation-progress.md)逐项记录；代码存在不代表已通过产品验收。
+[实施记录](../../docs/development/cell-player-implementation-progress.md)逐项记录。
+
+P4 的 macOS 发布文件与 Native 运行闭环已完成：正式 Debug/Release 包均用
+EngineLesson.cellapp 完成实际窗口、相机、播放控制、正常退出和新进程重开验证；用户分别确认
+两个包的声音正常并与冲程对应。最终 Editor 包的工程打开、项目运行、返回和重开也已验证。
+本版仍为光栅运行器；项目捆绑分发、Windows/Linux 实机、Cell Web 嵌入及完整性能预算
+按后续阶段推进，具体证据与限制见实施记录。
 
 ```bash
 cargo run --locked -p cell -- /path/to/project.cellapp

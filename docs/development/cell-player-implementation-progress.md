@@ -14,7 +14,7 @@
 | P1c 资源 | 代码已提交 | `4eed5513`；中立53、作者桥接1、Scene及wasm通过；Scene traversal 属P3b |
 | P2 运行编排 | 代码已提交 | `45456ed9`；唯一 ApplicationRun、冻结输入与原 App 适配；完整 Host 与呈现验收在 P3 |
 | P3 三域/函数 | 共享 Host/Scene/函数代码已提交，平台验收中 | `5e789930`、`5e619b46`、`addd716e`；Player 完整 108 项通过；精确 Core all-targets/wasm 与来源 6+前端 9 项通过，实际平台缺项单列 |
-| P4 发行与 Native | 发布服务与入口已提交，正式 Native 窗口验证完成，听声确认中 | `6be431eb`、`100f43db`、`addd716e`、`6a7fbee0`；Debug/Release 实际交互、冷重开、GUI/headless 输出对应及最终 Editor 窗口已验证；本轮声音仍待用户确认 |
+| P4 发行与 Native | macOS 发布文件与 Native 运行闭环已完成 | `6be431eb`、`100f43db`、`addd716e`、`6a7fbee0`、`879de366`；两种正式包交互/冷重开、GUI/headless 输出对应及最终 Editor 窗口已验证；用户分别确认 Debug/Release 声音与冲程对应 |
 
 ## 调度与所有权
 
@@ -68,6 +68,10 @@ Scene Frontend 9 项同源通过，证据在 `control/shared-core-logs/`。阶�
 wasm 及全部静态门通过，证据为 `control/p4b-logs/checks.json`；最终树 `aaaccf49` 同步模块 README，文档门另通过
 `control/p4b-logs/readme-checks.json`。Native 独立文件运行器仍按
 下列实际窗口结果验收，不将发布器提交等同 P4 完成。
+`879de366` 提交独立 Native 运行器、加载/取消/预算、共享输入与相机适配、正式打包和两项
+launch 配置，以及安装摘要回归；精确树 `620f28b7` 的七项最终静态门通过，证据在
+`control/native-closeout-logs/checks.json`。该提交保留当时尚待人工听声的真实状态；
+本次收尾记录在用户完成两种正式包听声确认后关闭 P4 的 macOS 发布文件运行验收。
 P1a/P1b/P1c/P2 的精确提交快照在统一测试 agent 下复核 metadata、
 依赖图、文档、格式登记及 Rust 格式，证据在 `/Volumes/App/codex/cell-player/control/` 对应目录。
 原有 Blueprint235、Runtime270、新 Player默认4与发布容器14也通过；不等同 GUI/浏览器验收。
@@ -314,8 +318,8 @@ Main.eui 作者画布、实际项目运行、终止返回 Clean 工作台及正�
 
 | 包 | 主程序字节 | Helper 字节 | 全包逻辑字节 | 实际阶段 |
 | --- | ---: | ---: | ---: | --- |
-| Debug | 201,886,992 | 36,899,952 | 239,187,853 | 严格签名、inspect/verify、真实外部函数、EngineLesson 交互及新进程重开通过；本轮听声待确认 |
-| Release | 44,083,264 | 8,934,608 | 53,418,993 | 上述验证及原生菜单暂停/继续、换作品、GUI/headless 输出对应通过；本轮听声待确认 |
+| Debug | 201,886,992 | 36,899,952 | 239,187,853 | 严格签名、inspect/verify、真实外部函数、EngineLesson 交互/新进程重开通过；用户确认声音与冲程对应 |
+| Release | 44,083,264 | 8,934,608 | 53,418,993 | 上述验证及原生菜单暂停/继续、换作品、GUI/headless 输出对应通过；用户两次确认声音与冲程对应 |
 
 Release 较 Debug 少 185,768,860 字节，约 77.67%；这是同源码下构建模式的差异，不能称为重构
 本身的体积改善。全包均为 7 文件、单 ARM64，分配字节另记；APFS 分配观察不等于唯一物理占用。
@@ -327,9 +331,9 @@ test-support、pathtrace 或 OIDN；第三方 `cranelift-frontend` 不是 Cell �
 未内嵌到应用包，P5 仍未由此完成。原工程到运行包的差额同时来自闭包/历史与未用资源裁剪及
 压缩，不能全部归因于蓝图布局剔除。
 
-Debug 当前窗口证据明确分项，`formal-debug/power.png` 实际是 239° 压缩，不能因文件名计为
+初轮 Debug 窗口证据明确分项，`formal-debug/power.png` 实际是 239° 压缩，不能因文件名计为
 360° 做功通过。`p4/formal-debug/acceptance.json` 保留已观察的初始、180°、排气、逐帧、停止与
-退出结果，以及其余缺项。Debug 新包已通过自身 Helper 执行真实外部函数，中文输出一次、exit 0；
+退出结果，以及当时其余缺项；本轮随后已补真正 360°及完整窗口矩阵。Debug 新包已通过自身 Helper 执行真实外部函数，中文输出一次、exit 0；
 当前外部样本 content id 为 `blob:bc2d1936a783aa0e6007a48f7b4cad6a6fb61e287a2c4d1a3b95153900e0db11`，
 不能混用旧回执中的另一个内容身份。
 
@@ -348,8 +352,8 @@ Release 的正常 LaunchServices 启动已成功，PID、系统 PATH、任务 TM
 自身签名 helper 固定摘要 `167e4c3d…`、中文输出一次、Completed、exit 0，回执为
 `p4/formal-release/external-helper-acceptance.json`。这项不能替代 EngineLesson 的窗口/相机/声音。
 QA 源副本已恢复，原工程和副本全部 1265 文件摘要均与各自初始清单一致，回执为
-`p4/engine-lesson/source-restored-final.json`。两个正式包仍可复验；Native 代码和 launch 配置的
-最终阶段提交等待完整实机门补齐，未宣布 P4 完成。
+`p4/engine-lesson/source-restored-final.json`。当时 Native 代码与 launch 配置仍待完整实机门补齐，
+未宣布 P4 完成；后续已由本轮真实窗口与听声记录闭合，两个正式包仍可复验。
 包与实际运行回执见 `p4/formal-cell-{debug,release}-artifact.json`、
 `p4/formal-cell-release-ls-minimal.json` 和 `size-audit/packaging-comparison-live.json`。
 
@@ -360,9 +364,9 @@ QA 源副本已恢复，原工程和副本全部 1265 文件摘要均与各自�
 系统授权等待。360° 做功、540° 排气、Orbit 改变透视及滚轮改变模型尺度已有真实截图，
 总控逐张复核；相机变化时 HUD 和曲轴 540° 保持。压缩 180°、滑块真实拖动到 360°及连续
 播放角度跨周期变化已有 AX/指针证据；操作工具的超时与迟到动作另记，未盲目重放。
-当前回执为 `p4/formal-release/resumed-acceptance.json`，声音正在等待本轮用户实际听声反馈；
-暂停恢复、倍率、Stop/换作品/重开、Debug 与最终 Editor 窗口验证仍按各自回执补齐，
-不将本段部分结果计为 P4 完成。源隔离期间 1265 文件摘要一致，见
+该批回执为 `p4/formal-release/resumed-acceptance.json`，当时声音、暂停恢复、倍率、
+Stop/换作品/重开、Debug 与最终 Editor 窗口验证尚未补齐；后续按下方最终矩阵及人工反馈闭合。
+没有用本段部分结果提前宣布 P4 完成。源隔离期间 1265 文件摘要一致，见
 `p4/engine-lesson/resumed-quarantine-sha.json`。
 
 独立 P4 退出审查发现原发行许可回归未实际修改 Wasm 摘要。仅在
@@ -402,6 +406,23 @@ Editor 用户状态通过正式 `CELL_USER_DATA_PATH` 隔离到任务目录，`C
 日志为 `p4/logs/workspace-alltargets-resumed-final.log`。本次没有重跑 Editor 全量或 Player 全量，
 不将历史失败批次改写为一次新全绿；受影响整组与新增安装摘要 3 项分列。
 
-当前仅为实际听声保持正式 Release 新进程 20022、默认 1×播放；本轮两个 profile 的听声反馈
-尚未收到，不以旧 QA 的用户确认代替新反馈。最终源码/文档提交与 P4 完成通知按该验收状态
-收口；不将已完成的窗口验证扩大为 Windows/Linux、P6 浏览器或 P7 性能预算达标。
+### 最终听声与 P4 收尾（2026-10-19）
+
+用户在本轮明确回复三条实际听声结果：首次正式 Release 播放“声音正常，能与冲程对应”；
+正式 Debug 片段“听到了，声音与冲程对应”；最后正式 Release 新进程 20022、默认 1×
+持续播放再次“声音正常，能与冲程对应”。两种正式包的听声均已确认，未用旧 QA 听声替代。
+原始答复、实际 PID 与签后主程序摘要一并写入 `p4/formal-audio-confirmation-final.json`，
+`p4/resumed-final-matrix.json` 的两个 profile 已更新为 `human_confirmed_matches_strokes`。
+本轮没有另行人工逐步确认暂停/继续/停止的静音变化，不把上述三条答复扩成未观察的听声用例；
+既有 Audio Demo 的四步听声与本轮窗口暂停恢复证据仍分别保留。
+
+听声后精确核验正式 Release 20022，正常 CmdQ 退出，Native/launcher 均 exit 0。
+临时 caffeinate 已结束，无本任务 Cell/Editor 或临时保活进程残留；QA 副本正常路径存在，
+隔离目录不存在，1265 文件摘要一致。收尾回执为 `p4/final-cleanup.json`，源恢复回执为
+`p4/engine-lesson/resumed-restored-final.json`；用户原工程始终未写入。
+
+P4 的 macOS 发布文件/Native 运行退出条件现已闭合：真实保存发布、运行数据裁剪、精确版本、
+无作者依赖和源隔离运行、两种正式包窗口与冷重开、真实函数许可/撤销/迟到结果、GUI/headless
+输出对应和本轮实际听声均有证据。源码功能提交为 `879de366`，本次仅同步最终验收文档。
+Windows/Linux 实机、项目捆绑分发、P6 Cell Web 与 P7 冷启动/帧时间/内存预算仍属后续阶段；
+P3 更广的 IME/Web 和 Editor 运行区域内部 AX 限制继续单列，未扩大本次完成范围。

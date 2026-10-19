@@ -53,15 +53,28 @@ Native 独立显示有界的项目运行诊断区并向 stderr 记录新诊断�
 通用 Cell 无路径启动显示空窗口，可使用原生“文件 → 打开”选择发布项目。项目捆绑版在无显式
 路径时默认打开自身 `.app/Contents/Resources/Project.cellapp`；显式路径优先，`--inspect`、
 `--verify`、`--headless` 同样适用。定位入口只返回路径，继续由原 Loader 和共享 Player 处理。
-Native 先显示 Loading，单个后台
-CPU worker 读取/核验不可变运行数据，再用一个 Preparing 帧显示主线程物化阶段；Widget、窗口、
-音频设备与 GPU 均由主线程共享 Host 创建。换包/取消以 generation 与取消票据丢弃迟到结果，
+Native“打开”使用非阻塞文件选择：在运行中的Host主线程创建AsyncFileDialog并显式绑定真实主窗口，
+不猜测AppKit全局窗口列表，也不在菜单回调内block_on/runModal。至多一个待选择请求，重复Open禁用；
+结果通过已有HostWaker与service turn消费，Cancel不停止原Run。Stop、换包或故障退休使旧选择代次失效，
+晚到路径不会重新打开项目。退出不再等待同步模态循环；future Drop并不承诺替rfd关闭sheet，真实Quit/Close
+行为须由实际平台验收，不把FakeFuture回归当作系统面板验证。
+Native 先显示 Loading，原单个后台CPU worker读取／核验不可变运行数据，继续使用同一
+OperationContext、ResourceCache与来源预算准备Scene几何、Gaussian与纹理mip；只移动唯一CPU算法，
+不在主线程重做。不可Clone的CPU候选在一个Preparing帧后被消费，主线程保留registry、UI转换、
+执行授权、helper、Host／Run的完整安装，Widget、窗口、音频设备与GPU仍由原共享Host创建。
+候选和最终Run续持同一准入owner，取消不提前退款；未完成的Run不发布给输入或播放。
+共享公开prepare wrapper委托同一CPU准备与finish，不增加第二条Loader或Web线程实现。换包/取消以 generation 与取消票据丢弃迟到结果，
 取消不会提前归还后台仍实际持有的候选数据；新加载失败不会恢复已退休的旧 Run。
 独立 Host 通知形成新的有界服务 turn，零时间推进真正的 builtin/异步完成；同一普通 UI 帧内的
 控制与服务继续共用原 quota，不延长共享软截止时间，也不依赖绘制才能取得后续执行预算。
 暂停和继续立即同步共享 Host 的实际运行门。暂停时退休尚未消费的输入租约、辅助功能动作与剪贴板
 请求；暂停期间收到的辅助功能编辑直接拒绝，继续后不回放旧输入。项目任务仍按共享 Player 的
 暂停策略处理，继续运行后可接收新的有效输入。
+Stop／换包／失败会记录最后实际注册的外部Scene图像，沿共享Host的控制／完成服务注销；
+隐藏、字体故障或无surface也可退休，不依赖下一次encode。新Scene使用新的非持久图像ID，
+迟到旧退休不会删除新图；空窗反复Stop不生成无效ID。注销只交回注册引用，在途FramePins继续
+等原GPU完成回执，不调用destroy或等待GPU空闲。注册数归零不等于所有Device池或进程footprint归零。
+
 暂停期间仍向共享 Host 交付 OS 焦点变化；失焦后仅继续运行不会恢复窗口输入权，须等真实焦点取得。
 无 Host 和 Loading 期间观测到的 OS 焦点事实也跨 Stop/换包保留，用于新 Host 创建时初始化共享
 输入门。尚未观测到焦点时按未聚焦处理；后续事件仍按原始顺序进入共享 Host，Native 不另行批准 AX。
@@ -70,6 +83,12 @@ Stop/Open 和后续失焦仍遵守相同有序输入门。可用
 `RUST_LOG=cell_host_trace=debug,cell_input_trace=debug` 追踪一次实际交互，从平台接收、门与命中、
 控件动作、运行事件队列接纳到UI/Scene投影及帧提交。诊断默认关闭、有界且不记录业务文本/值；
 队列接纳、投影变化和present各自报告，不能将工具返回或某一阶段成功替代真实可见结果验收。
+短诊断可单独启用`RUST_LOG=warn,cell_load_metrics=debug`：沿现加载、CPU准备、主线程安装、
+Stop分段与实际外部图像退休低频记录。默认关闭时不创建新增计时器或读取资源计数；不逐帧扫描，
+不加后台采样线程。CPU cache／来源保守准入、Reader短借用、图像逻辑注册与Device声明物理bytes
+分开记录，不能相加成RSS；scratch历史峰值、私有池与inflight物理细分未导出。
+日志开启会影响耗时，尤其Stop总时间包含子段日志成本，必须与关闭诊断的成绩分列。
+
 发布场景主相机带启用的相机控制器时，Native 复用 Player 的相机输入 Adapter。Orbit 的主键拖动
 旋转、滚轮缩放、Shift 加次键拖动平移；PlanarMove/Fly 的按键规则同编辑器运行视图。控件、滚动
 容器、覆盖层与实际 UI 捕获优先，经同一个有序 Input 批次仲裁，已由相机消费的事件不再次派给

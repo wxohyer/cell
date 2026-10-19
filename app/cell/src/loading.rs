@@ -104,7 +104,14 @@ impl<T: Send + 'static> LoadingController<T> {
         if let Some(job) = state.pending.take() {
             job.context.cancellation.cancel();
         }
+        let drain_metrics = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(std::time::Instant::now);
         while self.receiver.try_recv().is_ok() {}
+        let drain_elapsed = if log::log_enabled!(target: "cell_load_metrics", log::Level::Debug) {
+            drain_metrics.map(|started| started.elapsed().as_micros())
+        } else {
+            None
+        };
         let generation = state.generation;
         state.pending = Some(LoadJob {
             generation,
@@ -113,6 +120,12 @@ impl<T: Send + 'static> LoadingController<T> {
             context: OperationContext::default(),
         });
         self.state.1.notify_one();
+        drop(state);
+        if let Some(elapsed_us) = drain_elapsed
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=queued_candidate_drain operation=schedule generation={} elapsed_us={} scope=drain_including_actual_drop", generation, elapsed_us);
+        }
         Ok(generation)
     }
     pub fn cancel(&mut self) {
@@ -124,7 +137,20 @@ impl<T: Send + 'static> LoadingController<T> {
         if let Some(job) = state.pending.take() {
             job.context.cancellation.cancel();
         }
+        let drain_metrics = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(std::time::Instant::now);
         while self.receiver.try_recv().is_ok() {}
+        let drain_elapsed = if log::log_enabled!(target: "cell_load_metrics", log::Level::Debug) {
+            drain_metrics.map(|started| started.elapsed().as_micros())
+        } else {
+            None
+        };
+        drop(state);
+        if let Some(elapsed_us) = drain_elapsed
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=queued_candidate_drain operation=cancel elapsed_us={} scope=drain_including_actual_drop", elapsed_us);
+        }
     }
     pub fn take_current(&mut self) -> Option<Completed<T>> {
         let state = self.state.0.lock().unwrap_or_else(|e| e.into_inner());

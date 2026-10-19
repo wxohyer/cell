@@ -11,6 +11,8 @@ mod input_trace;
 mod macos_font_fault_title;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_dialog;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
@@ -136,6 +138,10 @@ enum HostUserEvent {
 
 /// Background producers only wake the owning Host; application work runs at its safe point.
 pub type HostWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+
+/// A non-owning attachment to the exact window that hosts this application.
+#[cfg(not(target_arch = "wasm32"))]
+pub type NativeHostWindow = std::sync::Weak<winit::window::Window>;
 
 fn application_waker(
     proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
@@ -344,6 +350,13 @@ impl FrameOutput {
     }
 }
 
+fn drain_external_image_retirements(
+    app: &mut impl EuiApplication,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+) {
+    app.retire_external_images(images);
+}
+
 /// A GPU frame acquired by the host, before the UI composition pass.
 ///
 /// Producers write display-transformed premultiplied color into registered
@@ -420,6 +433,11 @@ pub trait EuiApplication: 'static {
 
     fn set_host_waker(&mut self, _wake: HostWaker) {}
 
+    /// Native platform adapters can bind dialogs to their real Host window.
+    /// The weak attachment grants no input/activation authority and owns no window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attach_host_window(&mut self, _window: NativeHostWindow) {}
+
     /// Services queued application control work even while surface drawing is paused.
     /// Return true when projections changed and a normal input/layout pass is needed.
     fn service_host_work(&mut self) -> bool {
@@ -444,6 +462,15 @@ pub trait EuiApplication: 'static {
         self.runtime_mut()
             .scene_mut()
             .observe_suspended_window_focus(focused);
+    }
+
+    /// Unregister application-owned external images retired by control work.
+    /// Runs on this window's Host even when drawing is hidden or unavailable.
+    /// Only drain registrations here: do not create targets, wait for GPU or destroy textures.
+    fn retire_external_images(
+        &mut self,
+        _images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
     }
 
     /// Consume only GPU completion receipts after the Host polls its device.
@@ -1309,6 +1336,13 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
     }
     fn suspended_ui_window_focus(&mut self, focused: bool) {
         self.app.suspended_ui_window_focus(focused);
+    }
+
+    fn retire_external_images(
+        &mut self,
+        images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
+        self.app.retire_external_images(images);
     }
 
     fn retire_gpu_receipts(&mut self) -> bool {
@@ -2339,6 +2373,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         title_bar_style: WindowTitleBarStyle,
         mut app: U,
     ) -> Result<Self, (anyhow::Error, U)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        app.attach_host_window(Arc::downgrade(&window));
         #[cfg(target_arch = "wasm32")]
         let _ = title_bar_style;
         #[cfg(target_os = "macos")]
@@ -3043,7 +3079,30 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || readback_generation_submitted(self.readback_generation, demand)
     }
 
+    fn drain_retired_images(&mut self) {
+        let before = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(|| self.renderer.external_images().stats());
+        drain_external_image_retirements(&mut self.app, self.renderer.external_images_mut());
+        if let Some(before) = before
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            let after = self.renderer.external_images().stats();
+            if before != after {
+                let usage = self
+                    .bootstrap
+                    .context
+                    .device_resources()
+                    .budget()
+                    .usage_summary();
+                log::debug!(target: "cell_load_metrics",
+                    "event=external_retired window={:?} registered_images_before={} registered_bytes_before={} registered_images_after={} registered_bytes_after={} device_physical_declared_bytes={} submitted_frames={} inflight_physical_bytes=unrecorded scope=registry_and_device_ledger_not_rss",
+                    self.window.id(), before.images, before.bytes, after.images, after.bytes, usage.physical_bytes, usage.submitted_frames);
+            }
+        }
+    }
+
     fn collect_resource_completions(&mut self, drawing_allowed: bool) {
+        self.drain_retired_images();
         let receipts_changed = self.app.retire_gpu_receipts();
         let completed = self
             .uploads
@@ -3173,6 +3232,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        // Control work may have stopped the producer after the last poll. Drain
+        // before a new producer and even before the font-failure early return.
+        self.drain_retired_images();
         if !self.ui_font_preparation.can_render() {
             return Err(HostRenderError::Font);
         }

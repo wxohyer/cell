@@ -8,8 +8,8 @@
 | 阶段 | 当前状态 | 交付与证据 |
 | --- | --- | --- |
 | A 交互可靠性 | 完成，提交 `92681369` | A2最终前台10/后台10首击及生命周期、Editor/真实原生多窗调用方通过；A1回归与修复证据保留 |
-| B 字体工作集 | 实现与验收完成 | 最终同源包60秒932.0 MB，较A2下降约54%；原生提示实机可见，成功状态页后还原标题栏 |
-| C 准备与退休 | C1与C3候选已冻结并经独立源码审查 | CPU准备进入原worker及raw parts最小收敛；待B稳定后整合验证，不声称已减少主线程峰值 |
+| B 字体工作集 | 完成，提交 `6f3fa9b9` | 最终同源包60秒932.0 MB，较A2下降约54%；原生提示实机可见，成功状态页后还原标题栏 |
+| C 准备与退休 | 源码与实际验收完成，待最终提交门 | 单worker CPU准备、实际图像退休与非阻塞文件选择；真实面板退出修复、同进程十轮和Editor重开通过；完整性能预算仍未达 |
 | D 无变化复用 | D1与D2候选已冻结并经独立源码审查 | 两层合成缓存、兼容AX提示；完整树精确比较后再减少转换，尚未整合或测试 |
 | E 整体验收 | 待前序完成 | 同源Release、EngineLesson/Editor调用方、平台验证、文档收尾 |
 
@@ -365,3 +365,120 @@ Mach-O GUI启动后正常激活，启动方式不同，属于单轮工程对照�
 后续C正式生命周期继续验证Open/Stop和重入，不重复B已完成的整套窗口循环。
 本阶段达成内存下降至少50%的第一轮目标，900 MB、输入/启动P95、完整CPU/GPU缓存内账与
 长期泄漏证明继续列为未达或尚未测项。字体后端未替换，必要大face展开仍可能占用较多内存。
+
+
+## C 已整合范围与验证起点
+
+基于B提交`6f3fa9b9`，干净工作区逐项复核C7与其上metrics4的完整base/candidate SHA，
+并集8源码严格整合。保留新原生字体故障提示、A2 builder和B真实焦点／输入／恢复门。
+独立审查`C-final-title-rebase-review`与`C-metrics-review`无源码阻塞；收据
+`C/integration-receipt.json`。全局只给Cell继承已锁定workspace log 0.4.33，并补Cell的lock边，
+未升级任何版本或添加新的Cell跨模块依赖。
+
+C1在原唯一LoadingController worker内续做Scene CPU准备，结果不可Clone，source/cache/admission
+随候选到最终Run真实保活；main只消费完整候选，保留Widget registry、函数执行资格与原子Run安装。
+共享公开wrapper沿同一算法。Raw分块只在原assemble完整性门成功之后清不再使用的parts引用，
+保留typed payload；未实施C2 opaque descriptor复用，也未把UI lower或同步函数编译迁出main。
+
+C3按实际注册事实记录旧图像退休，新图用新process-local ID，Stop／换包／生产错误都可排退休，
+非呈现Host completion及encode前同一路径drain。只注销Arc，不destroy／wait，真实在途pins继续持有。
+关闭诊断时保原执行路径；独立debug target仅在实际阶段记录CPU cache／预算、控制析构耗时与
+逻辑注册／Device声明计数，不增加持续采样或GPU settled协议。
+
+已知待测边界是已完成／preparing候选在原主线程路径析构，不能以搬worker宣称所有Stop长尾消失；
+单个canonical decode／mesh／mip单元仍不可任意抢占。将以真实分段耗时与十轮低水位决定后续，
+不提前添加回收队列或通用管理器。未记录的scratch峰值、私有pool及完整inflight物理账留为缺口。
+专职tester负责格式、相关测试／显式GPU、Native／Wasm、正式包与EngineLesson运行后再给阶段结论。
+
+
+### C 首轮自动门与正式包实测
+
+Cell首轮45项中41通过，4个新CPU候选回归在正式encode_package入口因fixture启动依赖集合
+不完整而拒绝。只修测试startup_set为正式publisher的eager依赖闭包后，4项定向实际通过；
+未改生产完整性门或核心断言。Host62通过、7默认ignored；新增C3 GPU另显式执行，Apple M4／Metal
+1通过、0ignored。Cell／Host／Player hosts／Editor Native all-targets与同四包Wasm lib检查通过。
+原件 `C/automatic-matrix.json`、`C/logs/initial/`、`C/logs/host/`、`C/logs/fixture-fix/`，
+源码 `C/checked-source.json`。没有把历史41+修后4伪称为同一未修改树的全套重跑。
+
+首版C Release独立包62,346,242字节，签后main
+`a2772dcc10b162a6e941df9bf70fa15fca12b5ce136bf2667b5dbe54f30fbb56`；严格签名、inspect、verify通过，
+内嵌课件与原P5同字节。Editor QA Debug仅调用方验证，包427,851,800字节，不和正式发行体积混比。
+`C/cell-artifact.json`／`C/editor-artifact.json`保留全文件摘要；后续面板修复将另建包，不覆盖原件。
+
+默认关闭诊断的新进程55759，固定360°、同1280×832／2×前台，5／15／60秒footprint为
+930,842,112／930,383,360／915,129,856字节；60秒Malloc四类541,212,672、图形三类346,226,688，
+其余残差27,690,496字节。Wired／Swapped另列，不能再加。与B单轮约17MB差异不归为C收益，
+C当前仍高于900MB。实体首击0→360、播放／暂停102°稳定／恢复推进、正常Stop后同窗口经原生
+OpenPanel重入Engine完整模型均通过，正常退出。此正常Stop/Open不冒充字体故障后的精确重入。
+CELL_LOADED1.186秒／首窗口观察1.385秒不是首完整GPU／可用时间，初0截图模型仍未呈现。
+
+独立10.24秒短诊断进程56196正常退出：读包130.910ms、Scene CPU139.019ms明确在ThreadId2，
+main finish1.175ms，Run start6.597ms，main入口到Run发布59.371ms。main finish不含Host／UI／start，
+不能说全部main低于4ms。375次Host UI update中首次Loading177.726ms、首次课件139.324ms；
+2秒后311个暖态样本max5.703／P95 5.179ms，是单诊断进程内UI阶段样本，不是无仪表完整turn、
+GPU耗时或独立启动P95。Scene cache当时decoded56,240,648字节／231 entries，230 hits／231 preparations；
+来源保守准入174,124,914、加载admission343,423,812字节与cache可能重叠，不能相加成RSS，
+settled点scratch=0不说明历史峰值0。原件 `C/performance.json` 与 `C/short-trace-statistics.json`。
+
+### C 原生对话框退出缺陷与测试方式调整
+
+onlymetrics十轮的第1次原生OpenPanel尚未完成选择，harness有界等待超时后发普通AppleEvent Quit，
+PID56240触发winit0.30.13 event_handler.rs135事件重入panic，再因跨ObjC边界不可展开而SIGABRT6。
+系统incident `772B415E-404D-48FE-B102-0F9116925B71` 与主线程堆栈包含NSSavePanel.runModal及
+NSApplication terminate，和命令时间线吻合。**该轮实际退出失败，十轮低水位0/10；当时C尚未完成，后续修复与独立验收见下节。**
+原始stderr、命令、.ips、摘要与SHA保留 `C/crash-quit-modal/`，未强制结束或继续重复触发。
+
+用户要求避免繁琐的computer use。后续启动默认沿已有项目路径参数或bundled无参数入口；原生
+OpenPanel仅作一次专项验收。循环加载将通过同一NativePlayer公开open/stop与原HostWaker控制入口
+驱动真实窗口，不重建Loader／VM，也不拿十个新进程冒充同进程低水位。单独驱动器的固定内存开销
+与正式包绝对footprint分列。同步原生面板将改为有真实弱父窗口、运行中主线程创建的非阻塞future，
+无有效父窗口时拒绝，不允许退回嵌套runModal；具体候选与实际退出回归完成后再给通过结论。
+
+
+### C 非阻塞选择、退出回归与最终交付
+
+正式修复沿共享Host新增默认空的真实弱父窗口挂接；Cell在运行中主线程创建显式父窗口的
+AsyncFileDialog。父窗口或AppKit运行条件无效时明确拒绝，不回退同步模态循环。
+单个future通过已有HostWaker投递service，不增加执行器、轮询线程或连续帧；先poll选择结果，
+再处理加载门，取消保持原Run，Stop／换包代次拒绝迟到路径。rfd内部仍有平台窗口生命周期，
+future Drop不等于系统sheet已取消。原Editor其他同步picker未在本阶段迁移。
+
+桥接3项、Cell Fake chooser5项定向回归通过；格式、Cell／Host／Editor Native all-targets与
+Cell／Host／Player hosts／Editor Wasm检查通过，既有GPU／字体大矩阵未无故重复。
+最终独立包62,363,614字节，main SHA256
+`2aa5f920c2f00aae4ccc3cc0e2e267d263df36065fea79578a396d0021985076`，严格签名及inspect／verify通过；
+Editor QA Debug427,852,052字节，main `55cfda8be7bf7aa3e09b73e3045b40dd53967019ce519edc65b3332d02566184`。
+旧C包及崩溃原件保留。**前节915,129,856字节是旧a277包的60秒采样，没有冒充最终2aa包的重测。**
+
+最终正式包PID58016实际看到父窗sheet；Cancel后课件仍为360°、加载代次未变；一次有效选择
+经原Loader完成同窗Engine全模型0°。随后保持sheet打开，以普通AppleEvent Quit正常退出0。
+新PID58222再次保持sheet打开，真实Cmd+Q正常退出0，两者无对应新系统崩溃报告。
+sheet期间主窗关闭按钮禁用，未强行点击或宣称独立Close通过。原件 `C/async-panel-acceptance.json`。
+
+按用户要求，普通启动使用现有项目参数或捆绑版无参数入口，原生picker仅保留专项验收。
+任务外部driver完整转发原NativePlayer／Host，不增加生产接口、Loader、VM或运行控制实现；
+stdin有界命令只调用原公开open／stop及既有暂停／恢复路径。临时Cargo example链接构建后移除，
+QA副本单独签名，正式包和helper字节未变。首轮driver因过早激活失败，最终退出码未采集，
+不计正常退出；修正为等待真实窗口后，run-02 PID58509在约32.90秒内完成同进程10／10次
+Open／Stop，以及加载取消、快速替换、坏包、字体故障后同窗口完整Engine恢复，正常退出0。
+全程无文件选择框，证据 `C/lifecycle-driver/run-02/` 与 `C/lowwater.json`。
+
+十次Stop后约1秒自然采样footprint依次为842,303,024、847,676,976、839,763,504、839,534,128、
+839,910,960、784,451,120、840,222,256、840,255,024、840,238,640、797,902,384字节。
+每轮外部图像注册均归0，字体解析始终2次，编码采样声明Device字节保持76,429,340。
+第4–10轮Malloc四类Dirty保持542,195,712字节；第6→7轮55,771,136字节及第9→10轮
+−42,336,256字节变化精确闭合于OS graphics Dirty／Reclaimable类别及少量其他行，
+**不能因数值接近56,240,648字节而解释为CPU解码缓存被释放**。Reclaimable只作列间核对，
+不加回footprint或称具体GPU对象字节。原始表及逐项归属见 `C/lowwater-attribution-review.md`。
+
+本批已观测计数没有累积增长；尚未证明完整无泄漏、所有Arc最后释放、allocator归还页或驱动回收时间。
+wrapper停止态绝对内存与正式课件运行态不同，其运行峰值931,677,744字节也未满足严格900MB。
+记录的29次Stop含Open内部Stop及故障用例，非29轮课件；control return最大848µs、Run／Host／view
+Drop最大830µs不等于完整Host turn／GPU完成。未命中大型staged候选同步Drop，不宣称该长尾已消失。
+
+最终Editor QA普通Overlay／独立MinimalUI，PID58663完成Clean Cmd+S、正式catalog PR8观察和正常退出0；
+新PID58865重开普通workbench后正常退出0。Clean Save不冒充新Applied；原52文件字节不变，
+真实Session新增4个任务内运行文件单列。作者EngineLesson与P5／A2／B包保持，所有验收App退出，
+caffeinate按授权保留供D／E，最后清理。总索引 `C/final-matrix.json`、`C/editor-caller-acceptance.json`、
+`C/cleanup.json`。C2 descriptor复用、UI lower／函数编译迁移、完整CPU／GPU账、启动／输入P95与
+长期泄漏证明继续留为缺口；不因单次采样较低而宣布启动或全部性能目标完成。

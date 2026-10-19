@@ -933,3 +933,125 @@ fn font_capacity_failure_keeps_previous_complete_gpu_pixels_and_does_not_publish
         retire_gpu(&ctx);
     });
 }
+
+/// The same production drain hook is used by hidden completion service and before encode.
+struct ImageRetirementProbe {
+    runtime: eui::UiRuntime,
+    pending: Option<Box<dyn FnOnce(&mut render::ui::external_image::ExternalImageRegistry)>>,
+}
+impl super::EuiApplication for ImageRetirementProbe {
+    fn init() -> Self {
+        Self {
+            runtime: eui::UiRuntime::new(eui::UiScene::new(eui::Text::new("", Default::default()))),
+            pending: None,
+        }
+    }
+    fn runtime(&self) -> &eui::UiRuntime {
+        &self.runtime
+    }
+    fn runtime_mut(&mut self) -> &mut eui::UiRuntime {
+        &mut self.runtime
+    }
+    fn process_frame(&mut self, frame: eui::UiFrame, _: Vec2) -> super::FrameOutput {
+        super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+    }
+    fn retire_external_images(
+        &mut self,
+        images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
+        if let Some(retire) = self.pending.take() {
+            retire(images);
+        }
+    }
+}
+#[test]
+#[ignore = "requires a real GPU: hidden image retirement preserves submitted physical pins until actual completion"]
+fn external_image_control_retirement_needs_no_draw_and_preserves_real_inflight_pins() {
+    pollster::block_on(async {
+        use super::EuiApplication;
+        let ctx = context().await;
+        let domain = ctx.device_resources();
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        retire_gpu(&ctx);
+        let baseline = domain.budget().stats().physical_bytes;
+        let old = Default::default(); // inferred actual ExternalImageId, without another Cell dependency
+        let target = renderer
+            .external_images_mut()
+            .create_target(old, 8, 8, FORMAT)
+            .unwrap();
+        let bytes = target.estimated_bytes();
+        assert_eq!(renderer.external_images().stats().images, 1);
+        let mut pins = domain.new_frame().unwrap();
+        target.pin_frame(&mut pins).unwrap();
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("retirement regression uses the actual external target"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 1.,
+                            g: 0.,
+                            b: 0.,
+                            a: 1.,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        // As in the existing controlled completion regression, hold the real
+        // FrameSubmission after the actual queue callback until the test consumes it.
+        let receipt = pins.submit().unwrap();
+        let (completed, receive) = std::sync::mpsc::channel();
+        ctx.queue().submit([encoder.finish()]);
+        ctx.queue().on_submitted_work_done(move || {
+            let _ = completed.send(receipt);
+        });
+        drop(target);
+        let mut app = ImageRetirementProbe::init();
+        app.pending = Some(Box::new(move |images| {
+            drop(images.unregister(old));
+        }));
+        // No encode callback, surface, input, layout, VM or redraw is required.
+        super::drain_external_image_retirements(&mut app, renderer.external_images_mut());
+        assert_eq!(renderer.external_images().stats().images, 0);
+        assert_eq!(renderer.external_images().stats().bytes, 0);
+        assert!(
+            domain.budget().stats().physical_bytes >= baseline + bytes,
+            "in-flight physical allocation still has its real frame pin"
+        );
+        let replacement = Default::default();
+        let next = renderer
+            .external_images_mut()
+            .create_target(replacement, 8, 8, FORMAT)
+            .unwrap();
+        drop(next);
+        super::drain_external_image_retirements(&mut app, renderer.external_images_mut());
+        assert!(
+            renderer.external_images().get(replacement).is_some(),
+            "late old drain cannot remove a replacement ID"
+        );
+        retire_gpu(&ctx);
+        let receipt = receive.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            domain.budget().stats().physical_bytes >= baseline + bytes * 2,
+            "completed callback still owns the unconsumed receipt"
+        );
+        assert!(receipt.complete());
+        assert_eq!(domain.budget().stats().physical_bytes, baseline + bytes);
+        app.pending = Some(Box::new(move |images| {
+            drop(images.unregister(replacement));
+        }));
+        super::drain_external_image_retirements(&mut app, renderer.external_images_mut());
+        assert_eq!(renderer.external_images().stats().images, 0);
+        assert_eq!(domain.budget().stats().physical_bytes, baseline);
+    });
+}

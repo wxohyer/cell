@@ -412,6 +412,13 @@ pub fn load_with_limits<S: RangeSource>(
         } else {
             None
         };
+        if raw_source.is_some() {
+            // assemble_parts already verified ordered parts and their whole-source hash.
+            // Only the assembled immutable source is consumed after this point; the
+            // conservative load credits still cover the construction overlap.
+            payloads.clear();
+            ordered_parts.clear();
+        }
         if resources
             .insert(
                 record.key.clone(),

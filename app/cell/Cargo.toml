@@ -25,6 +25,7 @@ db = { workspace = true }
 eui = { path = "../../eui" }
 eui_winit = { workspace = true }
 input = { path = "../../input" }
+log = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 anyhow = { workspace = true }

@@ -1,8 +1,8 @@
 //! Native window/clipboard/GPU adapter around the sole shared Player.
 mod diagnostics;
 mod navigation;
+mod scene_image_retirement;
 use crate::{package, prepare::ExecutionPolicy};
-use cell_graphics::paint_image::ExternalImageId;
 use cell_player::{
     ApplicationRun, application_runtime_host::ApplicationRuntimeHost,
     functions::diagnostics::LibraryAdvanceDriver, prepared::PreparedPlayerInput,
@@ -14,11 +14,20 @@ use math::{Color32, Rect, Vec2};
 use std::{
     cell::RefCell,
     collections::BTreeSet,
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 thread_local! {static INITIAL:RefCell<Option<(Option<PathBuf>,String)>>=const{RefCell::new(None)};}
+
+struct PendingOpenDialog {
+    generation: u64,
+    future: Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>,
+    waker: Waker,
+}
 pub fn run(path: Option<PathBuf>, profile: String) -> anyhow::Result<()> {
     INITIAL.with(|slot| *slot.borrow_mut() = Some((path, profile)));
     eui_winit::run_app::<NativePlayer>(WindowSpec::new("Cell", (1280, 800)).with_min_size(320, 240))
@@ -45,9 +54,11 @@ pub struct NativePlayer {
     error: Option<String>,
     scene_view: cell_player::scene::execution_view::SceneExecutionView,
     navigation: navigation::NativeCameraNavigation,
-    image: ExternalImageId,
+    image: scene_image_retirement::SceneImageRetirement,
     size: Vec2,
     waker: Option<eui_winit::HostWaker>,
+    host_window: eui_winit::NativeHostWindow,
+    pending_open_dialog: Option<PendingOpenDialog>,
     outputs: Vec<(blueprint::ScreenMessage, Instant)>,
     focused_region: Option<String>,
     // Last observed OS fact survives Stop/Loading; shared Host owns input gates.
@@ -55,13 +66,13 @@ pub struct NativePlayer {
     last_ui_mesh: Option<eui::SharedUiMesh>,
     loading: crate::loading::LoadingController<(
         PathBuf,
-        package::LoadedPackage<package::FileRangeSource>,
+        crate::prepare::CpuPreparedPackage<package::FileRangeSource>,
     )>,
     loading_wake: Arc<Mutex<Option<eui_winit::HostWaker>>>,
     preparing: Option<(
         u64,
         PathBuf,
-        package::LoadedPackage<package::FileRangeSource>,
+        crate::prepare::CpuPreparedPackage<package::FileRangeSource>,
     )>,
     loading_pending: bool,
     font_status_recovery: bool,
@@ -100,15 +111,38 @@ impl NativePlayer {
         path: &Path,
         package: package::LoadedPackage<package::FileRangeSource>,
     ) -> Result<(), String> {
+        let candidate = pollster::block_on(
+            package.into_cpu_candidate(cell_storage::OperationContext::default()),
+        )?;
+        self.install_cpu_candidate(path, candidate)
+    }
+    fn install_cpu_candidate(
+        &mut self,
+        path: &Path,
+        candidate: crate::prepare::CpuPreparedPackage<package::FileRangeSource>,
+    ) -> Result<(), String> {
+        let metrics_started =
+            log::log_enabled!(target: "cell_load_metrics", log::Level::Debug).then(Instant::now);
+        let (content_id, resource_count) = candidate.summary();
+        let context = candidate.context().clone();
+        context.check(0).map_err(|e| e.to_string())?;
         let mut registry = eui::WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut registry).map_err(|e| e.to_string())?;
         // This explicit launch action is local policy, never a package approval flag.
-        let mut input = pollster::block_on(package.prepare_player(
+        let input_result = pollster::block_on(candidate.finish(
             &registry,
             ExecutionPolicy {
                 allow_external_functions: true,
             },
-        ))?;
+        ));
+        if let Some(started) = metrics_started
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics",
+                "event=main_finish_complete controller_generation={} elapsed_us={} ok={} thread={:?}",
+                self.loading.generation(), started.elapsed().as_micros(), input_result.is_ok(), std::thread::current().id());
+        }
+        let mut input = input_result?;
         #[cfg(unix)]
         if !input.function_libraries.is_empty() {
             Arc::get_mut(&mut input)
@@ -127,7 +161,22 @@ impl NativePlayer {
         if let Some(waker) = &self.waker {
             host.set_runtime_progress_waker(Some(waker.clone()));
         }
-        let run = ApplicationRun::start(input, &mut host)?;
+        context.check(0).map_err(|e| e.to_string())?;
+        let run_start_metrics =
+            log::log_enabled!(target: "cell_load_metrics", log::Level::Debug).then(Instant::now);
+        let run_result = ApplicationRun::start(input, &mut host);
+        if let Some(started) = run_start_metrics
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics",
+                "event=run_start_complete controller_generation={} elapsed_us={} ok={}",
+                self.loading.generation(), started.elapsed().as_micros(), run_result.is_ok());
+        }
+        let mut run = run_result?;
+        if let Err(error) = context.check(0) {
+            run.stop(&mut host);
+            return Err(error.to_string());
+        }
         self.diagnostics = DiagnosticFeedback::default();
         for line in self.diagnostics.collect(&run.observe(), None) {
             eprintln!("Cell runtime: {line}");
@@ -139,19 +188,51 @@ impl NativePlayer {
         self.outputs.clear();
         self.scene_view.clear();
         self.show_status("");
+        if let Some(started) = metrics_started
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics",
+                "event=run_published controller_generation={} elapsed_from_main_entry_us={} resources={} thread={:?}",
+                self.loading.generation(), started.elapsed().as_micros(), resource_count, std::thread::current().id());
+        }
         println!(
             "CELL_LOADED content={} resources={} file={}",
-            package.manifest.content_id,
-            package.resources.len(),
+            content_id,
+            resource_count,
             path.display()
         );
         Ok(())
     }
     pub fn stop(&mut self) {
+        // A chooser may still be an OS sheet. Keep its one pending future until
+        // completion; cancelling the loading generation below revokes its result.
+        let stop_metrics =
+            log::log_enabled!(target: "cell_load_metrics", log::Level::Debug).then(Instant::now);
+        if self.image.retire()
+            && let Some(wake) = &self.waker
+        {
+            wake();
+        }
         self.navigation.clear();
+        let cancel_metrics =
+            log::log_enabled!(target: "cell_load_metrics", log::Level::Debug).then(Instant::now);
         self.loading.cancel();
-        self.preparing = None;
+        if let Some(started) = cancel_metrics
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=stop_loading_cancel elapsed_us={}", started.elapsed().as_micros());
+        }
+        let staged_metrics = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(|| (Instant::now(), self.preparing.is_some()));
+        drop(self.preparing.take());
+        if let Some((started, had_candidate)) = staged_metrics
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=stop_staged_candidate_drop elapsed_us={} had_candidate={}", started.elapsed().as_micros(), had_candidate);
+        }
         self.loading_pending = false;
+        let run_drop_metrics = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(|| (Instant::now(), self.run.is_some(), self.host.is_some()));
         if let (Some(run), Some(host)) = (&mut self.run, &mut self.host) {
             host.scene_host.cancel_camera_navigation();
             for implementation in &host.prepared_input().function_libraries.implementations {
@@ -169,20 +250,33 @@ impl NativePlayer {
         self.outputs.clear();
         self.last_ui_mesh = None;
         self.scene_view.clear();
+        if let Some((started, had_run, had_host)) = run_drop_metrics
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=stop_run_host_view_drop elapsed_us={} had_run={} had_host={}", started.elapsed().as_micros(), had_run, had_host);
+        }
         self.show_status("Cell\n\n从“文件 → 打开”选择已发布的 .cellapp 项目。");
+        if let Some(started) = stop_metrics
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics", "event=stop_return elapsed_us={} controller_generation={} scope=control_return_not_gpu_completion", started.elapsed().as_micros(), self.loading.generation());
+        }
     }
     fn poll_loading(&mut self) {
         // A completed CPU candidate is staged for one whole UI frame. That frame
         // paints Preparing before the non-divisible main-thread materialization.
         if let Some((generation, path, package)) = self.preparing.take() {
             if generation == self.loading.generation() {
-                if let Err(error) = self.install_package(&path, package) {
+                if let Err(error) = self.install_cpu_candidate(&path, package) {
                     self.fail(error);
                 }
             }
             return;
         }
         if let Some(completed) = self.loading.take_current() {
+            if log::log_enabled!(target: "cell_load_metrics", log::Level::Debug) {
+                log::debug!(target: "cell_load_metrics", "event=candidate_received generation={} ok={} thread={:?}", completed.generation, completed.result.is_ok(), std::thread::current().id());
+            }
             match completed.result {
                 Ok((path, package)) => {
                     self.preparing = Some((completed.generation, path, package));
@@ -311,14 +405,69 @@ impl NativePlayer {
         Ok(())
     }
     fn pick_and_open(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Cell 已发布项目", &["cellapp"])
-            .pick_file()
-        {
-            if let Err(error) = self.open(&path) {
-                self.fail(error);
-            }
+        if self.pending_open_dialog.is_some() {
+            return;
         }
+        let Some(wake) = self.waker.clone() else {
+            eprintln!("Cell 文件选择失败：主窗口服务尚未接入");
+            return;
+        };
+        let parent = match eui_winit::native_dialog::parent(&self.host_window) {
+            Ok(parent) => parent,
+            Err(error) => {
+                eprintln!("Cell 文件选择失败：{error}");
+                return;
+            }
+        };
+        // Construct on the running Host thread with its exact window. The
+        // macOS bridge rejects every context that could make rfd runModal.
+        let selection = rfd::AsyncFileDialog::new()
+            .set_parent(parent.as_ref())
+            .add_filter("Cell 已发布项目", &["cellapp"])
+            .pick_file();
+        log::debug!(target: "cell_host_trace", "native_open_dialog created explicit_parent=true controller_generation={}", self.loading.generation());
+        self.begin_open_dialog(
+            Box::pin(async move { selection.await.map(|file| file.path().to_path_buf()) }),
+            wake,
+        );
+    }
+    fn begin_open_dialog(
+        &mut self,
+        future: Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>,
+        wake: eui_winit::HostWaker,
+    ) -> bool {
+        if self.pending_open_dialog.is_some() {
+            return false;
+        }
+        self.pending_open_dialog = Some(PendingOpenDialog {
+            generation: self.loading.generation(),
+            future,
+            waker: eui_winit::native_dialog::waker(wake),
+        });
+        // Register a waker before returning, including with an idle/occluded Host.
+        self.poll_open_dialog();
+        true
+    }
+    fn poll_open_dialog(&mut self) -> bool {
+        let Some(pending) = &mut self.pending_open_dialog else {
+            return false;
+        };
+        let mut context = Context::from_waker(&pending.waker);
+        let Poll::Ready(path) = pending.future.as_mut().poll(&mut context) else {
+            return false;
+        };
+        let generation = pending.generation;
+        self.pending_open_dialog = None;
+        log::debug!(target: "cell_host_trace", "native_open_dialog completed selected={} admitted={} controller_generation={}", path.is_some(), generation == self.loading.generation(), self.loading.generation());
+        // Stop/open/fail invalidate the generation, but do not claim that
+        // dropping rfd's Future cancels its sheet. Until completion it stays single.
+        if generation == self.loading.generation()
+            && let Some(path) = path
+            && let Err(error) = self.open(&path)
+        {
+            self.fail(error);
+        }
+        true
     }
     fn compose(&self, mut frame: UiFrame, scene: bool) -> UiFrame {
         if !scene && self.outputs.is_empty() && self.diagnostics.lines.is_empty() {
@@ -331,7 +480,7 @@ impl NativePlayer {
         let mut renderer = eui::Renderer::new(&mut font, Some(&images));
         if scene {
             renderer.draw_external_image(
-                self.image,
+                self.image.id(),
                 Rect::from_min_max(Vec2::ZERO, self.size),
                 Color32::from_rgb(255, 255, 255),
             );
@@ -401,13 +550,33 @@ impl EuiApplication for NativePlayer {
         let loading_wake = Arc::new(Mutex::new(None));
         let loading = crate::loading::LoadingController::new(
             |job| {
-                let package = package::open_file_with_context(
+                let open_metrics =
+                    log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+                        .then(Instant::now);
+                if log::log_enabled!(target: "cell_load_metrics", log::Level::Debug) {
+                    log::debug!(target: "cell_load_metrics", "event=package_open_start generation={} thread={:?}", job.generation, std::thread::current().id());
+                }
+                let opened = package::open_file_with_context(
                     &job.path,
                     &job.profile,
                     &capabilities(),
-                    job.context,
-                )?;
-                Ok((job.path, package))
+                    job.context.clone(),
+                );
+                if let Some(started) = open_metrics
+                    && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+                {
+                    log::debug!(target: "cell_load_metrics", "event=package_open_complete generation={} elapsed_us={} ok={}", job.generation, started.elapsed().as_micros(), opened.is_ok());
+                }
+                let package = opened?;
+                let cpu_metrics = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+                    .then(Instant::now);
+                let prepared = pollster::block_on(package.into_cpu_candidate(job.context));
+                if let Some(started) = cpu_metrics
+                    && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+                {
+                    log::debug!(target: "cell_load_metrics", "event=worker_cpu_complete generation={} elapsed_us={} ok={}", job.generation, started.elapsed().as_micros(), prepared.is_ok());
+                }
+                Ok((job.path, prepared?))
             },
             loading_wake.clone(),
         );
@@ -426,9 +595,11 @@ impl EuiApplication for NativePlayer {
             error: None,
             scene_view: Default::default(),
             navigation: Default::default(),
-            image: ExternalImageId::new(),
+            image: Default::default(),
             size: Vec2::ZERO,
             waker: None,
+            host_window: Default::default(),
+            pending_open_dialog: None,
             outputs: vec![],
             focused_region: None,
             last_window_focus: None,
@@ -530,6 +701,9 @@ impl EuiApplication for NativePlayer {
         *self.loading_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake.clone());
         self.waker = Some(wake);
     }
+    fn attach_host_window(&mut self, window: eui_winit::NativeHostWindow) {
+        self.host_window = window;
+    }
     fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
         self.fail(format!("字体准备失败：{error}"));
         self.runtime.retire_display_input();
@@ -551,6 +725,7 @@ impl EuiApplication for NativePlayer {
             .observe_suspended_window_focus(focused);
     }
     fn service_host_work(&mut self) -> bool {
+        let dialog_changed = self.poll_open_dialog();
         if self.loading_pending {
             return true;
         }
@@ -564,7 +739,7 @@ impl EuiApplication for NativePlayer {
         if standalone {
             self.frame_driver.end_frame();
         }
-        changed
+        changed || dialog_changed
     }
     fn update(&mut self, input: &input::UiInputFrame, size: Vec2) -> UiFrame {
         self.size = size;
@@ -856,6 +1031,14 @@ impl EuiApplication for NativePlayer {
     fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
         FrameOutput::new(frame.mesh, frame.mesh_changed)
     }
+    fn retire_external_images(
+        &mut self,
+        images: &mut render::ui::external_image::ExternalImageRegistry,
+    ) {
+        self.image.drain(|id| {
+            drop(images.unregister(id));
+        });
+    }
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if self.error.is_some() {
             return;
@@ -863,7 +1046,8 @@ impl EuiApplication for NativePlayer {
         let Some(host) = &self.host else { return };
         let Some(owner) = host.scene_host.active_scene() else {
             self.scene_view.clear();
-            frame.images.unregister(self.image);
+            drop(frame.images.unregister(self.image.id()));
+            self.image.observe_registered(false);
             return;
         };
         let source = match host.scene_host.render_source(owner) {
@@ -888,13 +1072,18 @@ impl EuiApplication for NativePlayer {
                 }
             }
         }
-        if let Err(error) = self.scene_view.encode_source(
+        let result = self.scene_view.encode_source(
             frame,
-            self.image,
+            self.image.id(),
             Rect::from_min_max(Vec2::ZERO, self.size),
             &source,
             render::three_d::OrbitCamera::default(),
-        ) {
+        );
+        // A target may have been registered before a later encoder step failed.
+        // Record that fact before fail->stop, including a deferred/failed frame.
+        let registered = frame.images.get(self.image.id()).is_some();
+        self.image.observe_registered(registered);
+        if let Err(error) = result {
             self.fail(error);
         }
     }
@@ -945,7 +1134,9 @@ impl EuiApplication for NativePlayer {
             NativeMenuGroup::new(
                 "文件",
                 [
-                    NativeMenuItem::new("open", "打开发布项目…").with_accelerator("CmdOrCtrl+O"),
+                    NativeMenuItem::new("open", "打开发布项目…")
+                        .with_accelerator("CmdOrCtrl+O")
+                        .with_enabled(self.pending_open_dialog.is_none()),
                     NativeMenuItem::new("stop", "停止"),
                 ],
             ),
@@ -1123,6 +1314,44 @@ mod tests {
     }
 
     #[test]
+    fn stop_and_error_queue_scene_image_retirement_without_a_gpu_frame_or_active_host() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let observed = wakes.clone();
+        let mut app = NativePlayer::init();
+        app.set_host_waker(Arc::new(move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }));
+        let old = app.image.id();
+        // Pure lifecycle fixture: the encoder's only input is its actual registry lookup.
+        // Real registry/physical-pin behavior is covered by the explicit GPU regression.
+        app.image.observe_registered(true);
+        app.stop();
+        assert!(app.host.is_none());
+        assert!(app.run.is_none());
+        assert_ne!(app.image.id(), old);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        app.stop();
+        assert_eq!(
+            wakes.load(Ordering::SeqCst),
+            1,
+            "repeated Stop adds no retirement work"
+        );
+        let mut retired = Vec::new();
+        app.image.drain(|id| retired.push(id));
+        assert_eq!(retired, vec![old]);
+        let failed = app.image.id();
+        app.image.observe_registered(true);
+        app.fail("producer failed after target registration");
+        assert!(app.error.as_ref().unwrap().contains("producer failed"));
+        assert_eq!(wakes.load(Ordering::SeqCst), 2);
+        let mut retired = Vec::new();
+        app.image.drain(|id| retired.push(id));
+        assert_eq!(retired, vec![failed]);
+        assert_ne!(app.image.id(), failed);
+    }
+
+    #[test]
     fn real_vm_fault_is_visible_in_native_feedback_without_changing_instance_fault_policy() {
         let path = artifact(true, "gui");
         let mut app = NativePlayer::init();
@@ -1268,6 +1497,224 @@ mod service_tests {
         assert_eq!(app.frame_driver.work_epoch(), epoch);
         app.frame_driver.end_frame();
         app.stop();
+    }
+}
+
+#[cfg(test)]
+mod nonblocking_open_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    #[derive(Default)]
+    struct ChoiceState {
+        value: Option<Option<PathBuf>>,
+        waker: Option<Waker>,
+    }
+    struct ChoiceFuture {
+        state: Arc<Mutex<ChoiceState>>,
+        polls: Arc<AtomicUsize>,
+    }
+    struct ChoiceCompletion(Arc<Mutex<ChoiceState>>);
+    impl Future for ChoiceFuture {
+        type Output = Option<PathBuf>;
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.polls.fetch_add(1, Ordering::SeqCst);
+            let mut state = self.state.lock().unwrap();
+            if let Some(value) = state.value.take() {
+                Poll::Ready(value)
+            } else {
+                state.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+    impl ChoiceCompletion {
+        fn finish(&self, choice: Option<PathBuf>) {
+            let waker = {
+                let mut state = self.0.lock().unwrap();
+                state.value = Some(choice);
+                state.waker.take()
+            };
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
+    }
+    fn choice() -> (Pin<Box<ChoiceFuture>>, ChoiceCompletion, Arc<AtomicUsize>) {
+        let state = Arc::new(Mutex::new(ChoiceState::default()));
+        let polls = Arc::new(AtomicUsize::new(0));
+        (
+            Box::pin(ChoiceFuture {
+                state: state.clone(),
+                polls: polls.clone(),
+            }),
+            ChoiceCompletion(state),
+            polls,
+        )
+    }
+    fn wake() -> (eui_winit::HostWaker, mpsc::Receiver<()>) {
+        let (send, receive) = mpsc::channel();
+        (
+            Arc::new(move || {
+                let _ = send.send(());
+            }),
+            receive,
+        )
+    }
+    struct Package {
+        directory: PathBuf,
+        path: PathBuf,
+    }
+    impl Package {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir().join(format!(
+                "cell-open-dialog-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let path = directory.join("Published.cellapp");
+            std::fs::write(&path, crate::package::tests::native_text_input_fixture()).unwrap();
+            Self { directory, path }
+        }
+    }
+    impl Drop for Package {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+    fn installed(path: &Path) -> NativePlayer {
+        let mut app = NativePlayer::init();
+        let package = package::open_file(path, "", &capabilities()).unwrap();
+        app.install_package(path, package).unwrap();
+        app
+    }
+    fn finish_loading(app: &mut NativePlayer) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.run.is_none() {
+            app.update(&Default::default(), Vec2::new(640., 360.));
+            assert!(app.error.is_none(), "{:?}", app.error);
+            assert!(
+                Instant::now() < deadline,
+                "original loader did not install selected package"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn cancel_keeps_the_live_run_and_only_one_chooser_is_polled() {
+        let package = Package::new();
+        let mut app = installed(&package.path);
+        let run = app.run.as_ref().unwrap().observe().run;
+        let generation = app.loading.generation();
+        let (wake, notified) = wake();
+        app.set_host_waker(wake.clone());
+        let (first, complete, polls) = choice();
+        assert!(app.begin_open_dialog(first, wake.clone()));
+        assert_eq!(
+            polls.load(Ordering::SeqCst),
+            1,
+            "register notification before returning"
+        );
+        let (second, _, second_polls) = choice();
+        assert!(!app.begin_open_dialog(second, wake));
+        assert_eq!(second_polls.load(Ordering::SeqCst), 0);
+        complete.finish(None);
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(
+            app.pending_open_dialog.is_some(),
+            "callback does not touch App"
+        );
+        assert!(app.service_host_work());
+        assert!(app.pending_open_dialog.is_none());
+        assert_eq!(app.run.as_ref().unwrap().observe().run, run);
+        assert_eq!(app.loading.generation(), generation);
+        app.pick_and_open(); // No weak parent: rejects before invoking any real rfd.
+        assert!(app.pending_open_dialog.is_none());
+        assert_eq!(app.run.as_ref().unwrap().observe().run, run);
+        app.stop();
+    }
+
+    #[test]
+    fn selected_path_is_consumed_by_a_host_service_turn_and_uses_the_original_loader() {
+        let package = Package::new();
+        let mut app = NativePlayer::init();
+        let (wake, notified) = wake();
+        let (future, complete, _) = choice();
+        app.begin_open_dialog(future, wake);
+        complete.finish(Some(package.path.clone()));
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(!app.loading_pending);
+        assert!(app.service_host_work());
+        assert!(app.loading_pending);
+        finish_loading(&mut app);
+        assert_eq!(
+            app.run.as_ref().unwrap().observe().state,
+            cell_runtime::RunState::Running
+        );
+        app.stop();
+    }
+
+    #[test]
+    fn stop_and_programmatic_open_revoke_old_picker_results_without_reopening_them() {
+        let package = Package::new();
+        let mut app = NativePlayer::init();
+        let (wake, notified) = wake();
+        let (future, complete, _) = choice();
+        app.begin_open_dialog(future, wake.clone());
+        app.stop();
+        let retired_generation = app.loading.generation();
+        complete.finish(Some(package.directory.join("MustNotOpen.cellapp")));
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
+        app.service_host_work();
+        assert!(!app.loading_pending);
+        assert_eq!(app.loading.generation(), retired_generation);
+        assert!(app.error.is_none());
+        let (future, complete, _) = choice();
+        app.begin_open_dialog(future, wake);
+        app.open(&package.path).unwrap();
+        let selected_generation = app.loading.generation();
+        complete.finish(Some(package.directory.join("StaleSelection.cellapp")));
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
+        app.service_host_work();
+        assert_eq!(app.loading.generation(), selected_generation);
+        finish_loading(&mut app);
+        app.stop();
+    }
+
+    #[test]
+    fn fault_retirement_prevents_late_selection_from_clearing_the_failure() {
+        let mut app = NativePlayer::init();
+        let (wake, notified) = wake();
+        let (future, complete, _) = choice();
+        app.begin_open_dialog(future, wake);
+        app.fail("controlled runtime fault");
+        complete.finish(Some(PathBuf::from("MustNotOpen.cellapp")));
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
+        app.service_host_work();
+        assert_eq!(app.error.as_deref(), Some("controlled runtime fault"));
+        assert!(!app.loading_pending);
+    }
+
+    #[test]
+    fn close_and_drop_allow_a_late_callback_that_only_sends_the_host_notification() {
+        let mut app = NativePlayer::init();
+        let (wake, notified) = wake();
+        let (future, complete, _) = choice();
+        app.begin_open_dialog(future, wake);
+        assert!(app.can_close_host_window());
+        drop(app);
+        complete.finish(Some(PathBuf::from("CannotResurrectApp.cellapp")));
+        notified.recv_timeout(Duration::from_secs(1)).unwrap();
     }
 }
 

@@ -174,6 +174,14 @@ Workbench Title Bar，因此示例仍为它保留系统标题栏。
 
 ## 系统菜单
 
+Native平台适配可通过默认空的`attach_host_window(NativeHostWindow)`接收其真实Host窗口的Weak，
+没有强引用或窗口registry。需要文件选择的适配使用`native_dialog::parent`校验存活窗口；macOS另核
+实际AppKit主线程、NSApplication运行状态及附着的NSView，拒绝rfd会回退同步模态的上下文。
+`native_dialog::waker`只是std::task::Wake到既有HostWaker的安全转接，callback仅排入服务通知，
+不在原生completion中直接poll应用。Native wrapper若封装了需要窗口的应用须转发此hook；未转发会
+明确拒绝选择器，不从全局主窗或代理窗猜父窗。现WebMultiWindowApplication仅在WASM存在，Native hook
+不参与Web编译；其它原应用沿默认空实现保持行为。此桥不增加新的Runtime、命令或对话框管理器。
+
 应用可通过 `EuiApplication::native_menu_groups` 声明平台中立的菜单分组，并在
 `handle_native_menu_command` 中消费稳定 command。macOS Host 使用 `muda` 把这些分组安装到
 系统菜单栏，并通过 winit `EventLoopProxy` 把菜单事件唤醒并送回主应用；Web 和当前其它平台
@@ -240,6 +248,12 @@ Host通过同设备域的tracked submit绑定到本次队列提交，GPU完成�
 提交并呈现；surface 获取失败与仅更新无障碍状态时不会调用生产者。
 桌面、Web 及 Web 多窗口兼容包装使用同一回调契约。应用的持续画面更新仍通过
 `needs_continuous_redraw` / `frame_policy` 调度；不必使 EUI mesh 每帧变脏。
+
+应用可通过默认空的`retire_external_images`回调注销控制操作已退休的图像。Host在非呈现的
+完成服务和encode之前调用，字体故障／隐藏／无surface不跳过这段控制回收；Web包装沿同一入口转发。
+回调仅消费待注销注册，不创建target、不等待GPU或destroy纹理，在途FramePins按原完成回执归还。
+调试target `cell_load_metrics`仅在实际注销改变注册计数时记录逻辑前后值和现Device声明物理计数，
+不扫描完整ledger、不新增settled状态或timer，也不把注册归零称为GPU／进程内存全部清零。
 
 图像目标须属于当前窗口设备；GPU 重建后应用重新创建目标。回调不携带领域资源、
 项目会话或摄像机状态，具体生产者和错误展示由应用组合。

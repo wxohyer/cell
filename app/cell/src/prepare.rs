@@ -15,6 +15,55 @@ use std::{
 pub struct ExecutionPolicy {
     pub allow_external_functions: bool,
 }
+struct SceneCpuPreparation {
+    scenes: BTreeMap<RuntimeAssetKey, Arc<PreparedSceneRuntimeInput>>,
+    // Keep accounting after its source/cache owners. It supplies no execution authority.
+    source_budget: Arc<cell_resources::scene_budget::SceneSourceBudget>,
+}
+
+/// A single, consuming handoff from the existing CPU worker to local installation.
+/// Fields are private and the type is not Clone; only the checked package creates it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct CpuPreparedPackage<S> {
+    package: LoadedPackage<S>,
+    scene: SceneCpuPreparation,
+    context: cell_storage::OperationContext,
+    // Last: even rejected candidates release their actual source data before admission.
+    admission_keepalive: Arc<dyn Send + Sync>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl<S: RangeSource> CpuPreparedPackage<S> {
+    pub(crate) fn summary(&self) -> (db::BlobId, usize) {
+        (
+            self.package.manifest.content_id,
+            self.package.resources.len(),
+        )
+    }
+    pub(crate) fn context(&self) -> &cell_storage::OperationContext {
+        &self.context
+    }
+    /// Only the host launch path calls this with its registry and current local policy.
+    pub(crate) async fn finish(
+        self,
+        registry: &eui::WidgetFactoryRegistry,
+        policy: ExecutionPolicy,
+    ) -> Result<Arc<PreparedPlayerInput>, String> {
+        self.context.check(0).map_err(|e| e.to_string())?;
+        let Self {
+            package,
+            scene,
+            context,
+            admission_keepalive,
+        } = self;
+        let result = package
+            .finish_player_with_scenes(scene, registry, policy, &context)
+            .await;
+        drop(package);
+        drop(admission_keepalive);
+        result
+    }
+}
+
 fn asset_key(key: &ResourceKey) -> RuntimeAssetKey {
     RuntimeAssetKey {
         asset: key.asset,
@@ -27,6 +76,157 @@ fn digest(text: &str) -> Result<db::BlobId, String> {
         .and_then(|hex| format!("blob:{hex}").parse().map_err(|e| format!("{e}")))
 }
 impl<S: RangeSource> LoadedPackage<S> {
+    fn validate_preparation_sources(
+        &self,
+        context: &cell_storage::OperationContext,
+    ) -> Result<(), String> {
+        context.check(0).map_err(|e| e.to_string())?;
+        crate::package::validate_project_identity(&self.manifest)?;
+        for (key, resource) in &self.resources {
+            if key != &resource.record.key || key.source_project != self.manifest.application.id {
+                return Err("准备输入的完整资源身份不一致".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// No registry, execution installation, helper, Widget, device or Run enters this candidate.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn into_cpu_candidate(
+        self,
+        context: cell_storage::OperationContext,
+    ) -> Result<CpuPreparedPackage<S>, String> {
+        let scene = self.prepare_scene_cpu(&context).await?;
+        let admission_keepalive: Arc<dyn Send + Sync> = self.admission.clone();
+        context.check(0).map_err(|e| e.to_string())?;
+        Ok(CpuPreparedPackage {
+            package: self,
+            scene,
+            context,
+            admission_keepalive,
+        })
+    }
+
+    async fn prepare_scene_cpu(
+        &self,
+        context: &cell_storage::OperationContext,
+    ) -> Result<SceneCpuPreparation, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let metrics_started = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+            .then(std::time::Instant::now);
+        self.validate_preparation_sources(context)?;
+        let mut scene_sources = Vec::new();
+        for (key, resource) in &self.resources {
+            context.check(0).map_err(|e| e.to_string())?;
+            scene_sources.push(SceneReleaseAsset {
+                source: cell_resources::read_port::ResourceSourceKey {
+                    project: key.source_project,
+                    asset: key.asset,
+                    revision: key.revision,
+                },
+                kind: kind(&resource.record.kind),
+                format: match &resource.domain {
+                    LoadedDomain::RawSource(data) => data
+                        .format
+                        .strip_prefix("media.gaussian.")
+                        .map(str::to_owned),
+                    _ => None,
+                },
+                descriptor: resource
+                    .raw_source
+                    .as_ref()
+                    .unwrap_or(&resource.descriptor)
+                    .clone(),
+                blocks: if resource.raw_source.is_some() {
+                    BTreeMap::new()
+                } else {
+                    resource.payloads.clone()
+                },
+            });
+        }
+        let mut scenes = BTreeMap::new();
+        let scene_cache = Arc::new(cell_resources::resource_cache::ResourceCache::new(
+            Default::default(),
+        ));
+        let mut scene_budget = cell_resources::scene_budget::SceneSourceBudget::default();
+        for (key, resource) in &self.resources {
+            context.check(0).map_err(|e| e.to_string())?;
+            if !matches!(
+                resource.domain,
+                LoadedDomain::Scene(_) | LoadedDomain::Prefab(_)
+            ) {
+                continue;
+            }
+            let source = scene_sources
+                .iter()
+                .find(|source| {
+                    source.source.asset == key.asset
+                        && source.source.revision == key.revision
+                        && source.source.project == key.source_project
+                })
+                .ok_or("场景来源缺失")?;
+            let snapshot = cell_resources::scene_release::prepare_release_scene_with_cache(
+                source,
+                &scene_sources,
+                self.manifest.content_id,
+                context,
+                scene_cache.clone(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            let snapshot = Arc::new(snapshot);
+            scene_budget.source(&snapshot).map_err(|e| e.to_string())?;
+            scene_budget
+                .cache(&scene_cache)
+                .map_err(|e| e.to_string())?;
+            let versions = scene_sources
+                .iter()
+                .filter(|s| s.source.project == key.source_project)
+                .map(|s| {
+                    (
+                        cell_3d::projection::ResourceVersion {
+                            asset: s.source.asset,
+                            revision: s.source.revision,
+                        },
+                        RuntimeAssetKey {
+                            asset: s.source.asset,
+                            pinned: Some(s.source.revision),
+                        },
+                    )
+                })
+                .collect();
+            let runtime_key = asset_key(key);
+            if scenes
+                .insert(
+                    runtime_key,
+                    Arc::new(PreparedSceneRuntimeInput {
+                        key: runtime_key,
+                        source: snapshot,
+                        versions,
+                    }),
+                )
+                .is_some()
+            {
+                return Err("准备场景身份重复".into());
+            }
+        }
+        context.check(0).map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(started) = metrics_started
+            && log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
+        {
+            log::debug!(target: "cell_load_metrics",
+                "event=scene_cpu_ready thread={:?} elapsed_us={} sources={} allocations={} retained_upper_bytes={} cache={:?} reader_payload_inflight_bytes={} admission_credits={} scope=run_cpu_admission_not_rss",
+                std::thread::current().id(), started.elapsed().as_micros(),
+                scene_budget.source_count(), scene_budget.allocation_count(), scene_budget.retained_bytes(),
+                scene_cache.stats(), self.reader.payload_bytes_in_flight(), self.admission.credits());
+        }
+        Ok(SceneCpuPreparation {
+            scenes,
+            source_budget: Arc::new(scene_budget),
+        })
+    }
+
     /// Called only after an explicit host launch action. Inspection never grants execution.
     pub async fn prepare_player(
         &self,
@@ -40,21 +240,28 @@ impl<S: RangeSource> LoadedPackage<S> {
         )
         .await
     }
-    /// Only immutable CPU DTOs and metadata are prepared here. Widget/Audio/GPU
-    /// materialization starts later in ApplicationRun on the host thread.
+    /// Compatibility path over the same CPU Scene preparation and local installation
+    /// finish used by the Native worker handoff. Registry/policy work stays on caller.
+    /// Widget/Audio/GPU materialization starts later in ApplicationRun on the host thread.
     pub async fn prepare_player_with_context(
         &self,
         registry: &eui::WidgetFactoryRegistry,
         policy: ExecutionPolicy,
         context: &cell_storage::OperationContext,
     ) -> Result<Arc<PreparedPlayerInput>, String> {
-        context.check(0).map_err(|e| e.to_string())?;
-        crate::package::validate_project_identity(&self.manifest)?;
-        for (key, resource) in &self.resources {
-            if key != &resource.record.key || key.source_project != self.manifest.application.id {
-                return Err("准备输入的完整资源身份不一致".into());
-            }
-        }
+        let scene = self.prepare_scene_cpu(context).await?;
+        self.finish_player_with_scenes(scene, registry, policy, context)
+            .await
+    }
+
+    async fn finish_player_with_scenes(
+        &self,
+        scene: SceneCpuPreparation,
+        registry: &eui::WidgetFactoryRegistry,
+        policy: ExecutionPolicy,
+        context: &cell_storage::OperationContext,
+    ) -> Result<Arc<PreparedPlayerInput>, String> {
+        self.validate_preparation_sources(context)?;
         let root = asset_key(&self.manifest.application.entry_resource);
         let root_resource = self
             .resources
@@ -167,101 +374,10 @@ impl<S: RangeSource> LoadedPackage<S> {
                 return Err("构造计划投影身份重复".into());
             }
         }
-        let mut scene_sources = Vec::new();
-        for (key, resource) in &self.resources {
-            context.check(0).map_err(|e| e.to_string())?;
-            scene_sources.push(SceneReleaseAsset {
-                source: cell_resources::read_port::ResourceSourceKey {
-                    project: key.source_project,
-                    asset: key.asset,
-                    revision: key.revision,
-                },
-                kind: kind(&resource.record.kind),
-                format: match &resource.domain {
-                    LoadedDomain::RawSource(data) => data
-                        .format
-                        .strip_prefix("media.gaussian.")
-                        .map(str::to_owned),
-                    _ => None,
-                },
-                descriptor: resource
-                    .raw_source
-                    .as_ref()
-                    .unwrap_or(&resource.descriptor)
-                    .clone(),
-                blocks: if resource.raw_source.is_some() {
-                    BTreeMap::new()
-                } else {
-                    resource.payloads.clone()
-                },
-            });
-        }
-        let mut scenes = BTreeMap::new();
-        let scene_cache = Arc::new(cell_resources::resource_cache::ResourceCache::new(
-            Default::default(),
-        ));
-        let mut scene_budget = cell_resources::scene_budget::SceneSourceBudget::default();
-        for (key, resource) in &self.resources {
-            context.check(0).map_err(|e| e.to_string())?;
-            if !matches!(
-                resource.domain,
-                LoadedDomain::Scene(_) | LoadedDomain::Prefab(_)
-            ) {
-                continue;
-            }
-            let source = scene_sources
-                .iter()
-                .find(|source| {
-                    source.source.asset == key.asset
-                        && source.source.revision == key.revision
-                        && source.source.project == key.source_project
-                })
-                .ok_or("场景来源缺失")?;
-            let snapshot = cell_resources::scene_release::prepare_release_scene_with_cache(
-                source,
-                &scene_sources,
-                self.manifest.content_id,
-                context,
-                scene_cache.clone(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            let snapshot = Arc::new(snapshot);
-            scene_budget.source(&snapshot).map_err(|e| e.to_string())?;
-            scene_budget
-                .cache(&scene_cache)
-                .map_err(|e| e.to_string())?;
-            let versions = scene_sources
-                .iter()
-                .filter(|s| s.source.project == key.source_project)
-                .map(|s| {
-                    (
-                        cell_3d::projection::ResourceVersion {
-                            asset: s.source.asset,
-                            revision: s.source.revision,
-                        },
-                        RuntimeAssetKey {
-                            asset: s.source.asset,
-                            pinned: Some(s.source.revision),
-                        },
-                    )
-                })
-                .collect();
-            let runtime_key = asset_key(key);
-            if scenes
-                .insert(
-                    runtime_key,
-                    Arc::new(PreparedSceneRuntimeInput {
-                        key: runtime_key,
-                        source: snapshot,
-                        versions,
-                    }),
-                )
-                .is_some()
-            {
-                return Err("准备场景身份重复".into());
-            }
-        }
+        let SceneCpuPreparation {
+            scenes,
+            source_budget,
+        } = scene;
         let platform_target = if cfg!(target_arch = "wasm32") {
             cell_blueprint_function::LibraryTarget::Web
         } else {
@@ -420,7 +536,7 @@ impl<S: RangeSource> LoadedPackage<S> {
         let mut prepared = PreparedPlayerInput {
             published_content_id: Some(published_content_id),
             installation: Some(installation),
-            resource_retention: vec![self.admission.clone(), Arc::new(scene_budget)],
+            resource_retention: vec![self.admission.clone(), source_budget],
             library_catalog: Arc::new(library_catalog),
             function_libraries: Arc::new(function_libraries),
             sync_functions: Arc::new(sync_functions),
@@ -442,3 +558,7 @@ impl<S: RangeSource> LoadedPackage<S> {
         Ok(Arc::new(prepared))
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "prepare/cpu_candidate_tests.rs"]
+mod cpu_candidate_tests;

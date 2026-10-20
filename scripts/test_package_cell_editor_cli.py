@@ -14,12 +14,11 @@ from unittest import mock
 
 import package_cell_editor_cli as package
 
-ARTIFACTS = Path('/Volumes/App/codex/Cell-editor-cli/c7-prep/test-work')
-
 
 def temporary_directory():
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryDirectory(prefix='pure-deployment-', dir=ARTIFACTS)
+    # The publisher requires real parent paths even when the system temp root is a symlink.
+    return tempfile.TemporaryDirectory(
+        prefix='pure-deployment-', dir=Path(tempfile.gettempdir()).resolve())
 
 
 def code(path, value):

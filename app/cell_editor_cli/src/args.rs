@@ -11,6 +11,30 @@ use std::path::PathBuf;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
+/// Presentation-only preflight for parse failures. Option values (including a
+/// file named `agent`) cannot select a different renderer for a legacy command.
+pub fn requests_agent_output(arguments: &[OsString]) -> bool {
+    if arguments.iter().any(|arg| arg == "--agent") {
+        return true;
+    }
+    let mut words = arguments.iter();
+    while let Some(arg) = words.next() {
+        match arg.to_str() {
+            Some(
+                "--instance" | "--session" | "--project" | "--source" | "--profile" | "--output"
+                | "--name" | "--file" | "--timeout-ms" | "--recipe-asset" | "--out"
+                | "--job-timeout-secs" | "--abi" | "--format" | "--oidn-library",
+            ) => {
+                words.next();
+            }
+            Some(word) if word.starts_with('-') => {}
+            Some(word) => return word == "agent",
+            None => return false,
+        }
+    }
+    false
+}
+
 pub const HELP: &str = "Cell Editor CLI — connect to a GUI/session or host an independent project
 
 Usage:
@@ -42,6 +66,9 @@ Commands:
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
   agent contract             Offline Agent result contract (no Host or project)
+  agent capabilities         Compact effective CLI/Host capabilities
+  agent schema               Authorized domain/operation schema (JSON input)
+  agent query                Projected domain read, with bounded pagination (JSON input)
   validate                   Validate the saved main closure for a fixed profile
   publish                    Build/deliver saved main; requires --output ABS_PATH
   asset list                 Query authorized assets (JSON input)
@@ -252,6 +279,9 @@ pub enum InputSource {
 pub enum Command {
     Help,
     AgentContract,
+    AgentCapabilities,
+    AgentSchema,
+    AgentQuery,
     Version,
     Instances,
     SessionList,
@@ -328,6 +358,12 @@ impl RunCommand {
 }
 
 impl Command {
+    pub fn is_agent(&self) -> bool {
+        matches!(
+            self,
+            Self::AgentContract | Self::AgentCapabilities | Self::AgentSchema | Self::AgentQuery
+        )
+    }
     pub fn requires_runtime(&self) -> bool {
         matches!(
             self,
@@ -346,6 +382,8 @@ impl Command {
                 | Self::RuntimeDebug
                 | Self::HeadlessGraphTrial
                 | Self::FunctionPackageExecution { .. }
+                | Self::AgentSchema
+                | Self::AgentQuery
                 | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
@@ -950,6 +988,9 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         [] | ["help"] => Command::Help,
         ["version"] => Command::Version,
         ["agent", "contract"] => Command::AgentContract,
+        ["agent", "capabilities"] => Command::AgentCapabilities,
+        ["agent", "schema"] => Command::AgentSchema,
+        ["agent", "query"] => Command::AgentQuery,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

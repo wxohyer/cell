@@ -4,6 +4,14 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+`query_projected_domain/query_saved_projected_domain` 是原查询来源上的显式字段投影；返回独立
+`ProjectDomainProjectedView`，不伪装完整 SemanticSnapshot，不改变权威 Diff。先按完整关系
+解析 scope，再投影与分页计费，cursor 绑定来源、权限/策略、投影参数和源 schema fingerprint。
+默认零属性，保留完整身份/state、coverage 与源 `*.omitted` 标记；预算包含完整 Project DTO。
+schema-only 只取已授权 Adapter schema，不构建完整快照。Desktop/Web 保留原租约/外改规则，
+其它 Port 默认 Unsupported；Native/Web CLI 传输能力另由 Host 声明。接入与本轮验收见
+[Agent 阶段记录](../docs/development/cell-editor-cli-agent-progress.md)。
+
 同步 `ProjectSessionQueryPort::authorize_saved_publication_asset_views` 为延迟发布交付提供
 窄 Saved 验权：先核当前 project.view，资产存在性来自最后 Published Catalog，asset.view 来自
 当前 Principal/policy，

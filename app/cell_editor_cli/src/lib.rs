@@ -1,5 +1,6 @@
 //! GUI/session-connected and independent Cell Editor CLI.
 //! Every raw/convenience request crosses the same strict typed facade.
+pub mod agent;
 pub mod args;
 pub mod backend;
 pub mod batch;
@@ -26,6 +27,15 @@ pub fn run_with_transport(
 ) -> CliOutcome {
     if matches!(args.command, Command::Batch) {
         return batch::run(args, stdin, transport);
+    }
+    if matches!(
+        args.command,
+        Command::AgentCapabilities | Command::AgentSchema | Command::AgentQuery
+    ) {
+        return match agent::run(&args, stdin, transport) {
+            Ok(value) => CliOutcome::value(value),
+            Err(error) => CliOutcome::error(error),
+        };
     }
     match run(args, stdin, transport) {
         Ok(value) => CliOutcome::value(value),

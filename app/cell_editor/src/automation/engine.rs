@@ -130,6 +130,8 @@ fn headless_request_supported(request: &Request) -> bool {
         Request::Attach
         | Request::State
         | Request::Capabilities
+        | Request::AgentCapabilities
+        | Request::AgentQuery { .. }
         | Request::Catalog { .. }
         | Request::Query { .. }
         | Request::Discover { .. }
@@ -1371,6 +1373,7 @@ impl Automation {
                 envelope.request,
                 Request::State
                     | Request::Capabilities
+                    | Request::AgentCapabilities
                     | Request::Operation { .. }
                     | Request::OperationAck { .. }
             )
@@ -1450,6 +1453,8 @@ impl Automation {
                     | Request::OperationAck { .. }
                     | Request::State
                     | Request::Capabilities
+                    | Request::AgentCapabilities
+                    | Request::AgentQuery { .. }
                     | Request::Query { .. }
                     | Request::Discover { .. }
                     | Request::Catalog { .. }
@@ -1574,6 +1579,14 @@ impl Automation {
                 capabilities["import_staging"] = json!({"jobs":self.imports.len(),"reserved_output_bytes":self.imports.values().map(|lease|lease.budget).sum::<u64>(),"unresolved":self.imports.values().filter(|lease|matches!(lease.status,import_engine::ImportStatus::Unknown|import_engine::ImportStatus::CleanupFailed)).count()});
                 capabilities["schemas"] = super::schema::bundle();
                 Ok(capabilities)
+            }
+            Request::AgentCapabilities => {
+                let mut value =
+                    super::agent_discovery::compact_capabilities(host_capabilities(ctx));
+                value["host_kind"] = json!(self.instance().host_kind);
+                value["host_startup"] = json!(self.instance().instance);
+                value["session_generation"] = json!(ctx.session_generation);
+                Ok(value)
             }
             Request::OperationAck { operation } => {
                 self.acknowledge(&canonical_operation_id(&operation), ctx.session_generation)
@@ -1891,6 +1904,7 @@ impl Automation {
             Request::RecoveryRestore { .. } => ("recovery.restore", true),
             Request::RecoveryReconcile { .. } => ("recovery.reconcile", true),
             Request::Query { .. } => ("document.query", false),
+            Request::AgentQuery { .. } => ("document.query", false),
             Request::Discover { .. } => ("capabilities.discover", false),
             Request::Entrypoint { .. } => ("project.entrypoint", false),
             Request::Prepare { command, .. } => (command_operation(command), false),
@@ -2600,6 +2614,11 @@ fn run(
             pollster::block_on(session.query_domain(query))
                 .map(bridge_domain_view)
                 .map_err(Into::into)
+        }
+        Request::AgentQuery { query, projection } => {
+            pollster::block_on(session.query_projected_domain(query, projection))
+                .map_err(BridgeError::from)
+                .and_then(|view|super::agent_discovery::projected_value(view,false))
         }
         Request::Prepare {
             command,

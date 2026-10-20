@@ -8,7 +8,8 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 
 面向 Agent 的下一轮增强见[接入设计草案](../../docs/architecture/cell-editor-cli-agent.md)与
 [实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
-与显式 `--agent` 结果 profile；A1/A2 的发现、投影和编辑入口按阶段推进，不能由提案例子推导已实现。
+与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
+A2 的编辑入口按阶段推进，不能由提案例子推导已实现。
 
 ## Agent 结果协议（A0）
 
@@ -31,6 +32,42 @@ ACK 回应的 `release_acknowledgement` 与随后查询得到的 `acknowledged_s
 计量工具 `scripts/agent_cli_benchmark.py record|summarize` 要求显式 Codex 输出目录，使用
 不可覆盖的 invocation ID 和原始三流/hash，分别统计 CLI、ACK、poll、显式 Agent 决策。
 Host RPC 与 token 未测时明确标为 unknown，不根据 stdout 推算。
+
+## Agent 发现与精简读取（A1）
+
+```bash
+cell_editor_cli --session HOST agent capabilities
+cell_editor_cli --session HOST agent query --file query.json
+cell_editor_cli --session HOST agent schema --file schema.json
+```
+
+`query.json` 的最小结构为 `{"asset":"asset:实际UUID"}`，默认返回完整身份、kind、label、
+state、来源/版本、覆盖范围与 cursor，零属性、不内嵌 schema/affordance 描述。
+需要文本时加入 `"projection":{"properties":["ui.name","ui.text"]}`；`properties:null` 才表示
+明确请求全部属性。输入的完整字段合同见离线 `agent contract` 的 `read_inputs`。
+命名 `agent` 命令默认输出 Agent profile，包括参数解析失败；文件名 `agent` 不会改变旧命令输出。
+
+schema 输入为 `{"asset":"asset:实际UUID","operation":"ui.property_set"}`，operation 可省略以读
+整个授权领域 schema。只取 schema 的共享路径不构建完整节点快照；领域参数沿正式
+SemanticValueSchema，不将 getter JSON 视作可直接写入的 setter 参数。
+
+`query` 可带原 `SemanticQuery`；分页不改变它的 scope/kinds/版本规则。
+`pagination:{"max_pages":16,"max_total_bytes":4194304}` 提供有界迭代，返回原始 `pages`、
+总体 coverage 与 continuation_cursor。读取/权限/版本错误保留已读页与原操作，不重开第一页，
+没有自动 ACK。single-page 仍返回原操作；若要释放，须消费完整结果后显式 `operation ack`。
+
+`projection.max_bytes` 默认 32 KiB，限制完整 Project 投影 DTO；外层 context/回执/Agent
+profile 另计。`pagination.max_total_bytes` 限制 CLI 原结果/聚合数据，须至少为一页预算加
+8192 bytes；所有成功/部分失败路径都检查，超限显式省略并保留原 operation 引用。两者均不
+等同于网络、CPU/RSS 或模型 token 预算。schema 默认允许原 2 MiB 领域上限。
+
+默认页保留 `source_omissions`，源 Adapter 省略字段不因白名单而失去提示。只有遍历完所选
+授权范围，且谓词字段可判定，才允许认定唯一/不存在。`schema_ref` 只是完整源 schema
+fingerprint；可见缓存另用包含 readonly/public facade/operation 的 `schema_cache_key`，实际
+返回 schema 时另给 `schema_content_hash`。缓存命中不授予权限，所有操作仍重查授权。
+
+`--project PATH --source author|saved` 支持同形读取但保持只读，清除可执行 schema/affordance；
+GUI/Headless 连接均读原会话的确认作者态。旧 `document query/discover` 与完整 Diff 不做投影。
 
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见

@@ -12,7 +12,7 @@
 | 阶段 | 原失败数量 | 范围与退出门 | 当前状态 |
 | --- | ---: | --- | --- |
 | R1 | 10 | Native helper 构建、签后固定、真实测试二进制布局与外部函数执行；缺失/篡改负例继续拒绝 | 专项及实际运行通过，独立提交 |
-| R2 | 9 | 会话恢复 epoch 与能力激活探针分清；保持有界 Busy/Pending/错误门；项目路径错误与正式分类一致 | 待实施 |
+| R2 | 9 | 会话恢复 epoch 与能力激活探针分清；保持有界 Busy/Pending/错误门；项目路径错误与正式分类一致 | 专项及实际运行通过，独立提交 |
 | R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 待实施 |
 | R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 待实施 |
 | R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；最后完整 Editor 门 | 待实施 |
@@ -45,6 +45,31 @@ Host/Unavailable/helper_manifest，diagnostics_total1，即使Run completed/faul
 两个原Popen58435/58500均wait0，Stop/revoke、原作者/非租约文件字节与Saved冷语义保持，
 原包和策略SHA不变；2552份Rust/Cargo/toolchain输入前后无漂移，4个签名检查通过。
 本阶段没有GUI/视觉/声音行为修改，不将无窗口对照称为窗口视觉验收。
+
+## R2：会话激活与路径错误
+
+基线 `b3a49509`；新固定 helper 的不可变测试二进制先重现14项中8个失败，locator原测试
+也重现InvalidLocator与旧InvalidRequest预期冲突。没有将恢复epoch读取从生产路径删除。
+
+故障夹具新增activation专用hold/release，恢复的raw cursor读取不再消耗要注入正式能力判定
+的Busy。仅cfg(test)在实际inspect调用点计量probe_attempts；原raw读取只诊断，原有限
+metadata/Scene Busy计数仍保留。初始+3次严格=4；ensure不刷新耗尽预算，显式retry与新binding
+重新从1开始。automation等待原Session/首次能力探针/原lifecycle Busy后释放同故障门，仍只
+消费原Open。拒绝权限/recovery/faulted/unsupported和零正文/codec/blob/Command不变量保留。
+
+locator测试改为共享生命周期已经采用的确切InvalidLocator，并增加零目标创建、无Session、
+generation不变和忙门释放断言。生产行为未改；不能说这是一次生产Busy恢复逻辑重写。
+
+验证在 `r32/r2/`：Busy族14/0、locator1/0、原能力判定4/0、生产作者能力族8/0、恢复Host
+19/0，wasm32检查通过。第一次用文件名而非真实module名过滤恢复测试得到0项，原日志保留；
+随后正确session_recovery_host::tests的19项才计通过。
+
+实际产品对照复用原签dc1c/9ee安装及解包SDK，Native新会话metadata/query→完整review→唯一
+Print属性事务(cursor0→1，未保存PR2)→明确Save完整PR3→原59373wait0；再以新59422
+重开同Project/PR3/完整Saved graph同值、两轮Saved冷读同值、wait0。正式local create的.zip
+输入得到InvalidLocator/exit2及原command ID，零目标文件/零端点/无新Session。未注入或
+宣称观察了生产Busy，故障顺序由上述真实Port自动回归分开证明。源码/产物身份与三流见
+`r2/native-product/`，不称窗口视觉或声音验收。
 
 ## 最终门
 

@@ -6,12 +6,12 @@ use cell_project::{
 };
 use std::sync::{
     Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Default)]
 struct Calls {
-    probes: AtomicUsize,
+    cursor_reads: AtomicUsize,
     body_reads: AtomicUsize,
     codec_queries: AtomicUsize,
     verified_blob_reads: AtomicUsize,
@@ -20,6 +20,7 @@ struct Calls {
 
 struct ProbePort {
     inner: ProjectSessionHandle,
+    activation_held: AtomicBool,
     busy_remaining: AtomicUsize,
     author_busy_remaining: AtomicUsize,
     author_cursor_calls: AtomicUsize,
@@ -32,6 +33,7 @@ impl ProbePort {
     fn new(inner: ProjectSessionHandle, busy: usize) -> Self {
         Self {
             inner,
+            activation_held: AtomicBool::new(false),
             busy_remaining: AtomicUsize::new(busy),
             author_busy_remaining: AtomicUsize::new(0),
             author_cursor_calls: AtomicUsize::new(0),
@@ -39,6 +41,16 @@ impl ProbePort {
             terminal: Mutex::new(None),
             calls: Calls::default(),
         }
+    }
+
+    /// Hold the real cursor gate until the test observes the actual activation
+    /// barrier. Recovery epoch reads must not consume this capability failure.
+    fn hold_activation(&self) {
+        self.activation_held.store(true, Ordering::SeqCst);
+    }
+
+    fn release_activation(&self) {
+        self.activation_held.store(false, Ordering::SeqCst);
     }
 }
 
@@ -50,12 +62,19 @@ impl ProjectSessionQueryPort for ProbePort {
         self.inner.access_mode()
     }
     fn edit_cursor(&self) -> Result<cell_project::ProjectEditCursor, ProjectSessionPortError> {
-        self.calls.probes.fetch_add(1, Ordering::SeqCst);
+        self.calls.cursor_reads.fetch_add(1, Ordering::SeqCst);
         if let Some(code) = *self.terminal.lock().unwrap() {
             return Err(ProjectSessionPortError::new(
                 code,
                 "activation probe",
                 "terminal capability gate",
+            ));
+        }
+        if self.activation_held.load(Ordering::SeqCst) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "activation probe",
+                "real port temporarily held",
             ));
         }
         if self
@@ -401,7 +420,7 @@ fn scene_snapshot_busy_proof_has_bounded_retries_and_keeps_authority() {
 
 #[test]
 fn creation_waits_for_busy_metadata_without_replaying_the_accepting_command() {
-    let mut fixture = Fixture::new(0);
+    let mut fixture = Fixture::new(false);
     fixture.controller.ensure_bound_authoring().unwrap();
     fixture.controller.author_interaction_active = true;
     let before = fixture.port.inner.edit_cursor().unwrap();
@@ -542,7 +561,7 @@ struct Fixture {
     published: cell_project::ProjectRevision,
 }
 impl Fixture {
-    fn new(busy: usize) -> Self {
+    fn new(hold_activation: bool) -> Self {
         let temporary = tempfile::Builder::new()
             .prefix("activation-retry-")
             .tempdir_in("/Volumes/App/codex/cell-blueprint-refactor/tmp")
@@ -617,7 +636,10 @@ impl Fixture {
         let published = cell_project::ProjectRevision::new(
             inner.current_explorer_snapshot().unwrap().generation,
         );
-        let port = Arc::new(ProbePort::new(inner, busy));
+        let port = Arc::new(ProbePort::new(inner, 0));
+        if hold_activation {
+            port.hold_activation();
+        }
         controller.session = Some(port.clone());
         Self {
             _temporary: temporary,
@@ -630,11 +652,12 @@ impl Fixture {
         }
     }
     fn initial_busy(&mut self) {
+        assert!(self.port.activation_held.load(Ordering::SeqCst));
         assert_eq!(
             self.controller.ensure_bound_authoring().unwrap_err().code(),
             ProjectSessionErrorCode::Busy
         );
-        assert_eq!(self.port.calls.probes.load(Ordering::SeqCst), 1);
+        assert_eq!(self.controller.authoring_activation_retry.probe_attempts, 1);
         assert!(self.controller.has_pending_operation());
         assert!(!self.controller.tasks.is_pending());
         assert!(self.controller.needs_background_poll());
@@ -644,7 +667,7 @@ impl Fixture {
         loop {
             self.controller.poll_async_without_publication();
             let ready = self.controller.production_authoring_mode().is_ok();
-            if self.port.calls.probes.load(Ordering::SeqCst) == expected
+            if self.controller.authoring_activation_retry.probe_attempts == expected
                 && ready == success
                 && !self.controller.authoring_activation_retry_pending()
             {
@@ -652,7 +675,9 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < deadline,
-                "activation did not settle at {expected} probes"
+                "activation did not settle at {expected} capability probes: attempts={}, raw_cursor_reads={}",
+                self.controller.authoring_activation_retry.probe_attempts,
+                self.port.calls.cursor_reads.load(Ordering::SeqCst),
             );
             std::thread::yield_now();
         }
@@ -681,12 +706,13 @@ impl Fixture {
 
 #[test]
 fn one_busy_recovers_from_natural_poll_without_manual_ensure_or_downgrade() {
-    let mut f = Fixture::new(1);
+    let mut f = Fixture::new(true);
     f.initial_busy();
     assert_eq!(
         f.controller.scene.authoring_mode,
         ProjectAuthoringMode::Session
     );
+    f.port.release_activation();
     f.natural_poll(2, true);
     assert_eq!(
         f.controller.production_authoring_mode().unwrap(),
@@ -698,7 +724,7 @@ fn one_busy_recovers_from_natural_poll_without_manual_ensure_or_downgrade() {
 
 #[test]
 fn persistent_busy_has_initial_plus_three_probes_and_ensure_cannot_reset_budget() {
-    let mut f = Fixture::new(100);
+    let mut f = Fixture::new(true);
     f.initial_busy();
     f.natural_poll(4, false);
     for _ in 0..16 {
@@ -708,13 +734,16 @@ fn persistent_busy_has_initial_plus_three_probes_and_ensure_cannot_reset_budget(
         );
         f.controller.poll_async_without_publication();
     }
-    assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 4);
+    assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 4);
     assert!(!f.controller.authoring_activation_retry_pending());
     assert!(f.controller.has_pending_operation());
     f.authority_unchanged();
-    f.port.busy_remaining.store(0, Ordering::SeqCst);
+    f.port.release_activation();
     f.controller.activate_production_authoring().unwrap();
-    assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 5);
+    assert_eq!(
+        f.controller.authoring_activation_retry.probe_attempts, 1,
+        "explicit retry starts a new capability frontier",
+    );
     f.authority_unchanged();
 }
 
@@ -726,7 +755,7 @@ fn permission_recovery_and_unknown_gates_never_retry_or_drop_the_barrier() {
         ProjectSessionErrorCode::FaultedSession,
         ProjectSessionErrorCode::Unsupported,
     ] {
-        let mut f = Fixture::new(0);
+        let mut f = Fixture::new(false);
         *f.port.terminal.lock().unwrap() = Some(code);
         assert_eq!(
             f.controller.ensure_bound_authoring().unwrap_err().code(),
@@ -735,7 +764,7 @@ fn permission_recovery_and_unknown_gates_never_retry_or_drop_the_barrier() {
         for _ in 0..16 {
             f.controller.poll_async_without_publication();
         }
-        assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 1);
+        assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 1);
         assert_eq!(
             f.controller.production_authoring_mode().unwrap_err().code(),
             code
@@ -748,7 +777,7 @@ fn permission_recovery_and_unknown_gates_never_retry_or_drop_the_barrier() {
 
 #[test]
 fn real_worker_external_and_recovery_gates_delay_probe_without_consuming_budget() {
-    let mut f = Fixture::new(1);
+    let mut f = Fixture::new(true);
     f.initial_busy();
     f.controller.recovery_pending = true;
     f.controller.external_command_pending = true;
@@ -756,7 +785,7 @@ fn real_worker_external_and_recovery_gates_delay_probe_without_consuming_budget(
     for _ in 0..8 {
         f.controller.poll_async_without_publication();
     }
-    assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 1);
     assert!(f.controller.recovery_pending && f.controller.external_command_pending);
     f.controller.recovery_pending = false;
     f.controller.external_command_pending = false;
@@ -775,8 +804,9 @@ fn real_worker_external_and_recovery_gates_delay_probe_without_consuming_budget(
     for _ in 0..8 {
         f.controller.poll_async_without_publication();
     }
-    assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 1);
     assert!(f.controller.tasks.is_pending());
+    f.port.release_activation();
     release.send(()).unwrap();
     f.natural_poll(2, true);
     f.authority_unchanged();
@@ -785,7 +815,7 @@ fn real_worker_external_and_recovery_gates_delay_probe_without_consuming_budget(
 #[test]
 fn pointer_or_generation_change_gets_a_new_initial_probe() {
     for pointer in [false, true] {
-        let mut f = Fixture::new(100);
+        let mut f = Fixture::new(true);
         f.initial_busy();
         f.natural_poll(4, false);
         if pointer {
@@ -796,11 +826,14 @@ fn pointer_or_generation_change_gets_a_new_initial_probe() {
                 f.controller.poll_async_without_publication();
                 assert!(Instant::now() < deadline);
             }
-            assert_eq!(replacement.calls.probes.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                f.controller.authoring_activation_retry.probe_attempts, 1,
+                "a different Session pointer starts a new capability frontier",
+            );
         } else {
-            f.port.busy_remaining.store(0, Ordering::SeqCst);
+            f.port.release_activation();
             f.controller.session_binding_generation += 1;
-            f.natural_poll(5, true);
+            f.natural_poll(1, true);
         }
         assert_eq!(
             f.controller.production_authoring_mode().unwrap(),
@@ -812,7 +845,7 @@ fn pointer_or_generation_change_gets_a_new_initial_probe() {
 
 #[test]
 fn project_open_busy_resumes_only_the_remaining_initialization() {
-    let mut f = Fixture::new(1);
+    let mut f = Fixture::new(true);
     let binding: ProjectSessionHandle = f.port.clone();
     let result = f
         .controller
@@ -830,6 +863,8 @@ fn project_open_busy_resumes_only_the_remaining_initialization() {
             ProjectSessionErrorCode::Busy
         ))
     );
+    assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 1);
+    f.port.release_activation();
     let generation = f.controller.session_binding_generation;
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut restored = false;
@@ -852,7 +887,7 @@ fn project_open_busy_resumes_only_the_remaining_initialization() {
             .iter()
             .any(|warning| warning.status.contains("Retained open warning"))
     );
-    assert_eq!(f.port.calls.probes.load(Ordering::SeqCst), 2);
+    assert_eq!(f.controller.authoring_activation_retry.probe_attempts, 2);
     f.authority_unchanged();
 }
 
@@ -886,7 +921,8 @@ impl ProjectStoreProvider for ActivationOpenProvider {
         self.opens.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let inner = self.inner.open_project(locator, access).await?;
-            let port = Arc::new(ProbePort::new(inner, 100));
+            let port = Arc::new(ProbePort::new(inner, 0));
+            port.hold_activation();
             *self.opened.lock().unwrap() = Some(port.clone());
             Ok(port as ProjectSessionHandle)
         })
@@ -929,7 +965,7 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
         ]
     };
     for (terminal, explicit) in samples {
-        let f = Fixture::new(0);
+        let f = Fixture::new(false);
         let provider = Arc::new(ActivationOpenProvider {
             inner: f.controller.provider.as_ref().unwrap().clone(),
             opened: Mutex::new(None),
@@ -962,10 +998,21 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
                 );
             }
             let observed = provider.opened.lock().unwrap().clone();
-            if let Some(port) = observed
-                && port.calls.probes.load(Ordering::SeqCst) == 1
-            {
-                break port;
+            if let Some(port) = observed {
+                let binding: ProjectSessionHandle = port.clone();
+                if controller.authoring_activation_retry.probe_attempts == 1
+                    && controller
+                        .session
+                        .as_ref()
+                        .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &binding))
+                {
+                    assert_eq!(controller.lifecycle.active, Some(sequence));
+                    assert_eq!(
+                        controller.production_authoring_mode().unwrap_err().code(),
+                        ProjectSessionErrorCode::Busy,
+                    );
+                    break port;
+                }
             }
             assert!(
                 Instant::now() < deadline,
@@ -1002,7 +1049,7 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
                         "{result:?}"
                     );
                 }
-                assert_eq!(port.calls.probes.load(Ordering::SeqCst), 1);
+                assert_eq!(controller.authoring_activation_retry.probe_attempts, 1);
                 assert_eq!(controller.lifecycle.active, Some(sequence));
                 assert!(
                     controller
@@ -1060,8 +1107,7 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
                 }
                 assert!(controller.recent_projects.is_pending());
                 assert_eq!(
-                    port.calls.probes.load(Ordering::SeqCst),
-                    1,
+                    controller.authoring_activation_retry.probe_attempts, 1,
                     "a known pending recent reader must not consume an activation retry"
                 );
                 assert_eq!(controller.lifecycle.active, Some(sequence));
@@ -1077,7 +1123,7 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
             None
         };
         *port.terminal.lock().unwrap() = terminal;
-        port.busy_remaining.store(0, Ordering::SeqCst);
+        port.release_activation();
         if let Some(release) = recent_release {
             release.send(()).unwrap();
         }
@@ -1150,7 +1196,11 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
                 .is_none()
         );
         assert_eq!(provider.opens.load(Ordering::SeqCst), 1);
-        assert_eq!(port.calls.probes.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            controller.authoring_activation_retry.probe_attempts,
+            if explicit { 1 } else { 2 },
+            "an explicit retry rebuilds the frontier; a natural retry preserves it",
+        );
         assert_eq!(controller.application_session_generation(), generation + 1);
         assert!(ProjectSessionHandle::ptr_eq(
             controller.session.as_ref().unwrap(),

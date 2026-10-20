@@ -67,6 +67,10 @@ pub(super) struct AuthoringActivationRetry {
     retries: u8,
     next_probe: Option<ActivationDeadline>,
     deferred_open: Option<DeferredProjectOpen>,
+    /// Observe actual capability inspections, independently of recovery epoch reads.
+    /// Rebuilding this binding (including an explicit retry) starts at zero.
+    #[cfg(test)]
+    pub(super) probe_attempts: usize,
 }
 
 struct DeferredProjectOpen {
@@ -993,6 +997,10 @@ impl ProjectController {
                     "no project session is bound",
                 )
             })?;
+            #[cfg(test)]
+            {
+                self.authoring_activation_retry.probe_attempts += 1;
+            }
             let capability = crate::session_api::inspect_authoring_capability(session.as_ref())?;
             Ok((capability.mode, capability.cursor))
         })();

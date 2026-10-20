@@ -6,7 +6,11 @@ fn main() {
     }
 }
 #[cfg(target_arch = "wasm32")]
-fn main() {}
+fn main() {
+    if let Err(error) = cell::web::run() {
+        log::error!("Cell Web: {error}");
+    }
+}
 #[cfg(not(target_arch = "wasm32"))]
 fn main_native() -> Result<(), String> {
     let mut args = std::env::args().skip(1);

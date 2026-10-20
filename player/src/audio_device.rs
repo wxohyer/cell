@@ -44,6 +44,18 @@ impl AudioDevice {
     pub fn unlock(&mut self) -> Result<(), String> {
         self.engine()?.unlock()
     }
+    /// Observe the existing device; it neither resumes output nor creates a second backend.
+    /// Browser adapters use this after the synchronous gesture unlock request.
+    pub fn activation_ready(&mut self) -> Result<bool, String> {
+        let Some(engine) = self.existing() else {
+            return Ok(false);
+        };
+        match engine.device_status() {
+            cell_audio::DeviceStatus::Running => Ok(true),
+            cell_audio::DeviceStatus::Locked => Ok(false),
+            cell_audio::DeviceStatus::Failed(message) => Err(message),
+        }
+    }
     #[cfg(target_arch = "wasm32")]
     fn install_gesture_hooks(device: &SharedAudioDevice) {
         use wasm_bindgen::JsCast;

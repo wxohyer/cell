@@ -16,6 +16,7 @@
 | P3 三域/函数 | 共享 Host/Scene/函数代码已提交，平台验收中 | `5e789930`、`5e619b46`、`addd716e`；Player 完整 108 项通过；精确 Core all-targets/wasm 与来源 6+前端 9 项通过，实际平台缺项单列 |
 | P4 发行与 Native | macOS 发布文件与 Native 运行闭环已完成 | `6be431eb`、`100f43db`、`addd716e`、`6a7fbee0`、`879de366`；两种正式包交互/冷重开、GUI/headless 输出对应及最终 Editor 窗口已验证；用户分别确认 Debug/Release 声音与冲程对应 |
 | P5 项目独立应用 | macOS 本机独立应用闭环已完成 | EngineLesson 直接双击、真正搬移/新进程重开、只读目录与禁网运行/正常退出、实际听声及外部 Task 捆绑执行通过；DMG 挂载环境受限；Windows/Linux 未完成 |
+| P6 Web 嵌入 | 本轮入口与内燃机 Chrome 闭环已完成，专项平台项待验 | 共享应用壳、URL／File、Canvas resize、销毁重建与声音通过；用户确认最终 1× 声音与冲程对应；其它浏览器、隐藏恢复、IME 等边界见 P6 记录 |
 
 ## 调度与所有权
 
@@ -537,3 +538,25 @@ P7 内存测量与优化事项，见 `p5/logs/gui-ax-timeout-sample.txt` 和
 
 当前为本机 ad-hoc 签名标准 `.app`，未进行 Developer ID、公证或另一台 Mac 的 Gatekeeper
 验收；不宣称裸单个 Mach-O，也不宣称 Windows/Linux、P6 Web 或 P7 性能完成。
+
+## P6：Web 运行入口
+
+2026-10-21 从 `a2a39b07` 开始实施。此前 `app/cell` 的 WASM `main` 为空，已有 Native 课件只声明
+`native.raster`；历史 Editor Web 验收不属于独立 Cell Web。本轮源码、构建、实际浏览器与听声
+结果分别记录在 [P6 验收记录](cell-web-runtime-p6-evidence.md)。
+
+本轮 Chrome／WebGPU 已完成中文／模型／效果、首击 360°、播放、暂停恢复、Stop、换包取消、
+File／URL、坏包恢复、自定义 Canvas、resize／DPR、相机输入及重复销毁重建。最终音频关闭
+修复后三轮启动／销毁没有新增控制台异常，用户确认最终版本的 1× 声音正常且与四个冲程对应。
+相关 Rust／JS 测试共 251 通过、33 项既有专项忽略；Native／wasm Editor 调用方检查通过。
+不将该闭环扩大为全部浏览器、专门 IME／剪贴板、实际 hidden 状态或 P7 性能预算验收。
+
+单一应用壳由 `native.rs` 迁入 `shell.rs`／`shell/`，Native 入口保留兼容重导出。加载完成后的
+Runtime UI、应用 Host、ApplicationRun 安装仍只有一条路径；Input、UI 合成、Scene 光栅呈现、
+Driver 与停止退休也复用同一实现。浏览器 adapter 只负责传输、页面控制与候选代次，
+不读取作者工程、不复制编译器／VM／项目会话，也不启动 Native helper。
+
+首版采用 64 MiB 上限的有界完整文件下载，再复用 ReleaseReader／领域核验和 Player prepare。
+HTTP Range 核对范围和身份，但尚未实现按启动集合按需发起网络块请求；这是相对原设计的明确
+阶段限制。每页同时只支持一个活跃或退休中的 EUI Host，多个播放器使用独立 iframe。
+同页销毁重建与旧句柄拒绝属于本轮生命周期验收项，不以“刷新页面”代替。

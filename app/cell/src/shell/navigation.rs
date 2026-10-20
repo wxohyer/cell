@@ -1,4 +1,4 @@
-//! Disposable Native camera input state. Camera rules remain in Player.
+//! Disposable shared camera input state. Camera rules remain in Player.
 use cell_player::{
     application_runtime_host::ApplicationRuntimeHost,
     scene::{camera_input::CameraInputAdapter, execution::SceneRenderSource},
@@ -14,14 +14,14 @@ struct CameraLease {
 }
 
 #[derive(Default)]
-pub(super) struct NativeCameraNavigation {
+pub(super) struct CameraNavigation {
     adapter: CameraInputAdapter,
     lease: Option<CameraLease>,
     focused: bool,
     intents: Vec<math::camera_navigation::NavigationIntent>,
 }
 
-impl NativeCameraNavigation {
+impl CameraNavigation {
     pub(super) fn clear(&mut self) {
         self.adapter.clear();
         self.lease = None;
@@ -128,12 +128,12 @@ impl NativeCameraNavigation {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::super::*;
     use cell_player::scene::execution::SceneRenderSource;
 
-    fn camera(app: &NativePlayer) -> cell_3d::projection::ProjectedCamera {
+    fn camera(app: &PlayerShell) -> cell_3d::projection::ProjectedCamera {
         let host = app.host.as_ref().unwrap();
         let source = host
             .scene_host
@@ -168,7 +168,7 @@ mod tests {
             .unwrap()
             .source
             .unwrap();
-        let mut app = NativePlayer::init();
+        let mut app = PlayerShell::init();
         app.install_package(&path, package).unwrap();
         // Trusted runtime initialization uses the public sole preparation/mount
         // path for the actual released UI, without an author compiler or fake Host.
@@ -238,7 +238,7 @@ mod tests {
             PathBuf::from("/Volumes/App/codex/cell-player/p4/runtime-faults/native-camera.cellapp");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, crate::package::tests::native_camera_fixture()).unwrap();
-        let mut app = NativePlayer::init();
+        let mut app = PlayerShell::init();
         let package = package::open_file(&path, "", &capabilities()).unwrap();
         app.install_package(&path, package).unwrap();
         let size = Vec2::new(640., 360.);

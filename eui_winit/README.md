@@ -4,6 +4,12 @@
 EUI。它负责窗口和 surface 生命周期、逐帧 `InputFrame`、逻辑像素转换、帧调度、
 cursor、IME、字体/图片 atlas 同步与网格提交。
 
+Web 嵌入可调用 `run_web_app::<U>(spec, canvas)`，复用同一 WebHost 与 HostState，返回所属
+`WebHostHandle`。`dispose()` 请求退出；`is_closed()` 只有在事件循环退出且异步 GPU 初始化
+候选完成退休后才成立，随后可在同页创建新 Host。调用方 Canvas 不被删除，Host 的窗口、
+surface 和监听器随退出释放。每页同时仅支持一个活跃或正在退休的 Host，多个实例使用 iframe。
+旧初始化、首帧验证和设备错误回调不能发布到新 Host；默认 `run_app` 的创建 Canvas 路径保留。
+
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
 macOS 的初始窗口保持隐藏，直到事件处理器已安装、AccessKit 和 Host waker 已接入后，才在

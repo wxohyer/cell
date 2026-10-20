@@ -5803,6 +5803,38 @@
       "count": 2,
       "review": "nested_dto_budget; measures complete projected metadata and each selected node before paging, keeps original identity/state and explicit source omission markers, never affects authoritative Diff snapshots.",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_authoring.rs",
+      "function": "continuation_context",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_original_receipt; strict completed ProjectSessionEditResult derives only accepted original after-cursor; no latest lookup, refresh, save proof or writer.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_typed_input_and_source; strict Agent edit/save DTO and complete original AuthorContext. Selection source must match original context/document revision before prepare; no latest baseline replacement.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_typed_roundtrip_and_hint; reject unknown edit/save fields before Host selection and encode known accepted continuation hint for a subsequent original Checked validation. No authority or receipt replacement.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_original_read_budget; bounded complete authorized selector traversal retains original receipts without ACK/replay; incomplete/ambiguous scope never prepares.",
+      "families": []
     }
   ]
 }

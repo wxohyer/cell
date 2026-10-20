@@ -3,6 +3,7 @@
 用户于 2026-10-20 批准实施 [A0–A2](cell-editor-cli-agent-plan.md)，每阶段测试、实际运行、
 文档同步后独立提交。原 C1–C7 历史不变；设计基线为 `30d04af0`。
 A0 实际提交：`efd4d00e65eaaa3f6cedb001d1053ca72f91bdff`。
+A1 实际提交：`b621f5aa667ca94f720072e0459667def0bd4609`；A2 代码与本节最终记录同一独立提交。
 
 ## A0：结果契约与可复现计量
 
@@ -124,9 +125,124 @@ Helper 的 inspect 用新只读状态读取正式保存正文/完整 view 与 bl
   直接位于 Codex 的约定；最终原图完整且位置已核。后续请求直接归档的新 capture 超时，
   本机白名单 writer 未收到三文件，未当成成功或覆盖旧证据。该临时助手有 900 秒上限；
   按端口终止被自动审批拒绝（缺进程归属证明），未执行该动作，让其自行退出。
+  A2 收尾读取原助手会话，确认上限到期后 `written:[]`、断言 exit1；没有写新 capture，未把它计为成功。
 - 作者编辑/GUI 与 Headless 事务等价归 A2；Web 本轮只做共享编译，不声称浏览器实际执行。
 
 ## A2
 
-待 A1 完整收口与提交后实现；复用原 opaque plan 完成三域编辑、GUI/Headless 等价、
-取消/冲突与保存冷开，不把 A0/A1 查询通过计为作者验收通过。
+状态：本轮 A2 实现、测试、真实 Headless/GUI、视觉、正常退出与冷开门已完成，代码与本节同一独立提交。
+A2 以前一阶段提交 `b621f5aa` 为实现基线，复用原 opaque plan、ProjectSession、Command、
+完整 Diff、历史和保存，不增加第二套作者执行器。
+
+### 已实现
+
+- `agent edit plan/apply/cancel`、`agent save` 自动选择 Agent profile，严格 DTO、未知字段与
+  `--project` 写入拒绝都先于 Provider/Host 选择。写入仍带原完整 context；项目发布版本与
+  文档 revision 分开，不用“latest”替换调用方基线。
+- 共享 `automation::agent_authoring` 只做纯转换：UI setter、Blueprint 正式属性、Scene name
+  或原 schema 的 typed `perform` → 原 Checked Prepare → ApplySemanticAction；一个 intent
+  对应一个既有 Command，不引入任意多命令原子组合。
+- selector 精确匹配 kind/reference_kind/label，可限定完整 scope。最多 16 页、累计回执超 512 KiB 拒绝候选，
+  查询完整授权 scope、不预加隐藏 kind 过滤；完整同源且唯一才准备。歧义/无目标/不完整/
+  来源改变不猜选，保留所有原读取回执；原失败/Pending/Unknown 不改成合成成功。
+- apply 复用原 checked decoder 和原 request/receipt executor；命名 Agent 写只用精简
+  AgentCapabilities 协商严格 context。原回执保留，可附已知完整接受结果推导的
+  `continuation_context`，下条原 Checked 请求仍须验证。它不是最新状态或保存证明。
+- 普通 `cancel_prepared` 是同步释放，不要求已经失效的作者游标，但验证原 Host/grant、
+  Project/Session 指针、generation、TTL、原 prepare 和完整 affected requirements 权限。
+  不接受 Save/Import 等专用候选，不 Undo、不新建 operation、不删除原 prepare receipt。
+  apply 已消费的候选不能再被取消；unknown 不证明未修改。
+- Save 必须显式 `scope:project` 和 context。默认不保存、不 ACK、不重试写入，GUI 原保存
+  政策保留。原 operation 结果仍通过既有 get/wait/ack 消费。
+- 实测发现并修复 UI 同值 setter 在完整 byte fallback 增加 Revision/Undo 的问题：新增默认
+  关闭的 Adapter byte no-op opt-in，UI 单字段/批量 setter 启用。原 reducer、文档与引用验证后，
+  只有完整字节相等、正反 Diff 空、依赖与领域不变且关系验证完整，才形成原内部 verified
+  no-op。保持全部权限/来源/准备后 CAS；空 Diff 本身不够，不在 Agent 前端吞掉命令。
+- 正式 QA helper 冷开读取精确 saved revision 内容，核 saved BlobId、原文与 clean author
+  bytes；分别记录 saved projection 的文档 revision（可为 0）和 clean author revision，
+  不把两个来源的计数直接相等当成持久正确性。
+
+### 自动门禁
+
+| 门 | 本轮最终结果 |
+|---|---|
+| CLI | `cargo test --locked -p cell_editor_cli --tests`：154 项通过，含 17 项新增 A2 真实边界 Fake transport 回归 |
+| Project | `cargo test --locked -p cell_project --lib --features memory-first-authoring`：347 项通过，含 6 项新增 full-byte no-op 回归 |
+| UI | `cargo test --locked -p ui_editor --lib --features memory-first-authoring`：92 项通过 |
+| Automation | `cargo test --locked -p cell_editor --lib automation::`：201 项通过，包含共享 intent 5 项、cancel 3 项与原协议/授权/断连/ACK 生命周期；不把重跑重复计数 |
+| wasm | `cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown` 最终源码通过；不表示浏览器实际运行 |
+| 文档/静态 | docs 832 项 Markdown、format registry 88 families/90 header types、workspace dependencies、fmt、diff 检查通过 |
+
+所有可控新生成物直接位于 `/Volumes/App/codex/Cell-editor-cli/agent/a2/`，缓存沿约定
+`/Volumes/App/codex/cell-runtime/native-target`。工具链/锁文件未升级。环境检查为 894 个
+LFS 资源实体化、0 failures。构建保留现有 unused/deprecated 与大 unwind-table 警告，不报零警告。
+
+### 真实 Headless
+
+最终目录 `20261020-native-02/`；不可变 CLI SHA-256：
+`f035881d0e7186890f13d2a3cfe10293e1973c7b54c65aebf579aa2584effd12`。
+
+- UI query → plan → apply → save → readback 五次标记决策成功；这 5 个真实 CLI 进程输入
+  1,586 B、stdout 53,786 B、stderr 0 B。全套验收共 151 个 CLI 进程，含 70 个显式 ACK。
+  内部协商/等待的 Host RPC 和模型 token 未测，不称五次 RPC，也不把验证/ACK 混入任务最低决策数。
+- 三域属性、UI sibling reorder 前移/复位、Blueprint 原 pin 断开/重连、Scene Child 到 root/
+  回 Parent 均通过。11 个非空编辑的原 review/apply 完整 changes 逐值等、每次 seq +1；
+  UI text 同值 no-op 的 from==to、changes 空、历史/正文/文档版本保持。
+- 三域 prepare/cancel 不改正文、文档版本或作者游标；允许后台 recovery_synced 推进，
+  不将其误判为作者修改。其它 edit+save 使旧 plan apply 冲突，仍可取消；重复 apply 不二写。
+- 原 Popen PID 23900、SIGTERM→communicate 真实 wait 0；最终 PR5/seq11/fully_published。
+  正式 helper 独立新 state 冷开 exit0，完整节点身份/metadata/properties/relations/origin
+  与关闭前逐值相等；正文分别为 Blueprint 4,492 B、Scene 2,000 B、UI 20,843 B，均核精确
+  saved revision、BlobId、原文 hash。见 `proof.json`、`cold-semantic-proof.json`、`inspect.json`。
+- 实际 selector 门 `selector-smoke/`：唯一 AgentLabel 成功原 plan 后取消；歧义/无目标明确
+  ambiguous_target/target_not_found 且无 prepared。三个内部读回执实际 get 完整后显式 ACK。
+  原 raw/v1 前后逐值等；再冷开精确 saved revisions/body blobs/完整 UTF-8/references/history
+  与 Native02 原 inspect 全等。该补充 27 次 CLI（含 12 ACK），新原 server PID26025 wait0。
+
+### 真实 GUI 与 Host 对照
+
+最终目录 `20261020-gui-02/`；bundle `dev.cell.agent.a2.fixed.qa`，App SHA-256：
+`1026dce31dbc31814fadc2be18b8be8f3fc43ebafbadfd1ca63204543d10b029`。
+原 Popen PID 24091，Host startup `16ad07cf-ac57-4d81-b01b-085975b6f2b3`。
+
+从 Native02 未编辑正式基准复制，项目与全部持久身份相同。GUI 通过原 Session 执行同一组
+意图；`host-parity.json` 逐值比较 12 组（11 edit+1 UI no-op）的完整 changes、history、
+from/to.seq，以及最终三域完整 SemanticSnapshot（Blueprint17/Scene6/UI23 节点），全部相等。
+`qa-final/` 保原成功前缀，`qa-tail2/` 保剩余原接受结果，不以 UUID 全局替换掩盖身份差异。
+
+- 三域真实选择与截图已由主代理逐图复核：UI Inspector 完整显示
+  `Agent A2 文本已修改 FINAL`；Blueprint Inspector 显示 `AGENT_A2_READY UPDATED`，
+  BeginPlay→Print 连线可见（2 节点/1 连线）；Scene 已加载 `Agent A2 Parent → Child`，
+  Child Inspector 的位置/旋转为 0、缩放为 1。原 PNG 直接位于 `screenshots/`，未临时转存。
+  UI Canvas 首行有裁切，Blueprint 节点内 Key 标签与文本有重叠；只验作者效果和 Inspector，
+  不称完整布局/像素渲染质量通过。旧 `root-view-scene.png` 为加载 pending 空壳，不计最终视觉门。
+- `post-visual-proof.json` 真实查询确认视觉选择没有改变三域完整 snapshot/doc revision，
+  全部 dirty=false，PR6/seq11/fully_published，无保存进行中。GUI 原自动保存额外发布一次，
+  Native PR5；不强求两 Host 发布 ID 或 PR 相同，不全局替换 UUID。
+- 正常 CmdQ 后，原 Popen 的真实 wait0、endpoint 已退休；`cold-inspect.json` 正式只读新
+  state 冷开通过。`cold-proof.json` 验每 Host 自己的精确 saved revision，三域完整持久语义与
+  关闭前一致，完整 UTF-8、Blob、references 及冷开 history 与 Native02 相等。
+- `view-helper-sha256.json` 记录既有正式 Bridge 只用于视图激活，A2 作者动作均为不可变
+  `f035881d…` CLI。最终三图通过真实 CUA 选择；工具首次绑定 App 等待约 780 秒，未重复启动。
+  一次与 GUI 浮层交互重叠的额外 ViewIntent 被原 view_blocked 拒绝，未绕过 admission。
+
+### 原失败窗口与限制
+
+- Native01 是修前不可变 CLI。发现真实 UI 同值空 semantic Diff 仍增作者版本/历史后停止，
+  仅显式保存已知前缀，保原 failure；旧父异常循环未记录 server returncode，仍为 unknown，
+  不计入最终退出门。旧 helper 冷开失败是混合来源 revision 的错误断言，修后 Native02 精确
+  saved 内容读取通过；原错误与只读对照保留，不称持久正文损坏。
+- GUI01 是旧 candidate：实际 UI Inspector 看到了修改文本、正常 CmdQ，原 wait0。
+  其脚本将 recovery_synced 推进误判为 cancel 修改，修后只对真正作者事实逐值比较。
+  CUA 图仅返回工具，没有使用临时目录/HTTP 转存；旧观察不充当修后视觉门。
+- GUI02 第一次 driver 在 endpoint 文件就绪前停止、无请求；第二次误用 Native01 的资产
+  清单，只读 NotFound、无编辑。两份原错误保留；纠正为相同 Native02 IDs 后才开始正式作者验收。
+- GUI02 一次 no-op 准备遇到原 `storage_unavailable: file replaced during external scan`。
+  原回执按未知语义保留，get 核原 Failed 结果；ACK 被原 Host 以 not_terminal 拒绝，未强制
+  释放。后续重新读取、独立审阅准备，没有重放任何已接受的 apply。原 operation 与全部
+  stdout/stderr/ACK 拒绝记录保留；不把这次失败描述为自动恢复或零故障。
+- 第一次新增 Core 回归把 merge key 的原 Session Unsupported 误期望为 Accepted，原
+  346 pass/1 fail 保留。修正测试要求原拒绝、无 reducer/作者变化，最终 347 项通过。
+  两次错误文件名 filter 命中 0 项，未作为门禁通过计数。
+- 本轮 no-op 真实运行证明限于 UI text setter；不能泛化为三域所有操作的无变化证明。
+  本轮未做 A3 workflow、A4 新运行 facade、A5 SDK/MCP、Web 浏览器、声音或像素渲染质量验收。

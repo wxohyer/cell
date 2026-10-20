@@ -9,20 +9,23 @@ pub fn agent_intent(
     use crate::args::Command;
     use cell_editor::automation::agent_protocol::AgentIntent;
     match command {
-        Command::CommandPrepare
+        Command::AgentEditPlan
+        | Command::CommandPrepare
         | Command::Import3dPrepare
         | Command::FunctionPackagePrepare
         | Command::ResourcePackagePrepare => AgentIntent::Prepare,
-        Command::CommandApply { .. }
+        Command::AgentEditApply { .. }
+        | Command::CommandApply { .. }
         | Command::HistoryUndo
         | Command::HistoryRedo
         | Command::SessionDiscard
         | Command::RecoveryRestore => AgentIntent::Edit,
-        Command::ProjectSave | Command::ProjectSaveSettings | Command::DocumentSave => {
-            AgentIntent::Save
-        }
+        Command::AgentSave
+        | Command::ProjectSave
+        | Command::ProjectSaveSettings
+        | Command::DocumentSave => AgentIntent::Save,
         Command::OperationGet { .. } | Command::OperationWait { .. } => AgentIntent::Observe,
-        Command::OperationAck { .. } => AgentIntent::Release,
+        Command::AgentEditCancel { .. } | Command::OperationAck { .. } => AgentIntent::Release,
         Command::Request
         | Command::RecoveryReconcile
         | Command::ProjectCreate

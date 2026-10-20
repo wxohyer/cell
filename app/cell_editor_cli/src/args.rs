@@ -65,6 +65,10 @@ Commands:
   package import cancel [HANDLE] Cancel an original unconsumed package plan
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
+  agent edit plan            Typed single-command intent; original prepare/review
+  agent edit apply [HANDLE]   Original checked apply; explicit context required
+  agent edit cancel HANDLE   Release only an unapplied ordinary candidate
+  agent save                 Explicit project save with original checked context
   agent contract             Offline Agent result contract (no Host or project)
   agent capabilities         Compact effective CLI/Host capabilities
   agent schema               Authorized domain/operation schema (JSON input)
@@ -282,6 +286,10 @@ pub enum Command {
     AgentCapabilities,
     AgentSchema,
     AgentQuery,
+    AgentEditPlan,
+    AgentEditApply { prepared: Option<String> },
+    AgentEditCancel { prepared: String },
+    AgentSave,
     Version,
     Instances,
     SessionList,
@@ -361,7 +369,14 @@ impl Command {
     pub fn is_agent(&self) -> bool {
         matches!(
             self,
-            Self::AgentContract | Self::AgentCapabilities | Self::AgentSchema | Self::AgentQuery
+            Self::AgentContract
+                | Self::AgentCapabilities
+                | Self::AgentSchema
+                | Self::AgentQuery
+                | Self::AgentEditPlan
+                | Self::AgentEditApply { .. }
+                | Self::AgentEditCancel { .. }
+                | Self::AgentSave
         )
     }
     pub fn requires_runtime(&self) -> bool {
@@ -384,6 +399,9 @@ impl Command {
                 | Self::FunctionPackageExecution { .. }
                 | Self::AgentSchema
                 | Self::AgentQuery
+                | Self::AgentEditPlan
+                | Self::AgentEditApply { .. }
+                | Self::AgentSave
                 | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
@@ -991,6 +1009,15 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["agent", "capabilities"] => Command::AgentCapabilities,
         ["agent", "schema"] => Command::AgentSchema,
         ["agent", "query"] => Command::AgentQuery,
+        ["agent", "edit", "plan"] => Command::AgentEditPlan,
+        ["agent", "edit", "apply"] => Command::AgentEditApply { prepared: None },
+        ["agent", "edit", "apply", prepared] => Command::AgentEditApply {
+            prepared: Some((*prepared).into()),
+        },
+        ["agent", "edit", "cancel", prepared] => Command::AgentEditCancel {
+            prepared: (*prepared).into(),
+        },
+        ["agent", "save"] => Command::AgentSave,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

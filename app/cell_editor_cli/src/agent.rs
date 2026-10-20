@@ -25,6 +25,7 @@ const CLOSED_FEATURES: &[&str] = &[
     "project.settings",
     "command.prepare",
     "command.apply",
+    "command.cancel",
     "operation.get",
     "operation.wait",
     "operation.ack",
@@ -83,6 +84,15 @@ pub fn payload(value: &Value) -> &Value {
 }
 
 pub fn run(args: &CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> Reply {
+    if matches!(
+        args.command,
+        Command::AgentEditPlan
+            | Command::AgentEditApply { .. }
+            | Command::AgentEditCancel { .. }
+            | Command::AgentSave
+    ) {
+        return authoring(args, stdin, transport);
+    }
     if args.command == Command::AgentCapabilities {
         let request = ReadRequest::try_from(Request::AgentCapabilities)?;
         if args.project.is_some() {
@@ -407,4 +417,228 @@ fn bounded(value: Value, budget: usize) -> Reply {
 
 fn input_error(error: serde_json::Error) -> BridgeError {
     BridgeError::new("invalid_request", error.to_string())
+}
+
+/// Author intents are pure lowering into the same checked executor as legacy CLI.
+fn authoring(args: &CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> Reply {
+    use cell_editor::automation::agent_authoring as author;
+    use cell_editor::automation::protocol::AuthorContext;
+    if args.project.is_some() {
+        return Err(BridgeError::unsupported(
+            "Agent authoring requires a connected writable Host; independent projects remain read-only",
+        ));
+    }
+    let mut selection_pages = Vec::new();
+    let mut apply_context: Option<AuthorContext> = None;
+    let mut plan: Option<author::AgentEditInput> = None;
+    let request = match &args.command {
+        Command::AgentEditCancel { prepared } => {
+            crate::validate_handle(prepared)?;
+            crate::require_empty_input(stdin)?;
+            Some(Request::CancelPrepared {
+                prepared: prepared.clone(),
+            })
+        }
+        Command::AgentEditApply { prepared } => {
+            let request = crate::decode_input(
+                &Command::CommandApply {
+                    prepared: prepared.clone(),
+                },
+                &args.input,
+                stdin,
+            )?;
+            if let Request::Checked {
+                expected_context, ..
+            } = &request
+            {
+                apply_context = Some(expected_context.clone());
+            }
+            Some(request)
+        }
+        Command::AgentSave => {
+            let raw = crate::read_input(&args.input, stdin)?;
+            let input: author::AgentSaveInput =
+                serde_json::from_value(raw.clone()).map_err(input_error)?;
+            crate::reject_unknown_keys(&raw, &serde_json::to_value(&input).map_err(input_error)?)?;
+            Some(author::save_request(input))
+        }
+        Command::AgentEditPlan => {
+            let raw = crate::read_input(&args.input, stdin)?;
+            let input: author::AgentEditInput =
+                serde_json::from_value(raw.clone()).map_err(input_error)?;
+            crate::reject_unknown_keys(&raw, &serde_json::to_value(&input).map_err(input_error)?)?;
+            author::validate_input(&input)?;
+            if args.no_wait && input.selector.is_some() {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "selector resolution requires completed reads; omit --no-wait",
+                ));
+            }
+            // Validate convenience lowering locally before opening a Host where possible.
+            let request = input
+                .target
+                .clone()
+                .map(|target| author::prepare_request(&input, target))
+                .transpose()?;
+            plan = Some(input);
+            request
+        }
+        _ => unreachable!(),
+    };
+    let instance = crate::select_target(args, transport)?;
+    let request = if let Some(request) = request {
+        request
+    } else {
+        let input = plan.as_ref().expect("validated selector plan");
+        let selector = input.selector.as_ref().expect("selector");
+        let mut query = ProjectDomainQuery::new(input.asset);
+        query.query.scope = selector.scope.clone();
+        query.query.include_descendants = selector.scope.is_some();
+        // Resolve across the full authorized scope, never prefilter by selector kind.
+        let projection = ProjectDomainProjection {
+            max_bytes: 32768,
+            ..Default::default()
+        };
+        let mut combined: Option<ProjectDomainProjectedView> = None;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut bytes = 0usize;
+        let selection = (|| -> Result<_, BridgeError> {
+            for _ in 0..16 {
+                let value = crate::execute_request(
+                    args,
+                    &instance,
+                    ReadRequest::try_from(Request::AgentQuery {
+                        query: query.clone(),
+                        projection: projection.clone(),
+                    })?,
+                    false,
+                    false,
+                    transport,
+                    &mut false,
+                )?;
+                bytes += serde_json::to_vec(&value).map_err(input_error)?.len();
+                selection_pages.push(value);
+                let original = selection_pages.last().expect("retained original read");
+                if crate::output::classify(original) != 0 {
+                    return Err(BridgeError::new(
+                        "selection_not_completed",
+                        "target resolution did not complete; consume original read receipts",
+                    ));
+                }
+                if bytes > 512 * 1024 {
+                    return Err(BridgeError::new(
+                        "incomplete_query",
+                        "selector read budget exhausted; use an exact target or narrower scope",
+                    ));
+                }
+                let (view, context) =
+                    validate_page(payload(original), &query, &projection, &instance)?;
+                let context: AuthorContext =
+                    serde_json::from_value(context).map_err(input_error)?;
+                if context != input.expected_context
+                    || view.document_revision != input.document_revision
+                {
+                    return Err(BridgeError::new(
+                        "revision_conflict",
+                        "selector source differs from the supplied original context/document revision",
+                    ));
+                }
+                if view
+                    .nodes
+                    .iter()
+                    .any(|node| !seen.insert(node.reference.clone()))
+                {
+                    return Err(BridgeError::new(
+                        "revision_conflict",
+                        "selector pages contain repeated target identities",
+                    ));
+                }
+                if let Some(all) = combined.as_mut() {
+                    if view.coverage.page_start != all.nodes.len()
+                        || view.schema_ref != all.schema_ref
+                        || view.coverage.matched_nodes != all.coverage.matched_nodes
+                    {
+                        return Err(BridgeError::new(
+                            "revision_conflict",
+                            "selector pages changed source or coverage",
+                        ));
+                    }
+                    all.nodes.extend(view.nodes);
+                    all.next_cursor = view.next_cursor;
+                } else {
+                    combined = Some(view);
+                }
+                let all = combined.as_mut().expect("page");
+                query.query.cursor = all.next_cursor.clone();
+                if query.query.cursor.is_none() {
+                    all.coverage.returned_nodes = all.nodes.len();
+                    all.coverage.nodes_complete = all.coverage.page_start == 0
+                        && all.coverage.matched_nodes == Some(all.nodes.len());
+                    return author::resolve_target(all, selector);
+                }
+            }
+            Err(BridgeError::new(
+                "incomplete_query",
+                "selector page limit exhausted; no candidate was prepared",
+            ))
+        })();
+        let target = match selection {
+            Ok(target) => target,
+            Err(error) => {
+                // Preserve original failures/pending/unknown classification and all handles.
+                if let Some(failed) = selection_pages
+                    .iter()
+                    .find(|page| crate::output::classify(page) != 0)
+                {
+                    let mut original = failed.clone();
+                    if let Some(object) = original.as_object_mut() {
+                        object.insert("selection_pages".into(), json!(selection_pages));
+                        object.insert("selection_complete".into(), json!(false));
+                    }
+                    return Ok(original);
+                }
+                return Ok(
+                    json!({"error":error,"selection_pages":selection_pages,"selection_complete":false}),
+                );
+            }
+        };
+        match author::prepare_request(input, target) {
+            Ok(request) => request,
+            Err(error) => {
+                return Ok(
+                    json!({"error":error,"selection_pages":selection_pages,"selection_complete":true}),
+                );
+            }
+        }
+    };
+    let mut value = match crate::execute_request(
+        args,
+        &instance,
+        ReadRequest::try_from(request)?,
+        false,
+        false,
+        transport,
+        &mut false,
+    ) {
+        Ok(value) => value,
+        Err(error) if selection_pages.is_empty() => return Err(error),
+        Err(error) => return Ok(json!({"error":error,"selection_pages":selection_pages})),
+    };
+    if let Some(base) = apply_context {
+        if let Some(next) = author::continuation_context(&base, &value) {
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "continuation_context".into(),
+                    serde_json::to_value(next).map_err(input_error)?,
+                );
+            }
+        }
+    }
+    if !selection_pages.is_empty() {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("selection_pages".into(), json!(selection_pages));
+            object.insert("selection_complete".into(), json!(true));
+        }
+    }
+    Ok(value)
 }

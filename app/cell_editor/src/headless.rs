@@ -413,6 +413,7 @@ fn supported_operation(operation: &str) -> bool {
             | "command.prepare.set_entrypoint"
             | "command.prepare.settings"
             | "command.apply"
+            | "command.cancel"
             | "project.save_all"
             | "document.save"
             | "history.undo"

@@ -32,6 +32,10 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 事务、历史、保存和故障恢复。Editor 不拥有第二份作品或持久化入口。输入与 Draft 契约见
 [强制契约](../../docs/architecture/editor-interaction-command-contract.md)。
 
+`ui.property_set` / `ui.properties_set` 的完整字节候选显式接入 Project no-op 证明：
+完整正文相等、正反 Diff 空、依赖和领域不变、关系与权限验证齐全时，保持原作者版本、
+游标和历史。设置同值不会新增 Undo；空 Diff 本身不够，真实正文或依赖变化仍是正式事务。
+
 字体单字段缓存仅是有界派生投影：保留当前 typed node、attachment、公开 Slot 与资源引用。
 确认时编码完整候选，不把编码或发布宣称为常数时间；失败保留上次合法候选。
 

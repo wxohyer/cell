@@ -474,15 +474,37 @@ fn inspect(args: &[String]) -> QaResult<Value> {
             || author.asset != *asset
             || author.document.dirty
             || author.saved_revision.is_none()
-            || full_view["document_revision"] != json!(author.document.revision)
         {
             return Err("saved full view/body identity or revision mismatch".into());
+        }
+        // Saved projection intentionally removes working copies, so its local
+        // document revision can be zero while the clean author copy keeps its
+        // accepted revision. Compare the exact saved content identity and bytes.
+        let saved = pollster::block_on(session.read_saved_author_document(
+            cell_project::ProjectSavedAuthorDocumentRequest {
+                project: snapshot.project_id,
+                asset: *asset,
+                revision: author.saved_revision.expect("checked saved identity"),
+                expected_project_revision: revision,
+                max_bytes: 64 * 1024 * 1024,
+            },
+            Default::default(),
+        ))?;
+        if saved.project != author.project
+            || saved.project_revision != author.project_revision
+            || saved.asset != author.asset
+            || Some(saved.revision) != author.saved_revision
+            || saved.bytes != *author.document.bytes.as_ref()
+            || saved.hash != db::BlobId::for_bytes(&saved.bytes)
+        {
+            return Err("saved exact content identity/body mismatch".into());
         }
         let bytes = author.document.bytes.as_slice();
         let view_bytes = serde_json::to_vec(&full_view)?;
         documents.push(json!({
             "role":role,"asset":asset,"saved_revision":author.saved_revision,
             "domain":author.document.domain,"document_revision":author.document.revision,
+            "saved_view_document_revision":full_view["document_revision"],"saved_body_equal":true,
             "references":author.references,"body_bytes":bytes.len(),
             "body_blob":db::BlobId::for_bytes(bytes),"body_utf8":std::str::from_utf8(bytes)?,
             "saved_domain_view":full_view,"saved_domain_view_bytes":view_bytes.len(),

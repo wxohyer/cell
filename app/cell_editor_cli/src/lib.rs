@@ -30,7 +30,13 @@ pub fn run_with_transport(
     }
     if matches!(
         args.command,
-        Command::AgentCapabilities | Command::AgentSchema | Command::AgentQuery
+        Command::AgentCapabilities
+            | Command::AgentSchema
+            | Command::AgentQuery
+            | Command::AgentEditPlan
+            | Command::AgentEditApply { .. }
+            | Command::AgentEditCancel { .. }
+            | Command::AgentSave
     ) {
         return match agent::run(&args, stdin, transport) {
             Ok(value) => CliOutcome::value(value),
@@ -444,7 +450,14 @@ pub(crate) fn execute_request(
         // This is capability negotiation only. The supplied source baseline is
         // never read again or replaced by a client-side "latest" snapshot.
         let capability = transport
-            .request(instance, ReadRequest::try_from(Request::Capabilities)?)
+            .request(
+                instance,
+                ReadRequest::try_from(if args.command.is_agent() {
+                    Request::AgentCapabilities
+                } else {
+                    Request::Capabilities
+                })?,
+            )
             .map_err(|error| retain_operation(error, error_operation))?;
         if capability
             .get("strict_author_context")

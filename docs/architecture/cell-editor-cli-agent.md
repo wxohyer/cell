@@ -1,11 +1,11 @@
 # Cell Editor CLI 的 Agent 接入设计
 
-日期：2026-10-20。状态：**A0–A2 已批准实施；A0 结果协议与 A1 发现/投影本轮范围已验收**。设计源码基线：
+日期：2026-10-20。状态：**A0–A2 本轮范围已实现与验收；后续范围仍按阶段记录区分**。设计源码基线：
 `30d04af02f848d815be9b1083d3bc7e2f56e6d97`。
 
 本文面向通过工具调用完成 Cell 作品任务的 Agent，定义 CLI 的下一轮增强范围。
 除阶段记录明确交付的接口外，文中的 `agent` 命令、DTO 和模块名仍为提案。
-当前落地从 `agent contract` 和 `--agent` profile 开始，见
+当前已落地结果 profile、发现/投影与单命令编辑，见
 [Agent 阶段记录](../development/cell-editor-cli-agent-progress.md)。
 现有接口见 [CLI README](../../app/cell_editor_cli/README.md)，原 C1–C7 的实施与验收
 继续以[既有记录](../development/cell-editor-cli-progress.md)为准。

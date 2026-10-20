@@ -777,6 +777,10 @@ impl<'a> Renderer<'a> {
             .map(|_| ())
     }
 
+    pub(crate) fn formula_font_atlas(&mut self) -> &mut FontAtlas {
+        self.font
+    }
+
     pub fn layout_text(
         &mut self,
         text: &str,

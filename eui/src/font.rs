@@ -24,6 +24,7 @@ mod text_geometry;
 pub use text_geometry::{TextBoundary, TextGeometry, TextLine};
 
 pub use cache::FontCacheStats;
+pub(crate) use manager::MATH_FAMILY;
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
     FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,
@@ -160,6 +161,7 @@ pub enum FontLoadError {
 /// 字体图集：负责字形栅格化、贴图管理以及文本布局
 pub struct FontAtlas {
     manager: FontManager,
+    metrics_revision: u64,
     atlas: Vec<u8>,
     width: u32,
     height: u32,
@@ -203,6 +205,7 @@ impl FontAtlas {
 
     /// 在图集中追加一套字体，返回对应的 FontId。
     pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, FontLoadError> {
+        self.metrics_revision = self.metrics_revision.wrapping_add(1);
         let family = format!("Application Font {}", self.manager.database().len());
         self.manager.register_font(family, bytes)
     }
@@ -213,6 +216,7 @@ impl FontAtlas {
         let height = INITIAL_ATLAS_SIZE;
         Self {
             manager,
+            metrics_revision: 0,
             atlas: vec![0; (width * height) as usize],
             width,
             height,
@@ -301,8 +305,21 @@ impl FontAtlas {
     }
 
     pub fn font_manager_mut(&mut self) -> &mut FontManager {
+        self.metrics_revision = self.metrics_revision.wrapping_add(1);
         self.clear_glyph_cache();
         &mut self.manager
+    }
+
+    pub(crate) fn formula_metrics_stamp(&self) -> (uuid::Uuid, u64, u32) {
+        (
+            self.texture_version().identity,
+            self.metrics_revision,
+            self.scale_factor.to_bits(),
+        )
+    }
+
+    pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
+        self.manager.formula_text_supported(text, request)
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒

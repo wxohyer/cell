@@ -765,6 +765,7 @@ impl UiShowcase {
             "nav-icons" => self.navigate(10, "图标资源"),
             "nav-vectors" => self.navigate(11, "二维图形"),
             "nav-slot-layout" => self.navigate(12, "Slot · 自适应布局"),
+            "nav-formulas" => self.navigate(13, "数学公式"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -909,7 +910,7 @@ impl UiShowcase {
                 self.set_status("Window::Opened · 可拖动、缩放、折叠和关闭");
                 changed
             }
-            _ => false,
+            _ => crate::formula_lab::execute(&mut self.declarative, command),
         }
     }
 
@@ -1017,6 +1018,7 @@ impl EuiApplication for UiShowcase {
                 "icons" => Some((10, "图标资源")),
                 "vectors" => Some((11, "二维图形")),
                 "slot-layout" => Some((12, "Slot · 自适应布局")),
+                "formulas" => Some((13, "数学公式")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1189,6 +1191,7 @@ impl EuiApplication for UiShowcase {
                         root.set_height(Some(size.y));
                     }
                 });
+            crate::formula_lab::sync_status(&mut self.declarative);
             self.declarative.apply_bindings();
             return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
         }
@@ -1330,19 +1333,29 @@ impl EuiApplication for UiShowcase {
 
         changed |= self.pending_model_sync;
         self.pending_model_sync = false;
-        let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let mut mesh_changed = changed || frame.mesh_changed;
+        let mut mesh = if changed {
             self.declarative.apply_bindings();
             self.declarative.runtime_mut().render(size)
         } else {
             frame.mesh
         };
+        if crate::formula_lab::sync_status(&mut self.declarative) {
+            self.declarative.apply_bindings();
+            mesh = self.declarative.runtime_mut().render(size);
+            mesh_changed = true;
+        }
         FrameOutput::new(mesh, mesh_changed)
     }
 }
 
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
+        (
+            13,
+            "数学公式",
+            &["formulas", "formula", "latex", "数学公式", "二次函数"],
+        ),
         (10, "图标资源", &["icons", "图标", "图标资源"]),
         (11, "二维图形", &["vectors", "vector", "二维图形", "矢量"]),
         (12, "Slot · 自适应布局", &["slot", "锚点", "自适应布局"]),
@@ -1478,6 +1491,11 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
 fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("filters.query".into(), UiValue::Text(String::new())),
+        (
+            "formula.source".into(),
+            UiValue::Text(crate::formula_lab::DEFAULT_SOURCE.into()),
+        ),
+        ("formula.status".into(), UiValue::Text("待排版".into())),
         ("demo.name".into(), UiValue::Text("Print String".into())),
         ("demo.component".into(), UiValue::Text(String::new())),
         ("demo.count".into(), UiValue::Number(42.0)),
@@ -1672,7 +1690,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 13);
+        assert_eq!(page_count, 14);
         let inspector_id = showcase
             .declarative
             .output()
@@ -2315,3 +2333,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "formula_tests.rs"]
+mod formula_tests;

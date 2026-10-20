@@ -50,3 +50,9 @@ pub use crate::widgets::{
     WidgetInvalidation, WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility,
     Window, WindowEvent, WindowStyle, WrapBox,
 };
+
+pub use crate::formula::MathStyle;
+pub use crate::widgets::math_formula::{
+    MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
+    MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
+};

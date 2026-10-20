@@ -1521,7 +1521,7 @@ pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
         "ScrollView" => builtin::widgets::SCROLL_VIEW,
         "VBox" | "VerticalBox" => builtin::widgets::VBOX,
         "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
-        "Label" | "Text" | "Typography" => builtin::widgets::LABEL,
+        "Label" | "Text" | "Typography" | "MathFormula" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
         "TextInput" => builtin::widgets::TEXT_INPUT,
         "InputNumber" => builtin::widgets::INPUT_NUMBER,

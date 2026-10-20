@@ -10,6 +10,8 @@
 
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
+- `MathFormula` 复用共享字体图集显示受限 LaTeX 数学公式，支持分式、根式、上下标和两列推导；
+  [支持范围与实施验收](docs/math-formula-implementation.md)单列，完整 TeX 与段落行内混排不在本轮范围。
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
 - `ApplicationLayerHost` 为全屏 Content 和应用级 GlobalOverlays 提供稳定根级 owner；
@@ -209,6 +211,9 @@ cargo run --locked -p ui_showcase
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [LaTeX 数学公式 Widget 设计](docs/math-formula-design.md)
+- [数学公式实施与验收](docs/math-formula-implementation.md)
+- [数学公式视觉优化与浏览器对照](docs/math-formula-visual-tuning.md)
 - [密码输入与可编辑外观参数](docs/password-and-author-fields.md)
 - [图标包、规格与资源维护](../icons/README.md)
 - [图标资源注册与准备 ADR](../docs/adr/0025-icon-resources.md)

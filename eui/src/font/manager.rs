@@ -16,6 +16,8 @@ use super::{FontId, FontLoadError};
 const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
 const UI_FAMILY: &str = "Cell Inter";
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
+/// Explicit math-only family; never added to ordinary UI fallback chains.
+pub(crate) const MATH_FAMILY: &str = "Cell Math";
 include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
 
 /// Origin of a registered font face. Resolution uses this order when multiple
@@ -294,7 +296,27 @@ impl FontManager {
         {
             manager.built_in = Some(id);
         }
+        // Append after the original five bundled faces to preserve FontId stability.
+        // Registration keeps immutable bytes and metadata only; outlines remain lazy.
+        manager.register_bundled_math();
         manager
+    }
+
+    fn register_bundled_math(&mut self) {
+        for (source, style) in [
+            (Bundled::MathRegular, FontStyle::Normal),
+            (Bundled::MathItalic, FontStyle::Italic),
+        ] {
+            if let Ok(data) = bundled_source(source) {
+                let _ = self.database.register_data(
+                    MATH_FAMILY.to_owned(),
+                    FontSourceKind::Application,
+                    data,
+                    FontWeight::REGULAR,
+                    style,
+                );
+            }
+        }
     }
 
     fn register_bundled_defaults(&mut self) {
@@ -523,6 +545,27 @@ impl FontManager {
         ids
     }
 
+    /// Checks actual cmap coverage without preparing outlines or accepting replacement glyphs.
+    pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
+        let mut remaining: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        for id in self.resolve_chain(request) {
+            let Some(data) = self.database.data(id) else {
+                continue;
+            };
+            if let Ok(covered) = data.covered(&remaining) {
+                remaining = remaining
+                    .into_iter()
+                    .zip(covered)
+                    .filter_map(|(c, present)| (!present).then_some(c))
+                    .collect();
+                if remaining.is_empty() {
+                    return true;
+                }
+            }
+        }
+        remaining.is_empty()
+    }
+
     pub(crate) fn chain_with_primary(&self, primary: FontId) -> Vec<FontId> {
         let mut result = vec![primary];
         result.extend(self.resolve_chain(&FontRequest::default()));
@@ -552,7 +595,7 @@ impl FontManager {
         self.cache = ParsedFaceCache::isolated();
     }
 
-    pub(crate) fn prepare_text(
+    pub(super) fn prepare_text(
         &self,
         text: &str,
         chain: &[FontId],
@@ -716,9 +759,11 @@ enum Bundled {
     MonoRegular,
     MonoSemibold,
     Chinese,
+    MathRegular,
+    MathItalic,
 }
 fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
-    static SOURCES: OnceLock<[Result<Arc<FaceData>, FontLoadError>; 5]> = OnceLock::new();
+    static SOURCES: OnceLock<[Result<Arc<FaceData>, FontLoadError>; 7]> = OnceLock::new();
     SOURCES.get_or_init(|| {
         [
             UI_REGULAR_FONT,
@@ -726,6 +771,8 @@ fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
             MONOSPACE_REGULAR_FONT,
             MONOSPACE_SEMIBOLD_FONT,
             BUILTIN_FONT,
+            MATH_REGULAR_FONT,
+            MATH_ITALIC_FONT,
         ]
         .map(|bytes| FaceData::new(FaceBytes::Static(bytes), 0))
     })[which as usize]
@@ -758,7 +805,7 @@ mod tests {
     fn default_catalog_and_cjk_coverage_do_not_expand_any_outlines() {
         let mut manager = FontManager::new();
         manager.cache = ParsedFaceCache::isolated();
-        assert_eq!(manager.database().len(), 5);
+        assert_eq!(manager.database().len(), 7);
         assert_eq!(
             manager
                 .resolve_fallback(&FontRequest::default(), '中')
@@ -772,6 +819,59 @@ mod tests {
         assert_eq!(prepared.fonts.len(), 1);
         assert_eq!(manager.parsed_font_cache_stats().parses, 1);
         assert_ne!(Some(prepared.ids[0]), manager.built_in);
+    }
+
+    #[test]
+    fn bundled_math_faces_are_explicit_and_preserve_existing_ui_font_ids() {
+        let manager = FontManager::new();
+        let families: Vec<_> = manager
+            .database
+            .faces
+            .iter()
+            .map(|face| face.family_names[0].as_str())
+            .collect();
+        assert_eq!(
+            &families[..4],
+            &[UI_FAMILY, UI_FAMILY, MONOSPACE_FAMILY, MONOSPACE_FAMILY]
+        );
+        assert_eq!(manager.built_in, Some(FontId(4)));
+        assert_eq!(&families[5..], &[MATH_FAMILY, MATH_FAMILY]);
+        assert_eq!(
+            manager.resolve_font(&FontRequest::default()).font,
+            Some(FontId(0))
+        );
+        assert_eq!(
+            manager
+                .resolve_font(&FontRequest::role(FontRole::Monospace))
+                .font,
+            Some(FontId(2))
+        );
+        for (style, id, text) in [
+            (FontStyle::Normal, 5, "0123456789+-=()√Δ∞"),
+            (FontStyle::Italic, 6, "abcdefghijklmnopqrstuvwxyzαβγθλπσφω"),
+        ] {
+            let request =
+                FontRequest::families(FontFamilyList::new([FontFamily::named(MATH_FAMILY)]))
+                    .with_style(style);
+            let resolved = manager.resolve_font(&request);
+            assert_eq!(resolved.font, Some(FontId(id)));
+            assert_eq!(resolved.family.as_deref(), Some(MATH_FAMILY));
+            for ch in text.chars() {
+                assert_eq!(
+                    manager.resolve_fallback(&request, ch).font,
+                    Some(FontId(id)),
+                    "{ch} {style:?}"
+                );
+            }
+        }
+        // FontManager::new is also the wasm catalog: no platform discovery is needed.
+        for family in [UI_FAMILY, MONOSPACE_FAMILY] {
+            let request = FontRequest::families(FontFamilyList::new([FontFamily::named(family)]));
+            assert_eq!(
+                manager.resolve_font(&request).family.as_deref(),
+                Some(family)
+            );
+        }
     }
 
     #[test]

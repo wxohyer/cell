@@ -4,12 +4,14 @@ use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::bypass_attribute;
 use eui::WidgetFactoryRegistry;
 use serde_json::{Value, json};
-fn contract(key: &str, style: bool) -> Value {
+fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
         "font-weight" => Some(vec!["regular", "semibold"]),
         "text-align" => Some(vec!["left", "center", "right"]),
         "type" => Some(vec!["primary", "secondary", "text"]),
+        "math-style" if tag == "MathFormula" => Some(vec!["text", "display"]),
+        "formula-align" if tag == "MathFormula" => Some(vec!["start", "center", "end"]),
         _ => None,
     };
     if let Some(values) = choices {
@@ -31,8 +33,16 @@ fn contract(key: &str, style: bool) -> Value {
     } else if key == "font-size" {
         v["literal_type"] = json!("FiniteNumber");
         v["unit"] = json!("logical_pixels");
-        v["minimum_exclusive"] = json!(0);
+        if tag == "MathFormula" {
+            v["minimum"] = json!(eui::MATH_FORMULA_MIN_FONT_SIZE);
+            v["maximum"] = json!(eui::MATH_FORMULA_MAX_FONT_SIZE);
+        } else {
+            v["minimum_exclusive"] = json!(0);
+        }
         v["example"] = json!("18");
+    } else if tag == "MathFormula" && key == "semantics-label" {
+        v["literal_type"] = json!("Text");
+        v["max_utf8_bytes"] = json!(eui::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES);
     } else if key.contains("color")
         || matches!(
             key,
@@ -100,9 +110,18 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
         {
             continue;
         }
-        fields.insert(key.clone(), contract(key, styles.contains(key)));
+        fields.insert(key.clone(), contract(tag, key, styles.contains(key)));
     }
-    json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}})
+    let mut result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}});
+    if tag == "MathFormula" {
+        result["author_fields"][1]["content_type"] = json!("latex_math_subset");
+        result["author_fields"][1]["max_utf8_bytes"] =
+            json!(eui::formula::FormulaLimits::default().max_source_bytes);
+        result["author_fields"][1]["operation"] = json!("ui.property_set");
+        result["author_fields"][1]["validation"] =
+            json!("shared bounded formula parser; invalid author candidates are rejected");
+    }
+    result
 }
 #[cfg(test)]
 mod tests {

@@ -580,6 +580,8 @@ impl UiScene {
         }
         self.icon_dpr = scale_factor;
         self.dirty = true;
+        // Fractional DPI changes can affect font-backed intrinsic geometry.
+        self.last_size = None;
         true
     }
 

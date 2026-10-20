@@ -2205,6 +2205,44 @@ fn translate_subtree_clip(
     (clipped_min, clipped_max)
 }
 
+/// Bounds of an open AA polyline with a flat (butt) cap.
+///
+/// Uses the same adjacent-point normalization, capped miter and centered feather
+/// as `UiMeshBuilder::add_polyline_aa` with `Stroke::new`. It does not include
+/// round or square caps, does not apply clipping, and does not allocate a mesh.
+/// A zero feather measures the stroke itself. Invalid inputs, non-representable
+/// output coordinates, or fewer than two distinct adjacent points return `None`.
+pub fn open_polyline_aa_bounds(points: &[Vec2], width: f32, feather: f32) -> Option<Rect> {
+    if !width.is_finite()
+        || width <= 0.0
+        || !feather.is_finite()
+        || feather < 0.0
+        || points.iter().any(|point| !finite_paint_point(*point))
+    {
+        return None;
+    }
+    let points = normalize_polyline(points, false);
+    if points.len() < 2 {
+        return None;
+    }
+    let outer_half_width = width * 0.5 + feather.min(width) * 0.5;
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for index in 0..points.len() {
+        let offset = polyline_miter(&points, index) * outer_half_width;
+        for point in [points[index] + offset, points[index] - offset] {
+            if !finite_paint_point(point) {
+                return None;
+            }
+            min.x = min.x.min(point.x);
+            min.y = min.y.min(point.y);
+            max.x = max.x.max(point.x);
+            max.y = max.y.max(point.y);
+        }
+    }
+    Some(Rect::from_min_max(min, max))
+}
+
 fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
     debug_assert!(points.len() >= 2);
     if index == 0 {

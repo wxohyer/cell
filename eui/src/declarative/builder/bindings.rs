@@ -190,6 +190,41 @@ pub(super) fn apply_text_binding(
     true
 }
 
+fn math_formula_binding_needs_apply(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(formula) = widget.as_any().downcast_ref::<crate::MathFormula>() else {
+        return false;
+    };
+    match value {
+        UiValue::Text(source) => !formula.text_matches(source),
+        _ => !formula.invalid_text_type(),
+    }
+}
+
+fn apply_math_formula_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if !math_formula_binding_needs_apply(widget, property, value) {
+        return false;
+    }
+    let Some(formula) = widget.as_any_mut().downcast_mut::<crate::MathFormula>() else {
+        return false;
+    };
+    match value {
+        UiValue::Text(source) => formula.set_text(source),
+        _ => formula.set_invalid_text_type(),
+    }
+    true
+}
+
 pub(super) fn apply_typography_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -527,6 +562,17 @@ pub(super) fn icon_binding() -> WidgetBindingAdapter {
 
 pub(super) fn text_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_text_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
+    // Invalid runtime values must consume the new input and clear the previous
+    // formula. A validator would retain the old drawing and misrepresent it as
+    // the new value. The widget owns its diagnostic and recovery state.
+    WidgetBindingAdapter::new_in_place(
+        apply_math_formula_binding,
+        |_, _, _| None,
+        math_formula_binding_needs_apply,
+    )
 }
 
 pub(super) fn typography_binding() -> WidgetBindingAdapter {

@@ -13,6 +13,14 @@ pub const RUNTIME_FONTS: &[(&str, &str)] = &[
         "MONOSPACE_SEMIBOLD_FONT",
         "assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf",
     ),
+    (
+        "MATH_REGULAR_FONT",
+        "assets/fonts/katex/KaTeX_Main-Regular.ttf",
+    ),
+    (
+        "MATH_ITALIC_FONT",
+        "assets/fonts/katex/KaTeX_Math-Italic.ttf",
+    ),
 ];
 
 pub fn validate_runtime_fonts(root: &Path) -> Result<(), String> {

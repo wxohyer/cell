@@ -12,6 +12,11 @@ pub struct TextBoundary {
 pub struct TextLine {
     pub top: f32,
     pub height: f32,
+    /// Logical metrics from the same fontdue layout used for glyphs.
+    pub baseline: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub advance_width: f32,
     pub boundaries: Vec<TextBoundary>,
 }
 #[derive(Clone, Debug, Default)]
@@ -46,6 +51,7 @@ impl TextGeometry {
         for line in layout.lines().into_iter().flatten() {
             let mut boundaries = Vec::<TextBoundary>::new();
             let mut end_x = 0.0;
+            let mut advance_width = 0.0_f32;
             for glyph in layout
                 .glyphs()
                 .get(line.glyph_start..=line.glyph_end)
@@ -67,6 +73,7 @@ impl TextGeometry {
                 }
                 next_byte = byte + glyph.parent.len_utf8();
                 end_x = x + metrics.advance_width.ceil() / scale;
+                advance_width = advance_width.max(x + metrics.advance_width / scale);
                 if stops.contains(&next_byte) {
                     boundaries.push(TextBoundary {
                         byte: next_byte,
@@ -83,6 +90,10 @@ impl TextGeometry {
             result.lines.push(TextLine {
                 top: (line.baseline_y - line.max_ascent) / scale,
                 height: font_size * line_height,
+                baseline: line.baseline_y / scale,
+                ascent: line.max_ascent.max(0.0) / scale,
+                descent: (-line.min_descent).max(0.0) / scale,
+                advance_width,
                 boundaries,
             });
         }
@@ -90,6 +101,10 @@ impl TextGeometry {
             result.lines.push(TextLine {
                 top: 0.0,
                 height: font_size * line_height,
+                baseline: 0.0,
+                ascent: 0.0,
+                descent: 0.0,
+                advance_width: 0.0,
                 boundaries: vec![TextBoundary { byte: 0, x: 0.0 }],
             });
         }

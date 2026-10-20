@@ -822,6 +822,15 @@ impl WidgetFactoryRegistry {
             &[],
             NoChildren
         );
+        builtin!(
+            "MathFormula",
+            Some(Text),
+            Some(math_formula_binding()),
+            build_math_formula,
+            &["text", "math-style", "semantics-label", "bind"],
+            &[],
+            NoChildren
+        );
         let mut typography_descriptor = builtin_descriptor(
             "Typography",
             Some(Text),
@@ -1301,6 +1310,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "TextInput"
         | "Slider"
         | "Typography"
+        | "MathFormula"
         | "InputNumber"
         | "Checkbox"
         | "Switch" => WidgetLayoutCapability::Slot,
@@ -1490,7 +1500,10 @@ fn builtin_descriptor(
         default_binding,
         binding_properties: default_binding.into_iter().collect(),
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
-        style_properties: (if matches!(tag, "Label" | "Button" | "TextInput" | "Frame") {
+        style_properties: (if matches!(
+            tag,
+            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula"
+        ) {
             styles::supported_fields(tag)
         } else {
             COMMON_STYLE

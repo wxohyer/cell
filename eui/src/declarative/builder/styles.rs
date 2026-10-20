@@ -200,6 +200,13 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_text_style(&element("Text"), style, target),
             Text::declarative_style_owned,
         )),
+        "MathFormula" => Some(WidgetStyleAdapter::typed_with_setter(
+            crate::MathFormula::style,
+            crate::MathFormula::set_declarative_style,
+            |_, theme| crate::MathFormulaStyle::from_theme(theme),
+            |style, target| apply_math_formula_style(&element("MathFormula"), style, target),
+            crate::MathFormula::declarative_style_owned,
+        )),
         "Typography" => Some(WidgetStyleAdapter::typed_with_setter(
             Typography::style,
             Typography::set_declarative_style,
@@ -1320,6 +1327,49 @@ pub(super) fn apply_text_style(
     Ok(())
 }
 
+pub(super) fn apply_math_formula_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::MathFormulaStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        if !(crate::MATH_FORMULA_MIN_FONT_SIZE..=crate::MATH_FORMULA_MAX_FONT_SIZE).contains(&value)
+        {
+            return Err(build_error(
+                element,
+                format!(
+                    "font-size must be within {}..{}",
+                    crate::MATH_FORMULA_MIN_FONT_SIZE,
+                    crate::MATH_FORMULA_MAX_FONT_SIZE
+                ),
+            ));
+        }
+        target.font_size = value;
+    }
+    if let Some(value) = property(element, style, "font-family") {
+        target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+            build_error(element, format!("invalid font-family '{value}': {error}"))
+        })?);
+    }
+    if let Some(value) = property(element, style, "formula-align") {
+        target.align = match value {
+            "start" => crate::MathFormulaAlign::Start,
+            "center" => crate::MathFormulaAlign::Center,
+            "end" => crate::MathFormulaAlign::End,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("formula-align must be start, center, or end, got '{value}'"),
+                ));
+            }
+        };
+    }
+    Ok(())
+}
+
 pub(super) fn apply_typography_style(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -2161,6 +2211,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "size",
         ],
         "Text" => &["color", "font-family", "font-size", "line-height"],
+        "MathFormula" => &["color", "font-family", "font-size", "formula-align"],
         "Typography" => &[
             "code-background",
             "code-border-color",

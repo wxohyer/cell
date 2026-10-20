@@ -80,6 +80,7 @@
           <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
           <Button class="nav-button" text="图标资源" on-click="nav-icons"/>
           <Button class="nav-button" text="二维图形" on-click="nav-vectors"/>
+          <Button class="nav-button" text="数学公式" on-click="nav-formulas"/>
           <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">
@@ -133,7 +134,8 @@
       </Frame>
     </Right>
     <Center>
-      <Panel id="showcase-content-host" class="content-host">
+      <AnchorPanel id="showcase-content-host" padding="0">
+        <SizeBox padding="0" slot-width="100%" slot-height="100%">
         <TabView id="page-tabs" class="page-tabs" selected="0" tab-bar="hidden">
           <Tab title="Overview"><Panel class="page-scroll"><VBox class="page">
             <Frame class="hero"><VBox class="hero-content">
@@ -333,9 +335,92 @@
               </OverlayPanel>
             </VBox></Frame>
           </VBox></ScrollView></Tab>
+          <Tab title="数学公式"><ScrollView id="formula-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page formula-page">
+            <Label class="eyebrow">MATHEMATICS · QUADRATIC FUNCTIONS</Label>
+            <Label class="hero-title small-title">数学公式 · 二次函数实验室</Label>
+            <Typography variant="paragraph" class="formula-intro">修改 LaTeX 源码，即时观察分式、根式、上下标和推导。下面十个案例保留源码与真实公式显示。</Typography>
+            <Frame class="preview-card" slot-width="100%"><VBox class="formula-script-reference">
+              <Label class="card-title">上下标排版基准 · 与浏览器数学排版对照</Label>
+              <MathFormula id="formula-script-reference" font-size="28" text="x^2\quad x_1\quad x_i^2\quad (x-h)^2\quad f^2\quad y_1"/>
+            </VBox></Frame>
+            <Frame class="preview-card" slot-width="100%"><VBox class="preview-content">
+              <Label class="page-title">实时公式预览</Label>
+              <TextInput id="formula-source-input" class="formula-source-input" slot-width="100%" slot-height="76px" multiline="true" bind="formula.source" placeholder="输入 LaTeX 数学内容"/>
+              <WrapBox class="formula-controls">
+                <Button class="formula-button" text="14 px" on-click="formula-small"/>
+                <Button class="formula-button" text="24 px" on-click="formula-medium"/>
+                <Button class="formula-button" text="40 px" on-click="formula-large"/>
+                <Button class="formula-button" text="Text 紧凑" on-click="formula-text"/>
+                <Button class="formula-button" text="Display 展示" on-click="formula-display"/>
+                <Button class="formula-button" text="载入推导" on-click="formula-aligned"/>
+                <Button class="formula-button" text="错误示例" on-click="formula-error"/>
+                <Button class="formula-button" text="恢复求根公式" on-click="formula-recover"/>
+              </WrapBox>
+              <ScrollView id="formula-preview-scroll" class="formula-preview-scroll" horizontal-scroll="true" vertical-scroll="true" slot-width="100%" slot-height="160px">
+                <MathFormula id="formula-live-preview" font-size="24" bind="formula.source" semantics-label="实时编辑的二次函数公式"/>
+              </ScrollView>
+              <Typography id="formula-live-status" variant="paragraph" class="formula-status" bind="formula.status"/>
+              <Typography variant="paragraph" class="formula-note">直接输入数学内容，无需外层美元符号。错误输入清除旧公式；恢复按钮重新显示求根公式。字号和样式按钮只改变实时预览。</Typography>
+            </VBox></Frame>
+            <Label class="page-title">二次函数公式案例 · 10 例</Label>
+            <UniformGridPanel class="formula-gallery" columns="2" slot-width="100%">
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">01 · 一般式</Label>
+                <Typography variant="paragraph" class="formula-source">y=ax^2+bx+c</Typography>
+                <MathFormula id="formula-case-general" class="formula-example" text="y=ax^2+bx+c" semantics-label="01 · 一般式"/>
+                <MathFormula font-size="14" text="a\ne0"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">02 · 顶点式</Label>
+                <Typography variant="paragraph" class="formula-source">y=a(x-h)^2+k</Typography>
+                <MathFormula id="formula-case-vertex" class="formula-example" text="y=a(x-h)^2+k" semantics-label="02 · 顶点式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">03 · 交点式</Label>
+                <Typography variant="paragraph" class="formula-source">y=a(x-r_1)(x-r_2)</Typography>
+                <MathFormula id="formula-case-factored" class="formula-example" text="y=a(x-r_1)(x-r_2)" semantics-label="03 · 交点式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">04 · 对称轴</Label>
+                <Typography variant="paragraph" class="formula-source">x=-\frac{b}{2a}</Typography>
+                <MathFormula id="formula-case-axis" class="formula-example" text="x=-\frac{b}{2a}" semantics-label="04 · 对称轴"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">05 · 顶点坐标</Label>
+                <Typography variant="paragraph" class="formula-source">V=\left(-\frac{b}{2a},\frac{4ac-b^2}{4a}\right)</Typography>
+                <MathFormula id="formula-case-vertex-point" class="formula-example" text="V=\left(-\frac{b}{2a},\frac{4ac-b^2}{4a}\right)" semantics-label="05 · 顶点坐标"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">06 · 判别式</Label>
+                <Typography variant="paragraph" class="formula-source">\Delta=b^2-4ac</Typography>
+                <MathFormula id="formula-case-discriminant" class="formula-example" text="\Delta=b^2-4ac" semantics-label="06 · 判别式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">07 · 求根公式</Label>
+                <Typography variant="paragraph" class="formula-source">x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}</Typography>
+                <MathFormula id="formula-case-roots" class="formula-example" text="x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}" semantics-label="07 · 求根公式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">08 · 配方与三种形式</Label>
+                <Typography variant="paragraph" class="formula-source">\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}</Typography>
+                <MathFormula id="formula-case-complete-square" class="formula-example" text="\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}" semantics-label="08 · 配方与三种形式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">09 · 分段函数</Label>
+                <Typography variant="paragraph" class="formula-source">f(x)=\begin{cases}x^2&amp;x\geq0\\-x^2&amp;x&lt;0\end{cases}</Typography>
+                <MathFormula id="formula-case-cases" class="formula-example" text="f(x)=\begin{cases}x^2&amp;x\geq0\\-x^2&amp;x&lt;0\end{cases}" semantics-label="09 · 分段函数"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">10 · 嵌套结构</Label>
+                <Typography variant="paragraph" class="formula-source">\frac{1}{1+\frac{1}{x}}+\sqrt{1+\sqrt{x}}</Typography>
+                <MathFormula id="formula-case-nested" class="formula-example" text="\frac{1}{1+\frac{1}{x}}+\sqrt{1+\sqrt{x}}" semantics-label="10 · 嵌套结构"/>
+              </VBox></Frame>
+            </UniformGridPanel>
+          </VBox></ScrollView></Tab>
         </TabView>
+        </SizeBox>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
-      </Panel>
+      </AnchorPanel>
     </Center>
   </DockPanel>
 </SizeBox>

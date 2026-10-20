@@ -1,0 +1,26 @@
+{
+  "label": "s1-static-no-wake",
+  "command": [
+    "cargo",
+    "+1.99.0",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_fixed_no_wake",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 0,
+  "seconds": 4.229381084442139,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s1-static-no-wake.log",
+  "sha256": "48691ef5d9aac28475b047274400da2fcfaa840cff99c824ba98f40890deda05"
+}

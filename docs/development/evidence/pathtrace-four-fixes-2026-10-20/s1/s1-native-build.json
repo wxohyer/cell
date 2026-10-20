@@ -1,0 +1,21 @@
+{
+  "label": "s1-native-build",
+  "command": [
+    "python3",
+    "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/build_native_trace.py",
+    "--target-dir",
+    "/Volumes/App/codex/cell/build-cache",
+    "--output",
+    "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-s1",
+    "--bundle-id",
+    "dev.cell.pathtrace.fourfixes.s1",
+    "--name",
+    "Cell Pathtrace S1 QA"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 0,
+  "seconds": 183.38746118545532,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s1-native-build.log",
+  "sha256": "c22e27f4929269aa28e339659a4e03ca8a725408e22da7f42324950ba5046d6f"
+}

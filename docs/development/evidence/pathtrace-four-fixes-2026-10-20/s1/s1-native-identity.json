@@ -1,0 +1,11 @@
+{
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "app": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-s1/Cell Pathtrace S1 QA.app",
+  "binary_sha256": "2c70af765b91a487c0b0f216b1a2440d28b45d3383f67c7b87cd2a599b40534b",
+  "files": {
+    "render/src/pathtrace/job.rs": "77e672a8e780ec097095983ec2963c34bb1c49d718f1be9cf43b35d8b37048e2",
+    "render/src/pathtrace/tracer.rs": "a332753e6de165fdc82c4108cc1a9411ad16f10d4d4deb081d775bcccb3e1492",
+    "render/tests/pathtrace_cancel_retirement.rs": "807e340e96f20a7c557dac300f219ce0c96050d77ec395e0f32d5cef7659f739"
+  },
+  "status": "S1 source built before phase commit; code frozen during build; GUI pending manual unlock"
+}

@@ -1,0 +1,29 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 510-539
++				544 text (settable) 体积透过色 B · Linear
++				545 stepper (settable) 1
++				546 text (settable) 距离必须大于 0。
++				547 text (settable) 实体厚度由实际几何决定。
++				548 text (settable) 薄片不使用体积吸收。
++				549 text (settable) 体积衰减距离 · 世界单位
++				550 stepper (settable) 1
++				551 text (settable) 清漆
++				552 text (settable) 光栅预览包含清漆高光与环境反射。
++				553 text (settable) 权重为 0 时关闭，并保留其它清漆参数。
++				554 text (settable) 清漆权重
++				555 stepper (settable) 1
++				556 text (settable) 清漆粗糙度
++				557 stepper (settable) 0
++				558 text (settable) 清漆 IOR（0 或 ≥1）
++				559 stepper (settable) 1.5
++				560 text (settable) 清漆染色 R · Linear
++				561 stepper (settable) 1
++				562 text (settable) 清漆染色 G · Linear
++				563 stepper (settable) 1
++				564 text (settable) 清漆染色 B · Linear
++				565 stepper (settable) 1
++				566 text (settable) 布料光泽
++				567 text (settable) 模拟表面微纤维的柔和光泽。
++				568 text (settable) 权重 0 关闭，并保留纤维参数。
++				569 text (settable) 布料光泽权重
++				570 stepper (settable) 0

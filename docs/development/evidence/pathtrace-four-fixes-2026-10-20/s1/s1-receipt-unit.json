@@ -1,0 +1,24 @@
+{
+  "label": "s1-receipt-unit",
+  "command": [
+    "cargo",
+    "+1.99.0",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--lib",
+    "cancelled_publication_tests",
+    "--",
+    "--nocapture"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 0,
+  "seconds": 16.342530727386475,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s1-receipt-unit.log",
+  "sha256": "07244dad1de36eb12e16e30f94c9e9f39d280ca5debeaf267a0d5bb8b03e2618"
+}

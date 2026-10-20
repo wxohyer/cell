@@ -76,6 +76,10 @@ background；首档不接降噪。`validate_scene_settings` 读取实际 Prepare
 sweep，reset/取消使旧证明失效。它增加每 sweep 读回和独立发布批次的成本，未作性能承诺。
 正式预览和 CLI 使用同一检查；失败清除当前显示并退休原工作，不发布成功标记。
 
+普通动态作业取消/验证失败后，已取消的发布 copy 仍保留到真实完成或 encoder abandonment，
+随后只消费回执，不交换 front。静态作业继续由原 owner 清理已登记工作，不能因公开
+tracer/domain 被替换而对另一所有者执行清理；取消后的回执不会永久占用预览 retiring 槽。
+
 本轮 CPU/Naga 及 shared wasm 已通过。实际薄片 Job 的两ABI受控四场景与同快照发布
 已通过，含SPP1/暂停/SPP2/reset、coincident诊断及设置拒绝。正式项目Command保存／只读重开、
 双ABI CLI PNG/report及非法设置保真拒绝也已通过；当前源码Native完成参数Draft/Apply/Save、
@@ -818,3 +822,6 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 
 有限光源的可见性端点、精确primitive排除和有限线段参数判据见
 [宽角阴影端点修复](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md)。
+
+后续取消退役、HDR 采样支持、偏斜面积灯和窄聚光灯的修复进度见
+[四项审查缺陷修复](../../docs/development/path-tracing-four-fixes-2026-10-20.md)。

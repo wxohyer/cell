@@ -1,0 +1,539 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_function)
+warning: unnecessary parentheses around `if` condition
+   --> blueprint_function/src/task.rs:623:20
+    |
+623 |         }) && !(if (self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+    |                    ^
+624 |             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"])
+    |                                                                                  ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+623 ~         }) && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+624 ~             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"]
+    |
+
+warning: `cell_blueprint_function` (lib) generated 1 warning (run `cargo fix --lib -p cell_blueprint_function` to apply 1 suggestion)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_function_wasm)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint_function_wasm/src/process/mod.rs:815:14
+    |
+815 |             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+815 -             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+815 +             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |
+
+warning: function `restore_code` is never used
+   --> blueprint_function_wasm/src/sync_policy.rs:881:4
+    |
+881 | fn restore_code(
+    |    ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cell_blueprint_function_wasm` (lib) generated 2 warnings (run `cargo fix --lib -p cell_blueprint_function_wasm` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.00s
+/Volumes/App/codex/cell/build-cache/function-helper-signed/debug/cell-function-runner: replacing existing signature
+   Compiling input v0.1.0 (/Volumes/App/worktrees/da29/Cell/input)
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/da29/Cell/project)
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui)
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_function)
+warning: unnecessary parentheses around `if` condition
+   --> blueprint_function/src/task.rs:623:20
+    |
+623 |         }) && !(if (self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+    |                    ^
+624 |             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"])
+    |                                                                                  ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+623 ~         }) && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+624 ~             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"]
+    |
+
+warning: `cell_blueprint_function` (lib) generated 1 warning (run `cargo fix --lib -p cell_blueprint_function` to apply 1 suggestion)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/da29/Cell/three_d)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u32>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint/src/library_sync.rs:162:14
+    |
+162 |             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+162 -             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+162 +             .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<u32>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint/src/library_sync.rs:248:14
+    |
+248 |             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |              ^^^^^^^^^^^^
+    |
+help: replace the use of the deprecated method
+    |
+248 -             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+248 +             .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |
+
+warning: `blueprint` (lib) generated 2 warnings (run `cargo fix --lib -p blueprint` to apply 2 suggestions)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_function_wasm)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint_function_wasm/src/process/mod.rs:815:14
+    |
+815 |             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+815 -             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+815 +             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |
+
+warning: function `restore_code` is never used
+   --> blueprint_function_wasm/src/sync_policy.rs:881:4
+    |
+881 | fn restore_code(
+    |    ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cell_blueprint_function_wasm` (lib) generated 2 warnings (run `cargo fix --lib -p cell_blueprint_function_wasm` to apply 1 suggestion)
+   Compiling wgpu v30.0.1 (/Volumes/App/worktrees/da29/Cell/vendor/wgpu)
+   Compiling cell_resources v0.1.0 (/Volumes/App/worktrees/da29/Cell/resources)
+   Compiling blueprint_compiler v0.1.0 (/Volumes/App/worktrees/da29/Cell/editor/blueprint_compiler)
+   Compiling cell_ui v0.1.0 (/Volumes/App/worktrees/da29/Cell/ui)
+   Compiling cell_ui_eui v0.1.0 (/Volumes/App/worktrees/da29/Cell/ui_eui)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/da29/Cell/editor/blueprint)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui_winit)
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui_components)
+   Compiling editor_resources v0.1.0 (/Volumes/App/worktrees/da29/Cell/editor/resources)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/da29/Cell/runtime)
+   Compiling cell_player v0.1.0 (/Volumes/App/worktrees/da29/Cell/player)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> player/src/application_runtime_host/function_tasks/native.rs:302:14
+    |
+302 |             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+302 -             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+302 +             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |
+
+warning: type `BlueprintPlan` is more private than the item `blueprint_children::<impl application_runtime_host::ApplicationRuntimeHost>::enqueue_blueprint`
+  --> player/src/application_runtime_host/blueprint.rs:36:5
+   |
+36 |     pub fn enqueue_blueprint(&mut self, plan: BlueprintPlan) -> Result<(), String> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ method `blueprint_children::<impl application_runtime_host::ApplicationRuntimeHost>::enqueue_blueprint` is reachable at visibility `pub`
+   |
+note: but type `BlueprintPlan` is only usable at visibility `pub(crate)`
+  --> player/src/application_runtime_host/blueprint.rs:12:1
+   |
+12 | pub(crate) struct BlueprintPlan {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[warn(private_interfaces)]` on by default
+
+warning: associated function `new` is never used
+  --> player/src/application_runtime_host/function_tasks/native.rs:99:12
+   |
+98 | impl Backend {
+   | ------------ associated function in this implementation
+99 |     pub fn new() -> Result<Self, LibraryCallError> {
+   |            ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/worktrees/da29/Cell/three_d_tools)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/da29/Cell/editor/scene)
+warning: `cell_player` (lib) generated 3 warnings (run `cargo fix --lib -p cell_player` to apply 1 suggestion)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/shared)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/effect_runtime)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/scene_view)
+warning: unused import: `SourceModelOwner`
+  --> frontend/scene_view/src/scene_preview.rs:15:37
+   |
+15 |     OrbitCamera, SceneRenderSource, SourceModelOwner, StaticEnvironment, StaticSceneLimits,
+   |                                     ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/da29/Cell/editor/ui)
+warning: `scene_view` (lib) generated 1 warning (run `cargo fix --lib -p scene_view` to apply 1 suggestion)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui_project)
+   Compiling blueprint_program_codec v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_codec)
+   Compiling cell_release v0.1.0 (/Volumes/App/worktrees/da29/Cell/release)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/da29/Cell/app/cell_editor)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/asset_preview)
+   Compiling cell_publish v0.1.0 (/Volumes/App/worktrees/da29/Cell/publish)
+   Compiling resource_browser v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/resource_browser)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/ui)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/scene)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/blueprint)
+warning: unused import: `Widget`
+ --> frontend/blueprint/src/author_members.rs:8:36
+  |
+8 |     UiActionValue, UiSelectionKey, Widget, WidgetRef,
+  |                                    ^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `blueprint_editor_frontend` (lib) generated 1 warning
+warning: unused import: `RunEntryKind`
+ --> app/cell_editor/src/application_runtime_host.rs:5:37
+  |
+5 |     run_compile::{PreparedRunInput, RunEntryKind},
+  |                                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `supports_function_release_profile`
+  --> app/cell_editor/src/application_runtime_host.rs:12:57
+   |
+12 |     SceneAnimatorAccessSnapshot, UiValueAccessSnapshot, supports_function_release_profile,
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `HostDispatcher` and `RunState`
+  --> app/cell_editor/src/application_runtime_host.rs:14:20
+   |
+14 | use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+   |                    ^^^^^^^^^^^^^^                         ^^^^^^^^
+
+warning: unused import: `collections::BTreeMap`
+  --> app/cell_editor/src/application_runtime_host.rs:16:5
+   |
+16 |     collections::BTreeMap,
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `catalog_from_frozen`
+  --> app/cell_editor/src/frozen_function_input.rs:72:40
+   |
+72 | pub(crate) use cell_publish::catalog::{catalog_from_frozen, package_source};
+   |                                        ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `cell_player::functions::PlatformCode`
+ --> app/cell_editor/src/frozen_sync_input.rs:2:16
+  |
+2 | pub(crate) use cell_player::functions::PlatformCode;
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `frozen_reference`
+ --> app/cell_editor/src/runtime_scene_host.rs:2:44
+  |
+2 | use crate::run_compile::{PreparedRunInput, frozen_reference};
+  |                                            ^^^^^^^^^^^^^^^^
+
+warning: unused import: `FrozenAssetKey`
+ --> app/cell_editor/src/runtime_scene_host.rs:3:24
+  |
+3 | use crate::run_input::{FrozenAssetKey, FrozenRunAsset};
+  |                        ^^^^^^^^^^^^^^
+
+warning: unused imports: `HostDispatcher`, `OwnerKind`, and `RunState`
+  --> app/cell_editor/src/runtime_scene_host.rs:11:20
+   |
+11 | use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+   |                    ^^^^^^^^^^^^^^  ^^^^^^^^^              ^^^^^^^^
+
+warning: field `0` is never read
+  --> app/cell_editor/src/automation/import_engine.rs:13:14
+   |
+13 |     Applying(String),
+   |     -------- ^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `ImportStatus` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+13 -     Applying(String),
+13 +     Applying(()),
+   |
+
+warning: function `prepare_functions` is never used
+  --> app/cell_editor/src/frozen_function_input.rs:76:21
+   |
+76 | pub(crate) async fn prepare_functions(
+   |                     ^^^^^^^^^^^^^^^^^
+
+warning: function `authorize` is never used
+   --> app/cell_editor/src/frozen_library_types.rs:115:15
+    |
+115 | pub(crate) fn authorize(
+    |               ^^^^^^^^^
+
+warning: field `domain` is never read
+   --> app/cell_editor/src/recipe_render_cli.rs:189:16
+    |
+188 | pub(super) struct ManagedCliAdmission {
+    |                   ------------------- field in this struct
+189 |     pub(super) domain: ManagedSourceAdmission,
+    |                ^^^^^^
+
+warning: function `inspection_budget` is never used
+   --> app/cell_editor/src/recipe_render_cli.rs:362:4
+    |
+362 | fn inspection_budget(
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+   --> app/cell_editor/src/recipe_render_job_cli.rs:279:8
+    |
+278 | impl CpuLedger {
+    | -------------- associated function in this implementation
+279 |     fn new(source: u64) -> Result<Self, String> {
+    |        ^^^
+
+warning: function `validate_output` is never used
+   --> app/cell_editor/src/recipe_render_job_cli.rs:369:4
+    |
+369 | fn validate_output(input: &crate::trace_recipe_input::TraceRecipeInput) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `validate_output_profile` is never used
+   --> app/cell_editor/src/recipe_render_job_cli.rs:379:4
+    |
+379 | fn validate_output_profile(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `Identity` is never constructed
+  --> app/cell_editor/src/recipe_render_oidn.rs:81:8
+   |
+81 | struct Identity {
+   |        ^^^^^^^^
+
+warning: struct `Statistics` is never constructed
+  --> app/cell_editor/src/recipe_render_oidn.rs:86:8
+   |
+86 | struct Statistics {
+   |        ^^^^^^^^^^
+
+warning: trait `Engine` is never used
+  --> app/cell_editor/src/recipe_render_oidn.rs:92:7
+   |
+92 | trait Engine: 'static {
+   |       ^^^^^^
+
+warning: fields `image` and `tag` are never read
+   --> app/cell_editor/src/recipe_render_oidn.rs:181:15
+    |
+181 |     Prepare { image: Arc<TraceImage>, tag: RawTag },
+    |     -------   ^^^^^                   ^^^
+    |     |
+    |     fields in this variant
+
+warning: field `0` is never read
+   --> app/cell_editor/src/recipe_render_oidn.rs:182:9
+    |
+182 |     Run(Forecast),
+    |     --- ^^^^^^^^
+    |     |
+    |     field in this variant
+    |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+182 -     Run(Forecast),
+182 +     Run(()),
+    |
+
+warning: variants `Ready`, `Forecast`, and `Finished` are never constructed
+   --> app/cell_editor/src/recipe_render_oidn.rs:185:5
+    |
+184 | enum Event {
+    |      ----- variants in this enum
+185 |     Ready(u64),
+    |     ^^^^^
+186 |     Forecast(Forecast),
+    |     ^^^^^^^^
+187 |     Finished,
+    |     ^^^^^^^^
+
+warning: function `check_cancel` is never used
+   --> app/cell_editor/src/recipe_render_oidn.rs:225:4
+    |
+225 | fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
+    |    ^^^^^^^^^^^^
+
+warning: function `validate_derived` is never used
+   --> app/cell_editor/src/recipe_render_oidn.rs:232:4
+    |
+232 | fn validate_derived(raw: &TraceImage, output: &TraceImage) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `execute` is never used
+   --> app/cell_editor/src/recipe_render_oidn.rs:266:4
+    |
+266 | fn execute<E: Engine>(
+    |    ^^^^^^^
+
+warning: associated function `spawn` is never used
+   --> app/cell_editor/src/recipe_render_oidn.rs:396:8
+    |
+345 | impl DenoiseWork {
+    | ---------------- associated function in this implementation
+...
+396 |     fn spawn<E: Engine, F>(
+    |        ^^^^^
+
+warning: function `publication_contracts` is never used
+  --> app/cell_editor/src/run_release.rs:20:15
+   |
+20 | pub(crate) fn publication_contracts() -> cell_publish::PublishContracts<'static> {
+   |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `publish_saved_main` is never used
+  --> app/cell_editor/src/run_release.rs:23:21
+   |
+23 | pub(crate) async fn publish_saved_main(
+   |                     ^^^^^^^^^^^^^^^^^^
+
+warning: struct `RuntimeSceneHost` is never constructed
+  --> app/cell_editor/src/runtime_scene_host.rs:20:19
+   |
+20 | pub(crate) struct RuntimeSceneHost {
+   |                   ^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `player_asset`, `supply_snapshot`, and `deliver_preparation` are never used
+  --> app/cell_editor/src/runtime_scene_host.rs:25:19
+   |
+24 | impl RuntimeSceneHost {
+   | --------------------- associated items in this implementation
+25 |     pub(crate) fn new(input: Arc<PreparedRunInput>) -> Self {
+   |                   ^^^
+...
+52 |     fn player_asset(
+   |        ^^^^^^^^^^^^
+...
+75 |     pub(crate) fn supply_snapshot(
+   |                   ^^^^^^^^^^^^^^^
+...
+83 |     pub(crate) fn deliver_preparation(
+   |                   ^^^^^^^^^^^^^^^^^^^
+
+warning: method `package_export_work_pending` is never used
+   --> app/cell_editor/src/project_controller/resource_packages.rs:689:19
+    |
+605 | impl ProjectController {
+    | ---------------------- method in this implementation
+...
+689 |     pub(crate) fn package_export_work_pending(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `initialize_new_editor_project` is never used
+ --> app/cell_editor/src/project_controller/behavior_author.rs:3:21
+  |
+3 | pub(super) async fn initialize_new_editor_project(
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Saved` and `Published` are never constructed
+  --> app/cell_editor/src/resource_package_picker.rs:15:5
+   |
+13 | pub(crate) enum PackageFileResult {
+   |                 ----------------- variants in this enum
+14 |     Import(Option<SelectedPackage>),
+15 |     Saved(bool),
+   |     ^^^^^
+16 |     Published(bool),
+   |     ^^^^^^^^^
+
+warning: enum `ExportKind` is never used
+  --> app/cell_editor/src/resource_package_picker.rs:24:6
+   |
+24 | enum ExportKind {
+   |      ^^^^^^^^^^
+
+warning: methods `extension`, `file_name`, `label`, and `result` are never used
+  --> app/cell_editor/src/resource_package_picker.rs:29:8
+   |
+28 | impl ExportKind {
+   | --------------- methods in this implementation
+29 |     fn extension(self) -> &'static str {
+   |        ^^^^^^^^^
+...
+35 |     fn file_name(self) -> &'static str {
+   |        ^^^^^^^^^
+...
+41 |     fn label(self) -> &'static str {
+   |        ^^^^^
+...
+47 |     fn result(self, saved: bool) -> PackageFileResult {
+   |        ^^^^^^
+
+warning: methods `save` and `save_as` are never used
+   --> app/cell_editor/src/resource_package_picker.rs:147:12
+    |
+ 68 | impl ResourcePackagePicker {
+    | -------------------------- methods in this implementation
+...
+147 |     pub fn save(&self, bytes: Vec<u8>) {
+    |            ^^^^
+...
+264 |     fn save_as(&self, bytes: Vec<u8>, kind: ExportKind) {
+    |        ^^^^^^^
+
+warning: function `write_package_atomically` is never used
+   --> app/cell_editor/src/resource_package_picker.rs:374:4
+    |
+374 | fn write_package_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_export_path` is never used
+   --> app/cell_editor/src/resource_package_picker.rs:402:4
+    |
+402 | fn validate_export_path(path: &std::path::Path) -> Result<(), String> {
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib) generated 39 warnings (run `cargo fix --lib -p cell_editor` to apply 9 suggestions)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (bin "cell_editor_desktop") generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 48s
+/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-s1/.Cell Pathtrace S1 QA.app.stage-pq_sfcr6: replacing existing signature
+{
+  "bundle": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-s1/Cell Pathtrace S1 QA.app",
+  "helper_sha256": "e5520e643aacdadb8157ff1aff55c722a382a9c2741dc28d7fc3d1c53d2776e3",
+  "source": {
+    "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+    "status": " M render/docs/path-tracing.md\n M render/src/pathtrace/job.rs\n M render/src/pathtrace/tracer.rs\n?? docs/development/path-tracing-four-fixes-2026-10-20.md\n?? render/tests/pathtrace_cancel_retirement.rs\n",
+    "diff_sha256": "16feebe3a41e0b34f4c7eb077b7e77c5921d136f7cd73acb4b02321253951528"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "label": "s1-wasm",
+  "command": [
+    "env",
+    "CARGO_TARGET_DIR=/Volumes/App/codex/Cell-raytrace-wasm-target",
+    "cargo",
+    "check",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--target",
+    "wasm32-unknown-unknown"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 0,
+  "seconds": 11.814340114593506,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s1-wasm.log",
+  "sha256": "a895a60aeabe4842794b743f02c8cdbfa2260c165126167d328871d5a14aaea6"
+}

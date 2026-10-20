@@ -1,0 +1,4 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~			117 text (settable) 光追 · 渐进预览 · 工作 epoch 1 · 46/64 SPP
+前台候选 27 / epoch 1 · 批次请求 4096 / 公平上限 4096 / 最近实际 4096 像素 · 降噪 Off
+The focused UI element is 120 button 光追 · 当前

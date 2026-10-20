@@ -1679,20 +1679,23 @@ fn duplicate_with_stale_model_parent_does_not_fallback_to_root() {
 fn provider_failures_reach_ui_with_stable_codes() {
     let temporary = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
+    let generation = controller.application_session_generation();
+    let rejected_path = temporary.path().join("invalid-extension.zip");
     let initial = controller.create_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join("invalid-extension.zip")
-            .to_string_lossy()
-            .into_owned(),
+        rejected_path.to_string_lossy().into_owned(),
     ));
     let result = complete_task(&mut controller, initial);
+    // The shared product lifecycle rejects this locator before Provider creation.
     assert_eq!(
         result.error_code,
         Some(ProjectControllerErrorCode::Store(
-            ProjectStoreErrorCode::InvalidRequest
+            ProjectStoreErrorCode::InvalidLocator
         ))
     );
+    assert!(!rejected_path.exists());
+    assert!(controller.session.is_none());
+    assert_eq!(controller.application_session_generation(), generation);
+    assert!(!controller.has_pending_operation());
 }
 
 #[test]

@@ -14,7 +14,7 @@
 | R1 | 10 | Native helper 构建、签后固定、真实测试二进制布局与外部函数执行；缺失/篡改负例继续拒绝 | 专项及实际运行通过，独立提交 |
 | R2 | 9 | 会话恢复 epoch 与能力激活探针分清；保持有界 Busy/Pending/错误门；项目路径错误与正式分类一致 | 专项及实际运行通过，独立提交 |
 | R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 专项及实际运行通过，独立提交 |
-| R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 待实施 |
+| R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 专项及实际运行通过，独立提交 |
 | R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；最后完整 Editor 门 | 待实施 |
 
 每阶段独立测试、实际运行验证、文档与提交。新增失败按当前证据处理，不要求最终数量机械
@@ -90,6 +90,29 @@ headless ticks2均成功，输出旧C6_LOGIC_STARTED而无未保存marker；没�
 正式解码。随后才明确Save一次到PR3/close，并新Host重开已接受文本，原Popen返回0。
 本阶段复用产品artifact、无生产代码改动；不称新窗口、像素或音频验收。原包、源输入SHA
 与完整三流、delivery、publication纯度证明均在上述目录。
+
+## R4：权限新鲜性与合法 Busy
+
+基线 `dd903ecf`。正确pin后的旧不可变binary，三项历史失败本次exact串行均通过，不能
+将它们重写为当前已确定的三个生产缺陷。材料fixture已有明确注释：第一次getter成功后，
+后台Core读取可短暂占锁，消费者立即第二次getter必须Some的假定存在竞争窗口。
+
+最小修改仅材料测试：使用原2秒有界wait_parameter_permission取得真实新proof，且把原Arc
+一直保留到全部closing-cursor Busy、authorization Busy、identity Busy及实际view撤权负例
+完成后。旧view仍在也必须返回None；未缓存旧permission、未改生产getter或增加等待预算。
+
+单线程材料族18/0；两线程材料族18/0和UI actual resource族4/0（包含原两qualification项）
+均通过。原UI资格化夹具没有为数量而修改；当前正确构建/受控调度的结果与旧完整门分别保留。
+实际产品验证与对应范围见 `r32/r4/native-product/`；材料故障门和UI资格化的真实Port测试不
+冒充生产中实际注入Busy或撤权，也不把Native源码夹具称为视觉验收。
+
+实际R4新UI会话唯一apply的DocRev7→8/cursor1。旧context+旧DocRev和已接受context+旧
+DocRev两臂分别得到Conflict4，后者为原failed receipt.error，完整消费后释放；全query/status/
+文件均无新事务。fresh plan/cancel仍无历史变化，单独Save PR3、原60533wait0、新60737
+重开完整UI同义/PR3/wait0。独立Saved只读query/schema在明确2MiB预算下返回read_only、
+空写operations/affordances；真正CLI project作者入口Unsupported5、无operation/新端点，
+尝试前后文件逐字节相等。首次64KiB预算不足与QA误读failed receipt形状的原件保留，
+未重放作者修改或stale请求。351份证据有SHA索引，2552输入前后零漂移/原包与SDK字节不变。
 
 ## 最终门
 

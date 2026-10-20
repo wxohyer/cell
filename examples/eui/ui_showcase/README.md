@@ -25,7 +25,7 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
 视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
-`diagnostics`、`icons` 和 `vectors`。
+`diagnostics`、`icons`、`vectors` 和 `formulas`。
 
 ## Runtime Console
 
@@ -169,3 +169,24 @@ cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrou
 这是固定1600×1000的 Debug CPU `update + process_frame` 诊断，不包含 Host、AX publish、GPU 或窗口；
 不能代替 Native/Web 滚动、焦点、浮层和视觉验收。
 对比、原始生成物和未完成门禁见 [UI 全链路走查](../../../docs/development/evidence/ui-full-audit-2026-10-17/README.md)。
+
+## 数学公式验证页
+
+```bash
+UI_SHOWCASE_PAGE=formulas cargo run --locked -p ui_showcase
+```
+
+也可点击左侧“数学公式”，或在顶部搜索 `latex` / “二次函数”。页面通过正式
+`MathFormula` 声明式工厂显示十组案例：一般式、顶点式、交点式、对称轴、顶点坐标、
+判别式、求根公式、配方推导、分段函数，以及嵌套分式与根式。每例同时展示 LaTeX 源码，
+所有公式复用 Scene 的字体、图集、缩放与绘制。
+
+顶部多行源码输入框通过单向 Text 绑定驱动实时预览；14 / 24 / 40 px、Text / Display
+按钮改变预览排版。载入推导、错误示例和恢复求根公式按钮用于检查切换与错误恢复。
+状态栏读取 Widget 实际准备状态及诊断，非法公式清除旧图。横向滚动区域容纳较宽的
+公式，整页纵向滚动可查看所有案例；顶部主题切换保留当前源码、字号与数学样式。
+该页仅演示公式显示和应用视图状态，不修改项目作品。
+
+当前支持有界 LaTeX 数学子集，输入不包含外层 `$...$` 或完整 document；能力与限制见
+[MathFormula 设计](../../../eui/docs/math-formula-design.md)。Native 编译、实际窗口操作、
+wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验证。

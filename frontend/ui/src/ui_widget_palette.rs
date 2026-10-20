@@ -187,6 +187,7 @@ fn description(tag: &str) -> &str {
         "SizeBox" => "尺寸容器",
         "Visibility" => "显隐容器",
         "Typography" => "排版文本",
+        "MathFormula" => "数学公式",
         _ => "基础控件",
     }
 }

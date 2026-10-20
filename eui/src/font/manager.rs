@@ -527,11 +527,18 @@ impl FontManager {
     pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
         let mut remaining: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
         for id in self.resolve_chain(request) {
-            let Some(data) = self.database.data(id) else { continue };
+            let Some(data) = self.database.data(id) else {
+                continue;
+            };
             if let Ok(covered) = data.covered(&remaining) {
-                remaining = remaining.into_iter().zip(covered)
-                    .filter_map(|(c, present)| (!present).then_some(c)).collect();
-                if remaining.is_empty() { return true; }
+                remaining = remaining
+                    .into_iter()
+                    .zip(covered)
+                    .filter_map(|(c, present)| (!present).then_some(c))
+                    .collect();
+                if remaining.is_empty() {
+                    return true;
+                }
             }
         }
         remaining.is_empty()

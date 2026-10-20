@@ -1,0 +1,225 @@
+use super::*;
+use eui::{MathFormula, MathFormulaStatus, MathStyle, Renderer, Widget};
+
+const CASES: [&str; 10] = [
+    "general",
+    "vertex",
+    "factored",
+    "axis",
+    "vertex-point",
+    "discriminant",
+    "roots",
+    "complete-square",
+    "cases",
+    "nested",
+];
+fn render(showcase: &mut UiShowcase) {
+    showcase.declarative.apply_bindings();
+    showcase.declarative.runtime_mut().render(INITIAL_SIZE);
+}
+fn status(showcase: &UiShowcase) -> MathFormulaStatus {
+    let id = showcase
+        .declarative
+        .output()
+        .id("formula-live-preview")
+        .unwrap();
+    showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<MathFormula>()
+                .unwrap()
+                .status()
+        })
+        .unwrap()
+}
+#[test]
+fn formula_gallery_prepares_all_ten_cases_and_emits_real_formula_geometry() {
+    let mut showcase = UiShowcase::build();
+    assert!(showcase.execute("nav-formulas"));
+    render(&mut showcase);
+    let source_input = showcase
+        .declarative
+        .output()
+        .id("formula-source-input")
+        .unwrap();
+    let source_bounds = showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(source_input, Widget::bounds)
+        .unwrap();
+    assert!(
+        source_bounds.width() > 200.0 && source_bounds.height() >= 76.0,
+        "formula source input must have visible editable area: {source_bounds:?}"
+    );
+    let mut atlas = eui::FontAtlas::with_manager(eui::FontManager::new());
+    for case in CASES {
+        let name = format!("formula-case-{case}");
+        let id = showcase.declarative.output().id(&name).unwrap();
+        showcase
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let formula = widget.as_any().downcast_ref::<MathFormula>().unwrap();
+                assert_eq!(
+                    formula.status(),
+                    MathFormulaStatus::Ready,
+                    "{name}: {:?}",
+                    formula.diagnostic()
+                );
+                let (size, baseline) = formula.formula_metrics().unwrap();
+                assert!(
+                    size.x > 0.0 && size.y > 0.0 && baseline >= 0.0 && baseline <= size.y,
+                    "{name}: {size:?}"
+                );
+                let mut renderer = Renderer::new(&mut atlas, None);
+                formula.render(&mut renderer);
+                let mesh = renderer.into_mesh();
+                assert!(!mesh.glyphs.is_empty(), "{name}");
+                if matches!(case, "axis" | "vertex-point" | "roots" | "nested") {
+                    assert!(
+                        !mesh.vertices.is_empty(),
+                        "{name} must contain fraction/root rules"
+                    );
+                }
+            })
+            .unwrap();
+    }
+}
+#[test]
+fn formula_gallery_error_recovery_sizes_styles_and_theme_keep_live_preview() {
+    let mut showcase = UiShowcase::build();
+    showcase.execute("nav-formulas");
+    render(&mut showcase);
+    assert_eq!(status(&showcase), MathFormulaStatus::Ready);
+    showcase.execute("formula-error");
+    render(&mut showcase);
+    assert_eq!(status(&showcase), MathFormulaStatus::Error);
+    showcase.execute("formula-recover");
+    render(&mut showcase);
+    assert_eq!(status(&showcase), MathFormulaStatus::Ready);
+    for (command, size) in [
+        ("formula-small", 14.0),
+        ("formula-medium", 24.0),
+        ("formula-large", 40.0),
+    ] {
+        showcase.execute(command);
+        render(&mut showcase);
+        let id = showcase
+            .declarative
+            .output()
+            .id("formula-live-preview")
+            .unwrap();
+        showcase
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let formula = widget.as_any().downcast_ref::<MathFormula>().unwrap();
+                assert_eq!(formula.style().font_size, size);
+                assert_eq!(formula.status(), MathFormulaStatus::Ready);
+            })
+            .unwrap();
+    }
+    showcase.execute("formula-text");
+    render(&mut showcase);
+    showcase.declarative.set_theme(eui::Theme::light()).unwrap();
+    crate::formula_lab::sync_status(&mut showcase.declarative);
+    render(&mut showcase);
+    let id = showcase
+        .declarative
+        .output()
+        .id("formula-live-preview")
+        .unwrap();
+    showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let formula = widget.as_any().downcast_ref::<MathFormula>().unwrap();
+            assert_eq!(formula.math_style(), MathStyle::Text);
+            assert_eq!(formula.style().font_size, 40.0);
+            assert_eq!(formula.style().color, eui::Theme::light().palette.text);
+            assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        })
+        .unwrap();
+}
+
+#[test]
+fn tall_live_formula_can_scroll_to_its_bottom_at_40px() {
+    fn preview_scroll(widget: &dyn Widget, formula_id: eui::WidgetId) -> Option<eui::WidgetId> {
+        if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>()
+            && scroll
+                .content()
+                .is_some_and(|child| child.id() == formula_id)
+        {
+            return Some(scroll.id());
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = preview_scroll(child, formula_id);
+            }
+        });
+        found
+    }
+    let mut showcase = UiShowcase::build();
+    showcase.execute("nav-formulas");
+    showcase.execute("formula-large");
+    showcase.execute("formula-aligned");
+    render(&mut showcase);
+    let formula_id = showcase
+        .declarative
+        .output()
+        .id("formula-live-preview")
+        .unwrap();
+    let scroll_id =
+        preview_scroll(showcase.declarative.runtime().scene().root(), formula_id).unwrap();
+    let (viewport, range) = showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(scroll_id, |widget| {
+            let scroll = widget
+                .as_any()
+                .downcast_ref::<eui::widgets::ScrollView>()
+                .unwrap();
+            assert!(scroll.allow_vertical_scroll());
+            (scroll.viewport_rect(), scroll.vertical_scroll_range())
+        })
+        .unwrap();
+    assert!(
+        range > 0.0,
+        "40px three-line derivation must overflow the 160px viewport"
+    );
+    let offset = showcase
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(scroll_id, |widget| {
+            let scroll = widget
+                .as_any_mut()
+                .downcast_mut::<eui::widgets::ScrollView>()
+                .unwrap();
+            scroll.set_scroll_offset(Vec2::new(0.0, range));
+            scroll.scroll_offset().y
+        })
+        .unwrap();
+    assert!(offset > 0.0 && (offset - range).abs() < 0.01);
+    render(&mut showcase);
+    let bottom = showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(formula_id, |widget| widget.bounds().max.y - offset)
+        .unwrap();
+    assert!(
+        bottom <= viewport.max.y + 0.01 && bottom > viewport.min.y,
+        "formula bottom {bottom} must be visible inside {viewport:?}"
+    );
+}

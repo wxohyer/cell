@@ -144,3 +144,12 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 
 因中立 Slot 不依赖 EUI，EUI 值转换现通过 `layout_document::IntoStoredSlot::into_stored`
 以及 `EuiSlotExt` / `EuiLayoutConvert` 扩展 trait 完成；存储枚举及 serde 形状保持。
+
+## 数学公式作者字段
+
+`MathFormula` 是内置 Slot 叶控件，默认源码为 `y=ax^2+bx+c`。公式源码复用 text，
+通过既有 `ui.property_set` / `ui.properties_set` 修改；纯语法与预算校验由 EUI 共用解析器完成，
+无窗口作者提交、保存和冷开不依赖真实字体或 GPU。布局/字形仅是运行派生结果。
+
+属性发现公开数学样式、对齐、字号范围及语义标签长度，GUI 与 Agent/CLI 使用同一合同。
+[实施与验收](../../eui/docs/math-formula-implementation.md)记录 Command、冲突、Undo/Redo 和保存冷开回归。

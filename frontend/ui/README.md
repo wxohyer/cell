@@ -286,3 +286,13 @@ Logic 表面保留当前 UI Hierarchy；拖入蓝图和“添加到蓝图／获�
 
 作者预览的只读资源占位 Widget 留在本包，通过 factory 注入共享物化器；运行模式创建真实
 Proxy，不携带作者占位器、Project 写入、历史或编辑选区。
+
+## 数学公式编辑
+
+UI 工具箱提供“数学公式”（`MathFormula`）。Inspector 的“公式源码”打开多行编辑面板，
+输入和换行只更新本地候选与24px公式预览；只有显式“确认”进入现有属性修改命令。
+语法错误、超限和未完成 IME 组合文字不能确认；取消、无变化和过期候选不新增作品历史。
+已发出请求继续由原 dispatch receipt 消费，不由面板补偿或丢弃。
+
+源码使用节点 text，数学样式/字号/颜色沿现有属性发现与样式规则。
+支持范围和验收见 [MathFormula](../../eui/docs/math-formula-implementation.md)。

@@ -635,6 +635,7 @@ pub(super) fn apply_with_sources(
                 "Button" => "按钮",
                 "Label" => "标签",
                 "Typography" => "段落文本",
+                "MathFormula" => "y=ax^2+bx+c",
                 _ => "",
             }
             .into();

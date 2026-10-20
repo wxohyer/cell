@@ -10,7 +10,7 @@
 | F1 | 有界 LaTeX 解析、基线度量、数学布局 | 自动化门通过，独立阶段提交 |
 | F2 | MathFormula Widget、Slot、主题、错误和缓存 | 自动化门通过，最终视觉见 F4 |
 | F3 | 内置标签、Text 绑定、样式和纯作者校验 | 自动化门通过，独立阶段提交 |
-| F4 | UI Editor、Showcase 二次函数案例和最终验收 | 实施中，待验证 |
+| F4 | UI Editor、Showcase 二次函数案例和最终验收 | 回归及 Native/Web 实际展示通过 |
 
 ## 生成物与验证口径
 
@@ -25,7 +25,7 @@
 
 ## 待补证据
 
-待完成阶段测试、Native/Web 真实显示、作者保存重开及同宿主体积对比。
+阶段测试、作者保存冷开、Native/Web 实际展示与 v3 内部滚动复验均已完成。
 
 ## F1：公式内核与字体度量
 
@@ -69,3 +69,94 @@ CSS/token、显式字段覆盖与主题切换复用正式样式适配器。
 - builtin 数量由56增为57；新增 descriptor 精确断言，旧标签能力保持。
 - `cargo fmt --all -- --check`、`python3 scripts/check_docs.py`、`git diff --check` 通过；
   原始记录见 `logs/f2-f3-test.log`、`logs/fmt-check-final.log`、`logs/check-docs-final.log`。
+
+## F4：作品接入与二次函数实验室
+
+新增工具箱与默认公式、属性发现、共享图标及多行公式 Draft 编辑面板；
+保留原 `widget.text` 字段与会话回执，不新增作品写入或历史通道。
+Showcase 左侧“数学公式”或 `UI_SHOWCASE_PAGE=formulas` 打开实验室。
+
+十个实际 MathFormula 案例：
+
+| 案例 | 内容 |
+| --- | --- |
+| 01 | 一般式 `y=ax^2+bx+c`，并展示 `a\ne0` |
+| 02 | 顶点式 `y=a(x-h)^2+k` |
+| 03 | 交点式 `y=a(x-r_1)(x-r_2)` |
+| 04 | 对称轴 `x=-\frac{b}{2a}` |
+| 05 | 顶点坐标与伸展括号 |
+| 06 | 判别式 `\Delta=b^2-4ac` |
+| 07 | 求根公式，分式、正负号、平方根和上下标 |
+| 08 | 三行 aligned：一般式、顶点式与因式分解 |
+| 09 | cases 分段函数与不等式 |
+| 10 | 嵌套分式与嵌套根式 |
+
+实时输入、14/24/40px、Text/Display、载入推导、错误示例、恢复和主题切换均复用正式控件。
+大公式由水平/垂直 ScrollView 查看，默认不缩小或截断成另一条公式。
+
+自动化结果（GPT-6.1 sol / low）：
+
+- UI Editor：91库测试和26集成测试通过；Frontend最终183通过、0失败、1忽略。
+- 公式 Inspector：3组通过，覆盖换行不提交、确认一次、非法/取消零写入和过期候选。
+- 正式 Project Command、Undo/Redo、冲突、SaveAll 与 MemoryStorage 冷开同字节：1组通过。
+- Showcase完整库：39通过、0失败、1忽略。另含10案例均 Ready、有字形与几何、
+  错误清屏恢复、字号/主题、源码框实际尺寸的回归。
+- EUI、UI Editor与Frontend wasm检查通过。日志见任务目录的 `logs/f4-*.log`。
+
+实际运行验收发现并修复：ScrollView直接子误用Slot导致启动拒绝、源码框仅设置高度导致零宽、
+40px多行公式预览不能纵向滚动。另恢复了本工作树已有的两份测试PNG LFS资源。
+对应失败日志保留，最终候选需在修后重新构建；不把旧候选启动尝试计入通过。
+
+Native包位于 `Cell Math Formula.app`，独立 bundle id `dev.cell.ui-showcase.math-formula`；
+Web验收服务为 `http://127.0.0.1:18786/`。两者都是本任务本地验收产物。
+截图由指定轻量模型的 CUA 捕获，保存在其当前任务记录后归档到 `screenshots/`，
+`manifest.json` 记录捕获时间与调用。未使用其它技术替代 CUA 进行截图。
+
+### 体积与性能口径
+
+隔离基线为 `a2a39b07`，使用相同 ui_showcase 宿主、Rust1.99.0、锁定依赖、Release、
+Trunk wasm-opt=0。五份字体与两份PNG逐字节一致，新增字体0字节。
+最终数字与SHA-256以 `logs/final-size-comparison.json` 为准；Native比较签名前二进制，
+签名验收包另记hash，不混用两种体积。最终 v3 同宿主测量：
+
+| 项目 | 基线字节 | v3字节 | 增量字节 |
+| --- | ---: | ---: | ---: |
+| Native签名前二进制 | 29871440 | 29981008 | 109568（107 KiB） |
+| Web wasm | 24913599 | 25041114 | 127515（约124.5 KiB） |
+| wasm gzip level9/mtime0 | 10206329 | 10249200 | 42871（约41.9 KiB） |
+
+全部Web文件gzip合计增量42869字节；JS/HTML包含hash文件名，因此与仅wasm压缩增量略有差别。
+没有新增第三方公式依赖或字体数据。
+
+Release CPU样本使用预热的共享字体/图集：新实例parse+prepare+draw中位23.542µs、P95 28.042µs；
+热缓存draw中位1.958µs、P95 2.083µs；2000条不同源码更新中位13.375µs、P95 33.459µs。
+这不包含GPU、进程冷启动或完整RSS，不能作为进程内存泄漏/60FPS保证。
+原始日志为 `logs/formula-performance.log`。
+
+### 边界与限制
+
+- 本轮覆盖上述LaTeX数学子集；没有完整TeX宏包、数学斜体、行内富文本和公式结构编辑。
+- 纯语法错误有精确UTF-8字节范围；字形或数学布局错误目前标记整式。
+- 保存冷开验证是正式命令与MemoryStorage回归；没有声称实际Cell Editor原生窗口冷开已人工验收。
+- 全库环境脚本仍因无关LFS缺失不通过；本任务必需的7项资源已按大小和SHA-256核对，
+  记录在 `logs/required-lfs-verified.json`。没有运行与本改动无关的整个workspace全平台验收。
+
+### 最终实际展示证据
+
+GPT-6.1 sol / low 使用 CUA 在 Native 与 Web 分别完成：10个案例图形检查、
+14/24/40px、Text/Display、深浅主题、源码有效→非法→修复、外页及内部滚动。
+非法源码清除旧式并显示字节诊断，修复后真实图形重新READY。
+v3的40px三行推导内部滚到底部可见完整末行，外页保持首部。
+两端最终保留24px Display求根公式，可直接演示。
+
+- Native v3签名后二进制SHA-256：`0255e4a84d8bf4f461e55d85a8324e865ac0bdcf7b7dc7afb0dfaeb0ac17fc66`。
+- Web v3 wasm SHA-256：`d8b41c073e41cf5979eecce10b9e140c4f3f0998b6a8f4570356715abdfb8674`。
+- `screenshots/cua-26.jpg`：最终Native求根演示；`cua-27.jpg`：最终Web演示。
+- `screenshots/cua-23.jpg`、`cua-25.jpg`：Native/Web的40px推导内部滚动末行。
+- 新增滚动回归1项通过，原始记录为 `logs/f4-showcase-scroll-test.log`。
+
+CUA没有验证实际Cell Editor palette/Inspector窗口、Native磁盘项目冷开和发布运行；
+这些环节仅按上述代码/回归范围报告。没有将Showcase操作扩称为完整Editor人工验收。
+
+阶段提交：F1 `6a2358bc`，F2 `520b3973`，F3 `6a14051e`；F4包含本实施记录收尾，
+以仓库提交历史为准。本轮不修改工具链或依赖锁文件。

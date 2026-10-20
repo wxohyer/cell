@@ -310,7 +310,11 @@ impl FontAtlas {
     }
 
     pub(crate) fn formula_metrics_stamp(&self) -> (uuid::Uuid, u64, u32) {
-        (self.texture_version().identity, self.metrics_revision, self.scale_factor.to_bits())
+        (
+            self.texture_version().identity,
+            self.metrics_revision,
+            self.scale_factor.to_bits(),
+        )
     }
 
     pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {

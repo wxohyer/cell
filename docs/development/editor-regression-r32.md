@@ -15,7 +15,8 @@
 | R2 | 9 | 会话恢复 epoch 与能力激活探针分清；保持有界 Busy/Pending/错误门；项目路径错误与正式分类一致 | 专项及实际运行通过，独立提交 |
 | R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 专项及实际运行通过，独立提交 |
 | R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 专项及实际运行通过，独立提交 |
-| R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；最后完整 Editor 门 | 待实施 |
+| R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；完整 Editor 门 | 原32全部通过，完整门另发现1项UI回显Busy，交R6 |
+| R6 | 0（新增1） | UI已完成读取在最终游标资格化时遇到恢复IO Busy；完整门收口 | 排查中 |
 
 每阶段独立测试、实际运行验证、文档与提交。新增失败按当前证据处理，不要求最终数量机械
 等于历史 32。构建使用锁定工具链/依赖；本机生成物全部在上述 Codex 目录，源码保持仓库位置。
@@ -114,8 +115,52 @@ DocRev两臂分别得到Conflict4，后者为原failed receipt.error，完整消
 尝试前后文件逐字节相等。首次64KiB预算不足与QA误读failed receipt形状的原件保留，
 未重放作者修改或stale请求。351份证据有SHA索引，2552输入前后零漂移/原包与SDK字节不变。
 
+## R5：后台等待器与完整门
+
+基线 `5e331162`。旧固定helper的不可变binary中，剩余8项本轮exact单线程均通过：HDR全case
+65.18秒（不是单次drain耗时）、Scene gesture 3.03秒、五项UI/冷Scene以及sync用例3.02秒。
+原完整门与本轮隔离结果分列，不将它们宣称为新复现的8个生产缺陷。
+
+只改测试等待器：Blueprint/Scene/HDR drain的未满足循环末尾使用1ms backoff，让原worker
+继续进展；保留原完整Frame、自动保存政策、错误/dirty/身份/geometry断言。Scene仅在已经
+fully published、无作者/Session/recovery工作、唯一债务是尚未资格化的thumbnail metadata时
+调用正式cache lookup入口（不生成GPU资源），随后重读原background gate。真实source/thumbnail
+IO、其它Controller债务仍阻塞；新增负向边界锁定该分类，不用函数bool冒充完成。
+
+原Blueprint/HDR drain10秒、Scene30秒均未扩大；sync两次advance之间不插等待，仍严格原
+2ms、8192、同epoch不续期与唯一输出7。实际HDR小块的Core测试与CLI facade可用范围、真实
+窗口/项目操作分开记录，不通过新增旁路接口拼装产品验证。
+
+实际产品 `r32/r5/native-product/proof-final.json`：复用原签App/CLI/SDK，新GUI实例61358
+通过正式入口唯一修改UI文本、明确Save至完整PR3/cursor1；已有Bridge的ActivateDocument/Fit
+成功且不改作者内容。正常AppleEvent退出、原Popen wait0，Saved冷读完整作者语义同值。
+CLI闭集不提供View，原Unsupported5保留；只用已有Bridge执行View，没有增加作者写入口。
+正式import3d只接受glTF/GLB，49B合法HDR输入实际得到InvalidRequest2，零准备/作者变更；
+没有将这个格式拒绝称为实际HDR导入，HDR小块/1024以上读取由原Core回归单独证明。
+
+窗口截图未通过：原CGWindow1998截图返回1/无图，系统只读会话明确
+CGSSessionScreenIsLocked=true，没有绕锁或伪造视觉通过。301份证据有SHA索引；2552份
+Rust/Cargo/toolchain输入零漂移，原签App/CLI/helper/SDK/Bridge字节保持，四项严格签名检查
+通过。退出后旧实例不可达，但端点json/sock仍在，未声称删除或重建产品artifact。
+
+首次完整门 `r32/r5/full-serial/`：1520通过/1失败/42忽略，1310.40秒，原32名称逐一
+核对全部通过，新thumbnail边界用例也实际执行。额外失败为
+`ui::ui_behavior_tests::contract_tests::t07_getter_then_actual_vm_fault_keeps_output_and_cleans_temporary_host`，
+在共享Blueprint等待器消费异步结果时遇到edit cursor Busy，但作者pending已清、恢复IO仍在途。
+相同不可变binary的exact重跑再次失败（5.53秒），证据在`late-busy-before/`。没有把它
+归入历史32、忽略或宣布完整门通过；其来源与有界资格化交R6处理。
+
+同一测试binary和固定helper的受控双线程复跑33通过/0失败/0忽略（69.55秒）：原32全部
+通过，另含新增thumbnail边界用例，完整精确名称/argv/摘要在`original-32-threads-2/`。
+这个专项结果不能替代上述仍失败的完整门。R5按原问题类别完成后独立提交，R6继续收口。
+
+## R6：完整门新增UI回显Busy
+
+保留R5完整失败门和exact重现，先锁定返回Busy的原结果来源。不得把所有后台Busy笼统视作
+成功，不重放作者Command，不用放大超时或重读全文来掩盖末次身份资格化的竞争。
+
 ## 最终门
 
 完成各阶段后，通过正确固定 helper 的同一正式入口运行完整 `cell_editor` lib（包含可选
-Headless Runtime），保留原测试线程设置与本轮受控设置、原始三流、二进制/源码身份、总结果
+Headless Runtime），保留原测试线程设置与本轮受控设置、命令及stdout/stderr文本日志、二进制/源码身份、总结果
 与 ignored 数。普通成功、负例、GUI/Headless、Saved 冷读及视觉范围分别记录。

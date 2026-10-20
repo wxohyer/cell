@@ -76,7 +76,9 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
             app.project_controller.production_authoring_mode(),
             app.project_controller.blueprint_status(),
         );
-        std::thread::yield_now();
+        // Model a Host wait while the original worker is pending; a tight UI
+        // redraw loop needlessly competes with that worker for the Core gate.
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

@@ -309,11 +309,26 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         // Browser thumbnails may await a GPU presentation which this author
         // boundary does not supply. Keep every other reason and all actual
         // thumbnail/source reads and queued writes in the existing drain gate.
-        let background = app
+        let recovery_pending = app.recovery_prompt_needs_frame();
+        let mut background = app
             .project_controller
             .background_poll_observation_for_test();
+        if fully_published
+            && !pending(app)
+            && !session_busy
+            && !recovery_pending
+            && background.needs_thumbnail_metadata_qualification()
+        {
+            // A real App idle turn services this metadata/cache entry. This
+            // author-only fixture has no renderer; do not request GPU generation.
+            app.project_controller
+                .request_asset_thumbnail_cache_lookup();
+            // Cache lookup may start real I/O. Keep the original drain gate.
+            background = app
+                .project_controller
+                .background_poll_observation_for_test();
+        }
         let background_pending = fully_published && background.blocks_author_boundary();
-        let recovery_pending = app.recovery_prompt_needs_frame();
         if !pending(app) && !session_busy && !background_pending && !recovery_pending {
             // A demand upgrade can install a complete cached plan without emitting
             // another outcome. Synchronize the document before handing off input.
@@ -330,7 +345,7 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
             app.project_controller.active_editor_status(),
             app.project_controller.scene_residency_loading(),
         );
-        std::thread::yield_now();
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

@@ -1,11 +1,11 @@
 # Cell Editor CLI 的 Agent 接入设计
 
-日期：2026-10-20。状态：**A0–A4 本轮范围已实现与专项验收；扩大回归限制及A5状态见阶段记录**。设计源码基线：
+日期：2026-10-20。状态：**A0–A5 本轮核心范围已实现与专项验收；扩大回归限制及MCP/TypeScript后续范围见阶段记录**。设计源码基线：
 `30d04af02f848d815be9b1083d3bc7e2f56e6d97`。
 
 本文面向通过工具调用完成 Cell 作品任务的 Agent，定义 CLI 的下一轮增强范围。
 除阶段记录明确交付的接口外，文中的 `agent` 命令、DTO 和模块名仍为提案。
-当前已落地结果 profile、发现/投影、单命令编辑、严格顺序工作流与有界运行观察/检查，见
+当前已落地结果 profile、发现/投影、单命令编辑、严格顺序工作流、有界运行观察/检查与薄Python接入，见
 [Agent 阶段记录](../development/cell-editor-cli-agent-progress.md)。
 现有接口见 [CLI README](../../app/cell_editor_cli/README.md)，原 C1–C7 的实施与验收
 继续以[既有记录](../development/cell-editor-cli-progress.md)为准。
@@ -26,7 +26,7 @@ JSON 紧凑排版本身已经存在；本轮需要减少重复信息、补齐机
 - 新增结构化任务入口；原 CLI、raw Request 和 `cell.automation_cli_reply/v1` 保持兼容。
 - 所有作品修改沿同一 Project Command / ProjectSession；Agent 入口没有独立正文、
   文件 writer、Undo/Redo、Revision 或业务校验。
-- 首期实现发现、精简读取和单事务编辑闭环，后续才做工作流、运行反馈与 SDK。
+- 按 A0–A5 逐步交付发现、精简读取、单事务编辑、工作流、运行反馈和薄 Python 客户端；新增 MCP 映射和 TypeScript 依据具体消费方推进。
 - 本轮不引入模型供应商、自然语言解析器、API Key、远程 TCP 服务、第二个常驻 writer，
   不承诺跨进程重启的 exactly-once，也不扩张 WebMCP 或自动批准外部代码执行。
 

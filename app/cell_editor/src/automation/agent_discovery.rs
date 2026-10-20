@@ -77,7 +77,7 @@ pub fn read_inputs() -> Value {
     json!({
         "agent.query":{"type":"object","additionalProperties":false,"required":["asset"],"properties":{
             "asset":asset,
-            "query":{"type":"object","additionalProperties":false,"properties":{
+            "query":{"type":"object","additionalProperties":false,"required":["kinds","include_descendants"],"description":"Omit query to use the original SemanticQuery default; an explicit query follows its required typed fields.","properties":{
                 "scope":{"type":["object","null"],"description":"Exact complete SemanticRef; original Request codec validates full typed identity"},
                 "kinds":{"type":"array","items":name},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}
             }},

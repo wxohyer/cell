@@ -47,6 +47,10 @@ state、来源/版本、覆盖范围与 cursor，零属性、不内嵌 schema/af
 明确请求全部属性。输入的完整字段合同见离线 `agent contract` 的 `read_inputs`。
 命名 `agent` 命令默认输出 Agent profile，包括参数解析失败；文件名 `agent` 不会改变旧命令输出。
 
+`query` 省略时使用原默认查询；显式提供时必须包含原 typed DTO 的 `kinds` 和
+`include_descendants`，例如 `"query":{"kinds":[],"include_descendants":false,"limit":2}`。
+分页 `max_pages` 为 1–64，文中的 16 是示例预算，实际默认 1；不由 SDK 补写领域字段。
+
 schema 输入为 `{"asset":"asset:实际UUID","operation":"ui.property_set"}`，operation 可省略以读
 整个授权领域 schema。只取 schema 的共享路径不构建完整节点快照；领域参数沿正式
 SemanticValueSchema，不将 getter JSON 视作可直接写入的 setter 参数。
@@ -199,6 +203,24 @@ operation 的 completion/effect/delivery/exit；`run_check` 与顶层退出码�
 后者应消费停止前观察和原 Stop 回执，不能用 retired Run 重新观察。
 
 首轮复用有界 poll，不新增 JSONL 常驻服务；语义交互、真实物理点击、画面与声音分别验收。
+
+## Python 客户端与配方（A5）
+
+[Python companion](python/README.md) 提供仅用标准库的显式 CLI 客户端与三个配方：读取
+指定字段、外部审阅后确认并保存一个属性事务、编辑后运行检查并观察一次原 operation 的
+中断。客户端直接调用此 CLI，验证原 `cell.agent_reply` v1 或既有 CLI 聚合；不会重算领域
+命令、分页、健康或保存事实，不自动重试、ACK、授权或启动 Host。
+
+`Result` 保留原始输入/输出/诊断字节、原 envelope、退出码和本地交付失败，完整结果与任务
+成功分别检查。`as_record()` 可导出证据；`read_result()` 读入审阅文件仍为 untrusted/imported，
+不证明原进程完成或授予 ACK 权限。显式 `apply_reviewed_plan(..., explicit_reviewed=True)`
+只传原 handle/context，Host 再验证身份、权限、版本与 TTL。完整输入不证明 Host 已收到。
+
+Python 包与原 C7 managed CLI 安装分开：`scripts/package_cell_editor_agent_sdk.py` 输出固定
+成员归档，不改变 bin/helper/manifest 的原验证与更新规则。解包客户端显式指定已安装 CLI
+绝对路径，可在无 Cargo PATH 的目录运行。SDK 和安装包实际验收、三流及限制见
+[Agent 阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。无具体消费方的新 MCP
+映射与 TypeScript 客户端依已批准计划保留后续范围，现有 stdio MCP adapter 不变。
 
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见

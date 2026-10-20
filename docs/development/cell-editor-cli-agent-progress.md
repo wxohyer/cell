@@ -383,3 +383,93 @@ endpoint目录实空。独立Saved冷读作品语义同值，Author DocRev7/Save
 探索 `20261020-gui-01/` 独立归档，原Popen45649 wait0。初始焦点阻挡、5个已消费旧只读
 receipt因长等待TTL过期的ACK缺口、cold脚手架误判响应/来源字段均保留；不与最终GUI02
 通过计数合并，无未知作者写重放。Native/GUI所有writer/App已正常关闭。
+
+
+## A5：薄 Python 客户端、三个配方与伴随发行（2026-10-20）
+
+实现基线 `7bb6a482`。新增 `app/cell_editor_cli/python/` 标准库客户端，原 AgentReply v1、
+旧 CLI 聚合、raw Request、查询/分页、作者命令、工作流与 A4 观察检查全部调用同一CLI。
+没有作者 reducer/正文/历史/权限或新持久化。SDK仅验证固定协议、保原状态，Target明确
+Host或只读project/source；serve生命周期保持原CLI JSONL，不混入一次调用API。
+
+Result保存提供adapter的stdin、原生argv、stdout/stderr、实际process returncode、原envelope
+及本地failure；as_record使用canonical base64，导入重校原stdout/header/exit/envelope一致性，
+仍为imported/没有当前进程或Host证明，不能使用便利release释放。专用release要求完整known
+原结果与consumed=True；显式raw request/batch仍保原ACK，不增加第二套授权解析。预算、
+watchdog和128层JSON限制均在客户端边界，超限只结束本次CLI，不终止Host/重发/自动ACK。
+
+三个配方分别做有界字段读取；外部完整review→显式原apply/save→writer关闭后Saved冷读；
+另一次reviewed edit/save→精确官方status见证→checked Start→原Observe no_wait/原operation
+readonly recover→显式独立Run check/可选Stop。多动作输出每次原Result record，失败仍保
+已知生效前缀、三流和实际故障分类；recover恒7、continuation_allowed=false，不称自动续写。
+
+Python companion独立固定五成员归档，保原C7 bin/helper/manifest树及managed update合同。
+首个C7构建期间源码/文档变化，被原source fingerprint守卫拒绝发布，未放宽门禁；原日志
+`a5/build/installed-cli-package.log`保留。源码冻结后按原packager重新构建与验收。
+新增MCP适配没有具体消费方，依已批准计划另留后续提交；TypeScript同样非首轮阻塞，原MCP
+adapter不变，本阶段不声称MCP新映射、远端服务、Web/声音或画质完成。
+
+
+验证：SDK22项+两个真实子进程recipe故障回归共24通过；companion打包2项、原C7打包17项
+通过。read_result档案导入、128层JSON、非UTF8 argv、三流budget/watchdog、known effect与
+任务失败分离均覆盖。实际GUI/Headless使用解包SDK及已安装CLI，PATH为专用empty-bin，
+CLI/helper/Python均绝对路径，cargo/rustc实际不可发现；不是源码target内运行冒安装验收。
+
+首个发布候选CLI SHA `ef925d84ce338e97e0ce7659105baa0147f5873c70f512312ca8ea781c5da63c`，
+已安装helper `9ee7b4413e32fd3c672ee7a4f0efb29104bcf03c17067a9b68f3d9b2ed79412b`。
+SDK固定五成员archive `b4e8e2bec1685a35a3637fdffede6a25b5d2ca781dcd00790fa0c7b83b835a63`，
+18667B；解包module `e2dbca4914968e7178f41b0c5d510b00f56632ae00279ba8288ff060780e0632`。
+SDK/recipe原文件没有QA hook，Result.as_record原字节与同次stdout/envelope/退出码逐值核验。
+
+- `a5/20261020-native-01/`：read_project实际11页/21节点，保持来源/作者context，原53422
+  writer不重启，close/cold Saved同值/wait0。初QA显式query缺必填字段被正确input2拒绝，
+  全负例保留，同原writer仅修只读输入继续，没有作者写重放。
+- edit_property外部完整Diff review→一次作者事务→save精确PR3/原cursor→原writer wait0→
+  read-saved同project/asset/target/属性。第二次reviewed edit经check_run产生8个官方Result
+  record：实际no_wait为Pending/exit7，原operation recover恒7/不授权续写，后续独立健康
+  check与显式Stop成功，writer wait0/cold同值。四臂显式release计14+8+12+13=47。
+- 已安装helper Guest在显式QA grant后实际成功 `C6_GUEST_OK` Screen/Console，健康检查通过，
+  随后revoke/正常close/wait0；与A4缺helper失败门分列，证明本次安装helper正向可用。
+- `a5/20261020-gui-01/`：复用A4同一签名App artifact（不是假称新build），新Popen53488、
+  startup4d9684d1...、同Run bprun:01a15955-c50d-7773-9689-8598b2708966。解包SDK query
+  projection与正式全量节点属性一致，语义Activate Screen/Console同call、重复cursor空；
+  公开label健康尾读保三originals，Pause/Resume/Stop成功，完整作者query/status/bytes相等。
+  主流程36个SDK Result、退出后2个Result、18个known original显式release；正常AppleEvent
+  Quit原wait0、Saved冷语义相等。源DocRev/readonly/affordance差异保留。endpoint文件残留，
+  原instance_changed6不可达，不声称删除。额外32B stdout预算本地负例保真实prefix/三流，
+  CLI子进程-15而调用方7，不伪Host失败/ACK/重放；App仍按原路径正常关闭。
+- 实测发现原离线read_inputs对显式SemanticQuery漏写required kinds/include_descendants。
+  最窄补机器描述并加原DTO codec对照回归，省略query的原默认行为不变；max_pages正式
+  范围1–64、默认1，16只是示例。安装包同步此描述修正后另有最终候选复核记录。
+
+A4扩大Editor lib门的32失败及无default配置59编译错误仍为明确限制，没有因SDK专项成功
+改写全套门为通过；本阶段不扩张恢复、权限、导出或fixture语义。所有原始stdout/stderr、
+输入、source/二进制hash、Popen wait和通过/失败证据保存在上述Codex目录。
+
+
+最终managed update发布的CLI SHA
+`dc1c010a75c7d3f242f48e8b9521e2ec24e15e47a15c8407e40b142242483a48`，helper/SDKarchive/module
+哈希保持上述值。旧完整安装独立保存在 `a5/installed-cli-before-query-schema/`，未覆盖旧证据。
+
+最终描述修正后CLI默认173/runtime219测试全过、wasm32通过；Python24、companion2、C7包17
+项不变。格式89families/91headers、docs/fmt/diff检查通过。本机Python3.14.6跑单测，8个Python
+文件通过3.9语法检查；真实GUI使用系统Xcode Python，执行路径与身份单列，没有将语法检查
+夸作全部Python版本运行验证。
+
+最终候选新增实测：
+
+- Native `20261020-native-01/final-addon/`：离线required合同正确；新writer55789实际SDK
+  9页/17节点完整查询、作者context保持、Saved冷语义同值、11个original显式release、原wait0。
+  新Guest55830再次实际`C6_GUEST_OK`/healthy，显式grant/revoke/Stop、12个release、作者cursor
+  不变、原wait0。Headless全轮合计70个显式release；empty PATH、CLI/helper结束hash稳定。
+- GUI `20261020-gui-final-02/`：新原Popen55797、startup9523b313...，同原App artifact；
+  解包SDK与最终dc1cCLI离线核required，连接query显式提供两字段并与原全量属性同值；
+  原Run bprun:01a1595d-7188-7a92-a2ca-f94698e1afb7语义输入、双channel、cursor空增量、
+  public三read尾health、Stop均通过，完整作者query/status/bytes不变。16个known结果显式
+  release，主32个SDK Result及退出后2个结果有218files hash索引。正常AppleEvent/原wait0、
+  SDK Saved冷语义同值；原endpoint文件残留与instance_changed不可达分别记录。CLI/helper/
+  App严格签名均0且结束hash不变。该补验未重跑物理/画质/音频，不重放旧作者recipe。
+
+A3–A5各阶段已按实现、专项测试、实际运行、文档同步与独立提交交付。保留完整Editor门
+未通过、AppleEvent残留endpoint文件及首轮新增MCP/TypeScript未展开的范围，不据这些阶段
+结果推导整个产品、Web平台或所有依赖场景均已验收。

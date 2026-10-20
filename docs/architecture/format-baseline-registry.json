@@ -3971,7 +3971,7 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::from_str",
       "count": 1,
       "review": "nested_dto_cursor_decode; decodes the bounded existing semantic page cursor and rejects a binding mismatch for the original author/saved source, exact Head/revision, document/content/relations, Principal, current policy, access mode and query filter; no author codec or fallback",
@@ -3979,7 +3979,7 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::to_string",
       "count": 1,
       "review": "nested_dto_cursor_encode; encodes only binding digest and next page offset for the existing domain query DTO; source/authorization binding is verified by the same shared query implementation",
@@ -3987,10 +3987,10 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::to_vec",
-      "count": 4,
-      "review": "nested_dto_budget_and_cursor_binding; four encodings bind the existing author/saved semantic cursor to source, exact Head/revision, document/content/relations, Principal/current policy/mode/filter and bound schema, node and completed view response sizes; returns existing authorized ProjectDomainView without a new persistent format",
+      "count": 6,
+      "review": "nested_dto_budget_and_cursor_binding; retains exact original raw cursor tuple and full response; projected mode additionally binds explicit projection options and complete source schema fingerprint before independent projected paging. Full authority/Diff snapshots remain untouched.",
       "families": []
     },
     {
@@ -5715,6 +5715,94 @@
       "families": [
         "cell.agent_reply"
       ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_discovery.rs",
+      "function": "projected_value",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_hash; hashes public filtered schema content and a source-schema/read-only/public-facade/operation cache key. Cache identity never grants execution; read-only clearing preserves original source fingerprint.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_discovery.rs",
+      "function": "projected_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_projection; encodes independent ProjectDomainProjectedView after public operation filtering/read-only enforcement, not a complete SemanticSnapshot and never an author writer.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_dto_input_and_error; decodes strict shared Agent query/schema inputs and original BridgeError only at declared reply-error positions; retains original failed pages and exact error category.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_shape_check; canonical shared read inputs detect ignored unknown nested keys before target selection/Provider I/O, no revisions are filled for writes.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; measures complete original per-page receipt/context bytes for bounded aggregate dispatch; no automatic ACK/replay or source refresh.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "validate_page",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_readback; validates original complete AuthorContext and independent typed projected view against Host/project/asset/PR/projection/coverage before claiming complete; malformed pages retain original receipts.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "bounded",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; exact aggregate response budget, with explicit body omission and original operation references on overflow rather than silent truncation.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_view",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_schema_fingerprint; binds complete Adapter source schema before optional operation filtering; no persistent format or execution authority.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "validate_projected_size",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; exact whole independent projected view size including coverage/schema/cursor metadata.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_page",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_cursor; same bounded binding/offset cursor role with projection/source/schema fingerprint binding, isolated from raw/full cursors.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_page",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_budget; measures complete projected metadata and each selected node before paging, keeps original identity/state and explicit source omission markers, never affects authoritative Diff snapshots.",
+      "families": []
     }
   ]
 }

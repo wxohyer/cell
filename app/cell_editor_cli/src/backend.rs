@@ -28,6 +28,8 @@ impl CheckedRequest {
             Request::Attach
             | Request::State
             | Request::Capabilities
+            | Request::AgentCapabilities
+            | Request::AgentQuery { .. }
             | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }
@@ -57,6 +59,8 @@ impl TryFrom<Request> for CheckedRequest {
             Request::Attach
             | Request::State
             | Request::Capabilities
+            | Request::AgentCapabilities
+            | Request::AgentQuery { .. }
             | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }

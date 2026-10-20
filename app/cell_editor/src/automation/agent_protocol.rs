@@ -233,6 +233,7 @@ pub fn contract() -> Value {
         "retry":"never replay an uncertain write; operation/request IDs are not durable idempotency keys",
         "ack":"explicit only, after consuming the complete result; Pending/Unknown cannot be released",
         "retention":{"prepared_seconds":300,"receipt_seconds":600,"durable_deduplication":false},
+        "read_inputs":super::agent_discovery::read_inputs(),
         "reply_schema":{
             "type":"object","additionalProperties":false,
             "required":["schema_id","schema_version","intent","completion","effect","delivery","exit_code","operation","source","durability","next_actions","result"],

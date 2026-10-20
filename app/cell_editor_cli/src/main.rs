@@ -12,7 +12,7 @@ fn main() -> std::process::ExitCode {
     // Keep parse failures machine-readable when JSON output was requested, even
     // if another argument is invalid. This scan does not execute any command.
     let json_requested = arguments.iter().any(|arg| arg == "--json");
-    let agent_requested = arguments.iter().any(|arg| arg == "--agent");
+    let agent_requested = args::requests_agent_output(&arguments);
     let mut agent_output = agent_requested;
     let mut agent_intent = cell_editor::automation::agent_protocol::AgentIntent::Unknown;
     // This owner must outlive stdout/stderr, including output failure paths.
@@ -20,7 +20,7 @@ fn main() -> std::process::ExitCode {
     let mut recipe_execution: Option<cell_editor_cli::recipe::RecipeExecution> = None;
     let (outcome, json_output, compact_output) = match args::parse(arguments) {
         Ok(args) => {
-            agent_output = args.agent || args.command == args::Command::AgentContract;
+            agent_output = args.agent || args.command.is_agent();
             agent_intent = output::agent_intent(&args.command);
             let json_output = args.json;
             let compact_output = args.command == args::Command::Batch;

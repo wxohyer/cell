@@ -82,6 +82,14 @@ the 24-logical-pixel top/left rulers, while Preview uses the whole canvas. Fixed
 retain their additional viewing margin. A canvas fully occupied by rulers cannot fit;
 a small positive fit may be below 10%. Explicit
 zoom persists through subsequent layout and resize; only an explicit fit changes it.
+Grid lines and ruler ticks use the exact content scale, including fits below 0.1%,
+with adaptive world-space steps that keep their screen spacing readable.
+Long or negative ruler values stay on one line, fitting the fixed gutter with a
+shared 9px glyph raster LOD instead of wrapping their digits.
+Relative Zoom Out below 10% retains the current fit as its lower bound instead of enlarging it.
+Design ruler overlays exclude author hit targets and pinch anchors; wheel navigation
+still pans the canvas. A captured author drag is retired if its canvas bounds move or
+resize, so release cannot commit a Draft expressed in an old screen coordinate frame.
 All these choices are per-document view state and do not enter author serialization,
 revision, save format or history.
 

@@ -1,6 +1,8 @@
 # Cell Editor CLI 分阶段实施计划
 
 版本：V2，2026-10-19；C4b/C4c 推进于 2026-10-20。状态：**用户已批准分阶段实现；C1/C2/C3 已完成（C2 限最小 D1–D3，C3 限本轮 macOS 独立只读验收）；C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价、五视图Inspector重开与受控正常退出范围（提交f75fe4ba）；C5a已完成本轮macOS Saved/D5/GUI交付范围，记录与代码同批独立提交（实际提交e3556a20）；C5b本轮macOS有界接入及Busy修后交付/GUI退出/镜像/正式冷开验收完成，代码与本轮验收记录纳入同一个独立提交**。
+C5b已提交f45a2ad9，C5c已提交858c093d，C6已提交7aafe089；C7本轮macOS限定交付/Native/GUI范围已验收，
+代码与文档同一独立阶段提交交付，跨平台/公证/SDK等未验项见[C7矩阵](cell-editor-cli-c7-acceptance.md)。
 共用边界见[架构基线](../architecture/cell-editor-cli.md)；新源码与独立 package 的实施调整
 以本计划为准，逐阶段实际结果见[实施记录](cell-editor-cli-progress.md)。
 基线 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`；实施开始时重新确认 Git 状态与源码差异。
@@ -263,6 +265,8 @@ inspect、verify、准备、执行、GPU/听觉分别验收；无窗口结果不
 
 ## 9. C7：CLI 发行与平台验收
 
+当前C7已按真实窗口核macOS最终安装包、受影响Native和final payload managed update；旧a47 OS14/Recipe不回填新2244，见[发行合同](cell-editor-cli-distribution.md)、[C7记录](cell-editor-cli-c7-evidence.md)与[矩阵](cell-editor-cli-c7-acceptance.md)。G0/G1最终installed GUI同Run物理click/Pause/Resume/Stop、作者query/status/20文件纯度及原Popen退出0已核，本轮macOS限定范围完成。代码与记录按同一C7独立阶段提交交付；X1/X2/Developer ID公证/Native Pending Cancel/OIDN SDK/完整RSS未验，进入后续milestone，不据此改写C4–C6历史窗口。
+
 - macOS 安装/打包独立 CLI 和所需 helper；从安装位置启动，不依赖源码目录。
   不顺带重新发布 GUI/Cell 产品；若兼容依赖带来必要文件，要在 CLI 清单明确记录。
 - 按实际部署需求建立 Linux/Windows 构建与运行门；IPC 缺失单独报告，不改成未经设计的 TCP。
@@ -330,6 +334,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1/C2/C3/C4a/C4b/C4c/C5a/C5b/C5c与C6已完成各自记录范围；C7仍按独立实际门禁推进；
+C1/C2/C3/C4a/C4b/C4c/C5a/C5b/C5c/C6与C7已完成各自记录的本轮范围；未验平台/SDK等后续项按C7矩阵单列；
 “已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
 完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

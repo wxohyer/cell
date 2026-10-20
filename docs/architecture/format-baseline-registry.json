@@ -1433,6 +1433,20 @@
         "three_d/src/bounded_json.rs"
       ],
       "decode_policy": "domain_neutral_ordered_raw_source_descriptor; strict_current_schema_no_paths_editor_or_execution_authority; shared_preallocation_duplicate_key_depth_string_item_parts_JSON_gate; source128MiB_part16MiB_parts128_descriptor64KiB_supported_bounds_can_only_tighten; exact_order_lengths_each_decoded_SHA256_and_whole_source_SHA256_before_domain_decode; caller_charges_retained_parts_plus_assembly_and_decoder_total_CPU"
+    },
+    {
+      "schema_id": "cell.editor_cli_deployment",
+      "schema_version": 1,
+      "owner": "scripts/package_cell_editor_cli.py",
+      "type": null,
+      "version_field": "schema_version",
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "producer_function": "publish_install",
+      "codec_sources": [
+        "scripts/package_cell_editor_cli.py"
+      ],
+      "decode_policy": "fixed_filename_cell-editor-cli-deployment.json_managed_by_cell.package_cell_editor_cli_exact_int1_top_and_helper_policy; bounded128KiB_actual_UTF8_JSON_object_duplicate_all_depth_nonfinite_malformed_rejected; descriptive_unknown_top_fields_not_globally_closed; finite_fixed_root_bin_Helper_or_libexec_tree_exact_two_code_files_sha256_bytes_mode_nonsetid_no_symlink; compiled_helper_pin_is_authority_not_manifest; OS_platform_signature_and_build_provenance_subset_validated_before_managed_update"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2038,6 +2052,17 @@
       "owner": "app/cell_editor_cli/src/lib.rs",
       "format": "cell.automation_request",
       "policy": "feature_gated_runtime_request_producer; decode_runtime_input uses json! to wrap strict named run/debug/UI or explicit execution grant/revoke bodies then calls original decode_request_value/decode_value. Plain Runtime/FunctionPackageExecution reject expected_context/Checked and retain original leases; unique headless_graph_trial requires explicit --session and whole Checked context/strict7selection. Raw/batch use same closed feature-gated facade, no additional schema/serializer call, source refresh or implicit execution grant."
+    },
+    {
+      "owner": "scripts/package_cell_editor_cli.py",
+      "format": "cell.editor_cli_deployment",
+      "policy": "manual_Python_codec_review_not_Rust_Serde_freecall_inventory; read_deployment_manifest_bounded_strict_json_then_validate_install; publish_install_json.dumps_manifest_only; build_artifacts_Cargo_metadata_is_distinct_trusted_tool_JSON; transient_lock_owner.json_pid_output_not_author_or_execution_protocol",
+      "python_readers": [
+        "read_deployment_manifest",
+        "validate_install"
+      ],
+      "python_writer": "publish_install",
+      "version_source_check": "explicit_top_level_producer_AST_exact_single_schema_version_int1_literal_only_no_dataflow_or_automatic_Python_format_discovery"
     }
   ],
   "serialization_boundary_audit": [

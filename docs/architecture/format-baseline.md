@@ -17,6 +17,13 @@ Program、Library、UI、Scene、Prefab 使用重置后的版本 1 和当前完�
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
 
+C7 新增 Python 部署 manifest 的固定角色登记：逻辑 ID 为 `cell.editor_cli_deployment`，
+规范文件仍只有真实 managed_by/schema_version，没有 schema_id wire 字段。明确 `.py` owner
+与指定 `producer_function` 由 AST 核对真实 dict 的确切整数版本字面量；不扫描发现其它 Python
+格式，不证明赋值后的数据流。Python reader/writer 作为 manual codec review，不计入 Rust Serde
+free-call inventory，读写拒绝和实际 OS 发布仍由独立执行证据负责。合同见
+[CLI 部署](../development/cell-editor-cli-distribution.md#部署-manifest-的实际格式边界)。
+
 序列化 inventory 只排除能证明为 test-only 的具体 Rust item/module，不在首次
 `cfg(test)` 处截断文件。测试子模块声明、static 和 inline module 后的生产代码仍受审计；
 字符串、注释与生命周期不会改变 item 边界，offset 与换行保持原样。
@@ -176,3 +183,9 @@ profile/entry/原模块及包摘要/不透明来源逐字节绑定。共享协�
 Control 与候选每帧 64 KiB；typed/buffer 使用显式有界 chunk，稀疏 slot 身份不重编号。
 status1 独立 kind 保留完整原 Wire，Business 仍须由父层按原合同裁决。详情见
 [Native 进程监督 C1](../../blueprint_function_wasm/docs/native-process-c1.md)。协议与故障监督已由中心验证，范围见模块验收记录；不代表 App 产品或 OS 沙箱已验收。
+
+
+C7最终2244包已沿实际安装/Native诊断正负例核对同一登记，现有87family/89Rust headers
+和checker不变。旧a47 OS14与最终新payload update分窗记录，格式/纯测试不冒充GUI或
+跨平台验收。本次发行证据文案是build/runtime_end之后的10MD增量，不改变已构建的
+registry或产品source_inputs_sha256；详见[发行矩阵](../development/cell-editor-cli-c7-acceptance.md)。

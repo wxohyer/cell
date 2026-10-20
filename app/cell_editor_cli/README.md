@@ -38,7 +38,12 @@ C6可选runtime复用原Run/Debug/UI、函数批准及共享作者准备工厂�
 [C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)。最终7d3候选诊断exact回归与
 新GUI同Run物理click/Pause/Resume/Stop、作者查询/20文件纯度及原Popen退出0已核；旧四profile
 矩阵保原窗口，不据此称新binary重跑整组。Native CancelStart未发送、实际取消kill等限制保留。
-代码与验收记录按同一C6独立阶段提交交付，C7发行/安装内容另行整合。
+代码与验收记录按同一C6独立阶段提交交付。
+C6实际提交为7aafe089。
+C7最终author/runtime-render安装、迁移、无Cargo PATH、源码受限保存冷开、helper正负例、
+final payload update与installed GUI同Run交互均已验收，见[发行合同](../../docs/development/cell-editor-cli-distribution.md)
+及[C7记录](../../docs/development/cell-editor-cli-c7-evidence.md)。本轮只收口macOS限定范围；
+未验平台/公证/SDK/Native Pending Cancel/RSS等后续项保持，代码与记录按同一独立阶段提交交付。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -318,8 +323,9 @@ asset_count/bytes/sha256/creates_execution_approval:false，结果分开 export 
 同不可变Port读的Busy窄修复用原retry_immutable_session_read，最多九次并保原取消、
 project/PR/cursor/asset/pin/role/max_bytes；非Busy立即返回，不重新whole-export/refreeze，
 不重试写入。worker用同一SourceLease预检，poststage/final-install保原candidate策略不变。
-对应memory-first-authoring exact1已通过，旧两个GUI FailedBusy仍保留，新候选实际GUI
-导出尚待，不能把单元回归当实际成功。
+对应memory-first-authoring exact1已通过；该测试时新候选实际GUI导出尚待，旧两个
+FailedBusy仍保留。后续C5b已核Author/Saved各一次完整交付、正常退出与正式cold补后态并
+提交f45a2ad9，不能把单元回归或旧FailedBusy改写为当时实际成功。
 
 独立本地有两个窄例外，均不是原 Checked 写请求的降级路径：
 
@@ -389,6 +395,10 @@ error 的 gpu_unsettled/denoise_unsettled/retained_denoise_known_peak_bytes 来�
 不是新 Pending 或重放许可。≤512MiB 已知 layout 子集不等于完整 loader/RSS/driver/
 lifetime 预算，原 Missing 继续保留。CLI 的新 default 空 feature 也没有关闭既有 Editor
 默认作者/GUI 传递依赖，不代表后续发布 profile 已收口。
+
+## 独立 CLI 发行（C7 本轮macOS限定范围完成）
+
+`scripts/package_cell_editor_cli.py` 负责固定 bin/helper 目录、helper-first 编译 pin 与 managed 更新。默认作者与可选 runtime/pathtrace/oidn 以实际 Cargo feature 声明为准；deployment manifest 不授执行。最终2244两包、受影响Native、final payload managed update与G0/G1 installed GUI闭环已核；旧a47 OS14/Recipe保原窗口。X1/X2、Developer ID公证、Native Pending Cancel/OIDN SDK/完整RSS未验，代码与记录按同一独立阶段提交交付，见[发行合同](../../docs/development/cell-editor-cli-distribution.md)、[C7 记录](../../docs/development/cell-editor-cli-c7-evidence.md)与[验收矩阵](../../docs/development/cell-editor-cli-c7-acceptance.md)。
 
 ## 原运行控制与无窗口试跑（C6）
 

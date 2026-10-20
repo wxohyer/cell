@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Check the current Cell envelope registry against its Rust owners and generated inventory.
+"""Check the current Cell envelope registry against its declared owners and generated Rust inventory.
 
-This checks declarations, required headers, validators/constants, and coverage. The Rust codec
+This checks declarations, required headers, validators/constants, and coverage. Explicit Python
+fixed-role owners have a narrow producer-literal check, not general Python discovery. The Rust codec
 regressions prove rejection/roundtrip behavior; source inspection alone is not runtime evidence.
 """
 from __future__ import annotations
 import argparse
+import ast
 import json
 import re
 import subprocess
@@ -346,6 +348,40 @@ def constant_version_matches(source, name, version, constant_type='u32'):
         r'\bconst\s+' + re.escape(name) + r'\s*:\s*' + constant_type
         + r'\s*=\s*' + re.escape(str(version)) + r'\s*;', source) is not None)
 
+def python_producer_version_matches(source, producer, field, version):
+    """Check one declared top-level Python producer's literal, not data flow or discovery."""
+    if not isinstance(producer, str) or not producer:
+        return False
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    functions = [node for node in module.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == producer]
+    if len(functions) != 1:
+        return False
+    values = []
+
+    class ProducerLiterals(ast.NodeVisitor):
+        # A nested scope is a different producer, even when it has the same spelling.
+        def visit_FunctionDef(self, node): pass
+        def visit_AsyncFunctionDef(self, node): pass
+        def visit_ClassDef(self, node): pass
+        def visit_Lambda(self, node): pass
+
+        def visit_Dict(self, node):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and type(key.value) is str and key.value == field:
+                    values.append(value)
+            self.generic_visit(node)
+
+    visitor = ProducerLiterals()
+    for statement in functions[0].body:
+        visitor.visit(statement)
+    return (len(values) == 1 and isinstance(values[0], ast.Constant)
+            and type(values[0].value) is int and values[0].value == version)
+
+
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
@@ -397,7 +433,14 @@ def check(root=ROOT, registry_path=REGISTRY):
                     f'{key}: actual version constant {const} drift')
         else:
             require(row.get('version_literal') == version, f'{key}: missing version source')
-            require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
+            if path.suffix == '.py':
+                require(typ is None and row.get('identity_mode') == 'fixed_role',
+                        f'{key}: Python literal check only supports an explicit fixed-role file')
+                require(python_producer_version_matches(source, row.get('producer_function'),
+                                                       row['version_field'], version),
+                        f'{key}: actual Python producer integer version literal missing')
+            else:
+                require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
         for related in row.get('related_types', []):
             body = headers(root / related['owner']).get(related['type'])
             require(body is not None, f'{key}: missing related codec header {related}')
@@ -574,6 +617,33 @@ def header_inventory_self_test():
             raise AssertionError(f'explicit schema field check failed: {body}')
     print(f'Header inventory checks passed: {len(cases)} envelope/DTO/production cases and {len(fields)} explicit-field cases.')
 
+def python_producer_self_test():
+    cases = [
+        ('single quotes', "def publish_install():\n    manifest = {'schema_version': 1}\n", True),
+        ('double quotes', 'def publish_install():\n    return {"schema_version": 1}\n', True),
+        ('actual expansion', "def publish_install():\n    manifest = {**build, 'schema_version': 1, 'managed_by': MANAGER}\n", True),
+        ('wrong integer', "def publish_install():\n    return {'schema_version': 2}\n", False),
+        ('boolean', "def publish_install():\n    return {'schema_version': True}\n", False),
+        ('float', "def publish_install():\n    return {'schema_version': 1.0}\n", False),
+        ('exponent', "def publish_install():\n    return {'schema_version': 1e0}\n", False),
+        ('string', "def publish_install():\n    return {'schema_version': '1'}\n", False),
+        ('name', "def publish_install():\n    return {'schema_version': VERSION}\n", False),
+        ('comment only', "def publish_install():\n    # {'schema_version': 1}\n    pass\n", False),
+        ('string only', 'def publish_install():\n    return "schema_version: 1"\n', False),
+        ('other function', "def other():\n    return {'schema_version': 1}\ndef publish_install():\n    pass\n", False),
+        ('nested function', "def publish_install():\n    def other():\n        return {'schema_version': 1}\n", False),
+        ('nested class', "def publish_install():\n    class Other:\n        manifest = {'schema_version': 1}\n", False),
+        ('duplicate literal', "def publish_install():\n    return {'schema_version': 2, 'schema_version': 1}\n", False),
+        ('different field', "def publish_install():\n    return {'version': 1}\n", False),
+        ('duplicate producer', "def publish_install():\n    return {'schema_version': 1}\ndef publish_install():\n    pass\n", False),
+        ('malformed', 'def publish_install(:', False),
+    ]
+    for label, source, expected in cases:
+        if python_producer_version_matches(source, 'publish_install', 'schema_version', 1) != expected:
+            raise AssertionError(f'Python fixed-role producer literal check failed: {label}')
+    print(f'Python fixed-role producer checks passed: {len(cases)} literal/scope/malformed cases; no data-flow claim.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()
     errors,count,types=check()
@@ -582,6 +652,7 @@ def main():
     if args.self_test:
         source_filter_self_test()
         header_inventory_self_test()
+        python_producer_self_test()
         negative_checks()
     print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; schema identity, current version and automation inventory agree.')
     return 0

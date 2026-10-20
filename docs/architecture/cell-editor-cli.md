@@ -534,6 +534,8 @@ capabilities 分别说明 supported、authorized、available 与原因。UI/Scen
 - 本轮不扩展公网协作服务、远程部署、通用脚本语言、任意 Shell、整批作者事务或全 GUI 无窗口模拟。
   后续 WebMCP 使用同一共用层，具体接入按其独立计划评审。
 
+C7 部署层只负责原 CLI/helper 字节、固定相对路径、编译 pin 和安装事务，不能成为 Project/Run/函数 grant 的权威。实际 managed_by/schema_version manifest 及 Python/Rust 自动格式覆盖范围见[发行合同](../development/cell-editor-cli-distribution.md)；最终macOS两包/受影响Native、final payload managed update与G0/G1 installed GUI同Run闭环已验收；旧OS14/Recipe不回填新包，X1/X2/公证/SDK/Native Pending Cancel/RSS等后续限制保留，见[C7记录](../development/cell-editor-cli-c7-evidence.md)。本次仅build-after prose，不改原source receipt或父阶段完成事实。
+
 ## 8. 完成判据
 
 两种模式必须用真实项目完成同一套领域操作、Diff、身份、错误、Undo/Redo、保存与新进程重开。

@@ -41,7 +41,14 @@ C6本轮macOS原运行控制、无窗口四profile/Trial/UI/Debug及有界诊断
 [C6记录](docs/development/cell-editor-cli-c6-evidence.md)。最终7d3诊断候选已构建并经真实VM
 exact回归与新GUI同Run物理click、Pause/Resume/Stop、作者/文件纯度及正常退出验证。
 旧候选四profile矩阵独立保留；Native CancelStart未观察sequence、未发送，实际取消kill、
-GPU呈现/听觉与私有debug不扩称通过。代码与记录按同一C6独立阶段提交交付；C7另行验收。
+GPU呈现/听觉与私有debug不扩称通过。代码与记录按同一C6独立阶段提交交付。
+C6实际提交为 `7aafe089412b1ecc9e1c8042e733afc2cfce2d51`。
+C7本轮macOS限定交付范围已验收：最终安装包、受影响Native/helper三typed负例与成功、
+final payload managed update及installed GUI attach/同Run交互闭环均已核，见
+[发行合同](docs/development/cell-editor-cli-distribution.md)、[C7记录](docs/development/cell-editor-cli-c7-evidence.md)
+和[矩阵](docs/development/cell-editor-cli-c7-acceptance.md)。旧OS14/Recipe与最终2244包分窗保留；
+Linux/Windows、Developer ID公证、实际OIDN SDK、Native Pending Cancel和完整RSS未验。
+代码与本轮验收文档按同一C7独立阶段提交交付，不宣称全平台通过。
 
 运行 EUI 验证程序：
 

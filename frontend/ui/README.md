@@ -82,6 +82,10 @@ the 24-logical-pixel top/left rulers, while Preview uses the whole canvas. Fixed
 retain their additional viewing margin. A canvas fully occupied by rulers cannot fit;
 a small positive fit may be below 10%. Explicit
 zoom persists through subsequent layout and resize; only an explicit fit changes it.
+Initial Design placement reserves the rulers. Design/Preview transitions add/remove
+their fixed 24px offset exactly once, preserving zoom and pan relative to the visible
+client; repeated activation of the same mode does not accumulate offsets. A transition
+retires the previous author drag even if both mode changes occur before the next frame.
 Grid lines and ruler ticks use the exact content scale, including fits below 0.1%,
 with adaptive world-space steps that keep their screen spacing readable.
 Long or negative ruler values stay on one line, fitting the fixed gutter with a

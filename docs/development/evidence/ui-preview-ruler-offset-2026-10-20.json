@@ -1,0 +1,164 @@
+{
+  "date": "2026-10-20",
+  "recorded_utc": "2026-10-20T11:43:19.836471+00:00",
+  "baseline": "ce7c8c536a0ea5dd2ebf76bc400897869f7794ca",
+  "scope": "Design/Preview view offset compensation for ruler occupancy",
+  "change": [
+    "Default Design pan reserves 24 logical px on both axes",
+    "Actual mode transitions add new ruler offset minus old ruler offset without multiplying zoom",
+    "Repeated same mode does not add offsets; existing zoom and relative user pan are preserved",
+    "Real mode transition increments interaction generation to retire a previous author Draft even after an immediate round trip",
+    "Fit and mode switch use the same ruler offset helper"
+  ],
+  "before": {
+    "cpu": "Mode-relative offset and Preview-fit-to-Design regressions failed; immediate round-trip stale drag regression also failed",
+    "native": "Actual previous app Preview -> Fit -> Design reproduced clipped first line; native-before.png"
+  },
+  "validation": {
+    "frontend": "180 passed; 0 failed; 1 existing ignored",
+    "mode_matrix": "0.1x/1x/2x, 20 round trips each, repeated same-mode activation, immutable author pointer/revision/geometry, inertia cancelled",
+    "wasm": "ui_editor_frontend --locked --target wasm32-unknown-unknown passed",
+    "native": "Actual Debug app: initial Design, Preview -> Fit -> Design, five 100% round trips, three 50% round trips, repeated Design activation",
+    "native_100_pixel_comparison": {
+      "image_size": [
+        2880,
+        1800
+      ],
+      "canvas_roi_physical": [
+        625,
+        126,
+        2270,
+        1188
+      ],
+      "changed_pixels": 0,
+      "bbox": null
+    },
+    "native_50_pixel_comparison": {
+      "canvas_roi_physical": [
+        625,
+        126,
+        2270,
+        1188
+      ],
+      "changed_pixels": 0,
+      "bbox": null
+    },
+    "project_files_unchanged": 28,
+    "format_docs_diff": "affected Rust fmt, 829 Markdown check and diff --check passed"
+  },
+  "native_provenance": {
+    "app": "/Volumes/App/codex/cell-preview-offset-2026-10-20/apps/Cell Editor.app",
+    "engine_sha256": "ab6e850416aa93f992344aa50c2aaf688cdb912522ae4f473608290b0f40a693",
+    "source_head": "ce7c8c536a0ea5dd2ebf76bc400897869f7794ca",
+    "profile": "debug",
+    "source_sha256": {
+      "frontend/ui/src/author_view.rs": "60daf808286757e13c57f4dc68927867f7082b8c39cd289fe1b16291ce5cf219",
+      "frontend/ui/README.md": "a4f379ef9b26da6bac48f1a46feac35643e96bab137b06b54c041f04150e96b5"
+    },
+    "project": "/Volumes/App/codex/cell-preview-offset-2026-10-20/PreviewQA.cell",
+    "access": "read-only",
+    "signature_deep_strict": true
+  },
+  "previous_native_provenance": {
+    "app": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/apps/Cell Editor.app",
+    "engine_sha256": "65bf9c9427aa1d61b01f3b8174dbff7d38274e2a5f56c7753bb3bf0da47cbd90",
+    "source_head": "f23475c4df1a2fd2532f5db603238d11dd6aa2ba",
+    "profile": "debug",
+    "source_sha256": {
+      "frontend/ui/src/author_view.rs": "07ae7a9d06c4a83ca5c8bc12dda7aa2021516ea32be0e5b2e21d34b277e679d9",
+      "frontend/ui/README.md": "0173e3b4313c07499d8a1a99c664e606cd627abefc96e96f7471e7a5d57380a5"
+    },
+    "project": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/CanvasQA.cell",
+    "access": "read-only",
+    "signature_deep_strict": true
+  },
+  "independent_review": "Read-only review found no blocker; checked screen-logical-pixel offset, same-mode idempotence, drag generation and existing clipboard/focus gates. Reviewer did not operate GUI or independently rerun tests.",
+  "limitations": [
+    "Pixel comparison is for the fixed physical canvas ROI in these snapshots; not a universal GPU or performance claim",
+    "An optional final view-reset action timed out after the completed 50% evidence was saved; subsequent fresh AX recheck succeeded. Saved after-frame and pixel comparisons are complete.",
+    "No actual Web browser interaction; wasm compilation passed. Author changes were not performed in the read-only Native QA."
+  ],
+  "raw_artifact_root": "/Volumes/App/codex/cell-preview-offset-2026-10-20",
+  "source_sha256": {
+    "frontend/ui/src/author_view.rs": "60daf808286757e13c57f4dc68927867f7082b8c39cd289fe1b16291ce5cf219",
+    "frontend/ui/README.md": "a4f379ef9b26da6bac48f1a46feac35643e96bab137b06b54c041f04150e96b5"
+  },
+  "artifacts": {
+    "before.log": {
+      "bytes": 14506,
+      "sha256": "cbfee00f94074d892dc6b8e7fe7f3efcd428f6bed19be4b01c8e8df970844b23"
+    },
+    "drag-before.log": {
+      "bytes": 11401,
+      "sha256": "24ac57fc335ff8f9bd8a9d001c77a5f455eebfdb56f1a085628300a6f94f8230"
+    },
+    "after.log": {
+      "bytes": 29805,
+      "sha256": "35ae0d46dd186eb561720b2d1fd9a3979406f2faaa09adc38fd87814277aa159"
+    },
+    "wasm-check.log": {
+      "bytes": 12434,
+      "sha256": "f9b34b72e1ced93d7e421149b1765a3e0554c073f9e07cdb7e21492a78d15b6f"
+    },
+    "native-build.log": {
+      "bytes": 17899,
+      "sha256": "7167e7e03ae24c592d0ce27077f6e4909c9f8968c3178d571572e0cef35e9229"
+    },
+    "native-provenance.json": {
+      "bytes": 623,
+      "sha256": "2de573d55830a30b500d9663bbc682afa111f0c44e850a3f9ca21cd03f3b0f09"
+    },
+    "native-before.png": {
+      "bytes": 596457,
+      "sha256": "475ef8186259e00f618b9d8fae8b8525cca8ec440caf439eafca9ef3bf3f9bae"
+    },
+    "native-before.ax.txt": {
+      "bytes": 6165,
+      "sha256": "ee6ae5721a7cbde6ca4e11c4c8cf667cebae973510101c4779edff7198d27ac2"
+    },
+    "native-initial-design.png": {
+      "bytes": 576258,
+      "sha256": "73f76bc9281d345e0ff1a09e325fef132e11eb42216263b0183166ac0994e604"
+    },
+    "native-preview-fit.png": {
+      "bytes": 417750,
+      "sha256": "2f6fce85a9d4bfbff49e8d1c24199346c7d763c9c1d785efb04c1b6b140eb5d4"
+    },
+    "native-after.png": {
+      "bytes": 576091,
+      "sha256": "ef27bed529b977e15db0702d7939c47a97ad3af7ef1e8e2d5094e4ff44a4e16d"
+    },
+    "native-after.ax.txt": {
+      "bytes": 5643,
+      "sha256": "1233e47bb0f3fbc52c16cc6041ac3cea85b865883322e431a2df945b765ff675"
+    },
+    "native-after-five-round-trips.png": {
+      "bytes": 576104,
+      "sha256": "83e7d9245a455519fadd2c5921b0a9d0d259576190da2f38e4c979ad9fd42af9"
+    },
+    "native-after-five-round-trips.ax.txt": {
+      "bytes": 5643,
+      "sha256": "1233e47bb0f3fbc52c16cc6041ac3cea85b865883322e431a2df945b765ff675"
+    },
+    "native-50-before.png": {
+      "bytes": 505249,
+      "sha256": "d3c48eb3ca2ff3ec056b2b8c9ab3b80a70b191eaf74c51c0b75b27c4a652241f"
+    },
+    "native-50-after.png": {
+      "bytes": 505051,
+      "sha256": "a448b6384b5ac33059f7ffd2529dc2a10f98f9e8c4ca4e655f93a2e136917e64"
+    },
+    "native-50-after.ax.txt": {
+      "bytes": 5718,
+      "sha256": "7304ca9ca46df1c621805839a0d543413a1bd6b514a3f1b567997ba99640860d"
+    },
+    "round-trip-pixels.json": {
+      "bytes": 153,
+      "sha256": "7657709f773752969918566f85fb0f97dbc592de9772f64d37aa1aff33758350"
+    },
+    "round-trip-50-pixels.json": {
+      "bytes": 111,
+      "sha256": "11d5b546c0b1dce11f64734367c8fba4f52c8e7e3ab6f69301e5becbaf61b0d7"
+    }
+  }
+}

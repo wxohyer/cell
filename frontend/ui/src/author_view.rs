@@ -409,7 +409,7 @@ impl UiAuthorViews {
                 theme_signature: format!("{:?}", eui::Theme::default()),
                 viewport: Vec2::new(800., 600.),
                 canvas_size_mode: UiCanvasSizeMode::Fullscreen,
-                pan: Vec2::ZERO,
+                pan: canvas_ruler_offset(UiAuthorMode::Design),
                 pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
                 canvas_interaction_generation: 0,
@@ -562,11 +562,7 @@ impl UiAuthorViews {
         let mut state = self.state.borrow_mut();
         // Rulers cover the top and left of the design canvas. Fit and center
         // inside the remaining client area, using the same local pan as render.
-        let inset = if state.mode == UiAuthorMode::Design {
-            Vec2::new(CANVAS_RULER_SIZE, CANVAS_RULER_SIZE)
-        } else {
-            Vec2::ZERO
-        };
+        let inset = canvas_ruler_offset(state.mode);
         let available =
             Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
         if available.x <= 0.
@@ -1456,6 +1452,13 @@ struct AuthorView {
 
 const CANVAS_RULER_SIZE: f32 = 24.0;
 
+fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
+    match mode {
+        UiAuthorMode::Design => Vec2::splat(CANVAS_RULER_SIZE),
+        UiAuthorMode::Preview => Vec2::ZERO,
+    }
+}
+
 fn canvas_content_contains(bounds: Rect, point: Vec2) -> bool {
     point.x >= bounds.min.x + CANVAS_RULER_SIZE
         && point.y >= bounds.min.y + CANVAS_RULER_SIZE
@@ -1587,7 +1590,7 @@ impl AuthorView {
     fn activate_toolbar(s: &mut State, index: usize) {
         match index {
             0 => {
-                s.mode = UiAuthorMode::Design;
+                set_view_mode(s, UiAuthorMode::Design);
                 s.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
@@ -1595,7 +1598,7 @@ impl AuthorView {
                 }
             }
             1 => {
-                s.mode = UiAuthorMode::Preview;
+                set_view_mode(s, UiAuthorMode::Preview);
                 s.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
             }
@@ -2023,6 +2026,14 @@ fn translated_slot(mut slot: StoredSlot, delta: Vec2) -> StoredSlot {
     }
     slot
 }
+fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
+    if state.mode != mode {
+        state.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
+        state.mode = mode;
+        state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
+    }
+}
+
 fn set_view_zoom(state: &mut State, zoom: f32) {
     state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
     let center = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) * 0.5;
@@ -4577,6 +4588,81 @@ mod tests {
         assert_eq!(views.state.borrow().selected, Some(id));
     }
     #[test]
+    fn preview_mode_switch_preserves_mode_relative_view_offset() {
+        for zoom in [0.1, 1., 2.] {
+            let (views, mut scene, _) = canvas_fixture();
+            scene.update(Vec2::new(600., 400.), Default::default());
+            assert!(views.set_zoom_factor(zoom));
+            scene.update(
+                Vec2::new(600., 400.),
+                UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: Vec2::new(300., 200.),
+                        ..Default::default()
+                    }),
+                    scroll_delta: Vec2::new(-18., 12.),
+                    ..Default::default()
+                },
+            );
+            let (bounds, design_pan, scale) = views.preview_canvas_transform();
+            let geometry = views.geometry_generation();
+            let original = views.state.borrow().document.clone().unwrap();
+            for _ in 0..20 {
+                views.activate_titlebar_mode(UiAuthorMode::Preview);
+                let (_, pan, current_scale) = views.preview_canvas_transform();
+                assert!((pan - (design_pan - Vec2::splat(24.))).length() < 0.0001);
+                assert_eq!(current_scale, scale);
+                views.activate_titlebar_mode(UiAuthorMode::Preview);
+                assert_eq!(views.preview_canvas_transform().1, pan);
+                views.activate_titlebar_mode(UiAuthorMode::Design);
+                let (current_bounds, pan, current_scale) = views.preview_canvas_transform();
+                assert_eq!(current_bounds, bounds);
+                assert!((pan - design_pan).length() < 0.0001);
+                assert_eq!(current_scale, scale);
+                views.activate_titlebar_mode(UiAuthorMode::Design);
+                assert_eq!(views.preview_canvas_transform().1, pan);
+            }
+            assert!(!views.pan_inertia_active());
+            assert_eq!(views.geometry_generation(), geometry);
+            assert_eq!(views.state.borrow().revision, 7);
+            assert!(Arc::ptr_eq(
+                &original,
+                views.state.borrow().document.as_ref().unwrap()
+            ));
+            assert!(views.drain_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn preview_fit_returns_to_design_below_the_rulers() {
+        let views = UiAuthorViews::new();
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        scene.update(Vec2::new(600., 400.), Default::default());
+        assert_eq!(views.preview_canvas_transform().1, Vec2::splat(24.));
+        views.activate_titlebar_mode(UiAuthorMode::Preview);
+        assert!(views.fit_canvas());
+        assert_eq!(views.preview_canvas_transform().1, Vec2::ZERO);
+        assert_eq!(views.zoom_factor(), 1.);
+        views.activate_titlebar_mode(UiAuthorMode::Design);
+        assert_eq!(views.preview_canvas_transform().1, Vec2::splat(24.));
+        assert_eq!(views.zoom_factor(), 1.);
+    }
+
+    #[test]
+    fn preview_mode_round_trip_cancels_the_previous_author_drag() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        views.drain_actions();
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
+        views.activate_titlebar_mode(UiAuthorMode::Preview);
+        views.activate_titlebar_mode(UiAuthorMode::Design);
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
+        assert!(views.drain_actions().is_empty());
+        assert_eq!(views.state.borrow().revision, 7);
+    }
+
+    #[test]
     fn titlebar_mode_is_document_local_and_preserves_author_state() {
         let (first, _, _) = canvas_fixture();
         let (second, _, _) = canvas_fixture();
@@ -4774,7 +4860,7 @@ mod tests {
                 state.preview.as_ref().unwrap().scene().root().bounds(),
                 Rect::from_min_max(Vec2::ZERO, size)
             );
-            assert_eq!(state.pan, Vec2::ZERO);
+            assert_eq!(state.pan, Vec2::splat(24.));
             assert_eq!(state.zoom, 1.);
         }
         assert!(views.set_zoom_factor(2.));

@@ -908,6 +908,14 @@ fn export_saved_scene_animator_qa_project_from_formal_commands() {
     connect(&mut app, later_a, "then", later_b, "exec");
     connect(&mut app, read, &output, later_a, "value");
     connect(&mut app, other, &output, later_b, "value");
+    // Keep the optional real-project handoff suitable for cold Scene/Model/
+    // Prefab navigation as well. The extra asset uses the same formal Command;
+    // no serialized fixture body is manufactured for window acceptance.
+    let prefab = create_asset(&mut app, ProjectAssetTemplate::Prefab);
+    open(&mut app, asset);
+    app.set_spatial_author_surface(SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
     let outcome = app.project_controller.save_project();
     settle(&mut app, Some(outcome));
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -927,11 +935,21 @@ fn export_saved_scene_animator_qa_project_from_formal_commands() {
     let scene = scene_body(&app, asset);
     let attachment = scene.attachment.as_ref().unwrap();
     let definition = attachment.inline_definition().unwrap();
+    let model = app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .values()
+        .find(|record| record.kind == db::AssetKind::Model)
+        .unwrap()
+        .id;
     let source = temporary.path().join("blueprint.cell");
     let session = app.project_controller.application_run_source().unwrap().0;
     let mut receipt = serde_json::json!({
         "source_directory":source,"destination":destination,"project":author.project,
         "project_revision":author.project_revision,"scene_asset":asset,
+        "model_asset":model,"prefab_asset":prefab,
         "document_revision":author.document.revision,"saved_revision":author.saved_revision,
         "author_sha256":format!("{:x}",Sha256::digest(author.document.bytes.as_slice())),
         "author_cursor":session.author_cursor().unwrap(),"history":session.history_state().unwrap(),
@@ -941,6 +959,7 @@ fn export_saved_scene_animator_qa_project_from_formal_commands() {
         "animators":scene.components.values().filter(|component| matches!(component.kind,cell_3d::document::SceneComponentKind::Animator{..})).collect::<Vec<_>>(),
         "recipe":[
             "正式创建 Project、Scene；scene_import_glb 导入 fixtures/four-stroke-engine.glb，并选择导入 Model/Animation",
+            "正式Project Command创建额外Prefab作为冷导航验收目标，切回Scene Logic后统一Save；导出发生在原writer正常退休之后",
             "Scene Command 创建 Animator A/B，分别平移 x=-1.25/+1.25；各添加引用同一 Model 的 MeshRenderer 与引用同一 Clip 的 Animator",
             "Scene Command 创建主相机；Project Command 将 Scene 设为 main；切到 Scene Logic 并 ensure scene.ready",
             "behavior.binding_create(local_target) 创建 Animator A/B，再 behavior.local_bind 绑定各完整 ComponentRef",

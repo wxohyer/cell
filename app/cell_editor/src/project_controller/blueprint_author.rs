@@ -102,6 +102,7 @@ pub(super) struct BlueprintControllerState {
     read_lease: Option<(u64, Option<cell_project::ProjectEditCursor>)>,
     read_retries: u8,
     read_retry_requested: bool,
+    snapshot_qualification: Option<BlueprintSnapshotQualification>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pending_edit: bool,
@@ -113,6 +114,20 @@ pub(super) struct BlueprintControllerState {
     #[cfg(feature = "memory-authoring-test")]
     spatial_pending: Option<cell_project::ProjectCommandId>,
 }
+/// A decoded display candidate awaiting only its original closing read proofs.
+/// `attempts` shares the reader's initial-plus-three frontier; it is not a new
+/// author cursor, body cache, or independent retry budget.
+struct BlueprintSnapshotQualification {
+    key: (ProjectId, AssetId, u64, Option<GraphTarget>),
+    snapshot: Arc<BlueprintAuthorSnapshot>,
+    cursor: Option<cell_project::ProjectEditCursor>,
+    session: ProjectSessionHandle,
+    binding_generation: u64,
+    view_generation: u64,
+    attempts: u8,
+    due: web_time::Instant,
+}
+const MAX_BLUEPRINT_READ_ATTEMPTS: u8 = 4;
 pub(super) enum BlueprintTaskEvent {
     #[cfg(feature = "memory-authoring-test")]
     SpatialReady(SpatialReadyCompletion),
@@ -561,6 +576,7 @@ impl ProjectController {
         // poll/start entry then dispatches its first read with a fresh bounded budget.
     }
     pub(super) fn retire_blueprint_projection(&mut self) {
+        self.clear_blueprint_snapshot_qualification();
         self.blueprint_author.attempted = None;
         self.blueprint_author.snapshot = None;
     }
@@ -1223,11 +1239,12 @@ impl ProjectController {
         }
     }
     pub(super) fn blueprint_refresh_needed(&self) -> bool {
-        self.blueprint_key().is_some_and(|key| {
-            self.blueprint_author.attempted != Some(key)
-                || self.blueprint_author.read_retry_requested
-                || self.blueprint_read_source_changed()
-        })
+        self.blueprint_author.snapshot_qualification.is_some()
+            || self.blueprint_key().is_some_and(|key| {
+                self.blueprint_author.attempted != Some(key)
+                    || self.blueprint_author.read_retry_requested
+                    || self.blueprint_read_source_changed()
+            })
     }
 
     fn blueprint_read_source_changed(&self) -> bool {
@@ -1237,8 +1254,14 @@ impl ProjectController {
                 .as_ref()
                 .and_then(|session| session.author_cursor().ok())
                 .is_some_and(|cursor| {
-                    self.blueprint_author.read_lease
-                        != Some((self.session_binding_generation, cursor))
+                    self.blueprint_author.read_lease.is_some_and(|(binding, previous)| {
+                        binding != self.session_binding_generation
+                            // An unavailable cursor is not evidence of a new
+                            // epoch. In particular a failed worker capture must
+                            // not turn every later Some observation into a fresh
+                            // initial-plus-three read budget.
+                            || previous.zip(cursor).is_some_and(|(previous, current)| previous != current)
+                    })
                 })
     }
 
@@ -1259,6 +1282,14 @@ impl ProjectController {
         );
         self.blueprint_author.read_retry_requested =
             retryable && self.blueprint_author.read_retries < 3;
+        #[cfg(test)]
+        eprintln!(
+            "R7_BLUEPRINT_READ stage=defer_full_read code={:?} operation={} key={key:?} retries={} retry_requested={}",
+            error.code(),
+            error.operation(),
+            self.blueprint_author.read_retries,
+            self.blueprint_author.read_retry_requested,
+        );
         // An owner without an inline canvas offers creation or Library navigation.
         // Explicit graph requests and provider/authorization errors still fail.
         if error.code() == ProjectSessionErrorCode::Unsupported
@@ -1277,7 +1308,104 @@ impl ProjectController {
         // and its submitted pose until a matching authoritative delivery arrives.
         scene_port_outcome(error)
     }
+    fn clear_blueprint_snapshot_qualification(&mut self) {
+        if let Some(retained) = self.blueprint_author.snapshot_qualification.take()
+            && self.blueprint_author.attempted == Some(retained.key)
+            && self.blueprint_author.generation.load(Ordering::Acquire) == retained.view_generation
+        {
+            self.blueprint_author.read_retry_requested = false;
+        }
+    }
+
+    fn fail_blueprint_snapshot_qualification(
+        &mut self,
+        key: (ProjectId, AssetId, u64, Option<GraphTarget>),
+        cursor: Option<cell_project::ProjectEditCursor>,
+        error: ProjectSessionPortError,
+    ) -> ProjectControllerOutcome {
+        self.clear_blueprint_snapshot_qualification();
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.blueprint_author.attempted = Some(key);
+        self.blueprint_author.read_retry_requested = false;
+        self.blueprint_author.error = Some(error.to_string());
+        scene_port_outcome(error)
+    }
+
+    fn defer_blueprint_snapshot_qualification(
+        &mut self,
+        key: (ProjectId, AssetId, u64, Option<GraphTarget>),
+        cursor: Option<cell_project::ProjectEditCursor>,
+        session: ProjectSessionHandle,
+        snapshot: Arc<BlueprintAuthorSnapshot>,
+        attempts: u8,
+        error: Option<ProjectSessionPortError>,
+    ) -> ProjectControllerOutcome {
+        if attempts >= MAX_BLUEPRINT_READ_ATTEMPTS {
+            #[cfg(test)]
+            eprintln!(
+                "R7_BLUEPRINT_READ stage=qualification_exhausted key={key:?} attempts={attempts}"
+            );
+            return self.fail_blueprint_snapshot_qualification(
+                key,
+                cursor,
+                error.expect("only an actual Busy proof consumes the last attempt"),
+            );
+        }
+        self.blueprint_author.snapshot_qualification = Some(BlueprintSnapshotQualification {
+            key,
+            snapshot,
+            cursor,
+            session,
+            binding_generation: self.session_binding_generation,
+            view_generation: self.blueprint_author.generation.load(Ordering::Acquire),
+            attempts,
+            due: web_time::Instant::now()
+                + std::time::Duration::from_millis(10_u64 << attempts.min(3)),
+        });
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.blueprint_author.attempted = Some(key);
+        self.blueprint_author.read_retry_requested = true;
+        self.blueprint_author.error = Some("Blueprint 快照等待原来源资格校验…".into());
+        #[cfg(test)]
+        eprintln!("R7_BLUEPRINT_READ stage=defer_qualification key={key:?} attempts={attempts}");
+        outcome("Blueprint 快照等待原来源资格校验…")
+    }
+
+    fn poll_blueprint_snapshot_qualification(&mut self) -> Option<ProjectControllerOutcome> {
+        let retained = self.blueprint_author.snapshot_qualification.as_ref()?;
+        if self.blueprint_key() != Some(retained.key)
+            || retained.binding_generation != self.session_binding_generation
+            || retained.view_generation != self.blueprint_author.generation.load(Ordering::Acquire)
+            || self
+                .session
+                .as_ref()
+                .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &retained.session))
+        {
+            // Only retire the old candidate's own frontier. A newer key or
+            // generation may already own a separate refresh demand.
+            self.clear_blueprint_snapshot_qualification();
+            return Some(outcome("已忽略退役来源的 Blueprint 资格校验候选"));
+        }
+        if self.tasks.is_pending()
+            || self.session_save_pending()
+            || self.background_read_in_flight()
+            || web_time::Instant::now() < retained.due
+        {
+            return None;
+        }
+        let event = BlueprintTaskEvent::Loaded {
+            key: retained.key,
+            session: Some(retained.session.clone()),
+            cursor: retained.cursor,
+            result: Ok(retained.snapshot.clone()),
+        };
+        Some(self.apply_blueprint_event(event))
+    }
+
     pub(super) fn start_blueprint_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.blueprint_author.snapshot_qualification.is_some() {
+            return self.poll_blueprint_snapshot_qualification();
+        }
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
             return Some(scene_port_outcome(error));
@@ -1324,6 +1452,17 @@ impl ProjectController {
         }
         let result = self.dispatch_task(
             move || async move {
+                #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+                let cursor = read_lease_tests::at_proof(
+                    read_lease_tests::ProofStage::WorkerCursor,
+                    key,
+                    || session.author_cursor(),
+                );
+                #[cfg(not(all(
+                    test,
+                    feature = "memory-authoring-test",
+                    not(target_arch = "wasm32")
+                )))]
                 let cursor = session.author_cursor();
                 #[cfg(feature = "memory-authoring-test")]
                 let result = if let Err(error) = &cursor {
@@ -1431,13 +1570,90 @@ impl ProjectController {
                 }
                 let source = session.as_ref().expect("verified source");
                 if let Ok(snapshot) = &result {
+                    let attempts = self
+                        .blueprint_author
+                        .snapshot_qualification
+                        .as_ref()
+                        .filter(|retained| {
+                            retained.key == key
+                                && retained.cursor == cursor
+                                && retained.binding_generation == self.session_binding_generation
+                                && retained.view_generation
+                                    == self.blueprint_author.generation.load(Ordering::Acquire)
+                                && ProjectSessionHandle::ptr_eq(&retained.session, source)
+                                && Arc::ptr_eq(&retained.snapshot, snapshot)
+                        })
+                        .map_or(self.blueprint_author.read_retries, |retained| {
+                            retained.attempts
+                        });
+                    // The read may finish just before the original source starts
+                    // recovery/publication I/O. Keep its decoded candidate and
+                    // wait without spending another qualification attempt.
+                    if self.tasks.is_pending()
+                        || self.session_save_pending()
+                        || self.background_read_in_flight()
+                    {
+                        return self.defer_blueprint_snapshot_qualification(
+                            key,
+                            cursor,
+                            source.clone(),
+                            snapshot.clone(),
+                            attempts,
+                            None,
+                        );
+                    }
+                    let attempts = attempts + 1;
+                    self.blueprint_author.read_retries = attempts - 1;
                     let valid = (|| {
                         if source.manifest().project_id != key.0
                             || snapshot.project != key.0
                             || snapshot.asset != key.1
                             || snapshot.project_revision.value() != key.2
-                            || source.author_cursor()? != cursor
                         {
+                            return Err(blueprint_failure(
+                                ProjectSessionErrorCode::InvalidTarget,
+                                "Blueprint 读取结果身份与原请求不一致",
+                            ));
+                        }
+                        let authorize = || {
+                            source.authorize_asset_views(key.0, &[key.1], snapshot.project_revision)
+                        };
+                        #[cfg(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        ))]
+                        let authorization = read_lease_tests::at_proof(
+                            read_lease_tests::ProofStage::ClosingAssetView,
+                            key,
+                            authorize,
+                        );
+                        #[cfg(not(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        )))]
+                        let authorization = authorize();
+                        authorization?;
+                        if {
+                            #[cfg(all(
+                                test,
+                                feature = "memory-authoring-test",
+                                not(target_arch = "wasm32")
+                            ))]
+                            let current = read_lease_tests::at_proof(
+                                read_lease_tests::ProofStage::ClosingCursor,
+                                key,
+                                || source.author_cursor(),
+                            );
+                            #[cfg(not(all(
+                                test,
+                                feature = "memory-authoring-test",
+                                not(target_arch = "wasm32")
+                            )))]
+                            let current = source.author_cursor();
+                            current? != cursor
+                        } {
                             return Err(blueprint_failure(
                                 ProjectSessionErrorCode::RevisionConflict,
                                 "Blueprint 读取来源已变化，等待当前作者映像",
@@ -1452,15 +1668,32 @@ impl ProjectController {
                         }
                         #[cfg(feature = "memory-authoring-test")]
                         if let Some(cursor) = cursor {
-                            match source.session_author_image(
-                                key.0,
-                                key.1,
-                                snapshot.project_revision,
-                                cursor,
-                                32 * 1024 * 1024,
-                            ) {
+                            let read_image = || {
+                                source.session_author_image(
+                                    key.0,
+                                    key.1,
+                                    snapshot.project_revision,
+                                    cursor,
+                                    32 * 1024 * 1024,
+                                )
+                            };
+                            #[cfg(all(test, not(target_arch = "wasm32")))]
+                            let image = read_lease_tests::at_proof(
+                                read_lease_tests::ProofStage::ClosingImage,
+                                key,
+                                read_image,
+                            );
+                            #[cfg(not(all(test, not(target_arch = "wasm32"))))]
+                            let image = read_image();
+                            match image {
                                 Ok(image)
-                                    if image.document.revision == snapshot.document_revision
+                                    if image.project == key.0
+                                        && image.asset == key.1
+                                        && image.published_revision
+                                            == snapshot.project_revision
+                                        && image.cursor == cursor
+                                        && image.document.revision
+                                            == snapshot.document_revision
                                         && image.document.dirty == snapshot.dirty => {}
                                 Ok(_) => {
                                     return Err(blueprint_failure(
@@ -1476,10 +1709,36 @@ impl ProjectController {
                         Ok(())
                     })();
                     if let Err(error) = valid {
-                        return self.defer_blueprint_read(key, cursor, error);
+                        if error.code() == ProjectSessionErrorCode::Busy {
+                            return self.defer_blueprint_snapshot_qualification(
+                                key,
+                                cursor,
+                                source.clone(),
+                                snapshot.clone(),
+                                attempts,
+                                Some(error),
+                            );
+                        }
+                        self.clear_blueprint_snapshot_qualification();
+                        if error.code() == ProjectSessionErrorCode::RevisionConflict {
+                            // A genuinely changed source may request its own
+                            // fresh reader through the existing frontier. The
+                            // old candidate never becomes an authoritative view.
+                            return self.defer_blueprint_read(key, cursor, error);
+                        }
+                        return self.fail_blueprint_snapshot_qualification(key, cursor, error);
                     }
+                    self.clear_blueprint_snapshot_qualification();
                 }
                 if let Err(error) = result {
+                    self.clear_blueprint_snapshot_qualification();
+                    #[cfg(test)]
+                    eprintln!(
+                        "R7_BLUEPRINT_READ stage=loaded_read_error code={:?} operation={} key={key:?} retries={}",
+                        error.code(),
+                        error.operation(),
+                        self.blueprint_author.read_retries,
+                    );
                     return self.defer_blueprint_read(key, cursor, error);
                 }
                 self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
@@ -3331,6 +3590,7 @@ impl ProjectController {
         result
     }
     pub(super) fn invalidate_blueprint_work(&mut self) {
+        self.clear_blueprint_snapshot_qualification();
         self.blueprint_author.applied_receipt = None;
         self.blueprint_author
             .generation

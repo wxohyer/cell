@@ -17,7 +17,7 @@
 | R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 专项及实际运行通过，独立提交 |
 | R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；完整 Editor 门 | 原32全部通过，完整门另发现1项UI回显Busy，交R6 |
 | R6 | 0（新增1） | UI已完成读取在最终游标资格化时遇到恢复IO Busy | 11项专项、wasm及实际新包通过，独立提交；调用方另见R7 |
-| R7 | 0（原R5的1项再次失败） | 冷Scene导航的Blueprint读取在末次资格化耗尽有界重试；最终完整门 | 只读排查中 |
+| R7 | 0（原R5的1项再次失败） | 冷Scene导航的Blueprint读取与末次资格化；最终完整门 | 专项、实际新包、wasm及完整Editor门通过，独立提交 |
 
 每阶段独立测试、实际运行验证、文档与提交。新增失败按当前证据处理，不要求最终数量机械
 等于历史 32。构建使用锁定工具链/依赖；本机生成物全部在上述 Codex 目录，源码保持仓库位置。
@@ -212,8 +212,69 @@ Save。主代理已查看上述新图及reopen窗口2171，Layout层级可见，
 存在，不能用仅扩大测试Busy容忍或删除该测试处理。先只读锁定Blueprint的原读取/末次
 proof与初始加3次frontier，R6运行验收期间保持源码冻结。
 
+R6提交后，定向回归仅让已解码Blueprint候选的Loaded closing author_cursor Busy一次，
+正式固定helper门`r32/r7/red-closing/`为0通过/1失败（1.03秒）：trace明确ClosingCursor
+Busy后转defer_full_read并丢弃候选。原coldScene在同一旧生产binary本次exact通过
+（10.24秒，`cold-before/`），只见原预期Unsupported，无实际Busy stage；不能把它写成
+已锁定原失败发生于closing，而非worker捕获游标。两类证据分别保留。
+
+已有可选Scene Animator正式导出器补充一个正式Prefab创建与Scene Logic回到原资源的
+操作，receipt记录Scene/Model/Prefab身份。仍只有显式`CELL_SCENE_ANIMATOR_QA_EXPORT`
+才导出，先真实Command/import/Save、排空恢复并等待原writer退休，再复制原Saved字节；
+不新增作品写入口、测试skip或手工序列化数据。实际导出与新应用三类导航结果见下文。
+
+另一个确定性red在`red-worker/`：未知cursor失败后None→Some被误当新epoch，每轮
+retries重置为0，第5次实际worker读取仍继续（0通过/1失败，1.39秒）。修正保留实时
+author_cursor查询，同binding仅两个已知完整cursor不同才证明变化，未知值不续期；新
+binding/key/显式刷新仍有各自frontier。未增加重试次数或内层预算。
+
+最终候选保留同Arc、原key/cursor/Session/binding/view generation，仅延后closing，
+每次重验实际资产授权与原作者映像元数据，成功沿原安装尾部。未解码reader失败与候选
+资格化共用原初始+3预算，真实IO等待不扣，第4次reader已解码但尚未closing时可完成
+本次第4次proof。规则已同步[Blueprint读取租约](../../app/cell_editor/docs/blueprint-read-leases.md)。
+
+`green-leases/`首轮21通过/1失败保留：新保存用例没检查原publication任务完成就在
+注入前断言dirty。仅该用例加原10秒严格等待、消费原Save结果，不重发保存或修改dirty。
+`green-leases-02/`正式固定helper门22通过/0失败/0忽略（21.04秒），涵盖原读取族及
+新增保候选、共享预算、实际恢复IO、授权终态、退休身份、Save与未知游标不续期。
+
+受影响调用方组合首轮69通过/3失败/1忽略（113.80秒，`r7/ui-callers/`），原coldScene及
+T07已通过；三失败都在同一个`ui_scalar_projection_setup`准备等待器，尚未安装观察Port或
+进入目标故障。原等待器仅poll Controller却等待全部background，CPU/EUI fixture没有
+DeviceResources，无法消费受GPU Host门限制的thumbnail metadata。旧错误未带分类，不
+反推三次超时已逐一锁定为thumbnail。仅修测试准备：完整Frame、独立root/author/publication/
+recovery门和真正fully published，唯一thumbnail metadata债务才cache lookup并重采；真实
+I/O继续阻塞，仅已资格化可选呈现需求可退出，原10秒未增。四项原后续断言分别单线程
+4/0（8.63秒，`fixture-drain/`）及双线程4/0（6.27秒）通过，未改生产或放松故障断言。
+
+正式三类项目导出1通过/0失败（10.99秒），完整原Saved 68文件经SHA复核；wasm32 lib
+检查通过（11.32秒）。新签App Main `6b2bcd83…3134`、固定helper d6ed，默认read-only
+Startup。实际`native-product/`两个新Popen77797/78311顺序执行Scene Layout→Model→
+Scene Logic→Prefab→Scene Logic，三资产完整分页作者/授权Catalog/status前后同义，零
+Command/Save/Run；原68文件及副本原68文件不变，两个原wait0，退出后完整Saved冷读
+及跨Host typed节点语义等值。1274份证据经主代理逐SHA复核，App/CLI/SDK身份及严格签名
+保持；2553源码输入为官方构建前与QA结束比较零漂移，未冒称独立QA启动前快照。
+
+Model正式文档query实际Supported且完整；其资源预览不注册author active_view，因此
+metadata为null。首轮针对作者view的60次等待断言作为QA假设失败保留，同Host继续且不
+重发Model导航；第二轮按实际资源边界完成。主代理独立查看Scene Logic两张图和原单次
+Model步骤图：真实9节点/10线（视口只含局部），Model有PBR网格、6材质、1动画静态预览；
+未请求播放、未声明Prefab独立像素通过，也未在公开产品强注末次Busy。当前GUI均已退出。
+
 ## 最终门
 
-完成各阶段后，通过正确固定 helper 的同一正式入口运行完整 `cell_editor` lib（包含可选
-Headless Runtime），保留原测试线程设置与本轮受控设置、命令及stdout/stderr文本日志、二进制/源码身份、总结果
-与 ignored 数。普通成功、负例、GUI/Headless、Saved 冷读及视觉范围分别记录。
+最终完整门于2026-10-21通过：**1544通过/0失败/42忽略/0 filtered out**，1486.71秒。
+使用正式`run_editor_native_tests.py`、默认feature加`headless-runtime`、Native
+`aarch64-apple-darwin`、单测试线程，未通过筛选或新增ignore排除失败。42项ignored与原门
+数量保持，不计通过。本次不扩大为全workspace/all-features或浏览器运行验收。
+
+原1488通过/32失败/42忽略的32个完整名称已逐项核对，全部实际执行通过；本轮新增24项
+回归也在完整门执行。逐项对照保存在
+`/Volumes/App/codex/Cell-editor-regression/r32/final-32-results.json`，正式命令、构建/运行
+回执、复制后二进制与helper摘要、stdout/stderr文本日志均在`r32/r7/full-serial/manifest.json`
+及同目录logs。该manifest的HEAD/status为来源记录，不宣称完整源码快照；本轮独立保存的
+构建输入及实际App证据另列。原失败门、错误假设和修正前red均保留，不回填历史结果。
+
+每阶段专项、实际运行、文档均先完成再独立提交；最终R7等待此完整门通过后提交。Native
+真实进程、Saved完整冷读与Model/Scene Logic像素证明分开记录。Web仅完成wasm编译；
+42项特殊环境/GPU回归未在本门自动启用，UI夹具文字裁切和Prefab无独立像素等限制仍保留。

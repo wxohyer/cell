@@ -7,7 +7,32 @@ impl Automation {
         request_id: String,
         ctx: &HostContext<'_>,
     ) -> Reply {
+        self.start_runtime_with_source(intent, request_id, ctx, None)
+    }
+
+    pub(super) fn start_runtime_with_source(
+        &mut self,
+        intent: RuntimeIntent,
+        request_id: String,
+        ctx: &HostContext<'_>,
+        original_source: Option<SourceLease>,
+    ) -> Reply {
         intent.validate()?;
+        let freezes_author = matches!(
+            intent,
+            RuntimeIntent::Start { .. }
+                | RuntimeIntent::TestUi { .. }
+                | RuntimeIntent::HeadlessGraphTrial { .. }
+        );
+        if original_source.is_some() && !freezes_author {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "runtime controls cannot be bound to an author context",
+            ));
+        }
+        if let Some(source) = &original_source {
+            source.check(ctx)?;
+        }
         if matches!(
             intent,
             RuntimeIntent::Start { .. }
@@ -57,12 +82,15 @@ impl Automation {
             .session
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no project"))?;
-        let revision = cell_project::ProjectRevision::new(
-            session
-                .current_explorer_snapshot()
-                .map_err(BridgeError::from)?
-                .generation,
-        );
+        let revision = match &original_source {
+            Some(source) => source.published_revision,
+            None => cell_project::ProjectRevision::new(
+                session
+                    .current_explorer_snapshot()
+                    .map_err(BridgeError::from)?
+                    .generation,
+            ),
+        };
         if matches!(intent,RuntimeIntent::Start{expected_revision,..} | RuntimeIntent::TestUi{expected_revision,..} if expected_revision!=revision)
         {
             return Err(BridgeError::new(
@@ -90,8 +118,16 @@ impl Automation {
                 "invalid frozen runtime closure",
             ));
         }
-        let source = SourceLease::capture(session.clone(), ctx.session_generation)?;
-        let project = session.manifest().project_id;
+        // A checked start retains the exact lease validated by dispatch. Do not
+        // recapture a later author cursor even if Published Revision is unchanged.
+        let source = match original_source {
+            Some(source) => {
+                source.check(ctx)?;
+                source
+            }
+            None => SourceLease::capture(session.clone(), ctx.session_generation)?,
+        };
+        let project = source.project;
         let generation = ctx.session_generation;
         let operation_context = cell_storage::OperationContext::default()
             .with_priority(cell_storage::OperationPriority::High);
@@ -133,6 +169,10 @@ impl Automation {
         );
         std::thread::spawn(move || {
             let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let source_deadline = Instant::now() + Duration::from_secs(30);
+                if freezes_author {
+                    source.check_state_on_worker(&operation_context, source_deadline)?;
+                }
                 pollster::block_on(async {
                     operation_context
                         .check(0)
@@ -183,7 +223,11 @@ impl Automation {
                         .check(0)
                         .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
                     Ok(())
-                })
+                })?;
+                if freezes_author {
+                    source.check_state_on_worker(&operation_context, source_deadline)?;
+                }
+                Ok(())
             }))
             .unwrap_or_else(|_| {
                 Err(BridgeError::new(
@@ -269,6 +313,293 @@ mod tests {
         assert_ne!(session.author_cursor().unwrap(), Some(cursor));
         assert_eq!(session.history_state().unwrap(), accepted_history);
     }
+    fn dispatch_runtime(
+        app: &mut Automation,
+        session: &ProjectSessionHandle,
+        intent: RuntimeIntent,
+        expected: Option<AuthorContext>,
+    ) -> (String, Reply) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let request = Request::Runtime { intent };
+        let request = match expected {
+            Some(expected_context) => Request::Checked {
+                expected_context,
+                request: Box::new(request),
+            },
+            None => request,
+        };
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            instance: app.instance().instance.clone(),
+            request_id: id.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        let result = app.dispatch(envelope, &context(session, 0, None), &mut |_| {
+            panic!("runtime dispatch must remain asynchronous")
+        });
+        (id, result)
+    }
+
+    #[test]
+    fn checked_start_and_test_ui_accept_exact_context_while_bare_start_remains_compatible() {
+        for checked in [false, true] {
+            let (_temporary, session, mut app) = fixture();
+            let source = SourceLease::capture(session.clone(), 0).unwrap();
+            let expected = checked.then(|| source.context(&app.instance().instance));
+            let (id, result) = dispatch_runtime(
+                &mut app,
+                &session,
+                RuntimeIntent::Start {
+                    expected_revision: source.published_revision,
+                    debug: false,
+                },
+                expected,
+            );
+            assert!(result.is_ok(), "{result:?}");
+            let mut calls = 0;
+            drain(&mut app, &session, 0, None, &mut |intent| {
+                assert!(matches!(intent, ViewIntent::Runtime { .. }));
+                calls += 1;
+                Ok(json!({"state":"running"}))
+            });
+            assert_eq!(calls, 1);
+            assert!(matches!(
+                app.receipts[&id].state,
+                OperationState::Completed { .. }
+            ));
+        }
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let expected = source.context(&app.instance().instance);
+        let (id, result) = dispatch_runtime(
+            &mut app,
+            &session,
+            RuntimeIntent::TestUi {
+                asset: SystemIdGenerator.generate(),
+                expected_revision: source.published_revision,
+            },
+            Some(expected),
+        );
+        assert!(
+            result.is_ok(),
+            "exact-context TestUi must reach the original metadata preflight: {result:?}"
+        );
+        drain(&mut app, &session, 0, None, &mut |_| {
+            panic!("missing UI asset must fail metadata preflight")
+        });
+        assert!(matches!(
+            app.receipts[&id].state,
+            OperationState::Failed { .. }
+        ));
+    }
+
+    #[test]
+    fn checked_runtime_rejects_retired_host_session_project_and_revision_before_preflight() {
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let base = source.context(&app.instance().instance);
+        for field in [
+            "host",
+            "generation",
+            "project",
+            "published_revision",
+            "cursor",
+            "cursor_session",
+        ] {
+            let mut expected = base.clone();
+            match field {
+                "host" => expected.host_startup = "retired-host".into(),
+                "generation" => expected.session_generation += 1,
+                "project" => expected.project = SystemIdGenerator.generate(),
+                "published_revision" => {
+                    expected.published_revision =
+                        cell_project::ProjectRevision::new(source.published_revision.value() + 1)
+                }
+                "cursor" => {
+                    expected.author_cursor = Some(cell_project::ProjectEditCursor {
+                        session: base
+                            .author_cursor
+                            .map_or_else(|| SystemIdGenerator.generate(), |cursor| cursor.session),
+                        seq: base.author_cursor.map_or(0, |cursor| cursor.seq + 1),
+                    })
+                }
+                "cursor_session" => {
+                    expected.author_cursor = Some(cell_project::ProjectEditCursor {
+                        session: SystemIdGenerator.generate(),
+                        seq: base.author_cursor.map_or(0, |cursor| cursor.seq),
+                    });
+                }
+                _ => unreachable!(),
+            }
+            let (_, result) = dispatch_runtime(
+                &mut app,
+                &session,
+                RuntimeIntent::Start {
+                    expected_revision: source.published_revision,
+                    debug: false,
+                },
+                Some(expected),
+            );
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    error.code.as_str(),
+                    "instance_changed" | "revision_conflict"
+                ),
+                "{field}: {error:?}"
+            );
+            assert!(!app.in_flight && app.runtime_preflights.is_empty() && app.receipts.is_empty());
+        }
+    }
+
+    #[test]
+    fn checked_runtime_controls_are_rejected_and_never_require_latest_author_state() {
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let expected = source.context(&app.instance().instance);
+        let run = SystemIdGenerator.generate();
+        for intent in [
+            RuntimeIntent::Pause { run },
+            RuntimeIntent::Resume { run },
+            RuntimeIntent::Stop { run },
+            RuntimeIntent::Observe { run: Some(run) },
+        ] {
+            assert!(!accepts_checked_context(&Request::Runtime {
+                intent: intent.clone()
+            }));
+            let (_, result) = dispatch_runtime(&mut app, &session, intent, Some(expected.clone()));
+            assert_eq!(result.unwrap_err().code, "invalid_request");
+        }
+        assert!(!requires_author_context(&Request::Runtime {
+            intent: RuntimeIntent::Start {
+                expected_revision: source.published_revision,
+                debug: false
+            }
+        }));
+        assert!(app.receipts.is_empty() && app.runtime_preflights.is_empty());
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn checked_start_preserves_its_lease_during_accepted_edit_or_save_in_preflight() {
+        for publish in [false, true] {
+            let (_temporary, session, mut app) = fixture();
+            let source = SourceLease::capture(session.clone(), 0).unwrap();
+            let expected = source.context(&app.instance().instance);
+            let (id, result) = dispatch_runtime(
+                &mut app,
+                &session,
+                RuntimeIntent::Start {
+                    expected_revision: source.published_revision,
+                    debug: false,
+                },
+                Some(expected),
+            );
+            result.unwrap();
+            let plan = pollster::block_on(session.prepare_session_edit(
+                SystemIdGenerator.generate(),
+                cell_project::ProjectCommand::CreateFolder {
+                    parent: cell_project::ProjectEntryRef::Project { id: source.project },
+                    name: "Concurrent accepted author edit".into(),
+                },
+                "concurrent edit after checked Run dispatch".into(),
+                source.published_revision,
+                source.author_cursor.unwrap(),
+            ))
+            .unwrap();
+            pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
+            if publish {
+                let plan = pollster::block_on(session.prepare_session_save(
+                    SystemIdGenerator.generate(),
+                    None,
+                    "concurrent publication after checked Run dispatch".into(),
+                    source.published_revision,
+                    session.author_cursor().unwrap().unwrap(),
+                ))
+                .unwrap();
+                pollster::block_on(session.apply_prepared_session_save(plan)).unwrap();
+            }
+            drain(&mut app, &session, 0, None, &mut |_| {
+                panic!("checked start must not install using concurrent author state")
+            });
+            assert!(
+                matches!(&app.receipts[&id].state,OperationState::Failed {error} if error.code=="revision_conflict")
+            );
+            assert_eq!(
+                session.current_explorer_snapshot().unwrap().generation
+                    != source.published_revision.value(),
+                publish
+            );
+            assert_ne!(session.author_cursor().unwrap(), source.author_cursor);
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn bare_stop_of_original_run_is_not_bound_to_a_new_author_cursor() {
+        let (_temporary, session, mut app) = fixture();
+        pollster::block_on(session.execute_command(
+            cell_project::ProjectCommand::CreateAsset {
+                parent: cell_project::ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Run closure binary".into(),
+                kind: db::AssetKind::Binary,
+            },
+            "runtime closure fixture".into(),
+        ))
+        .unwrap();
+        let assets = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap()
+        .assets
+        .into_iter()
+        .map(|entry| entry.asset)
+        .collect::<Vec<_>>();
+        let access = Some(RuntimeAccess {
+            run: SystemIdGenerator.generate(),
+            assets,
+        });
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        app.start_runtime(
+            RuntimeIntent::Stop {
+                run: access.as_ref().unwrap().run,
+            },
+            id.clone(),
+            &context(&session, 0, access.clone()),
+        )
+        .unwrap();
+        let plan = pollster::block_on(session.prepare_session_edit(
+            SystemIdGenerator.generate(),
+            cell_project::ProjectCommand::CreateFolder {
+                parent: cell_project::ProjectEntryRef::Project { id: source.project },
+                name: "Edit while stopping old Run".into(),
+            },
+            "new author cursor must not prevent old Run Stop".into(),
+            source.published_revision,
+            source.author_cursor.unwrap(),
+        ))
+        .unwrap();
+        pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
+        let mut stopped = 0;
+        drain(&mut app, &session, 0, access, &mut |intent| {
+            assert!(
+                matches!(intent,ViewIntent::Runtime{control,..} if matches!(*control,RuntimeIntent::Stop{..}))
+            );
+            stopped += 1;
+            Ok(json!({"state":"stopped"}))
+        });
+        assert_eq!(stopped, 1);
+        assert!(matches!(
+            app.receipts[&id].state,
+            OperationState::Completed { .. }
+        ));
+    }
+
     #[test]
     fn graph_trial_is_rejected_by_gui_before_runtime_preflight_or_callback() {
         let (_temporary, session, mut app) = fixture();

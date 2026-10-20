@@ -95,6 +95,8 @@ impl LocalTransport {
             Request::Attach
                 | Request::State
                 | Request::Capabilities
+                | Request::AgentCapabilities
+                | Request::AgentQuery { .. }
                 | Request::Catalog { .. }
                 | Request::Query { .. }
                 | Request::Discover { .. }
@@ -124,6 +126,19 @@ impl LocalTransport {
         let mut value = match request {
             Request::Attach | Request::State => project_info(&context, &binding.canonical_path),
             Request::Capabilities => capabilities(session, source)?,
+            Request::AgentCapabilities => {
+                cell_editor::automation::agent_discovery::compact_capabilities(capabilities(
+                    session, source,
+                )?)
+            }
+            Request::AgentQuery { query, projection } => {
+                let view = pollster::block_on(match source {
+                    ProjectSource::Author => session.query_projected_domain(query, projection),
+                    ProjectSource::Saved => session.query_saved_projected_domain(query, projection),
+                })?;
+                check_result_source(view.project, view.project_revision, &context)?;
+                cell_editor::automation::agent_discovery::projected_value(view, true)?
+            }
             Request::ProjectSettings { query } => {
                 let view = pollster::block_on(session.query_project_settings(query))?;
                 check_result_source(view.project, view.revision, &context)?;
@@ -358,7 +373,7 @@ fn capabilities(session: &ProjectSessionHandle, source: ProjectSource) -> Reply 
         "schema_id":"cell.automation_capabilities",
         "protocol":PROTOCOL_VERSION,
         "transport":"independent_read_only",
-        "features":["editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","project.entrypoint"],
+        "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint"],
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
         "strict_author_context":false,

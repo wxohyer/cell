@@ -215,6 +215,14 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn supports_noop_action(&self, _request: &SemanticActionRequest) -> bool {
         false
     }
+    /// Opt in to a full-byte no-op proof after the ordinary reducer and complete
+    /// document/reference validation. Project additionally requires byte-for-byte
+    /// equality, empty forward/reverse diffs, unchanged dependencies and domain,
+    /// and complete relation validation. This never trusts empty Diff alone and
+    /// does not open a typed body or bypass the original action validation.
+    fn supports_byte_noop_action(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
     fn open_working_state(
         &self,
         _asset: AssetId,

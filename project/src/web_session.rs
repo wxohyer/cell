@@ -591,6 +591,37 @@ impl ProjectSessionQueryPort for WebProjectSession {
         })
     }
 
+    fn query_saved_projected_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+        projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query saved projected domain", error))?;
+            let view = resource
+                .query_saved_projected_domain(&self.principal, &request, &projection)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query saved projected domain",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "query saved projected domain",
+                    "external project generation changed",
+                ));
+            }
+            Ok(view)
+        })
+    }
+
     fn query_saved_domain(
         &self,
         request: crate::ProjectDomainQuery,
@@ -704,6 +735,33 @@ impl ProjectSessionQueryPort for WebProjectSession {
                 ));
             }
             Ok(page)
+        })
+    }
+
+    fn query_projected_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+        projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("query projected domain", error))?;
+            let mut view = resource
+                .query_projected_domain(&self.principal, &request, &projection)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "query projected domain",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                view.mark_read_only();
+            }
+            Ok(view)
         })
     }
 

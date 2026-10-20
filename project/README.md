@@ -4,6 +4,14 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+`query_projected_domain/query_saved_projected_domain` 是原查询来源上的显式字段投影；返回独立
+`ProjectDomainProjectedView`，不伪装完整 SemanticSnapshot，不改变权威 Diff。先按完整关系
+解析 scope，再投影与分页计费，cursor 绑定来源、权限/策略、投影参数和源 schema fingerprint。
+默认零属性，保留完整身份/state、coverage 与源 `*.omitted` 标记；预算包含完整 Project DTO。
+schema-only 只取已授权 Adapter schema，不构建完整快照。Desktop/Web 保留原租约/外改规则，
+其它 Port 默认 Unsupported；Native/Web CLI 传输能力另由 Host 声明。接入与本轮验收见
+[Agent 阶段记录](../docs/development/cell-editor-cli-agent-progress.md)。
+
 同步 `ProjectSessionQueryPort::authorize_saved_publication_asset_views` 为延迟发布交付提供
 窄 Saved 验权：先核当前 project.view，资产存在性来自最后 Published Catalog，asset.view 来自
 当前 Principal/policy，
@@ -62,6 +70,12 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 效果。Project 先检查权限、身份、基线和来源，再要求正反 Diff 均为空及领域对当前正文的
 严格无变化证明；空 Diff 本身不能使真实修改被忽略。证明只用于原准备计划，不是客户端
 可提交的授权或作品字段；未选择该能力的 Adapter 保持原路径，不额外物化全文。
+
+完整字节回退另有默认关闭的 `supports_byte_noop_action`。普通 reducer、文档和引用验证
+完成后，Project 要求完整候选字节逐字节等于原正文、正反 Diff 为空、依赖图和领域不变，
+并且来源关系完整验证，才形成同一内部 verified no-op。该路径不打开 typed body；UI
+单字段/批量 setter 显式启用。任一证明不足则保留普通编辑路径；权限、精确身份、原基线
+和原计划应用时的 CAS 检查不变，不从 CLI 的 getter 值或空语义 Diff 猜测无变化。
 
 已验证无变化的内存命令返回 `AcceptedInSession`、空 changes 和相同 EditCursor，持久
 命令返回 `Validated`，都不新增历史、发布、恢复帧或保存记录。原 command ID 回执、

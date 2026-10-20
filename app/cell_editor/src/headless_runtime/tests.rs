@@ -68,6 +68,17 @@ fn execute(session: &ProjectSessionHandle, command: ProjectCommand) {
 fn finish(runtime: &mut HeadlessRuntime) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while runtime.preparing.is_some() || runtime.tasks.is_pending() {
+        // This standalone fixture has no Host frame loop. Wait for the original
+        // worker completion instead of hot-spinning old Live authorization reads
+        // against its resource session lock. Never retry the original Start.
+        if runtime.tasks.is_pending() && !runtime.wake.load(std::sync::atomic::Ordering::Acquire) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "runtime worker timed out"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
         runtime.service(Duration::ZERO, false);
         assert!(
             std::time::Instant::now() < deadline,
@@ -496,6 +507,41 @@ fn one_reviewed_print_preserves_screen_console_order_and_never_reappends_on_obse
     ]);
     assert_eq!(observed["output"], expected);
     assert_eq!(observed["output_dropped"], 0);
+    let window = observed["output_window"].clone();
+    assert_eq!(window["schema_id"], "cell.run_output_window");
+    assert_eq!(window["schema_version"], 1);
+    assert_eq!(window["run"], json!(run));
+    assert_eq!(window["first_sequence"], 0);
+    assert_eq!(window["next_sequence"], 2);
+    assert_eq!(window["dropped"], 0);
+    assert_eq!(window["saturated"], false);
+    assert_eq!(window["records"].as_array().unwrap().len(), 2);
+    for (index, channel) in ["screen", "console"].into_iter().enumerate() {
+        let record = &window["records"][index];
+        assert_eq!(record["sequence"], index);
+        assert_eq!(record["channel"], channel);
+        assert_eq!(record["text"], "ONE_DUAL_CHANNEL_PRINT");
+        assert_eq!(record["scope"]["run"], json!(run));
+        assert_eq!(record["source"]["asset"], json!(asset));
+        assert!(!record["call"].is_null());
+    }
+    let frozen = observed["frozen_source"].clone();
+    assert_eq!(frozen["project"], json!(session.manifest().project_id));
+    assert_eq!(frozen["author_cursor"], json!(original.2));
+    assert!(!frozen["fingerprint"].is_null());
+    let time = runtime.live.as_ref().unwrap().run.observe().active_time;
+    for _ in 0..3 {
+        // A direct observation performs authorization/model reads only. Server
+        // scheduling is separate and is not smuggled into the observer API.
+        let cached = runtime
+            .control(RuntimeIntent::Observe { run: Some(run) })
+            .unwrap();
+        assert_eq!(cached["output_window"], window);
+        assert_eq!(
+            runtime.live.as_ref().unwrap().run.observe().active_time,
+            time
+        );
+    }
     for _ in 0..3 {
         runtime.service(Duration::ZERO, false);
         runtime.service(Duration::from_millis(20), true);
@@ -507,6 +553,10 @@ fn one_reviewed_print_preserves_screen_console_order_and_never_reappends_on_obse
             "the original messages must not be reappended"
         );
         assert_eq!(next["output_dropped"], 0);
+        assert_eq!(
+            next["output_window"], window,
+            "a cumulative read must retain the exact cursor and epoch"
+        );
     }
     assert_eq!(
         (
@@ -518,7 +568,151 @@ fn one_reviewed_print_preserves_screen_console_order_and_never_reappends_on_obse
         original,
         "runtime output cannot edit author authority"
     );
-    runtime.control(RuntimeIntent::Stop { run }).unwrap();
+    // Source staleness is independent of the original Run's control authority.
+    action(
+        &session,
+        asset,
+        blueprint_editor::node_semantic_ref(asset.into_raw(), target, print_id),
+        "blueprint.property_set",
+        BTreeMap::from([
+            (
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.key".into()),
+            ),
+            (
+                name("blueprint.property_value"),
+                SemanticValue::Text("SOURCE_CHANGED_AFTER_FROZEN_RUN".into()),
+            ),
+        ]),
+    );
+    let after_author_change = (
+        session.current_catalog().unwrap(),
+        session.history_state().unwrap(),
+        session.author_cursor().unwrap(),
+        read(&session, asset),
+    );
+    assert_eq!(json!(revision(&session)), frozen["published_revision"]);
+    assert_ne!(
+        after_author_change.2, original.2,
+        "accepted author edit advances only its author cursor"
+    );
+    runtime.service(Duration::ZERO, false);
+    let stale = runtime
+        .control(RuntimeIntent::Observe { run: Some(run) })
+        .unwrap();
+    assert_eq!(stale["source_stale"], true);
+    assert_eq!(
+        stale["frozen_source"], frozen,
+        "a stale Run never swaps in current author data"
+    );
+    assert_eq!(stale["output_window"], window);
+    let stopped = runtime.control(RuntimeIntent::Stop { run }).unwrap();
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(
+        stopped["output_window"], window,
+        "Stop retains the original bounded evidence"
+    );
+
+    // Merely accepting a replacement preparation, or its later cancellation,
+    // cannot relabel or clear the old installed Run's output window.
+    let preparation = runtime
+        .control(RuntimeIntent::Start {
+            expected_revision: revision(&session),
+            debug: false,
+        })
+        .unwrap();
+    assert_eq!(runtime.observation().unwrap()["output_window"], window);
+    runtime
+        .control(RuntimeIntent::CancelStart {
+            sequence: preparation["sequence"].as_u64().unwrap(),
+        })
+        .unwrap();
+    finish(&mut runtime);
+    assert!(runtime.outcome.as_ref().unwrap().is_err());
+    assert_eq!(runtime.observation().unwrap()["output_window"], window);
+
+    runtime
+        .control(RuntimeIntent::Start {
+            expected_revision: revision(&session),
+            debug: false,
+        })
+        .unwrap();
+    finish(&mut runtime);
+    runtime.outcome.as_ref().unwrap().as_ref().unwrap();
+    let new_run = runtime.live.as_ref().unwrap().run.observe().run;
+    assert_ne!(new_run, run);
+    let empty = runtime
+        .control(RuntimeIntent::Observe { run: Some(new_run) })
+        .unwrap();
+    assert_ne!(empty["output_window"]["epoch"], window["epoch"]);
+    assert_eq!(empty["output_window"]["run"], json!(new_run));
+    assert_eq!(empty["output_window"]["next_sequence"], 0);
+    assert!(
+        empty["output_window"]["records"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        runtime
+            .control(RuntimeIntent::Observe { run: Some(run) })
+            .unwrap_err()
+            .code,
+        "stale_run"
+    );
+    let live = runtime.live.as_mut().unwrap();
+    let instance = live.run.root_instance().unwrap();
+    let sequences = live
+        .run
+        .session_mut()
+        .emit_host_event(instance, "blueprint.ready", None, BTreeMap::new())
+        .unwrap();
+    assert_eq!(
+        sequences.len(),
+        1,
+        "a second real Host event, not a synthetic output record"
+    );
+    runtime.service(Duration::from_millis(20), true);
+    let repeated = runtime
+        .control(RuntimeIntent::Observe { run: Some(new_run) })
+        .unwrap();
+    let records = repeated["output_window"]["records"].as_array().unwrap();
+    assert_eq!(
+        records.len(),
+        4,
+        "two real invocations each emit Screen then Console"
+    );
+    assert_eq!(repeated["output_window"]["next_sequence"], 4);
+    for (index, record) in records.iter().enumerate() {
+        assert_eq!(record["sequence"], index);
+        assert_eq!(
+            record["channel"],
+            if index % 2 == 0 { "screen" } else { "console" }
+        );
+        assert_eq!(record["text"], "ONE_DUAL_CHANNEL_PRINT");
+        assert_eq!(record["scope"]["run"], json!(new_run));
+    }
+    assert_ne!(
+        records[0]["scope"]["invocation"], records[2]["scope"]["invocation"],
+        "same text from distinct invocations must not be deduplicated"
+    );
+    let repeated_window = repeated["output_window"].clone();
+    runtime
+        .control(RuntimeIntent::Stop { run: new_run })
+        .unwrap();
+    assert_eq!(
+        runtime.observation().unwrap()["output_window"],
+        repeated_window
+    );
+    assert_eq!(
+        (
+            session.current_catalog().unwrap(),
+            session.history_state().unwrap(),
+            session.author_cursor().unwrap(),
+            read(&session, asset)
+        ),
+        after_author_change
+    );
     runtime.request_close();
     runtime.service(Duration::ZERO, false);
     assert!(runtime.is_drained());
@@ -1026,7 +1220,12 @@ fn real_missing_helper_task_reports_original_typed_diagnostic_without_private_pa
         let helper_before = host.native_helper_drain_state();
         let run = ApplicationRun::start(input, &mut host).unwrap();
         let run_id = run.observe().run;
-        runtime.live = Some(Live { run, host });
+        let output_window = crate::run_observation::RunOutputWindow::new(run_id);
+        runtime.live = Some(Live {
+            run,
+            host,
+            output_window,
+        });
         runtime.service(Duration::from_millis(20), true);
         assert_eq!(
             provider_calls.load(Ordering::SeqCst),

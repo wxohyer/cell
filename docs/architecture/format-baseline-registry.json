@@ -1447,6 +1447,41 @@
         "scripts/package_cell_editor_cli.py"
       ],
       "decode_policy": "fixed_filename_cell-editor-cli-deployment.json_managed_by_cell.package_cell_editor_cli_exact_int1_top_and_helper_policy; bounded128KiB_actual_UTF8_JSON_object_duplicate_all_depth_nonfinite_malformed_rejected; descriptive_unknown_top_fields_not_globally_closed; finite_fixed_root_bin_Helper_or_libexec_tree_exact_two_code_files_sha256_bytes_mode_nonsetid_no_symlink; compiled_helper_pin_is_authority_not_manifest; OS_platform_signature_and_build_provenance_subset_validated_before_managed_update"
+    },
+    {
+      "schema_id": "cell.agent_reply",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/agent_protocol.rs",
+      "type": "AgentReply",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_constant": "AGENT_REPLY_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/automation/agent_protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/agent_protocol.rs",
+        "app/cell_editor_cli/src/output.rs"
+      ],
+      "decode_policy": "output_only; Agent presentation preserves exact original result and exit code; no author/execution or replay authority"
+    },
+    {
+      "schema_id": "cell.run_output_window",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/run_observation.rs",
+      "type": "RunOutputWindowSnapshot",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RUN_OUTPUT_WINDOW_SCHEMA_ID",
+      "version_constant": "RUN_OUTPUT_WINDOW_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/run_observation.rs",
+      "codec_sources": [
+        "app/cell_editor/src/run_observation.rs",
+        "app/cell_editor_cli/src/agent_runtime.rs",
+        "app/cell_editor/src/automation/protocol.rs",
+        "app/cell_editor/src/automation/debug_protocol.rs"
+      ],
+      "decode_policy": "derived_original_runtime_message_window_only; required explicit String schema_id and u32 schema_version reject foreign family/unknown version through field deserializers; closed Snapshot/Record/Call and typed DebugScope/DebugSource; validate canonical nonzero UUID epoch, exact Run/owner/instance/invocation identity, increasing allocated sequence range, first retained/tail, explicit dropped/saturated counters and complete encoded record byte count;256records/256KiB retained and64KiB per record; eviction/oversize preserve holes; no dedup, writer, persistent log, receipt, recovery, execution grant or latest source lookup"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2063,6 +2098,21 @@
       ],
       "python_writer": "publish_install",
       "version_source_check": "explicit_top_level_producer_AST_exact_single_schema_version_int1_literal_only_no_dataflow_or_automatic_Python_format_discovery"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_protocol.rs",
+      "format": "cell.agent_reply",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/run_observation.rs",
+      "format": "cell.run_output_window",
+      "policy": "manual_derived_window_codec_review; Serialize/Deserialize derives and String::deserialize/u32::deserialize field visitors are outside free serde_json inventory. schema_id/schema_version require exact constants without defaults; RunOutputWindowSnapshot::validate separately checks counts/identity/order/ranges/bytes and consumers must call it after typed decode. push borrows already emitted RuntimeMessage at owning Host consumption point, encodes bounded records through original protocol::encode_bounded, and leaves original Screen/Console sink untouched; snapshot does not consume messages. frozen_source, diagnostic_value and gui_diagnostic_value are json! nested original automation projections, not independent format families or authorities. gui_diagnostic_value retains the legacy GUI/raw Debug-lowercase kind spelling and adds typed_kind from the shared stable classifier; original scope/source and private-message/field redaction are preserved, no severity is invented. This compatibility adapter uses json!/format/lowercase without a new free serde_json/ron boundary."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "format": "cell.run_output_window",
+      "policy": "original_Run_read_consumer; project parses the original receipt result output_window as RunOutputWindowSnapshot then calls validate before exact requested Run/source/cursor checks and bounded paging. Cursor binds original Host startup, logical Session, frozen project/fingerprint, Run and window epoch; no fallback to latest, ACK or replay. Observation/check result and original operation_evidence remain nested in existing automation CLI reply/Agent profile; no new persistent report/cursor format. Final observation/check sequencing bounds every later read and original-operation wait by its cooperative deadline; zero time permits one initial snapshot, and minimum duration uses first Run receipt to latest Run request rather than slow RPC/UI elapsed time. Public values are evaluated only after a later same-Run health/source read. GUI diagnostic matching prefers shared typed_kind while preserving the legacy raw kind field."
     }
   ],
   "serialization_boundary_audit": [
@@ -3950,7 +4000,7 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::from_str",
       "count": 1,
       "review": "nested_dto_cursor_decode; decodes the bounded existing semantic page cursor and rejects a binding mismatch for the original author/saved source, exact Head/revision, document/content/relations, Principal, current policy, access mode and query filter; no author codec or fallback",
@@ -3958,7 +4008,7 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::to_string",
       "count": 1,
       "review": "nested_dto_cursor_encode; encodes only binding digest and next page offset for the existing domain query DTO; source/authorization binding is verified by the same shared query implementation",
@@ -3966,10 +4016,10 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "query_in",
+      "function": "query_in_mode",
       "serde_call": "serde_json::to_vec",
-      "count": 4,
-      "review": "nested_dto_budget_and_cursor_binding; four encodings bind the existing author/saved semantic cursor to source, exact Head/revision, document/content/relations, Principal/current policy/mode/filter and bound schema, node and completed view response sizes; returns existing authorized ProjectDomainView without a new persistent format",
+      "count": 6,
+      "review": "nested_dto_budget_and_cursor_binding; retains exact original raw cursor tuple and full response; projected mode additionally binds explicit projection options and complete source schema fingerprint before independent projected paging. Full authority/Diff snapshots remain untouched.",
       "families": []
     },
     {
@@ -5684,6 +5734,218 @@
       "families": [
         "cell.automation_request"
       ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "write_agent",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "output_only; explicit parsed Agent profile serializes shared AgentReply including exact original bounded result; never selected by author payload",
+      "families": [
+        "cell.agent_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_discovery.rs",
+      "function": "projected_value",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_hash; hashes public filtered schema content and a source-schema/read-only/public-facade/operation cache key. Cache identity never grants execution; read-only clearing preserves original source fingerprint.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_discovery.rs",
+      "function": "projected_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_projection; encodes independent ProjectDomainProjectedView after public operation filtering/read-only enforcement, not a complete SemanticSnapshot and never an author writer.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_dto_input_and_error; decodes strict shared Agent query/schema inputs and original BridgeError only at declared reply-error positions; retains original failed pages and exact error category.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_shape_check; canonical shared read inputs detect ignored unknown nested keys before target selection/Provider I/O, no revisions are filled for writes.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; measures complete original per-page receipt/context bytes for bounded aggregate dispatch; no automatic ACK/replay or source refresh.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "validate_page",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_readback; validates original complete AuthorContext and independent typed projected view against Host/project/asset/PR/projection/coverage before claiming complete; malformed pages retain original receipts.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "bounded",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; exact aggregate response budget, with explicit body omission and original operation references on overflow rather than silent truncation.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_view",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_schema_fingerprint; binds complete Adapter source schema before optional operation filtering; no persistent format or execution authority.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "validate_projected_size",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_budget; exact whole independent projected view size including coverage/schema/cursor metadata.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_page",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_cursor; same bounded binding/offset cursor role with projection/source/schema fingerprint binding, isolated from raw/full cursors.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query/projected.rs",
+      "function": "projected_page",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_budget; measures complete projected metadata and each selected node before paging, keeps original identity/state and explicit source omission markers, never affects authoritative Diff snapshots.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_authoring.rs",
+      "function": "continuation_context",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_original_receipt; strict completed ProjectSessionEditResult derives only accepted original after-cursor; no latest lookup, refresh, save proof or writer.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_typed_input_and_source; strict Agent edit/save DTO and complete original AuthorContext. Selection source must match original context/document revision before prepare; no latest baseline replacement.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_typed_roundtrip_and_hint; reject unknown edit/save fields before Host selection and encode known accepted continuation hint for a subsequent original Checked validation. No authority or receipt replacement.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent.rs",
+      "function": "authoring",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_original_read_budget; bounded complete authorized selector traversal retains original receipts without ACK/replay; incomplete/ambiguous scope never prepares.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "after",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "original_typed_result; exact original SessionSave and official AuthorContext only, never nested user properties; exact prefix/publication edge and read continuity govern next original checked request.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "decorate",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "output_only; preserves original Agent facts independent of workflow policy stop code, strips duplicate result body while retaining original value once; no writer or durable progress authority.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "spec",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "strict_input; original complete AuthorContext anchors the same batch executor policy, not latest source or a replay credential.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "recover",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "bounded_original_observations; charges complete original operation records against shared 64MiB result capacity before any subsequent read; never trusts client progress to resume or ACK.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "parse",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_strict_input_identity; parses cursor ProjectId and frozen BlobId plus optional complete original AuthorContext after closed bounded input checks; no source refresh, writer or capability grant.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "validate_assertion",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_original_public_target; parses strict RuntimeOwnerRef and RuntimeObjectRef, checks exact same Run/owner and target generation before original ui_observe; private or sensitive values are unavailable and no execute grant is created.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "project",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "original_frozen_source_and_window_decode; validates frozen ProjectId/BlobId and required typed RunOutputWindowSnapshot exact header, then calls snapshot.validate and compares requested Run/Host/Session/fingerprint/epoch before paging; malformed/foreign/lost windows cannot prove absence.",
+      "families": [
+        "cell.run_output_window"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "project",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_complete_record_budget; exact JSON bytes for each original typed output record and stable diagnostic before adding to the requested projection page; gaps and original whole outcomes remain explicit, no text dedup or false complete result.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "read",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "original_outcome_retention_budget; charges complete original operation result after reserving original response bound and before the next bounded read; retains exact outcome/operation and never ACKs, replays writes or restarts Run. The final reader suppresses generic automatic waiting, then waits only the same pending original operation within remaining deadline; dispatched work is consumed and no fresh observation is sent to replace it. This adds no Serde call or receipt/writer authority.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/agent_runtime.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_validated_projection_roundtrip; converts only project-produced validated delta.output into typed RunOutputRecord accumulation for bounded exact assertion evaluation; original read outcomes stay retained separately and no new execution or persistent log authority is created.",
+      "families": []
     }
   ]
 }

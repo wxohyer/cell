@@ -5,6 +5,10 @@
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
 
+2026-10-20 新增[Agent 接入设计草案](cell-editor-cli-agent.md)与
+[独立实施计划](../development/cell-editor-cli-agent-plan.md)，用于下一轮能力增强；
+不改变下文历史阶段与当前已实现接口的边界。
+
 2026-10-19 衔接：用户已批准独立 Cargo package `app/cell_editor_cli`；C1 仅接已有 GUI
 的只读查询与 operation 观察，不开放作者写入、MCP 或独立项目 Session。
 新基线已具备共享 Publish/Player/纯编译器，差异见[源码重审](../development/cell-editor-cli-review-2026-10-19.md)。

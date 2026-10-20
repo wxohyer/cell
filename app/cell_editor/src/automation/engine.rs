@@ -130,11 +130,14 @@ fn headless_request_supported(request: &Request) -> bool {
         Request::Attach
         | Request::State
         | Request::Capabilities
+        | Request::AgentCapabilities
+        | Request::AgentQuery { .. }
         | Request::Catalog { .. }
         | Request::Query { .. }
         | Request::Discover { .. }
         | Request::Prepare { .. }
         | Request::Apply { .. }
+        | Request::CancelPrepared { .. }
         | Request::Operation { .. }
         | Request::OperationAck { .. }
         | Request::Entrypoint { .. }
@@ -161,6 +164,17 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::RecoveryReconcile { .. } => true,
         _ => false,
     }
+}
+// Runtime starts may bind the caller's original accepted/saved author source.
+// Legacy bare starts remain supported; controls deliberately do not join this set.
+fn accepts_checked_context(request: &Request) -> bool {
+    requires_author_context(request)
+        || matches!(
+            request,
+            Request::Runtime {
+                intent: RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+            }
+        )
 }
 fn requires_author_context(request: &Request) -> bool {
     matches!(
@@ -1371,6 +1385,7 @@ impl Automation {
                 envelope.request,
                 Request::State
                     | Request::Capabilities
+                    | Request::AgentCapabilities
                     | Request::Operation { .. }
                     | Request::OperationAck { .. }
             )
@@ -1386,7 +1401,7 @@ impl Automation {
             request,
         } = envelope.request
         {
-            if !requires_author_context(&request) {
+            if !accepts_checked_context(&request) {
                 return Err(BridgeError::new(
                     "invalid_request",
                     "checked accepts one declared context-bound operation only",
@@ -1450,6 +1465,8 @@ impl Automation {
                     | Request::OperationAck { .. }
                     | Request::State
                     | Request::Capabilities
+                    | Request::AgentCapabilities
+                    | Request::AgentQuery { .. }
                     | Request::Query { .. }
                     | Request::Discover { .. }
                     | Request::Catalog { .. }
@@ -1494,12 +1511,18 @@ impl Automation {
             Request::Breakpoints { intent } => {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
             }
-            Request::HeadlessGraphTrial { selection } => self.start_runtime(
+            Request::HeadlessGraphTrial { selection } => self.start_runtime_with_source(
                 RuntimeIntent::HeadlessGraphTrial { selection },
                 request_id,
                 ctx,
+                checked_source,
             ),
-            Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
+            Request::Runtime { intent } => match checked_source {
+                Some(source) => {
+                    self.start_runtime_with_source(intent, request_id, ctx, Some(source))
+                }
+                None => self.start_runtime(intent, request_id, ctx),
+            },
             Request::FunctionPackagePrepare {
                 path,
                 destination,
@@ -1575,9 +1598,20 @@ impl Automation {
                 capabilities["schemas"] = super::schema::bundle();
                 Ok(capabilities)
             }
+            Request::AgentCapabilities => {
+                let mut value =
+                    super::agent_discovery::compact_capabilities(host_capabilities(ctx));
+                value["host_kind"] = json!(self.instance().host_kind);
+                value["host_startup"] = json!(self.instance().instance);
+                value["session_generation"] = json!(ctx.session_generation);
+                let headless = self.instance().host_kind == HostKind::HeadlessSession;
+                value["run_observation"] = json!({"supported":!headless || ctx.state["headless_runtime"].is_object(),"output_window_schema":"cell.run_output_window","output_window_version":1,"frozen_source":true,"diagnostics_total":true,"typed_library_codes":true,"post_stop_observe_supported":headless,"clock":"original Host schedule; reads add no normal simulation turn","authorization":"current full frozen closure, every read"});
+                Ok(value)
+            }
             Request::OperationAck { operation } => {
                 self.acknowledge(&canonical_operation_id(&operation), ctx.session_generation)
             }
+            Request::CancelPrepared { prepared } => self.cancel_prepared(&prepared, ctx),
             Request::Operation { operation } => {
                 let operation = canonical_operation_id(&operation);
                 if self.private_editor_ui_receipts.contains_key(&operation) {
@@ -1717,6 +1751,68 @@ impl Automation {
         );
         Ok(json!({"operation":operation,"acknowledged":true,"session_generation":generation}))
     }
+    /// Release only a still-owned ordinary candidate. Binding checks deliberately do
+    /// not require its old author cursor or published revision to remain current.
+    fn cancel_prepared(&mut self, handle: &str, ctx: &HostContext<'_>) -> Reply {
+        if handle.is_empty() || handle.len() > 128 {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "opaque prepared handle must contain 1..=128 bytes",
+            ));
+        }
+        if !(ctx.authorize)("command.cancel", &[]) {
+            return denied();
+        }
+        let candidate = self.prepared.get(handle).ok_or_else(|| {
+            BridgeError::new("unknown", "prepared handle expired, consumed or belongs to another startup; cancellation does not undo an applied command")
+        })?;
+        if candidate.created.elapsed() >= Duration::from_secs(300) {
+            return Err(BridgeError::new(
+                "unknown",
+                "prepared handle expired; no cancellation was accepted",
+            ));
+        }
+        if candidate.generation != ctx.session_generation {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "prepared handle belongs to a retired project",
+            ));
+        }
+        candidate.source.check_binding(ctx)?;
+        let ordinary_operation = matches!(
+            candidate.operation.as_str(),
+            "command.prepare.semantic"
+                | "command.prepare.extract"
+                | "command.prepare.create"
+                | "command.prepare.rename"
+                | "command.prepare.delete"
+                | "command.prepare.move"
+                | "command.prepare.duplicate"
+                | "command.prepare.set_entrypoint"
+                | "command.prepare.settings"
+        );
+        let ordinary_plan = match &candidate.plan {
+            PreparedPlan::Durable(_) => true,
+            #[cfg(feature = "memory-authoring-test")]
+            PreparedPlan::Author(_) => true,
+            _ => false,
+        };
+        if !ordinary_operation || !ordinary_plan || self.imports.contains_key(handle) {
+            return Err(BridgeError::new(
+                "invalid_target",
+                "command.cancel only releases ordinary unconsumed command.prepare author candidates; use the original source-specific cancellation",
+            ));
+        }
+        let requirements = candidate.plan.authorization_requirements()?;
+        if !(ctx.authorize)("command.cancel", requirements)
+            || !(ctx.authorize)(&candidate.operation, requirements)
+        {
+            return denied();
+        }
+        self.prepared.remove(handle);
+        Ok(json!({"prepared":handle,"cancelled":true,"author_history_changed":false}))
+    }
+
     fn start_view(
         &mut self,
         intent: ViewIntent,
@@ -1891,6 +1987,7 @@ impl Automation {
             Request::RecoveryRestore { .. } => ("recovery.restore", true),
             Request::RecoveryReconcile { .. } => ("recovery.reconcile", true),
             Request::Query { .. } => ("document.query", false),
+            Request::AgentQuery { .. } => ("document.query", false),
             Request::Discover { .. } => ("capabilities.discover", false),
             Request::Entrypoint { .. } => ("project.entrypoint", false),
             Request::Prepare { command, .. } => (command_operation(command), false),
@@ -2278,6 +2375,7 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     }
     capabilities["strict_author_context"] = json!(true);
     capabilities["checked_request_method"] = json!("checked");
+    capabilities["optional_checked_runtime"] = json!(["run.start", "run.test_ui"]);
     capabilities["author_context_fields"] = json!([
         "host_startup",
         "session_generation",
@@ -2312,6 +2410,15 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     capabilities["write_enabled"] = json!((ctx.authorize)("command.apply", &[]));
+    capabilities["operation_grants"]["command.cancel"] =
+        json!((ctx.authorize)("command.cancel", &[]));
+    capabilities["prepared_cancellation"] = json!({
+        "operation":"command.cancel",
+        "ordinary_author_candidates_only":true,
+        "requires_current_author_cursor":false,
+        "applied_commands_undo":false,
+        "original_prepare_receipt_retained":true,
+    });
     capabilities["saved_publication"] = json!({
         "validate": (ctx.authorize)("publication.validate_saved", &[]),
         "publish": (ctx.authorize)("publication.publish_saved", &[]),
@@ -2600,6 +2707,11 @@ fn run(
             pollster::block_on(session.query_domain(query))
                 .map(bridge_domain_view)
                 .map_err(Into::into)
+        }
+        Request::AgentQuery { query, projection } => {
+            pollster::block_on(session.query_projected_domain(query, projection))
+                .map_err(BridgeError::from)
+                .and_then(|view|super::agent_discovery::projected_value(view,false))
         }
         Request::Prepare {
             command,
@@ -3935,6 +4047,308 @@ mod tests {
             "applied"
         }
     }
+    #[test]
+    fn cancel_prepared_releases_stale_author_candidate_without_history_or_receipt_changes() {
+        let (_temp, session, mut app) = fixture();
+        let initial = revision(&session);
+        let started = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "Cancelled", initial),
+        )
+        .unwrap();
+        let operation = started["operation"].as_str().unwrap().to_owned();
+        let original = finish(&mut app, &session, &operation);
+        let handle = original["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // An unrelated confirmed edit (and, for author sessions, publication) makes
+        // the reviewed candidate stale. Releasing it must not need a fresh baseline.
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        prepare_plan(
+            &source,
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: source.project },
+                name: "Confirmed".into(),
+            },
+            "Later confirmed edit".into(),
+            source.published_revision,
+        )
+        .unwrap()
+        .apply(&session)
+        .unwrap();
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let source = SourceLease::capture(session.clone(), 0).unwrap();
+            prepare_plan(
+                &source,
+                ProjectCommand::SaveAll,
+                "Later publication".into(),
+                source.published_revision,
+            )
+            .unwrap()
+            .apply(&session)
+            .unwrap();
+        }
+        assert_eq!(
+            app.prepared[&handle]
+                .source
+                .check(&context(&session, 0))
+                .unwrap_err()
+                .code,
+            "revision_conflict"
+        );
+        let before_cursor = session.author_cursor().unwrap();
+        let before_history = session.history_state().unwrap();
+        let before_revision = revision(&session);
+        let before_receipts = app.receipts.len();
+        let result = raw_dispatch(
+            &mut app,
+            &session,
+            Request::CancelPrepared {
+                prepared: handle.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(result["cancelled"], true);
+        assert_eq!(result["author_history_changed"], false);
+        assert!(result.get("operation").is_none());
+        assert!(!app.prepared.contains_key(&handle));
+        assert_eq!(app.receipts.len(), before_receipts);
+        assert_eq!(session.author_cursor().unwrap(), before_cursor);
+        assert_eq!(session.history_state().unwrap(), before_history);
+        assert_eq!(revision(&session), before_revision);
+        let retained = raw_dispatch(&mut app, &session, Request::Operation { operation }).unwrap();
+        assert_eq!(
+            retained, original,
+            "cancel must retain the complete original prepare receipt"
+        );
+        assert_eq!(
+            dispatch(
+                &mut app,
+                &session,
+                Request::Apply {
+                    prepared: handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared { prepared: handle }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn cancel_prepared_rechecks_grant_generation_and_original_session_binding() {
+        let (_temp, session, mut app) = fixture();
+        let started = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "Owned", revision(&session)),
+        )
+        .unwrap();
+        let original = finish(&mut app, &session, started["operation"].as_str().unwrap());
+        let handle = original["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let envelope = |app: &Automation| Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request: Request::CancelPrepared {
+                prepared: handle.clone(),
+            },
+        };
+        let deny_cancel =
+            |operation: &str, _: &[AuthorizationRequirement]| operation != "command.cancel";
+        let deny_original =
+            |operation: &str, _: &[AuthorizationRequirement]| operation == "command.cancel";
+        let deny_affected =
+            |_: &str, requirements: &[AuthorizationRequirement]| requirements.is_empty();
+        for authorize in [
+            &deny_cancel as &dyn Fn(&str, &[AuthorizationRequirement]) -> bool,
+            &deny_original,
+            &deny_affected,
+        ] {
+            let ctx = HostContext {
+                authorize,
+                ..context(&session, 0)
+            };
+            assert_eq!(
+                app.dispatch(envelope(&app), &ctx, &mut |_| panic!("no GUI"))
+                    .unwrap_err()
+                    .code,
+                "permission_denied"
+            );
+            assert!(app.prepared.contains_key(&handle));
+        }
+        let mut forged = envelope(&app);
+        forged.grant = Some("forged".into());
+        assert_eq!(
+            app.dispatch(forged, &context(&session, 0), &mut |_| panic!("no GUI"))
+                .unwrap_err()
+                .code,
+            "authentication_required"
+        );
+        let mut foreign_host = envelope(&app);
+        foreign_host.instance = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            app.dispatch(foreign_host, &context(&session, 0), &mut |_| panic!(
+                "no GUI"
+            ))
+            .unwrap_err()
+            .code,
+            "instance_changed"
+        );
+        assert_eq!(
+            app.dispatch(envelope(&app), &context(&session, 1), &mut |_| panic!(
+                "no GUI"
+            ))
+            .unwrap_err()
+            .code,
+            "instance_changed"
+        );
+        let (_other_temp, other_session, _other_app) = fixture();
+        assert_eq!(
+            app.dispatch(
+                envelope(&app),
+                &context(&other_session, 0),
+                &mut |_| panic!("no GUI")
+            )
+            .unwrap_err()
+            .code,
+            "instance_changed"
+        );
+        assert!(app.prepared.contains_key(&handle));
+        app.prepared.get_mut(&handle).unwrap().created = Instant::now() - Duration::from_secs(301);
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared {
+                    prepared: handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        assert!(app.prepared.contains_key(&handle));
+    }
+
+    #[test]
+    fn cancel_prepared_cannot_cancel_consumed_apply_or_source_specific_candidates() {
+        let (_temp, session, mut app) = fixture();
+        let started = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "Applied", revision(&session)),
+        )
+        .unwrap();
+        let original = finish(&mut app, &session, started["operation"].as_str().unwrap());
+        let handle = original["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // A source-specific staged plan must not be released by this generic endpoint.
+        app.prepared.get_mut(&handle).unwrap().operation = "resource.import3d.prepare".into();
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared {
+                    prepared: handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "invalid_target"
+        );
+        assert!(app.prepared.contains_key(&handle));
+        app.prepared.get_mut(&handle).unwrap().operation = "command.prepare.create".into();
+        let applying = dispatch(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: handle.clone(),
+            },
+        )
+        .unwrap();
+        assert!(!app.prepared.contains_key(&handle));
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared {
+                    prepared: handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        let applied = finish(&mut app, &session, applying["operation"].as_str().unwrap());
+        assert_eq!(applied["receipt"]["result"]["status"], author_status());
+        let history = session.history_state().unwrap();
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared { prepared: handle }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(
+            app.take_completed_results().len(),
+            1,
+            "original Applied must still be consumed"
+        );
+        let save = dispatch(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::SaveAll,
+                label: "Save review".into(),
+                expected_revision: revision(&session),
+            },
+        )
+        .unwrap();
+        let review = finish(&mut app, &session, save["operation"].as_str().unwrap());
+        let save_handle = review["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            raw_dispatch(
+                &mut app,
+                &session,
+                Request::CancelPrepared {
+                    prepared: save_handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "invalid_target"
+        );
+        assert!(app.prepared.contains_key(&save_handle));
+    }
+
     #[test]
     fn real_session_prepare_apply_single_consumption_stale_revision_history_and_receipts() {
         let (_temp, session, mut app) = fixture();

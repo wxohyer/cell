@@ -6,6 +6,222 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 实现、测试与实际运行状态见
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
+面向 Agent 的下一轮增强见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)与
+[实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
+与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
+A2 已接入 typed intent 与原 prepare/apply/cancel/save；本轮三域、GUI/Headless 与保存重开证据见同一阶段记录。
+
+## Agent 结果协议（A0）
+
+```bash
+cell_editor_cli agent contract
+cell_editor_cli --agent --session HOST session status
+cell_editor_cli --agent --session HOST operation get ORIGINAL_OPERATION
+```
+
+`agent contract` 离线返回 `cell.agent_reply` v1 的 JSON Schema、枚举和结果保留规则，不打开
+项目或发现 Host。`--agent` 对单次命令输出同一 profile：completion、effect、delivery、
+durability、原 operation、next_actions、exit_code；`result` 完整保留原值、Diff、诊断与错误。
+未选择 profile 时保留原输出。批处理、serve 和 Recipe 仍使用各自合同，不能套此单结果 profile。
+
+`accepted_in_session` 不证明已保存；项目全部保存需要同一来源的 `fully_published`。
+传输失败可以保留原退出码 6 而 completion/effect 为 unknown；没有 operation 不能证明未发送。
+ACK 回应的 `release_acknowledgement` 与随后查询得到的 `acknowledged_summary` 分开，
+不会默认 ACK、重试写入或补完整回执。A0 验收见[阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。
+
+计量工具 `scripts/agent_cli_benchmark.py record|summarize` 要求显式 Codex 输出目录，使用
+不可覆盖的 invocation ID 和原始三流/hash，分别统计 CLI、ACK、poll、显式 Agent 决策。
+Host RPC 与 token 未测时明确标为 unknown，不根据 stdout 推算。
+
+## Agent 发现与精简读取（A1）
+
+```bash
+cell_editor_cli --session HOST agent capabilities
+cell_editor_cli --session HOST agent query --file query.json
+cell_editor_cli --session HOST agent schema --file schema.json
+```
+
+`query.json` 的最小结构为 `{"asset":"asset:实际UUID"}`，默认返回完整身份、kind、label、
+state、来源/版本、覆盖范围与 cursor，零属性、不内嵌 schema/affordance 描述。
+需要文本时加入 `"projection":{"properties":["ui.name","ui.text"]}`；`properties:null` 才表示
+明确请求全部属性。输入的完整字段合同见离线 `agent contract` 的 `read_inputs`。
+命名 `agent` 命令默认输出 Agent profile，包括参数解析失败；文件名 `agent` 不会改变旧命令输出。
+
+`query` 省略时使用原默认查询；显式提供时必须包含原 typed DTO 的 `kinds` 和
+`include_descendants`，例如 `"query":{"kinds":[],"include_descendants":false,"limit":2}`。
+分页 `max_pages` 为 1–64，文中的 16 是示例预算，实际默认 1；不由 SDK 补写领域字段。
+
+schema 输入为 `{"asset":"asset:实际UUID","operation":"ui.property_set"}`，operation 可省略以读
+整个授权领域 schema。只取 schema 的共享路径不构建完整节点快照；领域参数沿正式
+SemanticValueSchema，不将 getter JSON 视作可直接写入的 setter 参数。
+
+`query` 可带原 `SemanticQuery`；分页不改变它的 scope/kinds/版本规则。
+`pagination:{"max_pages":16,"max_total_bytes":4194304}` 提供有界迭代，返回原始 `pages`、
+总体 coverage 与 continuation_cursor。读取/权限/版本错误保留已读页与原操作，不重开第一页，
+没有自动 ACK。single-page 仍返回原操作；若要释放，须消费完整结果后显式 `operation ack`。
+
+`projection.max_bytes` 默认 32 KiB，限制完整 Project 投影 DTO；外层 context/回执/Agent
+profile 另计。`pagination.max_total_bytes` 限制 CLI 原结果/聚合数据，须至少为一页预算加
+8192 bytes；所有成功/部分失败路径都检查，超限显式省略并保留原 operation 引用。两者均不
+等同于网络、CPU/RSS 或模型 token 预算。schema 默认允许原 2 MiB 领域上限。
+
+默认页保留 `source_omissions`，源 Adapter 省略字段不因白名单而失去提示。只有遍历完所选
+授权范围，且谓词字段可判定，才允许认定唯一/不存在。`schema_ref` 只是完整源 schema
+fingerprint；可见缓存另用包含 readonly/public facade/operation 的 `schema_cache_key`，实际
+返回 schema 时另给 `schema_content_hash`。缓存命中不授予权限，所有操作仍重查授权。
+
+`--project PATH --source author|saved` 支持同形读取但保持只读，清除可执行 schema/affordance；
+GUI/Headless 连接均读原会话的确认作者态。旧 `document query/discover` 与完整 Diff 不做投影。
+
+## Agent 单命令编辑（A2）
+
+```bash
+cell_editor_cli --session HOST agent edit plan --file edit.json
+cell_editor_cli --session HOST agent edit apply PREPARED --file apply.json
+cell_editor_cli --session HOST agent edit cancel PREPARED
+cell_editor_cli --session HOST agent save --file save.json
+```
+
+`edit.json` 必须携带原查询的 `expected_context`、`asset`、`document_revision`，以及完整
+`target` 或精确 `selector` 二选一。两种 revision 分工不变：context 的 published revision
+约束项目发布，document revision 约束具体作品。不会读取最新状态替换调用方基线。
+所有输入描述可离线读取 `agent contract` 的 `authoring_inputs`。
+
+`edit` 可以是 `{"intent":"set_property","property":"ui.text","value":{"kind":"text","value":"Hello Agent"}}`。
+便利 setter 支持 UI text/name/visible、Blueprint 正式 `blueprint.*` 属性、Scene name；其它
+已发现能力使用 `perform`，携带原 operation 和 tagged SemanticValue arguments。实际类型、
+权限、目标、业务约束仍由原 Adapter 校验；UI 业务 binding 继续关闭。
+
+selector 只对 `kind`、`reference_kind`、`label` 做精确相等，并可指定完整身份的 `scope`。
+CLI 读取整个授权 scope，最多 16 页；累计原回执超过 512 KiB 即拒绝生成候选并保留已读回执，不用隐藏 kind 过滤缩小唯一性证据。
+完整、同源且唯一才准备；零个、多个、超限、过期或未决都不准备，保留已读取的原
+`selection_pages` 供消费；歧义候选可从这些完整身份节点确认，不按 label 猜选。
+需要绕过遍历时直接提供完整 `target`，仍由 Core 校验目标身份和版本。
+
+plan 返回原 prepared、审阅 Diff、诊断与 context；没有新的 prepared registry、作品副本或
+多命令事务。apply 复用原 checked 输入（`apply.json` 含 `expected_context`，prepared 也可
+放正文而不使用位置参数），一次确认至多一条原历史事务；no-op 可保持零新增。
+完整 AcceptedInSession 结果可附 `continuation_context`：它只由原 from/to 推导，供下一条
+checked 请求再验证，不证明仍为最新或已保存；Pending/Unknown/省略正文不生成它。
+原 receipt 不改写，旧命令与 `--agent command apply` 仍保留原返回形状。
+
+`save.json` 必须包含完整的 `expected_context` 对象（原上下文或完整接受结果的续接提示），
+并显式给出 `"scope":"project"`。保存是独立动作，GUI 原自动保存政策照常生效；如果中间发生了
+GUI 编辑或自动保存，旧 hint 会冲突，调用方重新读取并审阅后再决定，不自动重发。
+同一 Host 已选定、schema 已缓存时，标准任务可以用 query → plan → apply → save → readback
+五次决策完成；CLI 内部能力协商和 operation 等待仍属于额外 Host RPC，不能据此宣称五次 RPC。
+
+cancel 只接受原 prepared 句柄、无正文，不要求已经失效的作者游标，但重查 Host/grant、
+Project/Session、generation、TTL、原 prepare 与完整 affected requirements 授权。只释放普通
+未消费候选；Save/Import 等资源候选使用各自接口。已交接/消费的 apply 不会被撤销，
+unknown 不表示未修改；原 prepare 回执仍保留。取消不调用 Undo，不 ACK，不改变历史。
+
+命名 Agent 写操作只连接明确 Host；`--project` 在打开 Provider 前拒绝。默认不保存、
+不 ACK、不重试写请求。读取原结果后可显式 `operation ack`；ACK 不取消候选，cancel
+也不释放原 receipt。迟到结果与未知写结果仍按原 operation/session 恢复流程处理。
+
+## Agent 顺序工作流与对账（A3）
+
+`agent workflow validate` / `explain` 离线检查形状、类型、预算与前向结果引用，禁止指定
+Host；它们不宣称未来领域命令已经验证。`run` 连接明确 GUI/Headless，复用原 batch v1 的
+顺序执行器；`recover` 仅观察原 operation，不执行任何作者或 Run 控制。
+
+输入包含 `expected_context`（原完整 context，必须有 author_cursor）、`reviewed_prepared`
+（已独立审阅完整 Diff 的原 UUID handle 数组）、`batch`（原 `cell.automation_cli_batch` v1）
+和可选 `budget`。batch 的 step/request/bind 和 RFC6901 指针沿原合同，绑定只取先前 step
+原 `value`，不得覆盖 literal/null。workflow 不允许内部 prepare→自动 apply 跳过审阅；
+apply 的 prepared 必须是明确列出的 literal。原 batch 命令的行为保持兼容。
+
+标准流程在外部 plan/review 后，显式依次声明 checked apply、checked save_all、
+session_status、checked runtime Start/TestUi、原 exact Run Observe/Stop。编辑/保存的完整
+回执给出 `value.continuation_context` 供后续绑定；Save 的 expected_revision 来自该上下文。
+中途读到不同 PR/cursor/Session 或 Checked 来源已失效就停止，不取 latest 继续。
+已确认作者修改和发布始终是不同事实；Start 仍用 confirmed author，不能称为 Saved Run。
+
+原 Host 现可选接受 Checked Start/TestUi，并贯穿原 preflight 使用相同 SourceLease；需能力
+`optional_checked_runtime` 明确声明。旧裸 Runtime 和 named run 输入继续兼容。Stop 等原
+Run 控制不包作者 Checked，后续作者修改不会凭空剥夺原 Run 的停止能力。
+
+run/recover 返回既有紧凑 CLI envelope 内的 `workflow` 聚合，不套单次作者 effect。每步保留
+完整原 value、operation、原 Agent completion/effect/delivery/durability，以及独立 workflow
+退出码和 admission。已知生效但正文省略、摘要或无法证明后态都会停后续，但不丢已知效果。
+`not_dispatched` 明确列未调用原 transport 的步骤；dispatched 不证明 Host 已接受。
+不默认 Save、ACK、Undo、授权或停止 Run；只有输入中明确列出的动作才执行。
+
+最多 64 步、256 绑定，单请求 4 MiB、完整原回执按原 16 MiB 上限预留；总结果预算
+17–64 MiB（默认 64）。调度时间预算 1–300000 ms（默认 120000），只限制后续 dispatch，
+不强行中止已发送请求；每个在途请求继续受原传输/等待合同约束。结果容量不足时先停，
+保留已取得的完整前缀。运行的具体输出断言属于 A4；流程完成不代表像素/声音通过。
+
+recover 输入只接受 `operations`（1–64 个原 UUID），在 64 MiB 原结果预算内逐个观察，
+始终返回 7 / reconciliation_required、`continuation_allowed:false`。客户端 checkpoint、
+step→operation 映射、hash 或 not_started 标记不能证明下一步在崩溃前未发送。跨进程缺少
+Host 受信进度时不自动续写；需明确对账/正式 Session recovery 后重新审阅，而不是重发旧写。
+在同一进程内，原执行器等待同一个 Pending operation 成功后才继续尚未 dispatch 的步骤。
+完整输入提示见离线 `agent contract` 的 `workflow_inputs`。
+
+## Agent 有界运行观察与检查（A4）
+
+```bash
+cell_editor_cli --session HOST agent observe --file observe.json
+cell_editor_cli --session HOST agent run check --file check.json
+```
+
+这两个入口要求 CLI 的 `runtime` feature 与明确 Host。`observe.json` 至少为
+`{"run":"bprun:原UUID"}`；不接受 latest/null 或通过项目路径隐式创建运行。
+`check.json` 再指定 `assertions`，例如
+`[{"kind":"output_exact","text":"Hello Blueprint","channel":"console"},{"kind":"no_diagnostics"}]`。
+完整形状与预算见离线 `agent contract.run_observation_inputs`。
+
+GUI 和 Headless 都在原消息唯一消费点记录 `cell.run_output_window` v1，保留 channel、
+scope、call、source、单调 sequence。窗口最多 256 条/256 KiB，完整单条最多 64 KiB；
+超限、淘汰和计数饱和显式报告。相同文本的不同记录、Screen/Console 不合并。
+`run_observation` 是原累计窗口的增量投影；返回的完整 cursor 绑定 Host startup、Session
+generation、project、原 frozen fingerprint、Run、window epoch 和两个排他 next counter。
+下次原样传入 `cursor`，重复累计快照不会变成新增执行；来源不一致拒绝，缺口不会自动归零。
+
+每页默认 64 条/32 KiB 投影；`has_more` 要继续同一 cursor。check 默认最多 8 次原读取、
+1000 ms、64 MiB 完整原回执预算；时间限制只约束后续读取，不强行取消在途 operation。
+`min_duration_ms` 默认 0（当前快照），正值要求观察至少该墙钟时长并检查原单调诊断总数，
+不能据当前无错误保证未来永不报错。读取不额外推进 VM normal turn，Host 自己的运行时钟照常。
+预算耗尽、缺口、未知或不支持的公开值不能报告完整任务成功。
+
+`max_observations` 计原 Run 采样；公开值每轮最多读 4 个原 owner，随后必须再读同一 Run
+健康尾样本，尾读也占 Run 采样预算。首个样本可在零时间预算下读取，其后每次派发和原
+operation 等待都须在截止时间内；慢 UI/首个 RPC 不会冒充最短观察窗口已经覆盖。
+
+检查限于状态、精确输出、现有诊断 kind/library code，以及原 `ui_observe` 已授权、明确
+`sensitive:false` 的 typed value/label。公开值必须携带完整 owner/target/generation，不支持
+私有变量、表达式或自动授权。全部断言满足后，仍需 diagnostics_total=0、无 Host 诊断、无
+fault/faulted instance 且 source current。故障 Run 不因 expected diagnostic 命中而变成健康任务。
+`expected_context` 可绑定原确认作者后态；运行 frozen source 与 saved 查询来源分别报告。
+
+结果完整保留原 receipt、其它原读取 `observations`，并用 `operation_evidence` 单独记录原
+operation 的 completion/effect/delivery/exit；`run_check` 与顶层退出码表达任务判定，检查
+失败不抹去已经完成的原读取。没有自动 Start、Stop、ACK、重放或补授权。消费后由调用方显式
+释放原结果；正文未知先观察原 operation。Headless Stop 保留原窗口，GUI Stop 退役 Live，
+后者应消费停止前观察和原 Stop 回执，不能用 retired Run 重新观察。
+
+首轮复用有界 poll，不新增 JSONL 常驻服务；语义交互、真实物理点击、画面与声音分别验收。
+
+## Python 客户端与配方（A5）
+
+[Python companion](python/README.md) 提供仅用标准库的显式 CLI 客户端与三个配方：读取
+指定字段、外部审阅后确认并保存一个属性事务、编辑后运行检查并观察一次原 operation 的
+中断。客户端直接调用此 CLI，验证原 `cell.agent_reply` v1 或既有 CLI 聚合；不会重算领域
+命令、分页、健康或保存事实，不自动重试、ACK、授权或启动 Host。
+
+`Result` 保留原始输入/输出/诊断字节、原 envelope、退出码和本地交付失败，完整结果与任务
+成功分别检查。`as_record()` 可导出证据；`read_result()` 读入审阅文件仍为 untrusted/imported，
+不证明原进程完成或授予 ACK 权限。显式 `apply_reviewed_plan(..., explicit_reviewed=True)`
+只传原 handle/context，Host 再验证身份、权限、版本与 TTL。完整输入不证明 Host 已收到。
+
+Python 包与原 C7 managed CLI 安装分开：`scripts/package_cell_editor_agent_sdk.py` 输出固定
+成员归档，不改变 bin/helper/manifest 的原验证与更新规则。解包客户端显式指定已安装 CLI
+绝对路径，可在无 Cargo PATH 的目录运行。SDK 和安装包实际验收、三流及限制见
+[Agent 阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。无具体消费方的新 MCP
+映射与 TypeScript 客户端依已批准计划保留后续范围，现有 stdio MCP adapter 不变。
+
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。

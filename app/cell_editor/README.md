@@ -184,6 +184,9 @@ scalar 修改时解码完整 UI。切回 Layout（包括跨表面晚到 Accepted
 原 UI 读取入口恢复一次；同 Session、项目、资源、PR、generation 和作者游标核实后才
 安装新正文。Logic 标题栏保存沿当前 Blueprint 的同资源作者租约进入既有文档发布通道，
 不使用旧 Layout 正文的游标。读取状态不等于保存回执，Pending/Unknown 仍由原请求消费。
+已读取 UI 候选在末次来源检查遇到 Busy 时，保留原候选并有界等待资格，不重读正文或
+重放作者命令；来源、generation、基线变化和终态错误继续明确拒绝。
+具体规则见 [UI 读取租约](docs/ui-read-leases.md)。
 运行工作区的标题栏显示冻结资源目标，并提供暂停、继续、终止；按钮按运行序号退休旧来源。
 作者页签切换或作者版本变化保留当前冻结运行，新的运行再读取当前作者状态。
 UI 资源组合表单的来源暂时 Busy 时拒绝本次只读选择，提示稍后重试该选择；不会自动回放，
@@ -878,10 +881,14 @@ Browser。将库资源拖入 Scene、UI 或 Blueprint 时只能提交目标项�
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
 # 在已有写窗口之外启动一个只读窗口
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell CELL_PROJECT_ACCESS=read-only cargo run --locked -p cell_editor
-cargo test -p cell_editor
+python3 -B scripts/run_editor_native_tests.py --target-dir /Volumes/App/codex/cell-runtime/native-target --output /Volumes/App/codex/Cell-editor-regression/editor-native-01 --offline
 cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
+
+上述 Native 库测试入口固定实际外部函数 helper 并使用全新独立运行目录。完整回归与
+原 32 项问题的分阶段修复见 [R32 记录](../../docs/development/editor-regression-r32.md)；
+编译/测试不能代替 GUI、Web 或声音验收。
 
 Trunk 的 Web 开发默认使用继承 `dev` 的独立 `web-dev` profile，整体 `opt-level=2`，
 `cell_blueprint_function_wasm` 与 `blueprint` 两包显式设为 3，保留 debug assertions

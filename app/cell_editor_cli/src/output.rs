@@ -3,6 +3,65 @@ use cell_editor::automation::BridgeError;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
+pub fn agent_intent(
+    command: &crate::args::Command,
+) -> cell_editor::automation::agent_protocol::AgentIntent {
+    use crate::args::Command;
+    use cell_editor::automation::agent_protocol::AgentIntent;
+    match command {
+        Command::AgentEditPlan
+        | Command::CommandPrepare
+        | Command::Import3dPrepare
+        | Command::FunctionPackagePrepare
+        | Command::ResourcePackagePrepare => AgentIntent::Prepare,
+        Command::AgentEditApply { .. }
+        | Command::CommandApply { .. }
+        | Command::HistoryUndo
+        | Command::HistoryRedo
+        | Command::SessionDiscard
+        | Command::RecoveryRestore => AgentIntent::Edit,
+        Command::AgentSave
+        | Command::ProjectSave
+        | Command::ProjectSaveSettings
+        | Command::DocumentSave => AgentIntent::Save,
+        Command::AgentObserve
+        | Command::AgentRunCheck
+        | Command::OperationGet { .. }
+        | Command::OperationWait { .. } => AgentIntent::Observe,
+        Command::AgentEditCancel { .. } | Command::OperationAck { .. } => AgentIntent::Release,
+        Command::Request
+        | Command::RecoveryReconcile
+        | Command::ProjectCreate
+        | Command::ProjectOpen => AgentIntent::Unknown,
+        Command::Run { .. }
+        | Command::RuntimeUi
+        | Command::RuntimeDebug
+        | Command::HeadlessGraphTrial
+        | Command::FunctionPackageExecution { .. }
+        | Command::Publish
+        | Command::SessionClose
+        | Command::Import3dCancel { .. }
+        | Command::FunctionPackageCancel { .. }
+        | Command::ResourcePackageCancel { .. } => AgentIntent::Control,
+        _ => AgentIntent::Read,
+    }
+}
+
+pub fn write_agent(
+    outcome: &CliOutcome,
+    intent: cell_editor::automation::agent_protocol::AgentIntent,
+    writer: &mut impl Write,
+) -> io::Result<()> {
+    let reply = cell_editor::automation::agent_protocol::AgentReply::from_original(
+        outcome.value.clone(),
+        outcome.exit_code,
+        intent,
+    );
+    serde_json::to_writer(&mut *writer, &reply)?;
+    writer.write_all(b"\n")?;
+    writer.flush()
+}
+
 pub const SUCCESS: u8 = 0;
 pub const FAILURE: u8 = 1;
 pub const INVALID_INPUT: u8 = 2;
@@ -147,7 +206,9 @@ fn result_exit_code(value: &Value) -> u8 {
     // The Core outcome can be certain while its full wire body/Diff could not be
     // delivered. Preserve that proof, but do not report a complete success or
     // invent execution uncertainty that would encourage replaying the write.
-    if result.get("result_body_omitted").and_then(Value::as_bool) == Some(true)
+    if value.get("result_body_omitted").and_then(Value::as_bool) == Some(true)
+        || value.get("wire_error").and_then(Value::as_str) == Some("result_body_unavailable")
+        || result.get("result_body_omitted").and_then(Value::as_bool) == Some(true)
         || result.get("wire_error").and_then(Value::as_str) == Some("result_body_unavailable")
     {
         return FAILURE;

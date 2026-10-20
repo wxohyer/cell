@@ -28,6 +28,8 @@ impl CheckedRequest {
             Request::Attach
             | Request::State
             | Request::Capabilities
+            | Request::AgentCapabilities
+            | Request::AgentQuery { .. }
             | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }
@@ -57,12 +59,15 @@ impl TryFrom<Request> for CheckedRequest {
             Request::Attach
             | Request::State
             | Request::Capabilities
+            | Request::AgentCapabilities
+            | Request::AgentQuery { .. }
             | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
             | Request::Operation { .. }
             | Request::OperationAck { .. }
+            | Request::CancelPrepared { .. }
             | Request::SessionStatus
             | Request::RecoveryCandidates
             | Request::ProjectSettings { .. }
@@ -97,7 +102,15 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::ResourcePackageCancel { .. }
                     | Request::ResourcePackageExport { .. }
             ) || (cfg!(feature = "runtime")
-                && matches!(inner.as_ref(), Request::HeadlessGraphTrial { .. })) =>
+                && matches!(
+                    inner.as_ref(),
+                    Request::Runtime {
+                        intent: automation::RuntimeIntent::Start { .. }
+                            | automation::RuntimeIntent::TestUi { .. }
+                    }
+                ))
+                || (cfg!(feature = "runtime")
+                    && matches!(inner.as_ref(), Request::HeadlessGraphTrial { .. })) =>
             {
                 Ok(Self(request))
             }

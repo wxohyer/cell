@@ -825,6 +825,85 @@ where
         Ok(view)
     }
 
+    /// Authorized projected author read; uses the same source checks as full discovery.
+    pub async fn query_projected_domain(
+        &self,
+        principal: &PrincipalContext,
+        request: &crate::ProjectDomainQuery,
+        projection: &crate::ProjectDomainProjection,
+    ) -> Result<crate::ProjectDomainProjectedView, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before projected domain query",
+            ));
+        }
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        let view = crate::domain_query::query_projected_at_head(
+            &self.storage,
+            &self.state,
+            self.revision,
+            self.access_mode,
+            principal,
+            &self.domain_adapters,
+            request,
+            self.last_publication
+                .as_ref()
+                .and_then(|receipt| receipt.head_storage_image),
+            false,
+            projection,
+        )
+        .await?;
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(view)
+    }
+
+    /// Published body/source projection, authorized with current policies, never author drafts.
+    pub async fn query_saved_projected_domain(
+        &self,
+        principal: &PrincipalContext,
+        request: &crate::ProjectDomainQuery,
+        projection: &crate::ProjectDomainProjection,
+    ) -> Result<crate::ProjectDomainProjectedView, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before saved projected domain query",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "asset.view", Some(request.asset))?;
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
+        let mut saved = self.saved_publication_state().clone();
+        saved.catalog.policies = self.state.catalog.policies.clone();
+        saved.working_copies.clear();
+        let view = crate::domain_query::query_projected_at_head(
+            &self.storage,
+            &saved,
+            self.revision,
+            ProjectAccessMode::ReadOnly,
+            principal,
+            &self.domain_adapters,
+            request,
+            self.last_publication
+                .as_ref()
+                .and_then(|receipt| receipt.head_storage_image),
+            true,
+            projection,
+        )
+        .await?;
+        self.authoritative_receipt(None).await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(view)
+    }
+
     pub async fn prepare_external_changes(
         &self,
         principal: PrincipalContext,

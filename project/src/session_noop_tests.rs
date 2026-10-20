@@ -1,5 +1,9 @@
 //! Opt-in proof, not empty-Diff inference; both accepted and reviewed Session paths.
 use super::*;
+use crate::{
+    ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDescriptors,
+    ProjectDomainRelationCheck,
+};
 use cell_id::IdGenerator;
 
 #[derive(Default)]
@@ -650,5 +654,476 @@ fn saved_only_noop_retains_absence_across_direct_review_and_exhausted_sequence()
         assert!(!f.session.has_unpublished_edits());
         let replay = pollster::block_on(f.session.accept_in_session(&req));
         assert_eq!(replay, result);
+    }
+}
+
+// Unlike NoopAdapter above, this adapter deliberately has no typed working-state
+// schema/open hook. These cases must exercise the ordinary full-byte reducer,
+// validation and dependency path before Project proves the action is a no-op.
+#[derive(Default)]
+struct ByteNoopChecks {
+    applies: AtomicUsize,
+    validations: AtomicUsize,
+    relations: AtomicUsize,
+    reject_validation: AtomicBool,
+}
+struct ByteNoopAdapter {
+    checks: Arc<Checks>,
+    byte: Arc<ByteNoopChecks>,
+    opt_in: bool,
+    forward_diff: bool,
+    reverse_diff: bool,
+    references: Vec<ProjectDomainAssetReference>,
+}
+impl ProjectDomainAdapter for ByteNoopAdapter {
+    fn supports_byte_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        self.opt_in && request.operation.as_str() == "test.byte_noop"
+    }
+    fn domain(&self) -> cell_semantics::SemanticName {
+        DOMAIN.parse().unwrap()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Binary
+    }
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        Adapter(self.checks.clone()).create_document(asset)
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        self.byte.validations.fetch_add(1, Ordering::Relaxed);
+        if self.byte.reject_validation.load(Ordering::Relaxed) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "full-byte validation rejected",
+            ));
+        }
+        Adapter(self.checks.clone()).validate_document(bytes)
+    }
+    fn apply_action(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.byte.applies.fetch_add(1, Ordering::Relaxed);
+        if request.target != SemanticRef::persistent(DOMAIN.parse().unwrap(), *asset.as_raw())
+            || request.expected_revision != Some(revision)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "byte action identity",
+            ));
+        }
+        let old: u64 = std::str::from_utf8(bytes).unwrap().parse().unwrap();
+        let mut result = ProjectDomainApplyResult {
+            bytes: value(request).to_string().into_bytes(),
+            diff: Default::default(),
+            reverse_diff: Default::default(),
+        };
+        let change = cell_semantics::SemanticChange::PropertyChanged {
+            target: request.target.clone(),
+            property: "test.value".parse().unwrap(),
+            before: Some(SemanticValue::Integer(old as i64)),
+            after: Some(SemanticValue::Integer(value(request) as i64)),
+        };
+        if self.forward_diff {
+            result.diff.changes.push(change.clone());
+        }
+        if self.reverse_diff {
+            result.reverse_diff.changes.push(change);
+        }
+        Ok(result)
+    }
+    fn referenced_assets(
+        &self,
+        _: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(self.references.clone())
+    }
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        self.byte.relations.fetch_add(1, Ordering::Relaxed);
+        Adapter(self.checks.clone()).validate_relations(asset, bytes, descriptors)
+    }
+}
+fn byte_fixture(
+    opt_in: bool,
+    forward_diff: bool,
+    reverse_diff: bool,
+    references: bool,
+    existing_dependency: bool,
+) -> (Fixture, Arc<ByteNoopChecks>) {
+    let mut f = Fixture::new();
+    let byte = Arc::new(ByteNoopChecks::default());
+    // Controlled fixture registration, before any author operation or proof.
+    f.session.domain_adapters.clear();
+    f.session
+        .register_domain_adapter(Arc::new(ByteNoopAdapter {
+            checks: f.checks.clone(),
+            byte: byte.clone(),
+            opt_in,
+            forward_diff,
+            reverse_diff,
+            references: if references {
+                vec![ProjectDomainAssetReference {
+                    asset: f.other,
+                    expected_kind: Some(AssetKind::Binary),
+                    pinned_revision: None,
+                }]
+            } else {
+                vec![]
+            },
+        }))
+        .unwrap();
+    if existing_dependency {
+        assert!(references);
+        f.session
+            .state
+            .catalog
+            .dependencies
+            .push(db::DependencyEdge {
+                source: f.target,
+                target: f.other,
+                pinned_revision: None,
+                role: format!("domain:{DOMAIN}"),
+            });
+    }
+    (f, byte)
+}
+
+#[test]
+fn full_byte_verified_noop_keeps_clean_dirty_redo_and_exhausted_revisions_in_both_lanes() {
+    for reviewed in [false, true] {
+        for state in ["clean", "dirty", "redo", "exhausted"] {
+            let (mut f, byte) = byte_fixture(true, false, false, false, false);
+            let n = match state {
+                "clean" => {
+                    let save = f.request(ProjectCommand::SaveAll);
+                    assert_eq!(
+                        pollster::block_on(f.session.execute(&save)).status,
+                        ProjectCommandStatus::Applied
+                    );
+                    0
+                }
+                "dirty" => {
+                    f.edit(f.target, 1, false);
+                    1
+                }
+                "redo" => {
+                    f.edit(f.target, 1, false);
+                    f.accept(ProjectCommand::Undo);
+                    0
+                }
+                "exhausted" => {
+                    f.session.edit_seq = u64::MAX;
+                    f.session
+                        .state
+                        .working_copies
+                        .get_mut(&f.target)
+                        .unwrap()
+                        .revision = u64::MAX;
+                    0
+                }
+                _ => unreachable!(),
+            };
+            let req = request(&mut f, "test.byte_noop", n);
+            let before = Before::read(&f);
+            let full_state = f.session.state.clone();
+            let applies = byte.applies.load(Ordering::Relaxed);
+            let result = if reviewed {
+                let plan = pollster::block_on(f.session.prepare_session_edit(&req)).unwrap();
+                before.unchanged(&f);
+                assert!(plan.preview().changes.is_empty());
+                let reduced = byte.applies.load(Ordering::Relaxed);
+                assert_eq!(
+                    reduced,
+                    applies + 1,
+                    "full-byte proof must execute the reducer"
+                );
+                let result = pollster::block_on(f.session.apply_prepared_session_edit(plan));
+                assert_eq!(
+                    byte.applies.load(Ordering::Relaxed),
+                    reduced,
+                    "apply must consume the reviewed proof without reducing again"
+                );
+                result
+            } else {
+                pollster::block_on(f.session.accept_in_session(&req))
+            };
+            before.accepted(&f, &req, &result);
+            assert_eq!(f.session.state, full_state, "{state} author image changed");
+            assert_eq!(byte.applies.load(Ordering::Relaxed), applies + 1);
+            assert!(byte.validations.load(Ordering::Relaxed) > 0);
+            assert!(byte.relations.load(Ordering::Relaxed) > 0);
+            assert_eq!(
+                f.checks.opens.load(Ordering::Relaxed),
+                0,
+                "no typed working-state path is available"
+            );
+            let reduced = byte.applies.load(Ordering::Relaxed);
+            assert_eq!(
+                pollster::block_on(f.session.accept_in_session(&req)),
+                result
+            );
+            assert_eq!(
+                byte.applies.load(Ordering::Relaxed),
+                reduced,
+                "original command identity must remain cached"
+            );
+            if state == "redo" {
+                assert!(f.session.history_state().can_redo);
+                f.accept(ProjectCommand::Redo);
+                f.image(f.target, b"1", 1, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn full_byte_equal_images_are_not_noops_without_optin_empty_diffs_and_no_merge_or_conversion() {
+    for (opt_in, forward, reverse, n, merge, imported) in [
+        (false, false, false, 0, false, false),
+        (true, true, false, 0, false, false),
+        (true, false, true, 0, false, false),
+        (true, false, false, 9, false, false),
+        (true, false, false, 0, true, false),
+        (true, false, false, 0, false, true),
+    ] {
+        let (mut f, byte) = byte_fixture(opt_in, forward, reverse, false, false);
+        if imported {
+            f.session
+                .state
+                .working_copies
+                .get_mut(&f.target)
+                .unwrap()
+                .domain = "cell.import".into();
+        }
+        let mut req = request(&mut f, "test.byte_noop", n);
+        if merge {
+            req.command.merge_key = Some("explicit-discrete-merge".into());
+        }
+        let before = f.session.edit_cursor();
+        let unchanged = Before::read(&f);
+        let state = f.session.state.clone();
+        let result = pollster::block_on(f.session.accept_in_session(&req));
+        if merge {
+            // Session recovery deliberately rejects merged confirmed edits.
+            // Equal bytes must not turn that original rejection into an
+            // AcceptedInSession no-op or waive admission before the reducer.
+            assert_eq!(result.status, ProjectSessionEditStatus::Unsupported);
+            assert!(result.diagnostics.iter().any(|diagnostic| diagnostic.code
+                == ProjectErrorCode::Unsupported
+                && diagnostic.message
+                    == "session recovery requires one unmerged command per confirmed edit"));
+            assert_eq!(result.from, before);
+            assert_eq!(result.to, before);
+            assert!(result.changes.is_empty());
+            unchanged.unchanged(&f);
+            assert_eq!(f.session.state, state);
+            assert_eq!(byte.applies.load(Ordering::Relaxed), 0);
+            continue;
+        }
+        assert_eq!(
+            result.status,
+            ProjectSessionEditStatus::AcceptedInSession,
+            "{:?}",
+            result.diagnostics
+        );
+        assert_eq!(result.from, before);
+        assert_eq!(result.to.seq, before.seq + 1);
+        assert!(!result.changes.is_empty());
+        assert_eq!(byte.applies.load(Ordering::Relaxed), 1);
+        f.image(f.target, n.to_string().as_bytes(), 1, true);
+    }
+    // The original adapter does not implement the new hook at all. Equal byte
+    // output with empty diffs must retain legacy ordinary author semantics.
+    let mut f = Fixture::new();
+    let req = request(&mut f, "test.bytes", 0);
+    let before = f.session.edit_cursor();
+    let result = pollster::block_on(f.session.accept_in_session(&req));
+    assert_eq!(result.to.seq, before.seq + 1);
+    assert!(!result.changes.is_empty());
+}
+
+#[test]
+fn full_byte_reference_dependency_change_is_an_edit_but_existing_source_can_prove_noop() {
+    for existing in [false, true] {
+        let (mut f, _) = byte_fixture(true, false, false, true, existing);
+        let req = request(&mut f, "test.byte_noop", 0);
+        let before = Before::read(&f);
+        let result = pollster::block_on(f.session.accept_in_session(&req));
+        if existing {
+            before.accepted(&f, &req, &result);
+        } else {
+            assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
+            assert_eq!(result.to.seq, before.cursor.seq + 1);
+            assert!(!result.changes.is_empty());
+        }
+        assert!(
+            f.session
+                .state
+                .catalog
+                .dependencies
+                .iter()
+                .any(|edge| edge.source == f.target
+                    && edge.target == f.other
+                    && edge.role == format!("domain:{DOMAIN}"))
+        );
+    }
+}
+
+#[test]
+fn full_byte_noop_proof_never_skips_document_relations_permissions_or_stale_cursor() {
+    let (mut f, byte) = byte_fixture(true, false, false, false, false);
+    byte.reject_validation.store(true, Ordering::Relaxed);
+    let req = request(&mut f, "test.byte_noop", 0);
+    let before = Before::read(&f);
+    assert_eq!(
+        pollster::block_on(f.session.accept_in_session(&req)).status,
+        ProjectSessionEditStatus::Rejected
+    );
+    assert!(pollster::block_on(f.session.prepare_session_edit(&req)).is_err());
+    before.unchanged(&f);
+    let (mut f, _) = byte_fixture(true, false, false, false, false);
+    f.checks.invalid_relations.store(true, Ordering::Relaxed);
+    let req = request(&mut f, "test.byte_noop", 0);
+    let before = Before::read(&f);
+    assert_eq!(
+        pollster::block_on(f.session.accept_in_session(&req)).status,
+        ProjectSessionEditStatus::Rejected
+    );
+    assert!(pollster::block_on(f.session.prepare_session_edit(&req)).is_err());
+    before.unchanged(&f);
+    let (mut f, _) = byte_fixture(true, false, false, false, false);
+    let mut stale = request(&mut f, "test.byte_noop", 0);
+    stale.expected.seq += 1;
+    let before = Before::read(&f);
+    assert_eq!(
+        pollster::block_on(f.session.accept_in_session(&stale)).status,
+        ProjectSessionEditStatus::Conflict
+    );
+    assert!(pollster::block_on(f.session.prepare_session_edit(&stale)).is_err());
+    before.unchanged(&f);
+    let mut denied = request(&mut f, "test.byte_noop", 0);
+    denied.command.principal = cell_permission::PrincipalContext::new(f.ids.generate());
+    assert_eq!(
+        pollster::block_on(f.session.accept_in_session(&denied)).status,
+        ProjectSessionEditStatus::Rejected
+    );
+    assert!(pollster::block_on(f.session.prepare_session_edit(&denied)).is_err());
+    before.unchanged(&f);
+    let (mut f, _) = byte_fixture(true, false, false, true, true);
+    f.session
+        .state
+        .catalog
+        .policies
+        .insert(PolicyRule::new(
+            f.ids.generate(),
+            SubjectSelector::Principal(f.principal.principal()),
+            "asset.view".parse().unwrap(),
+            db::asset_scope(&f.session.state.catalog, f.other).unwrap(),
+            Effect::Deny,
+        ))
+        .unwrap();
+    let req = request(&mut f, "test.byte_noop", 0);
+    let before = Before::read(&f);
+    assert_eq!(
+        pollster::block_on(f.session.accept_in_session(&req)).status,
+        ProjectSessionEditStatus::Rejected
+    );
+    assert!(pollster::block_on(f.session.prepare_session_edit(&req)).is_err());
+    before.unchanged(&f);
+}
+
+#[test]
+fn full_byte_reviewed_noop_rechecks_source_view_and_target_edit_grants_without_rereducing() {
+    for source in [false, true] {
+        let (mut f, byte) = byte_fixture(true, false, false, true, true);
+        let req = request(&mut f, "test.byte_noop", 0);
+        let plan = pollster::block_on(f.session.prepare_session_edit(&req)).unwrap();
+        assert!(plan.preview().changes.is_empty());
+        let applies = byte.applies.load(Ordering::Relaxed);
+        let scope = if source {
+            db::asset_scope(&f.session.state.catalog, f.other).unwrap()
+        } else {
+            db::asset_scope(&f.session.state.catalog, f.target).unwrap()
+        };
+        f.session
+            .state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                if source {
+                    "asset.view"
+                } else {
+                    "project.domain.edit"
+                }
+                .parse()
+                .unwrap(),
+                scope,
+                Effect::Deny,
+            ))
+            .unwrap();
+        let before = Before::read(&f);
+        let result = pollster::block_on(f.session.apply_prepared_session_edit(plan));
+        assert_eq!(
+            result.status,
+            ProjectSessionEditStatus::Rejected,
+            "{:?}",
+            result.diagnostics
+        );
+        before.unchanged(&f);
+        assert_eq!(byte.applies.load(Ordering::Relaxed), applies);
+    }
+    let (mut f, _) = byte_fixture(true, false, false, false, false);
+    let req = request(&mut f, "test.byte_noop", 0);
+    let plan = pollster::block_on(f.session.prepare_session_edit(&req)).unwrap();
+    f.edit(f.other, 1, false);
+    let before = Before::read(&f);
+    assert_eq!(
+        pollster::block_on(f.session.apply_prepared_session_edit(plan)).status,
+        ProjectSessionEditStatus::Conflict
+    );
+    before.unchanged(&f);
+}
+
+#[test]
+fn full_byte_durable_noop_is_validated_without_publication_or_second_reducer_at_apply() {
+    for reviewed in [false, true] {
+        let (mut f, byte) = byte_fixture(true, false, false, false, false);
+        let req = request(&mut f, "test.byte_noop", 0);
+        let before = Before::read(&f);
+        let state = f.session.state.clone();
+        let result = if reviewed {
+            let plan = pollster::block_on(f.session.prepare_command(&req.command)).unwrap();
+            before.unchanged(&f);
+            let applies = byte.applies.load(Ordering::Relaxed);
+            let result = pollster::block_on(f.session.apply_prepared(plan));
+            assert_eq!(byte.applies.load(Ordering::Relaxed), applies);
+            result
+        } else {
+            pollster::block_on(f.session.execute(&req.command))
+        };
+        assert_eq!(
+            result.status,
+            ProjectCommandStatus::Validated,
+            "{:?}",
+            result.diagnostics
+        );
+        assert!(result.diff.changes.is_empty());
+        before.unchanged(&f);
+        assert_eq!(f.session.state, state);
+        assert_eq!(byte.applies.load(Ordering::Relaxed), 1);
+        assert_eq!(pollster::block_on(f.session.execute(&req.command)), result);
+        assert_eq!(byte.applies.load(Ordering::Relaxed), 1);
     }
 }

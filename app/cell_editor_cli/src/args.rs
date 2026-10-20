@@ -11,6 +11,30 @@ use std::path::PathBuf;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
+/// Presentation-only preflight for parse failures. Option values (including a
+/// file named `agent`) cannot select a different renderer for a legacy command.
+pub fn requests_agent_output(arguments: &[OsString]) -> bool {
+    if arguments.iter().any(|arg| arg == "--agent") {
+        return true;
+    }
+    let mut words = arguments.iter();
+    while let Some(arg) = words.next() {
+        match arg.to_str() {
+            Some(
+                "--instance" | "--session" | "--project" | "--source" | "--profile" | "--output"
+                | "--name" | "--file" | "--timeout-ms" | "--recipe-asset" | "--out"
+                | "--job-timeout-secs" | "--abi" | "--format" | "--oidn-library",
+            ) => {
+                words.next();
+            }
+            Some(word) if word.starts_with('-') => {}
+            Some(word) => return word == "agent",
+            None => return false,
+        }
+    }
+    false
+}
+
 pub const HELP: &str = "Cell Editor CLI — connect to a GUI/session or host an independent project
 
 Usage:
@@ -41,6 +65,19 @@ Commands:
   package import cancel [HANDLE] Cancel an original unconsumed package plan
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
+  agent observe              Bounded original Run output/diagnostic delta (JSON)
+  agent run check            Explicit exact-Run assertions; never starts/replays Run
+  agent workflow validate|explain  Offline bounded batch structure/source checks
+  agent workflow run         Strict sequential original requests (aggregate reply)
+  agent workflow recover     Observe original operations; never replay writes
+  agent edit plan            Typed single-command intent; original prepare/review
+  agent edit apply [HANDLE]   Original checked apply; explicit context required
+  agent edit cancel HANDLE   Release only an unapplied ordinary candidate
+  agent save                 Explicit project save with original checked context
+  agent contract             Offline Agent result contract (no Host or project)
+  agent capabilities         Compact effective CLI/Host capabilities
+  agent schema               Authorized domain/operation schema (JSON input)
+  agent query                Projected domain read, with bounded pagination (JSON input)
   validate                   Validate the saved main closure for a fixed profile
   publish                    Build/deliver saved main; requires --output ABS_PATH
   asset list                 Query authorized assets (JSON input)
@@ -73,6 +110,7 @@ Commands:
 
 Options (separate option and value with a space):
   --json                     Structured output; logs remain on stderr
+  --agent                    Versioned Agent reply; retains original result/exit code
   --instance ID              Select an exact GUI Editor startup ID
   --session ID               Select an exact live headless session startup ID
   --write                    Required explicit access for session serve
@@ -101,9 +139,11 @@ Recipe facade project/out/OIDN paths require lossless UTF-8 for machine results.
 Runtime commands require the optional CLI runtime feature and an explicit existing
 --instance or --session connection. Feature-off named commands return Unsupported
 before input/Provider. --project never starts a run or opens a writable session.
-Original runtime/execution controls retain exact run/owner/object/grant/debug leases
-and reject expected_context/Checked wrappers; author edits cannot invalidate Stop
-merely by advancing the author cursor. Start retains explicit expected_revision.
+Original runtime/execution controls retain exact run/owner/object/grant/debug leases.
+Raw checked Start/TestUi may pin an exact author context when the Host declares it;
+other controls reject Checked wrappers. Named legacy run inputs remain unchanged.
+Author edits cannot invalidate Stop merely by advancing the author cursor.
+Start retains explicit expected_revision.
 run observe requires an explicit run value (null is permitted). Named run bodies
 omit intent/method. runtime ui accepts {intent} with an original UI/interface/revoke
 RuntimeIntent; runtime debug accepts {control} with an original DebugIntent.
@@ -205,6 +245,7 @@ with a pending receipt returns the undetermined-result exit code (7).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CliArgs {
     pub json: bool,
+    pub agent: bool,
     pub instance: Option<String>,
     pub session: Option<String>,
     pub project: Option<PathBuf>,
@@ -248,6 +289,20 @@ pub enum InputSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
     Help,
+    AgentContract,
+    AgentCapabilities,
+    AgentSchema,
+    AgentQuery,
+    AgentEditPlan,
+    AgentEditApply { prepared: Option<String> },
+    AgentEditCancel { prepared: String },
+    AgentSave,
+    AgentWorkflowValidate,
+    AgentWorkflowExplain,
+    AgentWorkflowRun,
+    AgentWorkflowRecover,
+    AgentObserve,
+    AgentRunCheck,
     Version,
     Instances,
     SessionList,
@@ -324,6 +379,23 @@ impl RunCommand {
 }
 
 impl Command {
+    pub fn is_agent(&self) -> bool {
+        matches!(
+            self,
+            Self::AgentContract
+                | Self::AgentCapabilities
+                | Self::AgentSchema
+                | Self::AgentQuery
+                | Self::AgentEditPlan
+                | Self::AgentEditApply { .. }
+                | Self::AgentEditCancel { .. }
+                | Self::AgentSave
+                | Self::AgentWorkflowValidate
+                | Self::AgentWorkflowExplain
+                | Self::AgentObserve
+                | Self::AgentRunCheck
+        )
+    }
     pub fn requires_runtime(&self) -> bool {
         matches!(
             self,
@@ -342,6 +414,17 @@ impl Command {
                 | Self::RuntimeDebug
                 | Self::HeadlessGraphTrial
                 | Self::FunctionPackageExecution { .. }
+                | Self::AgentSchema
+                | Self::AgentQuery
+                | Self::AgentEditPlan
+                | Self::AgentEditApply { .. }
+                | Self::AgentSave
+                | Self::AgentWorkflowValidate
+                | Self::AgentWorkflowExplain
+                | Self::AgentWorkflowRun
+                | Self::AgentWorkflowRecover
+                | Self::AgentObserve
+                | Self::AgentRunCheck
                 | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
@@ -438,6 +521,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut write = false;
     let mut project = None;
     let mut source = None;
+    let mut agent = false;
     let mut input = None;
     let mut timeout_ms = None;
     let mut no_wait = false;
@@ -458,6 +542,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--json") => set_flag(&mut json, "--json")?,
+            Some("--agent") => set_flag(&mut agent, "--agent")?,
             Some("--instance") => {
                 if instance.is_some() {
                     return Err(ParseError::invalid("--instance may be specified only once"));
@@ -868,8 +953,31 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         ));
     }
 
+    if agent
+        && (matches!(
+            command,
+            Command::AgentWorkflowRun
+                | Command::AgentWorkflowRecover
+                | Command::Batch
+                | Command::SessionServe
+                | Command::RecipeInspect
+                | Command::RecipeRender
+        ) || (command == Command::ProjectOpen && project.is_some()))
+    {
+        return Err(ParseError::unavailable(
+            "--agent is a single-reply profile; batch, serving and Recipe retain their original result contracts",
+        ));
+    }
+    if command == Command::AgentContract
+        && (instance.is_some() || session.is_some() || project.is_some())
+    {
+        return Err(ParseError::invalid(
+            "agent contract is offline and accepts no target selector",
+        ));
+    }
     Ok(CliArgs {
         json,
+        agent,
         instance,
         session,
         project,
@@ -925,6 +1033,25 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
     let command = match words.as_slice() {
         [] | ["help"] => Command::Help,
         ["version"] => Command::Version,
+        ["agent", "contract"] => Command::AgentContract,
+        ["agent", "capabilities"] => Command::AgentCapabilities,
+        ["agent", "schema"] => Command::AgentSchema,
+        ["agent", "query"] => Command::AgentQuery,
+        ["agent", "edit", "plan"] => Command::AgentEditPlan,
+        ["agent", "edit", "apply"] => Command::AgentEditApply { prepared: None },
+        ["agent", "edit", "apply", prepared] => Command::AgentEditApply {
+            prepared: Some((*prepared).into()),
+        },
+        ["agent", "edit", "cancel", prepared] => Command::AgentEditCancel {
+            prepared: (*prepared).into(),
+        },
+        ["agent", "save"] => Command::AgentSave,
+        ["agent", "workflow", "validate"] => Command::AgentWorkflowValidate,
+        ["agent", "workflow", "explain"] => Command::AgentWorkflowExplain,
+        ["agent", "workflow", "run"] => Command::AgentWorkflowRun,
+        ["agent", "workflow", "recover"] => Command::AgentWorkflowRecover,
+        ["agent", "observe"] => Command::AgentObserve,
+        ["agent", "run", "check"] => Command::AgentRunCheck,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

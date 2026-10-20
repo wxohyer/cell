@@ -122,10 +122,6 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
         .iter()
         .map(|reference| (reference.asset, reference.pinned_revision))
         .collect::<BTreeSet<_>>();
-    let next_revision = before_copy
-        .revision
-        .checked_add(1)
-        .ok_or_else(|| invalid("working copy revision overflow"))?;
     let role = format!("domain:{}", adapter.domain());
     let before_dependencies = state.catalog.dependencies.clone();
     let mut after_dependencies = before_dependencies.clone();
@@ -140,6 +136,37 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     }));
     let dependency_change = (before_dependencies != after_dependencies)
         .then_some((before_dependencies, after_dependencies));
+    // The existing byte reducer has already checked the exact target, action,
+    // source permissions and candidate document. Only explicit domain opt-in and
+    // complete identical author bytes can prove no change; empty Diff alone cannot.
+    if adapter.supports_byte_noop_action(request)
+        && merge_key.is_none()
+        && state
+            .working_copies
+            .get(&asset)
+            .is_none_or(|copy| copy.domain == before_copy.domain)
+        && applied.bytes.as_slice() == before_copy.bytes.as_ref().as_slice()
+        && applied.diff.changes.is_empty()
+        && applied.reverse_diff.changes.is_empty()
+        && dependency_change.is_none()
+        && adapter.validate_relations(asset, &applied.bytes, descriptors)?
+            == crate::ProjectDomainRelationCheck::Complete
+    {
+        return Ok(ProjectChangeSet::from_verified_domain_noop(
+            ids.generate(),
+            label,
+            &state.catalog,
+            asset,
+        )
+        .with_source_reads(
+            &state.catalog,
+            source_reads.into_iter().map(|reference| reference.asset),
+        ));
+    }
+    let next_revision = before_copy
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| invalid("working copy revision overflow"))?;
     let after_copy = ProjectWorkingCopy {
         domain: before_copy.domain.clone(),
         revision: next_revision,

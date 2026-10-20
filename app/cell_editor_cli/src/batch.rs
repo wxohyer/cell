@@ -186,7 +186,10 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
     let read = runtime
         || matches!(
             inner_method,
-            "attach"
+            "agent_query"
+                | "agent_capabilities"
+                | "cancel_prepared"
+                | "attach"
                 | "state"
                 | "capabilities"
                 | "catalog"
@@ -201,7 +204,13 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
                 | "function_package_catalog"
                 | "project"
         );
-    let author = trial
+    let author = (checked
+        && runtime
+        && matches!(
+            inner["intent"]["intent"].as_str(),
+            Some("start" | "test_ui")
+        ))
+        || trial
         || matches!(
             inner_method,
             "prepare"
@@ -420,7 +429,8 @@ fn official_context(
     };
     if !matches!(
         request,
-        Request::Catalog { .. }
+        Request::AgentQuery { .. }
+            | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }
             | Request::Entrypoint { .. }
@@ -634,6 +644,37 @@ fn run_with_budget(
             return finish("rejected", None, None, 0, None, vec![], code, Some(error));
         }
     };
+    execute_spec(args, transport, spec, result_limit, None)
+}
+
+/// Same parser and executor; the Agent policy adds stricter source continuity.
+pub(crate) fn inspect(value: Value) -> Result<Value, BridgeError> {
+    let spec = parse_batch_value(value)?;
+    Ok(
+        json!({"total_steps":spec.steps.len(),"steps":spec.steps.iter().enumerate().map(|(index,step)|json!({"index":index,"id":step.id,"request":step.request,"bindings":step.bindings.len(),"validation":if step.literal.is_some(){"typed_request_validated"}else{"requires_prior_result"}})).collect::<Vec<_>>(),"atomic":false,"domain_validation":"only the original Host can validate materialized future requests","max_steps":MAX_STEPS,"max_bindings":MAX_BINDINGS}),
+    )
+}
+
+pub(crate) fn run_workflow(
+    args: CliArgs,
+    transport: &mut impl Transport,
+    value: Value,
+    limit: usize,
+    policy: &mut crate::workflow::Policy,
+) -> CliOutcome {
+    match parse_batch_value(value) {
+        Ok(spec) => execute_spec(args, transport, spec, limit, Some(policy)),
+        Err(error) => CliOutcome::error(error),
+    }
+}
+
+fn execute_spec(
+    args: CliArgs,
+    transport: &mut impl Transport,
+    spec: BatchSpec,
+    result_limit: usize,
+    mut policy: Option<&mut crate::workflow::Policy>,
+) -> CliOutcome {
     for step in &spec.steps {
         let inner = if step.request["method"] == "checked" {
             &step.request["request"]
@@ -706,6 +747,9 @@ fn run_with_budget(
     let mut results = Vec::new();
     let mut used = SUMMARY_RESERVE;
     for (index, step) in spec.steps.iter().enumerate() {
+        if let Some(policy) = policy.as_deref_mut() {
+            policy.reset(&step.request);
+        }
         let mut dispatched = false;
         let mut error = None;
         let outcome = if used.saturating_add(MAX_RESULT_BYTES + STEP_RESERVE) > result_limit {
@@ -715,6 +759,9 @@ fn run_with_budget(
             ))
         } else {
             match materialize(step, &results).and_then(|request| {
+                if let Some(policy) = policy.as_deref_mut() {
+                    policy.before(&request)?;
+                }
                 if let Some(context) = expected_context(&request) {
                     pin_context(&mut pinned, context, &instance)?;
                 }
@@ -733,6 +780,9 @@ fn run_with_budget(
                     Ok(value) => CliOutcome::value(value),
                     Err(error) => CliOutcome::error(error),
                 };
+                if let Some(policy) = policy.as_deref_mut() {
+                    policy.after(&request, &mut outcome);
+                }
                 if outcome.exit_code == 0 {
                     match official_context(&request, &outcome.value).and_then(|context| {
                         context
@@ -766,7 +816,10 @@ fn run_with_budget(
             }
         };
         let exit_code = outcome.exit_code;
-        let entry = record(index, &step.id, dispatched, outcome, error);
+        let mut entry = record(index, &step.id, dispatched, outcome, error);
+        if let Some(policy) = policy.as_deref_mut() {
+            policy.decorate(&mut entry);
+        }
         // The native transport has already enforced MAX_RESULT_BYTES; reserve a
         // complete value before dispatch rather than truncating known results.
         used = used.saturating_add(encoded_size(&entry, usize::MAX).unwrap_or(usize::MAX));

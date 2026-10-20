@@ -441,6 +441,21 @@ pub trait ProjectSessionQueryPort {
     }
 
     /// Saved domain body and sources, with current authorization and read-only semantics.
+    fn query_saved_projected_domain(
+        &self,
+        _request: crate::ProjectDomainQuery,
+        _projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query saved projected domain",
+                "provider has no authorized saved domain projection",
+            ))
+        })
+    }
+
+    /// Saved domain body and sources, with current authorization and read-only semantics.
     fn query_saved_domain(
         &self,
         _request: crate::ProjectDomainQuery,
@@ -464,6 +479,21 @@ pub trait ProjectSessionQueryPort {
                 ProjectSessionErrorCode::Unsupported,
                 "query saved entrypoint",
                 "provider has no authorized saved entrypoint projection",
+            ))
+        })
+    }
+
+    /// Authorized domain discovery; raw Catalog/snapshot methods below are trusted host views.
+    fn query_projected_domain(
+        &self,
+        _request: crate::ProjectDomainQuery,
+        _projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query projected domain",
+                "provider does not support projected domain discovery",
             ))
         })
     }

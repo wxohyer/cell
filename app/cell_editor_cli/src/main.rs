@@ -12,13 +12,27 @@ fn main() -> std::process::ExitCode {
     // Keep parse failures machine-readable when JSON output was requested, even
     // if another argument is invalid. This scan does not execute any command.
     let json_requested = arguments.iter().any(|arg| arg == "--json");
+    let agent_requested = args::requests_agent_output(&arguments);
+    let mut agent_output = agent_requested;
+    let mut agent_intent = cell_editor::automation::agent_protocol::AgentIntent::Unknown;
     // This owner must outlive stdout/stderr, including output failure paths.
     // LocalTransport cannot own it: that match arm ends before output below.
     let mut recipe_execution: Option<cell_editor_cli::recipe::RecipeExecution> = None;
     let (outcome, json_output, compact_output) = match args::parse(arguments) {
         Ok(args) => {
-            let json_output = args.json;
-            let compact_output = args.command == args::Command::Batch;
+            agent_output = args.agent || args.command.is_agent();
+            agent_intent = output::agent_intent(&args.command);
+            let json_output = args.json
+                || matches!(
+                    args.command,
+                    args::Command::AgentWorkflowRun | args::Command::AgentWorkflowRecover
+                );
+            let compact_output = matches!(
+                args.command,
+                args::Command::Batch
+                    | args::Command::AgentWorkflowRun
+                    | args::Command::AgentWorkflowRecover
+            );
             let outcome = if matches!(
                 args.command,
                 args::Command::RecipeInspect | args::Command::RecipeRender
@@ -84,12 +98,17 @@ fn main() -> std::process::ExitCode {
         }
     }
     let mut exit_code = outcome.exit_code;
-    if let Err(error) = output::write_formatted(
-        &outcome,
-        json_output,
-        compact_output,
-        &mut std::io::stdout().lock(),
-    ) {
+    let written = if agent_output {
+        output::write_agent(&outcome, agent_intent, &mut std::io::stdout().lock())
+    } else {
+        output::write_formatted(
+            &outcome,
+            json_output,
+            compact_output,
+            &mut std::io::stdout().lock(),
+        )
+    };
+    if let Err(error) = written {
         let _ = writeln!(std::io::stderr().lock(), "output_failed: {error}");
         exit_code = output::FAILURE;
     }

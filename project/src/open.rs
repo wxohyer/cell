@@ -592,6 +592,33 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         })
     }
 
+    fn query_saved_projected_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+        projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async move {
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error(
+                    "query saved projected domain",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
+            pollster::block_on(resource.query_saved_projected_domain(
+                &self.principal,
+                &request,
+                &projection,
+            ))
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "query saved projected domain",
+                    error.code,
+                    error.message,
+                )
+            })
+        })
+    }
+
     fn query_saved_domain(
         &self,
         request: crate::ProjectDomainQuery,
@@ -679,6 +706,58 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             pollster::block_on(resource.query_assets(&self.principal, &request)).map_err(|error| {
                 ProjectSessionPortError::from_command("query assets", error.code, error.message)
             })
+        })
+    }
+
+    fn query_projected_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+        projection: crate::ProjectDomainProjection,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainProjectedView> {
+        Box::pin(async move {
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error(
+                    "query projected domain",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
+            let mut view = pollster::block_on(resource.query_projected_domain(
+                &self.principal,
+                &request,
+                &projection,
+            ))
+            .map_err(|error| {
+                ProjectSessionPortError::from_command(
+                    "query projected domain",
+                    error.code,
+                    error.message,
+                )
+            })?;
+            let lease_unhealthy = self
+                ._lease
+                .as_ref()
+                .and_then(ProjectWriteLease::health_error)
+                .is_some();
+            let external = self
+                .external
+                .lock()
+                .map_err(|_| {
+                    desktop_port_error(
+                        "query projected domain",
+                        DesktopProjectCommandError::Poisoned,
+                    )
+                })?
+                .poll(resource.has_uncommitted_changes())
+                .map_err(|error| {
+                    desktop_port_error(
+                        "query projected domain",
+                        DesktopProjectCommandError::External(error),
+                    )
+                })?;
+            if lease_unhealthy || external != ProjectExternalChangeState::Unchanged {
+                view.mark_read_only();
+            }
+            Ok(view)
         })
     }
 

@@ -7,6 +7,14 @@ use db::{AssetId, BlobId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+mod projected;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod projected_tests;
+pub use projected::{
+    ProjectDomainProjectedNode, ProjectDomainProjectedView, ProjectDomainProjection,
+    ProjectDomainProjectionCoverage,
+};
+
 pub const DOMAIN_QUERY_MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENT: u64 = 64 * 1024 * 1024;
 
@@ -357,6 +365,78 @@ async fn query_in<S: AsyncStorage>(
     saved: bool,
     source_head: Option<BlobId>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
+    match query_in_mode(
+        storage,
+        state,
+        revision,
+        mode,
+        principal,
+        adapters,
+        request,
+        saved,
+        source_head,
+        None,
+    )
+    .await?
+    {
+        DomainQueryResult::Full(view) => Ok(view),
+        DomainQueryResult::Projected(_) => unreachable!("full query selected"),
+    }
+}
+
+enum DomainQueryResult {
+    Full(ProjectDomainView),
+    Projected(ProjectDomainProjectedView),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn query_projected_at_head<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    source_head: Option<BlobId>,
+    saved: bool,
+    projection: &ProjectDomainProjection,
+) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
+    match query_in_mode(
+        storage,
+        state,
+        revision,
+        mode,
+        principal,
+        adapters,
+        request,
+        saved,
+        source_head,
+        Some(projection),
+    )
+    .await?
+    {
+        DomainQueryResult::Projected(view) => Ok(view),
+        DomainQueryResult::Full(_) => unreachable!("projected query selected"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn query_in_mode<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    saved: bool,
+    source_head: Option<BlobId>,
+    projection: Option<&ProjectDomainProjection>,
+) -> Result<DomainQueryResult, ProjectCommandError> {
+    if let Some(projection) = projection {
+        projection.validate(request)?;
+    }
     if request.schema_version != SEMANTIC_SCHEMA_VERSION {
         return Err(error(
             ProjectErrorCode::Unsupported,
@@ -379,6 +459,19 @@ async fn query_in<S: AsyncStorage>(
         || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset.id))
             .is_err();
     let schema = adapter.operation_schema()?;
+    let metadata = || projected::ProjectedMetadata {
+        project: state.catalog.project_id,
+        asset: asset.id,
+        project_revision: revision,
+        document_revision,
+        dirty,
+        read_only,
+    };
+    if let Some(projection) = projection.filter(|projection| projection.schema_only) {
+        let view = projected::projected_view(metadata(), schema, None, projection)?;
+        projected::validate_projected_size(&view)?;
+        return Ok(DomainQueryResult::Projected(view));
+    }
     let sources = crate::domain_relations::resolve_query_sources(
         storage,
         state,
@@ -441,26 +534,40 @@ async fn query_in<S: AsyncStorage>(
     });
     let mut filter = request.query.clone();
     filter.cursor = None;
-    let binding = BlobId::for_bytes(
-        &serde_json::to_vec(&(
-            state.catalog.project_id,
-            asset.id,
-            saved,
-            source_head,
-            revision,
-            document_revision,
-            BlobId::for_bytes(&bytes),
-            sources.query_fingerprint()?,
-            principal,
-            BlobId::for_bytes(&crate::history::bounded_json(
-                &state.catalog.policies,
-                4 * 1024 * 1024,
-            )?),
-            mode,
-            &filter,
-        ))
-        .map_err(|e| invalid(e.to_string()))?,
-    );
+    let binding_bytes = serde_json::to_vec(&(
+        state.catalog.project_id,
+        asset.id,
+        saved,
+        source_head,
+        revision,
+        document_revision,
+        BlobId::for_bytes(&bytes),
+        sources.query_fingerprint()?,
+        principal,
+        BlobId::for_bytes(&crate::history::bounded_json(
+            &state.catalog.policies,
+            4 * 1024 * 1024,
+        )?),
+        mode,
+        &filter,
+    ))
+    .map_err(|e| invalid(e.to_string()))?;
+    // Preserve the exact original cursor binding for full queries. Projection
+    // options, including byte budget, are additionally bound on projected reads.
+    let binding = if let Some(projection) = projection {
+        BlobId::for_bytes(
+            &serde_json::to_vec(&(
+                BlobId::for_bytes(&binding_bytes),
+                projection,
+                BlobId::for_bytes(
+                    &serde_json::to_vec(&schema).map_err(|e| invalid(e.to_string()))?,
+                ),
+            ))
+            .map_err(|e| invalid(e.to_string()))?,
+        )
+    } else {
+        BlobId::for_bytes(&binding_bytes)
+    };
     let offset = if let Some(cursor) = &request.query.cursor {
         if cursor.len() > 1024 {
             return Err(invalid("cursor too long"));
@@ -483,6 +590,12 @@ async fn query_in<S: AsyncStorage>(
     let limit = request.query.limit.unwrap_or(256);
     if limit == 0 || limit > 4096 {
         return Err(invalid("query limit must be 1..=4096"));
+    }
+    if let Some(projection) = projection {
+        let view =
+            projected::projected_view(metadata(), schema.clone(), scope.cloned(), projection)?;
+        return projected::projected_page(view, &schema, snapshot, binding, offset, limit)
+            .map(DomainQueryResult::Projected);
     }
     let total = snapshot.nodes.len();
     snapshot.nodes = snapshot
@@ -549,7 +662,7 @@ async fn query_in<S: AsyncStorage>(
     {
         return Err(budget());
     }
-    Ok(view)
+    Ok(DomainQueryResult::Full(view))
 }
 
 /// Validates the public envelope before a domain dispatcher evaluates state-dependent rules.

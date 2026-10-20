@@ -3,10 +3,8 @@
 #![cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 
 use super::*;
-use cell_project::{
-    ProjectEditCursor, ProjectSessionAdapterPort, ProjectSessionCommandPort,
-    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
-};
+use cell_project::*;
+use std::cell::Cell;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -14,6 +12,76 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 type ReadKey = (ProjectId, AssetId, u64, Option<GraphTarget>);
+
+/// Stage context changes only query fault delivery in this test Port. Raw cursor
+/// reads from recovery/activation are deliberately outside the closing proof.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ProofStage {
+    WorkerCursor,
+    ReaderImage,
+    ClosingAssetView,
+    ClosingCursor,
+    ClosingImage,
+}
+thread_local! { static CURRENT_PROOF: Cell<Option<ProofStage>> = const { Cell::new(None) }; }
+pub(super) fn at_proof<T>(
+    stage: ProofStage,
+    key: ReadKey,
+    read: impl FnOnce() -> Result<T, ProjectSessionPortError>,
+) -> Result<T, ProjectSessionPortError> {
+    struct Restore(Option<ProofStage>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT_PROOF.with(|value| value.set(self.0));
+        }
+    }
+    let _restore = Restore(CURRENT_PROOF.with(|value| value.replace(Some(stage))));
+    let result = read();
+    if let Err(error) = &result {
+        eprintln!(
+            "R7_BLUEPRINT_READ stage={stage:?} key={key:?} code={:?} operation={}",
+            error.code(),
+            error.operation(),
+        );
+    }
+    result
+}
+fn in_proof(stage: ProofStage) -> bool {
+    CURRENT_PROOF.with(|value| value.get() == Some(stage))
+}
+
+struct ProofFault {
+    stage: ProofStage,
+    code: ProjectSessionErrorCode,
+    remaining: usize,
+}
+
+/// Holds the original recovery worker, not a fake pending/dirty flag.
+#[derive(Default)]
+struct RecoveryReadGate {
+    entered: AtomicBool,
+    released: Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+impl RecoveryReadGate {
+    fn wait(&self) {
+        self.entered.store(true, Ordering::SeqCst);
+        let mut released = self.released.lock().unwrap();
+        while !*released {
+            released = self.changed.wait(released).unwrap();
+        }
+    }
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+}
+struct ReleaseRecovery(Arc<RecoveryReadGate>);
+impl Drop for ReleaseRecovery {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
 
 /// This wrapper changes query delivery only. The underlying session still owns
 /// documents, permissions, identities, commands, history, and publication.
@@ -24,6 +92,15 @@ struct ReadPort {
     image_reads: AtomicUsize,
     full_reads: AtomicUsize,
     paged_reads: AtomicUsize,
+    proof_faults: Mutex<Vec<ProofFault>>,
+    worker_cursor_proofs: AtomicUsize,
+    closing_asset_proofs: AtomicUsize,
+    closing_cursor_proofs: AtomicUsize,
+    closing_image_proofs: AtomicUsize,
+    non_closing_image_reads: AtomicUsize,
+    qualification_armed: AtomicBool,
+    mutations_after_arm: AtomicUsize,
+    recovery_gate: Mutex<Option<Arc<RecoveryReadGate>>>,
 }
 
 impl ReadPort {
@@ -35,7 +112,96 @@ impl ReadPort {
             image_reads: AtomicUsize::new(0),
             full_reads: AtomicUsize::new(0),
             paged_reads: AtomicUsize::new(0),
+            proof_faults: Mutex::new(Vec::new()),
+            worker_cursor_proofs: AtomicUsize::new(0),
+            closing_asset_proofs: AtomicUsize::new(0),
+            closing_cursor_proofs: AtomicUsize::new(0),
+            closing_image_proofs: AtomicUsize::new(0),
+            non_closing_image_reads: AtomicUsize::new(0),
+            qualification_armed: AtomicBool::new(false),
+            mutations_after_arm: AtomicUsize::new(0),
+            recovery_gate: Mutex::new(None),
         }
+    }
+
+    fn arm_closing_cursor_busy(&self, count: usize) {
+        self.arm_qualification();
+        self.arm_proof(
+            ProofStage::ClosingCursor,
+            ProjectSessionErrorCode::Busy,
+            count,
+        );
+    }
+
+    fn arm_qualification(&self) {
+        self.proof_faults.lock().unwrap().clear();
+        self.closing_asset_proofs.store(0, Ordering::SeqCst);
+        self.closing_cursor_proofs.store(0, Ordering::SeqCst);
+        self.closing_image_proofs.store(0, Ordering::SeqCst);
+        self.non_closing_image_reads.store(0, Ordering::SeqCst);
+        self.image_reads.store(0, Ordering::SeqCst);
+        self.full_reads.store(0, Ordering::SeqCst);
+        self.paged_reads.store(0, Ordering::SeqCst);
+        self.mutations_after_arm.store(0, Ordering::SeqCst);
+        self.qualification_armed.store(true, Ordering::SeqCst);
+    }
+
+    fn arm_proof(&self, stage: ProofStage, code: ProjectSessionErrorCode, count: usize) {
+        let mut faults = self.proof_faults.lock().unwrap();
+        faults.retain(|fault| fault.stage != stage);
+        faults.push(ProofFault {
+            stage,
+            code,
+            remaining: count,
+        });
+    }
+
+    fn inject_proof(&self, stage: ProofStage) -> Result<(), ProjectSessionPortError> {
+        if let Some(fault) = self
+            .proof_faults
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|fault| fault.stage == stage && fault.remaining > 0)
+        {
+            fault.remaining -= 1;
+            return Err(ProjectSessionPortError::new(
+                fault.code,
+                "Blueprint closing proof",
+                "deterministic decoded candidate qualification fault",
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_mutation(&self, operation: &str) {
+        if self.qualification_armed.load(Ordering::SeqCst) {
+            self.mutations_after_arm.fetch_add(1, Ordering::SeqCst);
+            panic!("decoded Blueprint qualification called mutation {operation}");
+        }
+    }
+
+    fn assert_qualification_pure(&self) {
+        assert_eq!(
+            self.full_reads.load(Ordering::SeqCst),
+            0,
+            "decoded candidate cannot repeat the saved author body read"
+        );
+        assert_eq!(
+            self.non_closing_image_reads.load(Ordering::SeqCst),
+            0,
+            "decoded candidate cannot repeat reader image acquisition"
+        );
+        assert_eq!(
+            self.paged_reads.load(Ordering::SeqCst),
+            0,
+            "decoded candidate cannot reacquire a domain projection"
+        );
+        assert_eq!(
+            self.mutations_after_arm.load(Ordering::SeqCst),
+            0,
+            "qualification cannot prepare/apply/replay a Command or Save"
+        );
     }
 
     fn fail_images(&self, error: Option<ProjectSessionErrorCode>) {
@@ -81,10 +247,22 @@ impl ProjectSessionQueryPort for ReadPort {
         assets: &[AssetId],
         revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
+        if in_proof(ProofStage::ClosingAssetView) {
+            self.closing_asset_proofs.fetch_add(1, Ordering::SeqCst);
+            self.inject_proof(ProofStage::ClosingAssetView)?;
+        }
         self.inner.authorize_asset_views(project, assets, revision)
     }
 
     fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        if in_proof(ProofStage::WorkerCursor) {
+            self.worker_cursor_proofs.fetch_add(1, Ordering::SeqCst);
+            self.inject_proof(ProofStage::WorkerCursor)?;
+        }
+        if in_proof(ProofStage::ClosingCursor) {
+            self.closing_cursor_proofs.fetch_add(1, Ordering::SeqCst);
+            self.inject_proof(ProofStage::ClosingCursor)?;
+        }
         if self.deny_author_cursor.load(Ordering::SeqCst) {
             return Err(blueprint_failure(
                 ProjectSessionErrorCode::PermissionDenied,
@@ -115,6 +293,15 @@ impl ProjectSessionQueryPort for ReadPort {
         max_bytes: u64,
     ) -> Result<cell_project::ProjectSessionAuthorImage, ProjectSessionPortError> {
         self.image_reads.fetch_add(1, Ordering::SeqCst);
+        if self.qualification_armed.load(Ordering::SeqCst) && !in_proof(ProofStage::ClosingImage) {
+            self.non_closing_image_reads.fetch_add(1, Ordering::SeqCst);
+        }
+        if in_proof(ProofStage::ClosingImage) {
+            self.closing_image_proofs.fetch_add(1, Ordering::SeqCst);
+            self.inject_proof(ProofStage::ClosingImage)?;
+        } else {
+            self.inject_proof(ProofStage::ReaderImage)?;
+        }
         if let Some(code) = *self.image_error.lock().unwrap() {
             return Err(blueprint_failure(code, "injected read lease query failure"));
         }
@@ -180,54 +367,42 @@ impl ProjectSessionAdapterPort for ReadPort {
     }
 }
 
+// Count every author/prepare/apply/save entry explicitly. Default Unsupported
+// methods cannot be used as evidence that a reader never called a write entry.
+macro_rules! observed_mutations {
+    ($(fn $name:ident $(<$generic:lifetime>)? (&$($borrow:lifetime)? self $(,$argument:ident:$typ:ty)*) -> $result:ty;)*) => {
+        $(fn $name $(<$generic>)? (&$($borrow)? self $(,$argument:$typ)*) -> $result {
+            self.record_mutation(stringify!($name));
+            self.inner.$name($($argument),*)
+        })*
+    };
+}
 impl ProjectSessionCommandPort for ReadPort {
-    // The wrapper injects query delivery failures only. Recovery still belongs
-    // to the real Session, including when its background flush becomes due.
     fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
-        self.inner.flush_session_recovery()
+        let gate = self.recovery_gate.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.wait();
+            }
+            self.inner.flush_session_recovery().await
+        })
     }
-
-    fn execute_command<'a>(
-        &'a self,
-        command: ProjectCommand,
-        label: String,
-    ) -> ProjectSessionFuture<'a, cell_project::ProjectCommandResult> {
-        self.inner.execute_command(command, label)
-    }
-
-    fn accept_session_edit(
-        &self,
-        command_id: cell_project::ProjectCommandId,
-        command: ProjectCommand,
-        label: String,
-        published: ProjectRevision,
-        cursor: ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionEditResult> {
-        self.inner
-            .accept_session_edit(command_id, command, label, published, cursor)
-    }
-
-    fn save_all_session_edits(
-        &self,
-        command_id: cell_project::ProjectCommandId,
-        label: String,
-        published: ProjectRevision,
-        cursor: ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
-        self.inner
-            .save_all_session_edits(command_id, label, published, cursor)
-    }
-
-    fn save_document_session_edits(
-        &self,
-        command_id: cell_project::ProjectCommandId,
-        asset: AssetId,
-        label: String,
-        published: ProjectRevision,
-        cursor: ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
-        self.inner
-            .save_document_session_edits(command_id, asset, label, published, cursor)
+    observed_mutations! {
+        fn execute_command<'a>(&'a self,command:ProjectCommand,label:String)->ProjectSessionFuture<'a,ProjectCommandResult>;
+        fn execute_command_at_revision(&self,command:ProjectCommand,label:String,revision:ProjectRevision)->ProjectSessionFuture<'_,ProjectCommandResult>;
+        fn prepare_command(&self,command:ProjectCommand,label:String,revision:ProjectRevision)->ProjectSessionFuture<'_,ProjectPreparedCommand>;
+        fn apply_prepared(&self,plan:ProjectPreparedCommand)->ProjectSessionFuture<'_,ProjectCommandResult>;
+        fn accept_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
+        fn prepare_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionEdit>;
+        fn apply_prepared_session_edit(&self,plan:ProjectPreparedSessionEdit)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
+        fn accept_prepared_session_edit(&self,plan:ProjectPreparedCommand,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
+        fn prepare_session_save(&self,id:ProjectCommandId,asset:Option<AssetId>,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
+        fn prepare_session_save_scoped(&self,id:ProjectCommandId,scope:ProjectSessionSaveScope,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
+        fn apply_prepared_session_save(&self,plan:ProjectPreparedSessionSave)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+        fn save_all_session_edits(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+        fn save_all_session_edits_with_history(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor,history:ProjectSessionSaveHistory)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+        fn save_document_session_edits(&self,id:ProjectCommandId,asset:AssetId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
+        fn save_settings_session_edits(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
     }
 }
 
@@ -1210,4 +1385,702 @@ fn unsupported_auxiliary_image_cannot_authorize_a_stale_loaded_source() {
         0,
         "an unavailable auxiliary image cannot become author permission"
     );
+}
+
+#[test]
+fn late_loaded_cursor_busy_retains_decoded_candidate_without_restarting_the_reader() {
+    let mut f = Fixture::with_explicit_publication(true);
+    settle_recovery_work(&mut f.controller);
+    let (key, cursor, candidate) = f.frozen_read();
+    let before = f.snapshot();
+    let history = f.session.history_state().unwrap();
+    assert!(
+        !Arc::ptr_eq(&before, &candidate),
+        "fixture must deliver a distinct real decoded Arc"
+    );
+    let selected = f.controller.blueprint_select_node(Some(f.node));
+    assert!(selected.error_code.is_none(), "{selected:?}");
+    f.port.arm_closing_cursor_busy(1);
+
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            key,
+            session: Some(f.session.clone()),
+            cursor: Some(cursor),
+            result: Ok(candidate.clone()),
+        });
+    assert_eq!(
+        f.port.closing_cursor_proofs.load(Ordering::SeqCst),
+        1,
+        "only the last synchronous closing cursor read must receive the fault"
+    );
+    f.port.assert_qualification_pure();
+    assert!(
+        Arc::ptr_eq(&f.snapshot(), &before),
+        "Busy must retain the installed baseline"
+    );
+    assert_eq!(f.controller.blueprint_selected_node(), Some(f.node));
+    // Original implementation reports Busy and drops the decoded Arc here.
+    // The retained continuation must expose author-read debt without a new read.
+    assert!(
+        outcome.error_code.is_none(),
+        "late Busy lost a successfully decoded Blueprint candidate: {outcome:?}"
+    );
+    assert!(f.controller.has_pending_author_operation());
+    assert!(f.controller.blueprint_refresh_needed());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !Arc::ptr_eq(&f.snapshot(), &candidate) {
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        f.port.assert_qualification_pure();
+        assert!(
+            Instant::now() < deadline,
+            "decoded qualification did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!f.controller.blueprint_refresh_needed());
+    assert!(!f.controller.has_pending_author_operation());
+    assert_eq!(f.controller.blueprint_selected_node(), Some(f.node));
+    assert_eq!(f.port.closing_cursor_proofs.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        f.port.image_reads.load(Ordering::SeqCst),
+        1,
+        "only the original final metadata image proof runs after cursor recovery"
+    );
+    f.port.assert_qualification_pure();
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), cursor);
+}
+
+fn qualification_fixture() -> (
+    Fixture,
+    ReadKey,
+    ProjectEditCursor,
+    Arc<BlueprintAuthorSnapshot>,
+) {
+    let mut f = Fixture::with_explicit_publication(true);
+    settle_recovery_work(&mut f.controller);
+    let (key, cursor, candidate) = f.frozen_read();
+    (f, key, cursor, candidate)
+}
+
+fn deliver_decoded(
+    f: &mut Fixture,
+    key: ReadKey,
+    cursor: ProjectEditCursor,
+    candidate: &Arc<BlueprintAuthorSnapshot>,
+) -> ProjectControllerOutcome {
+    f.controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            key,
+            session: Some(f.session.clone()),
+            cursor: Some(cursor),
+            result: Ok(candidate.clone()),
+        })
+}
+
+fn qualification_due(controller: &mut ProjectController) {
+    if let Some(retained) = controller.blueprint_author.snapshot_qualification.as_mut() {
+        retained.due = web_time::Instant::now();
+    }
+}
+
+fn finish_qualification(f: &mut Fixture) -> Vec<ProjectControllerOutcome> {
+    let mut outcomes = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f
+        .controller
+        .blueprint_author
+        .snapshot_qualification
+        .is_some()
+    {
+        qualification_due(&mut f.controller);
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            outcomes.push(outcome);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "original Blueprint qualification did not finish"
+        );
+        std::thread::yield_now();
+    }
+    outcomes
+}
+
+#[test]
+fn closing_image_busy_keeps_the_same_decoded_arc_and_selection() {
+    let (mut f, key, cursor, candidate) = qualification_fixture();
+    let baseline = f.snapshot();
+    let history = f.session.history_state().unwrap();
+    assert!(
+        f.controller
+            .blueprint_select_node(Some(f.node))
+            .error_code
+            .is_none()
+    );
+    f.port.arm_qualification();
+    f.port
+        .arm_proof(ProofStage::ClosingImage, ProjectSessionErrorCode::Busy, 1);
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert!(Arc::ptr_eq(
+        &f.controller
+            .blueprint_author
+            .snapshot_qualification
+            .as_ref()
+            .unwrap()
+            .snapshot,
+        &candidate,
+    ));
+    assert!(
+        finish_qualification(&mut f)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &candidate));
+    assert_eq!(f.port.closing_image_proofs.load(Ordering::SeqCst), 2);
+    assert_eq!(f.controller.blueprint_selected_node(), Some(f.node));
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), cursor);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn exactly_four_closing_attempts_share_asset_cursor_and_image_busy_frontier() {
+    let (mut f, key, cursor, candidate) = qualification_fixture();
+    let baseline = f.snapshot();
+    let history = f.session.history_state().unwrap();
+    f.port.arm_qualification();
+    f.port.arm_proof(
+        ProofStage::ClosingAssetView,
+        ProjectSessionErrorCode::Busy,
+        1,
+    );
+    f.port
+        .arm_proof(ProofStage::ClosingCursor, ProjectSessionErrorCode::Busy, 1);
+    f.port.arm_proof(
+        ProofStage::ClosingImage,
+        ProjectSessionErrorCode::Busy,
+        usize::MAX,
+    );
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    let outcomes = finish_qualification(&mut f);
+    assert_eq!(
+        outcomes.last().unwrap().error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Busy
+        ))
+    );
+    assert_eq!(f.port.closing_asset_proofs.load(Ordering::SeqCst), 4);
+    assert_eq!(f.port.closing_cursor_proofs.load(Ordering::SeqCst), 3);
+    assert_eq!(f.port.closing_image_proofs.load(Ordering::SeqCst), 2);
+    assert_eq!(f.controller.blueprint_author.read_retries, 3);
+    assert!(!f.controller.blueprint_author.read_retry_requested);
+    assert!(!f.controller.blueprint_refresh_needed());
+    for _ in 0..8 {
+        let _ = f.controller.poll_async_without_publication();
+    }
+    assert_eq!(
+        f.port.closing_asset_proofs.load(Ordering::SeqCst),
+        4,
+        "poll cannot open a second qualification budget"
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), cursor);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn fresh_asset_authorization_denial_and_unsupported_are_terminal_after_deferral() {
+    for code in [
+        ProjectSessionErrorCode::PermissionDenied,
+        ProjectSessionErrorCode::Unsupported,
+    ] {
+        let (mut f, key, cursor, candidate) = qualification_fixture();
+        let baseline = f.snapshot();
+        let history = f.session.history_state().unwrap();
+        f.port.arm_closing_cursor_busy(1);
+        assert!(
+            deliver_decoded(&mut f, key, cursor, &candidate)
+                .error_code
+                .is_none()
+        );
+        f.port.arm_proof(ProofStage::ClosingAssetView, code, 1);
+        let outcomes = finish_qualification(&mut f);
+        assert_eq!(
+            outcomes.last().unwrap().error_code,
+            Some(ProjectControllerErrorCode::Session(code))
+        );
+        assert_eq!(f.port.closing_asset_proofs.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            f.port.closing_cursor_proofs.load(Ordering::SeqCst),
+            1,
+            "failed fresh authorization cannot fall through to a cursor proof"
+        );
+        assert_eq!(f.port.closing_image_proofs.load(Ordering::SeqCst), 0);
+        assert!(!f.controller.blueprint_author.read_retry_requested);
+        assert!(!f.controller.blueprint_refresh_needed());
+        assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+        assert_eq!(f.session.history_state().unwrap(), history);
+        assert_eq!(f.cursor(), cursor);
+        f.port.assert_qualification_pure();
+    }
+}
+
+#[test]
+fn non_busy_closing_metadata_failure_is_terminal_without_body_fallback() {
+    let (mut f, key, cursor, candidate) = qualification_fixture();
+    let baseline = f.snapshot();
+    f.port.arm_closing_cursor_busy(1);
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    f.port.arm_proof(
+        ProofStage::ClosingImage,
+        ProjectSessionErrorCode::PermissionDenied,
+        1,
+    );
+    let outcomes = finish_qualification(&mut f);
+    assert_eq!(
+        outcomes.last().unwrap().error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::PermissionDenied
+        ))
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert!(!f.controller.blueprint_refresh_needed());
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn unread_failures_and_decoded_qualification_share_the_original_four_attempts() {
+    let (mut f, _key, cursor, _candidate) = qualification_fixture();
+    let history = f.session.history_state().unwrap();
+    let before_workers = f.port.worker_cursor_proofs.load(Ordering::SeqCst);
+    // Each immutable image stage already has nine bounded attempts. Fail two
+    // complete readers without losing their original captured author cursor.
+    f.port
+        .arm_proof(ProofStage::ReaderImage, ProjectSessionErrorCode::Busy, 18);
+    f.port.arm_proof(
+        ProofStage::ClosingCursor,
+        ProjectSessionErrorCode::Busy,
+        usize::MAX,
+    );
+    f.controller.blueprint_author.attempted = None;
+    assert!(f.controller.start_blueprint_refresh().is_some());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f
+        .controller
+        .blueprint_author
+        .snapshot_qualification
+        .is_none()
+    {
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(
+                outcome.error_code.is_none()
+                    || outcome.error_code
+                        == Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy
+                        )),
+                "{outcome:?}"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "third original reader did not decode"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        f.port.worker_cursor_proofs.load(Ordering::SeqCst) - before_workers,
+        3
+    );
+    assert_eq!(f.controller.blueprint_author.read_retries, 2);
+    assert_eq!(
+        f.controller
+            .blueprint_author
+            .snapshot_qualification
+            .as_ref()
+            .unwrap()
+            .attempts,
+        3
+    );
+    // From this point the third reader's actual decoded Arc must suffice.
+    f.port.arm_qualification();
+    f.port.arm_proof(
+        ProofStage::ClosingCursor,
+        ProjectSessionErrorCode::Busy,
+        usize::MAX,
+    );
+    let outcomes = finish_qualification(&mut f);
+    assert_eq!(
+        outcomes.last().unwrap().error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Busy
+        ))
+    );
+    assert_eq!(
+        f.port.closing_cursor_proofs.load(Ordering::SeqCst),
+        1,
+        "two unread failures plus one closing failure leave only the fourth attempt"
+    );
+    assert_eq!(f.controller.blueprint_author.read_retries, 3);
+    assert!(!f.controller.blueprint_refresh_needed());
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), cursor);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn unknown_worker_cursor_busy_cannot_renew_the_original_four_read_frontier() {
+    let (mut f, _key, cursor, _candidate) = qualification_fixture();
+    let baseline = f.snapshot();
+    let history = f.session.history_state().unwrap();
+    let before_workers = f.port.worker_cursor_proofs.load(Ordering::SeqCst);
+    f.port.arm_qualification();
+    f.port.arm_proof(
+        ProofStage::WorkerCursor,
+        ProjectSessionErrorCode::Busy,
+        usize::MAX,
+    );
+    f.controller.blueprint_author.attempted = None;
+    assert!(f.controller.start_blueprint_refresh().is_some());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(
+                outcome.error_code.is_none()
+                    || outcome.error_code
+                        == Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy
+                        )),
+                "{outcome:?}"
+            );
+            assert!(
+                !outcome.discard_submitted_edit,
+                "readonly capture failure is not a rejected author command"
+            );
+        }
+        let workers = f.port.worker_cursor_proofs.load(Ordering::SeqCst) - before_workers;
+        assert!(
+            workers <= 4,
+            "unknown captured cursor renewed a false source epoch: workers={workers} retries={} lease={:?}",
+            f.controller.blueprint_author.read_retries,
+            f.controller.blueprint_author.read_lease
+        );
+        if workers == 4
+            && !f.controller.tasks.is_pending()
+            && !f.controller.blueprint_refresh_needed()
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "original unknown-cursor frontier did not stop"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(f.controller.blueprint_author.read_retries, 3);
+    assert!(!f.controller.blueprint_author.read_retry_requested);
+    assert!(
+        f.controller
+            .blueprint_author
+            .snapshot_qualification
+            .is_none()
+    );
+    for _ in 0..16 {
+        let _ = f.controller.poll_async_without_publication();
+    }
+    assert_eq!(
+        f.port.worker_cursor_proofs.load(Ordering::SeqCst) - before_workers,
+        4,
+        "later polls must not mistake None-to-Some observation for a new author epoch"
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), cursor);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn retired_source_binding_key_graph_and_view_generation_never_install_old_candidates() {
+    for retirement in ["source", "binding", "asset", "graph", "generation"] {
+        let (mut f, key, cursor, candidate) = qualification_fixture();
+        let baseline = f.snapshot();
+        f.port.arm_closing_cursor_busy(1);
+        assert!(
+            deliver_decoded(&mut f, key, cursor, &candidate)
+                .error_code
+                .is_none()
+        );
+        let newer_request = match retirement {
+            "source" => {
+                f.controller.session = Some(f.port.inner.clone());
+                false
+            }
+            "binding" => {
+                f.controller.session_binding_generation += 1;
+                false
+            }
+            "asset" => {
+                let asset = cell_id::SystemIdGenerator.generate();
+                f.controller.active_document = Some((asset, EditorKind::Blueprint));
+                true
+            }
+            "graph" => {
+                let GraphTarget::Definition { definition, .. } = candidate.graph;
+                f.controller.blueprint_author.graph_targets.insert(
+                    (key.0, key.1),
+                    GraphTarget::Definition {
+                        definition,
+                        graph: cell_id::SystemIdGenerator.generate(),
+                    },
+                );
+                true
+            }
+            "generation" => {
+                f.controller
+                    .blueprint_author
+                    .generation
+                    .fetch_add(1, Ordering::AcqRel);
+                true
+            }
+            _ => unreachable!(),
+        };
+        if newer_request {
+            f.controller.blueprint_author.attempted = f.controller.blueprint_key();
+            f.controller.blueprint_author.read_retry_requested = true;
+            f.controller.blueprint_author.error = Some("new view owns this read intent".into());
+        }
+        let outcomes = finish_qualification(&mut f);
+        assert!(outcomes.iter().all(|outcome| outcome.error_code.is_none()));
+        assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+        assert_eq!(
+            f.port.closing_cursor_proofs.load(Ordering::SeqCst),
+            1,
+            "retired identity must be checked before any new proof"
+        );
+        assert_eq!(
+            f.controller.blueprint_author.read_retry_requested, newer_request,
+            "retiring {retirement} must only clear the old candidate's own intent"
+        );
+        f.port.assert_qualification_pure();
+    }
+}
+
+#[test]
+fn a_real_author_cursor_change_rejects_the_candidate_without_replaying_its_command() {
+    let (mut f, key, cursor, candidate) = qualification_fixture();
+    let baseline = f.snapshot();
+    f.port.arm_closing_cursor_busy(1);
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    f.port.qualification_armed.store(false, Ordering::SeqCst);
+    let accepted = f.edit_through_port("Independent accepted author change");
+    let history = f.session.history_state().unwrap();
+    f.port.arm_qualification();
+    let outcomes = finish_qualification(&mut f);
+    assert_eq!(
+        outcomes.last().unwrap().error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::RevisionConflict
+        ))
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert!(
+        f.controller.blueprint_refresh_needed(),
+        "new source may request its own authorized reader"
+    );
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), accepted.to);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn a_real_original_recovery_worker_delays_closing_without_spending_an_attempt() {
+    let (mut f, _key, _cursor, _candidate) = qualification_fixture();
+    // Establish a real new recovery prefix before freezing the candidate.
+    let accepted = f.edit_through_port("Original recovery prefix");
+    let (key, cursor, candidate) = f.frozen_read();
+    assert_eq!(cursor, accepted.to);
+    let history = f.session.history_state().unwrap();
+    let gate = Arc::new(RecoveryReadGate::default());
+    let release = ReleaseRecovery(gate.clone());
+    *f.port.recovery_gate.lock().unwrap() = Some(gate.clone());
+    assert!(
+        f.controller
+            .session_recovery
+            .tick_after_for_test(30_000)
+            .is_none()
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !gate.entered.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < deadline,
+            "original recovery worker was not dispatched"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        f.controller
+            .session_recovery
+            .source_operation_in_flight(&f.session)
+    );
+    assert!(f.controller.background_read_in_flight());
+    f.port.arm_qualification();
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    for _ in 0..16 {
+        qualification_due(&mut f.controller);
+        let _ = f.controller.poll_async_without_publication();
+    }
+    assert_eq!(f.port.closing_asset_proofs.load(Ordering::SeqCst), 0);
+    assert_eq!(f.port.closing_cursor_proofs.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        f.controller
+            .blueprint_author
+            .snapshot_qualification
+            .as_ref()
+            .unwrap()
+            .attempts,
+        0
+    );
+    drop(release);
+    assert!(
+        finish_qualification(&mut f)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &candidate));
+    assert_eq!(f.port.closing_asset_proofs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.port.closing_cursor_proofs.load(Ordering::SeqCst), 1);
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), accepted.to);
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn fourth_reader_waiting_for_original_root_io_still_has_its_first_closing_proof() {
+    let (mut f, key, cursor, candidate) = qualification_fixture();
+    // This is the boundary state established by three earlier reader failures.
+    // The separate shared-frontier test drives real failed readers to that lane.
+    f.controller.blueprint_author.read_retries = 3;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let source = f.session.clone();
+    let original = candidate.clone();
+    let task = f.controller.dispatch_task(
+        move || async move {
+            receiver.recv().unwrap();
+            ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded {
+                key,
+                session: Some(source),
+                cursor: Some(cursor),
+                result: Ok(original),
+            })
+        },
+        "original controlled Blueprint reader completion".into(),
+    );
+    assert!(task.error_code.is_none());
+    f.port.arm_qualification();
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    assert_eq!(
+        f.controller
+            .blueprint_author
+            .snapshot_qualification
+            .as_ref()
+            .unwrap()
+            .attempts,
+        3
+    );
+    for _ in 0..8 {
+        qualification_due(&mut f.controller);
+        let _ = f.controller.poll_async_without_publication();
+    }
+    assert_eq!(f.port.closing_cursor_proofs.load(Ordering::SeqCst), 0);
+    sender.send(()).unwrap();
+    assert!(
+        finish_qualification(&mut f)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &candidate));
+    assert_eq!(
+        f.port.closing_cursor_proofs.load(Ordering::SeqCst),
+        1,
+        "waiting was not a fifth attempt; fourth reader still owns its first closing check"
+    );
+    f.port.assert_qualification_pure();
+}
+
+#[test]
+fn saved_candidate_qualification_preserves_original_publication_and_history() {
+    let (mut f, _key, _cursor, _candidate) = qualification_fixture();
+    let saved = f.controller.save_project();
+    assert!(saved.error_code.is_none(), "{saved:?}");
+    // Save has its own task host. A settled reader/recovery lane does not prove
+    // that the original publication receipt has been consumed.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.controller.has_pending_publication() {
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(
+                outcome.error_code.is_none(),
+                "original Save failed: {outcome:?}"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "original Save receipt did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    settle(&mut f.controller);
+    settle_recovery_work(&mut f.controller);
+    let (key, cursor, candidate) = f.frozen_read();
+    assert!(!candidate.dirty);
+    assert!(f.session.session_is_fully_published(key.0, cursor).unwrap());
+    let history = f.session.history_state().unwrap();
+    let published = candidate.project_revision;
+    f.port.arm_closing_cursor_busy(1);
+    assert!(
+        deliver_decoded(&mut f, key, cursor, &candidate)
+            .error_code
+            .is_none()
+    );
+    assert!(
+        finish_qualification(&mut f)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &candidate));
+    assert!(!f.snapshot().dirty);
+    assert_eq!(f.snapshot().project_revision, published);
+    assert_eq!(f.cursor(), cursor);
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert!(f.session.session_is_fully_published(key.0, cursor).unwrap());
+    f.port.assert_qualification_pure();
 }

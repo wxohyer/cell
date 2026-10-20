@@ -18,10 +18,27 @@ still match. Nothing in a read receipt acknowledges an author write or a save.
 
 ## Failure and retry
 
-Busy, source conflict and cancellation permit at most three automatic re-reads
-after the first failure. A new author cursor, Published target or explicit refresh
-provides a new budget. Permission denial and other terminal failures do not retry
-blindly against the same source.
+Busy, source conflict and cancellation share the original first attempt plus at
+most three automatic follow-up attempts. A failure before decoding uses the
+existing reader retry. Once decoding succeeds, a late closing-proof Busy retains
+the exact snapshot Arc, Session, key, captured cursor and binding/view generation;
+follow-up attempts repeat only qualification, without another body read, domain
+projection, decode, Command or Save. Earlier undecoded reader failures and these
+closing attempts consume the same four-attempt frontier, not parallel budgets.
+
+Original tasks, publication and exact-source background I/O drain before a closing
+attempt. Waiting and short retry deadlines consume no attempts. If the fourth
+reader has decoded its body but not checked its closing proof, I/O completion may
+still finish that same fourth attempt. A fourth actual Busy closes the frontier.
+Each qualification rechecks current asset-view authorization, the original cursor
+and available author-image identity/revision/dirty metadata before installation.
+Permission denial and other terminal failures do not retry blindly.
+
+A proven new author cursor, binding, Published target or explicit refresh provides
+a new budget. Within one binding, unknown `None` and known `Some(cursor)` are not
+evidence that the author epoch changed; only two known, different full cursors
+prove that transition. A missing cursor must not renew the same retry frontier.
+Retiring a candidate cannot clear another key or view generation's read request.
 
 A read failure retains the last valid body, selection and submitted pose. Editing
 is suspended until a valid source is delivered. The read error is not a rejected

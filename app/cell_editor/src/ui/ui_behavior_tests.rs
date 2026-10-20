@@ -436,17 +436,52 @@ fn ui_scalar_projection_setup() -> (
     let saved = app.project_controller.save_project();
     settle(&mut app, Some(saved));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while app.project_controller.needs_background_poll() || app.recovery_prompt_needs_frame() {
+    loop {
         if let Some(outcome) = app.project_controller.poll_async_without_publication() {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
-        app.poll_recovery_prompt();
+        let output = app.update(&Default::default(), SIZE);
+        app.process_frame(output, SIZE);
+        let pending = app.project_controller.has_pending_operation()
+            || app.project_controller.has_pending_author_operation()
+            || app.project_controller.has_pending_publication();
+        let recovery_pending = app.recovery_prompt_needs_frame();
+        let source = app.project_controller.automation_session().unwrap();
+        let project = app.project_controller.current_project_id().unwrap();
+        let published = match source
+            .edit_cursor()
+            .and_then(|cursor| source.session_is_fully_published(project, cursor))
+        {
+            Ok(published) => published,
+            Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => false,
+            Err(error) => panic!("published UI setup qualification failed: {error}"),
+        };
+        let mut background = app
+            .project_controller
+            .background_poll_observation_for_test();
+        if !pending
+            && !recovery_pending
+            && published
+            && background.needs_thumbnail_metadata_qualification()
+        {
+            // This fixture has no DeviceResources. Supply only the normal
+            // cache/metadata idle turn; optional GPU generation remains absent.
+            app.project_controller
+                .request_asset_thumbnail_cache_lookup();
+            background = app
+                .project_controller
+                .background_poll_observation_for_test();
+        }
+        if !pending && !recovery_pending && published && !background.blocks_author_boundary() {
+            break;
+        }
         assert!(
             std::time::Instant::now() < deadline,
-            "published UI setup must drain recovery"
+            "published UI setup must drain original author/recovery IO: pending={pending} published={published} recovery={recovery_pending}; {}",
+            app.project_controller.source_busy_observation_for_test()
         );
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(1));
     }
     let observed = crate::project_controller::tests::fixture_author_reads::install_observed(
         &mut app.project_controller,

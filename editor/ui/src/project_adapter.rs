@@ -49,6 +49,13 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn supports_byte_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        matches!(
+            request.operation.as_str(),
+            "ui.property_set" | "ui.properties_set"
+        )
+    }
+
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         request.operation.as_str() == "blueprint.library_error_mode"
             || blueprint_editor::function_library::is_context_request(request)

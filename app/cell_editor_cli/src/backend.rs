@@ -67,6 +67,7 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::Entrypoint { .. }
             | Request::Operation { .. }
             | Request::OperationAck { .. }
+            | Request::CancelPrepared { .. }
             | Request::SessionStatus
             | Request::RecoveryCandidates
             | Request::ProjectSettings { .. }

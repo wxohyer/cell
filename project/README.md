@@ -71,6 +71,12 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 严格无变化证明；空 Diff 本身不能使真实修改被忽略。证明只用于原准备计划，不是客户端
 可提交的授权或作品字段；未选择该能力的 Adapter 保持原路径，不额外物化全文。
 
+完整字节回退另有默认关闭的 `supports_byte_noop_action`。普通 reducer、文档和引用验证
+完成后，Project 要求完整候选字节逐字节等于原正文、正反 Diff 为空、依赖图和领域不变，
+并且来源关系完整验证，才形成同一内部 verified no-op。该路径不打开 typed body；UI
+单字段/批量 setter 显式启用。任一证明不足则保留普通编辑路径；权限、精确身份、原基线
+和原计划应用时的 CAS 检查不变，不从 CLI 的 getter 值或空语义 Diff 猜测无变化。
+
 已验证无变化的内存命令返回 `AcceptedInSession`、空 changes 和相同 EditCursor，持久
 命令返回 `Validated`，都不新增历史、发布、恢复帧或保存记录。原 command ID 回执、
 异参拒绝以及审阅后应用的 Head/Session/权限/游标检查仍生效。具体领域的证明和测试

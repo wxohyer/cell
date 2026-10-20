@@ -66,7 +66,7 @@ pub fn compact_capabilities(mut value: Value) -> Value {
     }
     value["agent"] = json!({"profile":"cell.agent_reply","query_projection":true,"schema_on_demand":true,"schema_cache":"cache schema by source fingerprint and visible content hash; never cache grants as authorization","target_checks":"Host availability is not target authorization or admission; rechecked on execution"});
     value["agent"]["input_contract"] =
-        json!("cell_editor_cli agent contract -> result.read_inputs");
+        json!("cell_editor_cli agent contract -> result.read_inputs / result.authoring_inputs");
     value
 }
 

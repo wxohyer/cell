@@ -6,10 +6,10 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 实现、测试与实际运行状态见
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
-面向 Agent 的下一轮增强见[接入设计草案](../../docs/architecture/cell-editor-cli-agent.md)与
+面向 Agent 的下一轮增强见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)与
 [实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
 与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
-A2 的编辑入口按阶段推进，不能由提案例子推导已实现。
+A2 已接入 typed intent 与原 prepare/apply/cancel/save；本轮三域、GUI/Headless 与保存重开证据见同一阶段记录。
 
 ## Agent 结果协议（A0）
 
@@ -68,6 +68,53 @@ fingerprint；可见缓存另用包含 readonly/public facade/operation 的 `sch
 
 `--project PATH --source author|saved` 支持同形读取但保持只读，清除可执行 schema/affordance；
 GUI/Headless 连接均读原会话的确认作者态。旧 `document query/discover` 与完整 Diff 不做投影。
+
+## Agent 单命令编辑（A2）
+
+```bash
+cell_editor_cli --session HOST agent edit plan --file edit.json
+cell_editor_cli --session HOST agent edit apply PREPARED --file apply.json
+cell_editor_cli --session HOST agent edit cancel PREPARED
+cell_editor_cli --session HOST agent save --file save.json
+```
+
+`edit.json` 必须携带原查询的 `expected_context`、`asset`、`document_revision`，以及完整
+`target` 或精确 `selector` 二选一。两种 revision 分工不变：context 的 published revision
+约束项目发布，document revision 约束具体作品。不会读取最新状态替换调用方基线。
+所有输入描述可离线读取 `agent contract` 的 `authoring_inputs`。
+
+`edit` 可以是 `{"intent":"set_property","property":"ui.text","value":{"kind":"text","value":"Hello Agent"}}`。
+便利 setter 支持 UI text/name/visible、Blueprint 正式 `blueprint.*` 属性、Scene name；其它
+已发现能力使用 `perform`，携带原 operation 和 tagged SemanticValue arguments。实际类型、
+权限、目标、业务约束仍由原 Adapter 校验；UI 业务 binding 继续关闭。
+
+selector 只对 `kind`、`reference_kind`、`label` 做精确相等，并可指定完整身份的 `scope`。
+CLI 读取整个授权 scope，最多 16 页；累计原回执超过 512 KiB 即拒绝生成候选并保留已读回执，不用隐藏 kind 过滤缩小唯一性证据。
+完整、同源且唯一才准备；零个、多个、超限、过期或未决都不准备，保留已读取的原
+`selection_pages` 供消费；歧义候选可从这些完整身份节点确认，不按 label 猜选。
+需要绕过遍历时直接提供完整 `target`，仍由 Core 校验目标身份和版本。
+
+plan 返回原 prepared、审阅 Diff、诊断与 context；没有新的 prepared registry、作品副本或
+多命令事务。apply 复用原 checked 输入（`apply.json` 含 `expected_context`，prepared 也可
+放正文而不使用位置参数），一次确认至多一条原历史事务；no-op 可保持零新增。
+完整 AcceptedInSession 结果可附 `continuation_context`：它只由原 from/to 推导，供下一条
+checked 请求再验证，不证明仍为最新或已保存；Pending/Unknown/省略正文不生成它。
+原 receipt 不改写，旧命令与 `--agent command apply` 仍保留原返回形状。
+
+`save.json` 必须包含完整的 `expected_context` 对象（原上下文或完整接受结果的续接提示），
+并显式给出 `"scope":"project"`。保存是独立动作，GUI 原自动保存政策照常生效；如果中间发生了
+GUI 编辑或自动保存，旧 hint 会冲突，调用方重新读取并审阅后再决定，不自动重发。
+同一 Host 已选定、schema 已缓存时，标准任务可以用 query → plan → apply → save → readback
+五次决策完成；CLI 内部能力协商和 operation 等待仍属于额外 Host RPC，不能据此宣称五次 RPC。
+
+cancel 只接受原 prepared 句柄、无正文，不要求已经失效的作者游标，但重查 Host/grant、
+Project/Session、generation、TTL、原 prepare 与完整 affected requirements 授权。只释放普通
+未消费候选；Save/Import 等资源候选使用各自接口。已交接/消费的 apply 不会被撤销，
+unknown 不表示未修改；原 prepare 回执仍保留。取消不调用 Undo，不 ACK，不改变历史。
+
+命名 Agent 写操作只连接明确 Host；`--project` 在打开 Provider 前拒绝。默认不保存、
+不 ACK、不重试写请求。读取原结果后可显式 `operation ack`；ACK 不取消候选，cancel
+也不释放原 receipt。迟到结果与未知写结果仍按原 operation/session 恢复流程处理。
 
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见

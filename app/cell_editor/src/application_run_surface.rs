@@ -818,6 +818,7 @@ mod tests {
         host.mount_prepared(run.session_mut(), right, "right")
             .unwrap();
         let shared = Rc::new(RefCell::new(Some(LiveApplicationUi {
+            output_window: crate::run_observation::RunOutputWindow::new(run.observe().run),
             run,
             host,
             scene_presentation: Default::default(),

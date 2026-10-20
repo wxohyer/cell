@@ -619,10 +619,14 @@ impl CellEditor {
         if let Some(mut live) = stopped {
             live.run.stop(&mut live.host);
             if live.authorized {
-                self.dispatch_application_messages(
-                    live.run.observe().run,
-                    live.host.take_outputs(),
-                );
+                let run = live.run.observe().run;
+                let messages = live.host.take_outputs();
+                for message in &messages {
+                    if message.scope.run == run {
+                        live.output_window.push(&message.message);
+                    }
+                }
+                self.dispatch_application_messages(run, messages);
             }
             append_run_diagnostics(
                 &mut self.run_output,
@@ -1561,6 +1565,7 @@ impl CellEditor {
         self.application_run_ui.diagnostic_output_run = None;
         self.application_run_ui.diagnostic_display_stamp = None;
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
+            output_window: crate::run_observation::RunOutputWindow::new(run_id),
             run,
             host,
             scene_presentation,

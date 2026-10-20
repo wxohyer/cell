@@ -180,6 +180,11 @@ pub fn client_capabilities(mut value: Value, runtime: bool, closed_features: &[&
         }
     }
     value["features"] = json!(features);
+    if value["run_observation"].is_object() {
+        let supported = value["run_observation"]["supported"] == true;
+        value["run_observation"]["available_in_cli"] = json!(runtime && supported);
+        value["run_observation"]["cli_runtime_feature"] = json!(runtime);
+    }
     // Keep only grants for CLI-supported features; the full raw inventory remains separately available.
     if let Some(grants) = value["operation_grants"].as_object_mut() {
         grants.retain(|name, _| closed_features.contains(&name.as_str()));

@@ -34,6 +34,7 @@ struct Preparation {
 struct Live {
     run: ApplicationRun,
     host: ApplicationRuntimeHost,
+    output_window: crate::run_observation::RunOutputWindow,
 }
 pub(super) struct HeadlessRuntime {
     session: ProjectSessionHandle,
@@ -115,7 +116,9 @@ impl HeadlessRuntime {
     pub(super) fn capabilities() -> Value {
         json!({"enabled":true,"lazy":true,"logic":true,"ui_model":true,"scene_model":true,"graph_trial":true,
             "gpu_presentation":false,"physical_audio":false,"external_functions":"explicit_session_approval_and_original_pinned_helper",
-            "simulation_clock":"explicit_timed_turn","observer_advances_time":false})
+            "simulation_clock":"explicit_timed_turn","observer_advances_time":false,
+            "output_window":{"schema_id":"cell.run_output_window","schema_version":1,"run_bound":true,"epoch_bound":true,"cursor":"exclusive next_sequence","retained_after_stop":true},
+            "frozen_source":true})
     }
     pub(super) fn access(&self) -> Option<RuntimeAccess> {
         let live = self.live.as_ref()?;
@@ -497,6 +500,9 @@ impl HeadlessRuntime {
                 self.fault = Some(advance_error_value(error));
             }
             for output in live.host.take_outputs() {
+                // Drain the real Host queue once. The Agent window retains exact
+                // runtime identities independently of legacy presentation limits.
+                live.output_window.push(&output.message);
                 let channel = match output.message.channel {
                     blueprint::RuntimeMessageChannel::Console => "console",
                     blueprint::RuntimeMessageChannel::Screen => "screen",
@@ -679,7 +685,12 @@ impl HeadlessRuntime {
                     return Err(rejected(error));
                 }
             };
-            self.live = Some(Live { run, host });
+            let output_window = crate::run_observation::RunOutputWindow::new(run.observe().run);
+            self.live = Some(Live {
+                run,
+                host,
+                output_window,
+            });
             if debug {
                 let live = self.live.as_mut().expect("original candidate retained");
                 let epoch = self.driver.work_epoch().ok_or_else(|| {
@@ -767,42 +778,7 @@ impl HeadlessRuntime {
         let diagnostics = observed
             .diagnostics
             .iter()
-            .map(|error| {
-                use cell_runtime::RuntimeErrorKind;
-                let kind = match error.kind {
-                    RuntimeErrorKind::InvalidLimits => "invalid_limits",
-                    RuntimeErrorKind::InvalidHandle => "invalid_handle",
-                    RuntimeErrorKind::NotReady => "not_ready",
-                    RuntimeErrorKind::TypeMismatch => "type_mismatch",
-                    RuntimeErrorKind::Budget => "budget",
-                    RuntimeErrorKind::Stopped => "stopped",
-                    RuntimeErrorKind::Paused => "paused",
-                    RuntimeErrorKind::UnknownEntry => "unknown_entry",
-                    RuntimeErrorKind::Clock => "clock",
-                    RuntimeErrorKind::Host => "host",
-                    RuntimeErrorKind::Protocol => "protocol",
-                };
-                let library = error.library_error.as_deref().map(|library| {
-                    use blueprint::LibraryCallErrorKind;
-                    let kind = match library.kind {
-                        LibraryCallErrorKind::Unavailable => "unavailable",
-                        LibraryCallErrorKind::Permission => "permission",
-                        LibraryCallErrorKind::Input => "input",
-                        LibraryCallErrorKind::Business => "business",
-                        LibraryCallErrorKind::Budget => "budget",
-                        LibraryCallErrorKind::Trap => "trap",
-                        LibraryCallErrorKind::Timeout => "timeout",
-                        LibraryCallErrorKind::Cancelled => "cancelled",
-                        LibraryCallErrorKind::Output => "output",
-                        LibraryCallErrorKind::Protocol => "protocol",
-                    };
-                    json!({"kind":kind,"code":library.code,"message_redacted":true,"field_redacted":true,
-                        "source":library.source.clone().map(crate::automation::DebugSource::from)})
-                });
-                json!({"kind":kind,"message_redacted":true,"library_error":library,
-                    "scope":error.scope.as_deref().copied().map(crate::automation::debug_protocol::DebugScope::from),
-                    "source":error.source.as_deref().cloned().map(crate::automation::DebugSource::from)})
-            })
+            .map(crate::run_observation::diagnostic_value)
             .collect::<Vec<_>>();
         Ok(
             json!({"run":observed.run,"state":format!("{:?}",observed.state).to_lowercase(),"source_stale":observed.source_stale,
@@ -812,8 +788,11 @@ impl HeadlessRuntime {
             "scene_animator_access":live.host.scene_animator_snapshot(observed.run,observed.state).map(|v|json!({"run":v.run,"grant_generation":v.generation,"read_enabled":v.read_enabled,"seek_enabled":v.seek_enabled})),
             "public_number_access":live.host.public_number_snapshot(observed.run,observed.state).map(|v|json!({"run":v.run,"grant_generation":v.generation,"read_enabled":v.read_enabled,"write_enabled":v.write_enabled})),"tasks":observed.tasks,"waiting":observed.waiting,
             "queued_events":observed.queued_events,"faulted_instances":observed.faulted_instances,"fault":self.fault,
-            "diagnostics_total":observed.diagnostics_total,"diagnostics":diagnostics,
-            "output":self.output,"output_dropped":self.output_dropped,"capabilities":Self::capabilities(),"author_history_changed":false}),
+            "host_diagnostic_present":self.fault.is_some(),"post_stop_observe_supported":true,"diagnostics_total":observed.diagnostics_total,"diagnostics":diagnostics,
+            "output":self.output,"output_dropped":self.output_dropped,
+            "output_window":live.output_window.snapshot(),
+            "frozen_source":crate::run_observation::frozen_source(live.run.frozen_input()),
+            "capabilities":Self::capabilities(),"author_history_changed":false}),
         )
     }
 }

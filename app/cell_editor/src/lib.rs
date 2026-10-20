@@ -60,6 +60,7 @@ pub mod resource_exchange_delivery;
 pub mod resource_exchange_service;
 pub mod run_compile;
 pub mod run_input;
+pub mod run_observation;
 mod run_output;
 mod run_release;
 mod runtime_camera_input;

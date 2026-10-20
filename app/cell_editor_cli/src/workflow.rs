@@ -191,10 +191,11 @@ impl Policy {
                 }
             }
             if matches!(inner, Request::Runtime { .. })
-                && (payload
-                    .get("diagnostics")
-                    .and_then(Value::as_array)
-                    .is_some_and(|x| !x.is_empty())
+                && (payload["host_diagnostic_present"] == true
+                    || payload
+                        .get("diagnostics")
+                        .and_then(Value::as_array)
+                        .is_some_and(|x| !x.is_empty())
                     || payload["state"] == "faulted"
                     || payload["run"]["state"] == "faulted"
                     || payload.get("fault").is_some_and(|v| !v.is_null()))

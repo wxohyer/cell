@@ -1604,6 +1604,8 @@ impl Automation {
                 value["host_kind"] = json!(self.instance().host_kind);
                 value["host_startup"] = json!(self.instance().instance);
                 value["session_generation"] = json!(ctx.session_generation);
+                let headless = self.instance().host_kind == HostKind::HeadlessSession;
+                value["run_observation"] = json!({"supported":!headless || ctx.state["headless_runtime"].is_object(),"output_window_schema":"cell.run_output_window","output_window_version":1,"frozen_source":true,"diagnostics_total":true,"typed_library_codes":true,"post_stop_observe_supported":headless,"clock":"original Host schedule; reads add no normal simulation turn","authorization":"current full frozen closure, every read"});
                 Ok(value)
             }
             Request::OperationAck { operation } => {

@@ -156,6 +156,50 @@ Host 受信进度时不自动续写；需明确对账/正式 Session recovery �
 在同一进程内，原执行器等待同一个 Pending operation 成功后才继续尚未 dispatch 的步骤。
 完整输入提示见离线 `agent contract` 的 `workflow_inputs`。
 
+## Agent 有界运行观察与检查（A4）
+
+```bash
+cell_editor_cli --session HOST agent observe --file observe.json
+cell_editor_cli --session HOST agent run check --file check.json
+```
+
+这两个入口要求 CLI 的 `runtime` feature 与明确 Host。`observe.json` 至少为
+`{"run":"bprun:原UUID"}`；不接受 latest/null 或通过项目路径隐式创建运行。
+`check.json` 再指定 `assertions`，例如
+`[{"kind":"output_exact","text":"Hello Blueprint","channel":"console"},{"kind":"no_diagnostics"}]`。
+完整形状与预算见离线 `agent contract.run_observation_inputs`。
+
+GUI 和 Headless 都在原消息唯一消费点记录 `cell.run_output_window` v1，保留 channel、
+scope、call、source、单调 sequence。窗口最多 256 条/256 KiB，完整单条最多 64 KiB；
+超限、淘汰和计数饱和显式报告。相同文本的不同记录、Screen/Console 不合并。
+`run_observation` 是原累计窗口的增量投影；返回的完整 cursor 绑定 Host startup、Session
+generation、project、原 frozen fingerprint、Run、window epoch 和两个排他 next counter。
+下次原样传入 `cursor`，重复累计快照不会变成新增执行；来源不一致拒绝，缺口不会自动归零。
+
+每页默认 64 条/32 KiB 投影；`has_more` 要继续同一 cursor。check 默认最多 8 次原读取、
+1000 ms、64 MiB 完整原回执预算；时间限制只约束后续读取，不强行取消在途 operation。
+`min_duration_ms` 默认 0（当前快照），正值要求观察至少该墙钟时长并检查原单调诊断总数，
+不能据当前无错误保证未来永不报错。读取不额外推进 VM normal turn，Host 自己的运行时钟照常。
+预算耗尽、缺口、未知或不支持的公开值不能报告完整任务成功。
+
+`max_observations` 计原 Run 采样；公开值每轮最多读 4 个原 owner，随后必须再读同一 Run
+健康尾样本，尾读也占 Run 采样预算。首个样本可在零时间预算下读取，其后每次派发和原
+operation 等待都须在截止时间内；慢 UI/首个 RPC 不会冒充最短观察窗口已经覆盖。
+
+检查限于状态、精确输出、现有诊断 kind/library code，以及原 `ui_observe` 已授权、明确
+`sensitive:false` 的 typed value/label。公开值必须携带完整 owner/target/generation，不支持
+私有变量、表达式或自动授权。全部断言满足后，仍需 diagnostics_total=0、无 Host 诊断、无
+fault/faulted instance 且 source current。故障 Run 不因 expected diagnostic 命中而变成健康任务。
+`expected_context` 可绑定原确认作者后态；运行 frozen source 与 saved 查询来源分别报告。
+
+结果完整保留原 receipt、其它原读取 `observations`，并用 `operation_evidence` 单独记录原
+operation 的 completion/effect/delivery/exit；`run_check` 与顶层退出码表达任务判定，检查
+失败不抹去已经完成的原读取。没有自动 Start、Stop、ACK、重放或补授权。消费后由调用方显式
+释放原结果；正文未知先观察原 operation。Headless Stop 保留原窗口，GUI Stop 退役 Live，
+后者应消费停止前观察和原 Stop 回执，不能用 retired Run 重新观察。
+
+首轮复用有界 poll，不新增 JSONL 常驻服务；语义交互、真实物理点击、画面与声音分别验收。
+
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。

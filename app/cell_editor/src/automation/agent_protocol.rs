@@ -157,6 +157,12 @@ impl AgentReply {
             )
         {
             AgentEffect::None
+        } else if matches!(intent, AgentIntent::Control | AgentIntent::Observe)
+            && payload["author_history_changed"] == false
+            && payload["run"].is_string()
+            && payload["state"].is_string()
+        {
+            AgentEffect::NotApplicable
         } else if matches!(
             intent,
             AgentIntent::Read | AgentIntent::Prepare | AgentIntent::Observe | AgentIntent::Release
@@ -181,6 +187,15 @@ impl AgentReply {
         let source = payload
             .get("context")
             .or_else(|| result.get("context"))
+            .or_else(|| {
+                if matches!(intent, AgentIntent::Control | AgentIntent::Observe)
+                    && payload["run"].is_string()
+                {
+                    payload.get("frozen_source")
+                } else {
+                    None
+                }
+            })
             .cloned()
             .unwrap_or(Value::Null);
         let next_actions = if matches!(
@@ -318,6 +333,32 @@ mod tests {
         assert_eq!(reply.effect, AgentEffect::NotApplicable);
         assert_eq!(reply.completion, AgentCompletion::Succeeded);
         assert_eq!(reply.durability["fully_published"], Value::Null);
+    }
+
+    #[test]
+    fn run_observation_retains_original_source_without_claiming_author_writes() {
+        let source = json!({"policy":"ConfirmedAuthor","fingerprint":"original-frozen"});
+        let raw = json!({"operation":"run-read","receipt":{"state":"completed","result":{"run":"bprun:original","state":"running","author_history_changed":false,"frozen_source":source}}});
+        for intent in [AgentIntent::Observe, AgentIntent::Control] {
+            let reply = AgentReply::from_original(raw.clone(), 0, intent);
+            assert_eq!(reply.source, source);
+            assert_eq!(reply.effect, AgentEffect::NotApplicable);
+            assert_eq!(reply.delivery, AgentDelivery::Full);
+            assert_eq!(reply.result, raw);
+        }
+        let unknown = AgentReply::from_original(
+            json!({"operation":"run-read","receipt":{"state":"pending"}}),
+            7,
+            AgentIntent::Observe,
+        );
+        assert_eq!(unknown.effect, AgentEffect::Unknown);
+        assert_eq!(unknown.source, Value::Null);
+        let author = AgentReply::from_original(
+            json!({"snapshot":{"properties":{"frozen_source":source}}}),
+            0,
+            AgentIntent::Read,
+        );
+        assert_eq!(author.source, Value::Null);
     }
 
     #[test]

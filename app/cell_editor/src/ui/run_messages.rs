@@ -28,6 +28,16 @@ impl CellEditor {
             .into_iter()
             .filter(|message| message.scope.run == run)
             .collect::<Vec<_>>();
+        {
+            let mut shared = self.application_run_ui.shared.borrow_mut();
+            if let Some(live) = shared.as_mut()
+                && live.run.observe().run == run
+            {
+                for message in &valid {
+                    live.output_window.push(&message.message);
+                }
+            }
+        }
         self.run_output.push_messages(&valid);
         for message in valid
             .into_iter()

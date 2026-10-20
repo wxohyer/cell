@@ -309,3 +309,77 @@ workflow 停止码与原 Agent 维度分开，已知 accepted/published 不能�
 - 初始 runtime probe 发现旧 CLI decoder 全面拒绝 Checked Runtime，已最窄允许 Start/TestUi，
   其余控制仍拒绝；默认/runtime 完整回归通过。不同 Cargo feature 共用 target 覆写候选时，
   feature-off 探针失败在 launch 前发现并保留；真正验收使用固定副本与 feature-on probe。
+
+
+## A4：有界运行反馈与显式任务检查（2026-10-20）
+
+实现基线 `87d9b539`。新增 `agent observe`、`agent run check`，要求 runtime feature、明确
+Host 与原 exact Run。复用原 Runtime/UiObserve、scope/owner/grant 和原 operation；没有
+新运行器、作者 writer、权限状态、隐式 Start/Stop/ACK。输入/预算见 CLI README 与离线合同。
+
+GUI/Headless 在原消息唯一消费点捕获同一借用消息，再继续原 Screen/Console sink；
+`cell.run_output_window` v1 最多 256 条/256 KiB、完整单条 64 KiB，绑定原 Run 和随机 epoch，
+分配单调序号，淘汰/超限/无效身份/饱和均明确 loss。重复观察不消费窗口或合并同文事件。
+CLI cursor 再绑定 Host startup、Session generation、project、frozen fingerprint、Run、epoch，
+同时追踪 output/diagnostic next counter；完整页、增量和缺口分别给出。坏 Host 窗口不能当
+调用方输入错误或成功；所有已取得的完整原 receipt 继续保留。
+
+断言限于状态、精确 channel/text、稳定诊断 kind/library code 与原 UiObserve 明确公开的
+完整 typed target/value。GUI 原 raw diagnostic kind 拼写保持，新增 typed_kind 提供稳定
+映射；Headless 原 snake_case kind 保持；message/field 不扩张为私有值。没有 severity 推断。
+任务成功另需零诊断、无 Host fault、当前 frozen source，无流缺口/未读页；原 operation 的
+completion/effect/delivery 保留在独立 operation_evidence，不因检查失败丢失。
+
+默认仅观察当前快照；正 min_duration 声明至少观察指定墙钟窗口，不承诺未来无错。
+有界读取不增加 VM normal turn，运行时钟仍由原 Host 调度。Headless Stop 保留原 Live
+窗口，GUI Stop 退役 Live；后者消费停止前观察及原 Stop 回执，不另建 stopped Run cache。
+首轮保留原 poll，不为 JSONL 展示引入常驻服务。实际语义输入、物理点击和视觉证据单列。
+
+验证证据统一在 `/Volumes/App/codex/Cell-editor-cli/agent/a4/`。
+
+- CLI 默认 172/runtime 218 测试通过，其中新 observer/check 30 个 runtime 回归与一个
+  feature-off 前置拒绝用例。共享 window 8、Headless 13、Automation 207、GUI preparation/
+  observation 5 个专项均通过；后者启用当前默认 memory authoring 配置，真实读原 Session。
+- 锁定 wasm32 检查、LFS894/缺失0、依赖、fmt、diff 和格式登记通过；新 family 总计89、
+  envelope/codec headers91，扫描器及登记负向自测通过。最终 runtime CLI SHA
+  `6b51928da8a5f6a7fd0ebe91c7ca248ad2dd05563a3dd36ea6e81ec130595ccd`。
+- 扩大 Editor lib 回归：1488通过、32失败、42忽略（555.77秒），不称全绿。原失败和完整分类
+  见 `20261020-build/editor-accepted-tests.log`、`editor-failure-audit.json`。其中10项与该testbin
+  未pin Native helper有关、8项作者激活探针预期、9项fixture未收敛、1项material权限即时
+  假定、2项旧cellpack fixture缺新Port、1项错误枚举预期、1项sync截止。background及activation
+  代表隔离仍失败，UI control及sync output代表隔离通过；不推广其它失败已解决，也未逐项
+  在前一提交重跑而笼统标为既有。所有本次A4专项通过，保留扩大回归限制。
+- `--no-default-features` GUI单测尝试被59处既有memory迁移API编译错误阻塞，原日志
+  `gui-public-observe-test.log`；未把0 tests称通过。当前默认配置5项及实际GUI另行验证。
+- 初期测试夹具曾在取消准备后hot-spin旧Live授权与worker读争抢同一Session，导致真实Busy；
+  standalone测试改为等原completion waker再消费，不重发Start/吞错误。坏Host字节证明按
+  unknown7分类，原输入错误仍为2。审计发现并补公开值后同Run健康尾读、截止后不派发和
+  保守健康采样跨度；延迟/故障/stale/预算回归均纳入30项。
+
+实际 Native `20261020-native-01/`：131次CLI、65次消费后显式ACK，原UiObserve/尾Run回执
+全部保留。UI原Host用初候选，最终CLI在同Run复验：公开值健康尾读true、2个Run采样、
+145ms>=80ms；两次真实Activate产生4条同文Screen/Console、不同invocation；cursor重复空，
+Pause时钟稳、Resume成功，未命中预算不Stop。后续Logic/Stale/Guest均用最终Host+CLI。
+四个原Popen（47175/48897/48919/48965）均wait0。纯运行三项目完整作者/生命周期/非lease
+文件hash不变，cold Saved语义同值。Stale为独立正式edit/save，旧Run报告stale/检查4但Stop
+仍合法，cold读新后态。Guest显式QA grant后实际helper_manifest unavailable诊断total1，
+即使fault=null/faulted_instances0也检查失败runtime_healthy=false，随后显式revoke；不称Guest
+外部代码执行成功。详见各phase proof、original-popen-wait及typed-diagnostic-evidence。
+
+
+实际 GUI 最终 `20261020-gui-02/`：官方包 `dev.cell.agent.a4.final.qa` Main SHA
+`0c90dc132b8494f0cc1564e3be8ab15f51c68731e65a7ad2b28c1fb681ffd203`，helper
+`d6edafd763009408f6ca9581272a270b42669c324d765ee62c293564c29c1f21`，严格签名通过。
+同Run `bprun:01a15947-6ec2-7411-be6f-8d2e44a92c74`：正式Focus/重读generation/Activate
+得到seq0Screen/1Console；独立物理点击[745,411]得到seq2Screen/3Console、同次新call且与
+语义call不同；各自cursor重读空。公开label+无诊断检查保原Run/UI/尾Run三回执并通过。
+Pause双读active_seconds相等，Resume/Stop成功；退休原Run返回stale_run/exit1。
+完整author query/status、project.json/Content字节不变，22个已消费known回执显式ACK。
+43次归档CLI、212files有manifest。正常CmdQ后原Popen49764 wait0、原instance_changed，
+endpoint目录实空。独立Saved冷读作品语义同值，Author DocRev7/Saved0与readonly/affordance
+来源差异保留，不称同context。原PID窗口1820截图主代理目视，按钮/label原夹具重叠，不称
+像素质量/声音通过；物理marker依据即时AX与新call记录，不伪静态图捕获toast。
+
+探索 `20261020-gui-01/` 独立归档，原Popen45649 wait0。初始焦点阻挡、5个已消费旧只读
+receipt因长等待TTL过期的ACK缺口、cold脚手架误判响应/来源字段均保留；不与最终GUI02
+通过计数合并，无未知作者写重放。Native/GUI所有writer/App已正常关闭。

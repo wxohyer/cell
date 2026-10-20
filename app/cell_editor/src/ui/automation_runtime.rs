@@ -28,11 +28,7 @@ pub(super) fn bounded_start_diagnostic(message: &str) -> String {
     output
 }
 
-#[cfg(all(
-    test,
-    not(target_arch = "wasm32"),
-    not(feature = "memory-authoring-test")
-))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod start_diagnostic_tests {
     use super::*;
     use crate::application_run_control::PreparingRun;
@@ -111,6 +107,25 @@ mod start_diagnostic_tests {
             pollster::block_on(session.read_author_document(request.clone(), Default::default()))
                 .unwrap();
         let before = app.runtime_observation().unwrap();
+        {
+            let shared = app.application_run_ui.shared.borrow();
+            let live = shared.as_ref().unwrap();
+            assert_eq!(
+                before["output_window"],
+                serde_json::to_value(live.output_window.snapshot()).unwrap()
+            );
+            assert_eq!(
+                before["frozen_source"],
+                crate::run_observation::frozen_source(live.run.frozen_input())
+            );
+            assert_eq!(
+                before["diagnostics_total"],
+                serde_json::to_value(live.run.observe().diagnostics_total).unwrap()
+            );
+        }
+        let repeated = app.runtime_observation().unwrap();
+        assert_eq!(repeated["output_window"], before["output_window"]);
+        assert_eq!(repeated["frozen_source"], before["frozen_source"]);
         let run = serde_json::from_value(before["run"].clone()).unwrap();
         let mounted = before["regions"]
             .as_array()
@@ -463,7 +478,7 @@ impl CellEditor {
                 "reserved":region.reserved.map(RuntimeOwnerRef::from),
             })).collect::<Vec<_>>();
         Ok(
-            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"public_number_access":live.host.public_number_snapshot(observation.run, observation.state).map(|s| json!({"run":s.run,"grant_generation":s.generation,"read_enabled":s.read_enabled,"write_enabled":s.write_enabled})),"scene_animator_access":live.host.scene_animator_snapshot(observation.run, observation.state).map(|s| json!({"run":s.run,"grant_generation":s.generation,"read_enabled":s.read_enabled,"seek_enabled":s.seek_enabled})),"ui_value_access":live.host.ui_value_snapshot(observation.run, observation.state).map(|snapshot| json!({"run":snapshot.run,"grant_generation":snapshot.generation,"enabled":snapshot.enabled})),"library_diagnostics":{"grant_generation":live.host.diagnostic_grant_generation(),"enabled":live.host.diagnostic_enabled() && matches!(observation.state,cell_runtime::RunState::Running | cell_runtime::RunState::Paused)},"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
+            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"public_number_access":live.host.public_number_snapshot(observation.run, observation.state).map(|s| json!({"run":s.run,"grant_generation":s.generation,"read_enabled":s.read_enabled,"write_enabled":s.write_enabled})),"scene_animator_access":live.host.scene_animator_snapshot(observation.run, observation.state).map(|s| json!({"run":s.run,"grant_generation":s.generation,"read_enabled":s.read_enabled,"seek_enabled":s.seek_enabled})),"ui_value_access":live.host.ui_value_snapshot(observation.run, observation.state).map(|snapshot| json!({"run":snapshot.run,"grant_generation":snapshot.generation,"enabled":snapshot.enabled})),"library_diagnostics":{"grant_generation":live.host.diagnostic_grant_generation(),"enabled":live.host.diagnostic_enabled() && matches!(observation.state,cell_runtime::RunState::Running | cell_runtime::RunState::Paused)},"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"output_window":live.output_window.snapshot(),"frozen_source":crate::run_observation::frozen_source(live.run.frozen_input()),"host_diagnostic_present":self.application_run_ui.visible_diagnostic.is_some(),"post_stop_observe_supported":false,"diagnostics_total":observation.diagnostics_total,"diagnostics":observation.diagnostics.iter().map(crate::run_observation::gui_diagnostic_value).collect::<Vec<_>>(),"author_history_changed":false}),
         )
     }
     pub(super) fn automation_runtime_poll(&self, sequence: u64) -> Reply {

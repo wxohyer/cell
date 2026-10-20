@@ -18,6 +18,7 @@ use std::{
 };
 
 pub(crate) struct LiveApplicationUi {
+    pub output_window: crate::run_observation::RunOutputWindow,
     pub run: ApplicationRun,
     pub host: ApplicationRuntimeHost,
     pub scene_presentation: crate::runtime_scene_surface::RuntimeScenePresentation,

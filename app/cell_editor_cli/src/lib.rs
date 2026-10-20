@@ -1,6 +1,7 @@
 //! GUI/session-connected and independent Cell Editor CLI.
 //! Every raw/convenience request crosses the same strict typed facade.
 pub mod agent;
+pub mod agent_runtime;
 pub mod args;
 pub mod backend;
 pub mod batch;
@@ -26,6 +27,9 @@ pub fn run_with_transport(
     stdin: &mut dyn Read,
     transport: &mut impl Transport,
 ) -> CliOutcome {
+    if matches!(args.command, Command::AgentObserve | Command::AgentRunCheck) {
+        return agent_runtime::run(args, stdin, transport);
+    }
     if matches!(
         args.command,
         Command::AgentWorkflowValidate
@@ -72,6 +76,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         Command::AgentContract => {
             let mut value = cell_editor::automation::agent_protocol::contract();
             value["workflow_inputs"] = workflow::contract();
+            value["run_observation_inputs"] = agent_runtime::contract();
             return Ok(value);
         }
         Command::Help => return Ok(json!({"help": args::HELP})),

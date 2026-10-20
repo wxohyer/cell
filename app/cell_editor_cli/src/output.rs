@@ -24,7 +24,10 @@ pub fn agent_intent(
         | Command::ProjectSave
         | Command::ProjectSaveSettings
         | Command::DocumentSave => AgentIntent::Save,
-        Command::OperationGet { .. } | Command::OperationWait { .. } => AgentIntent::Observe,
+        Command::AgentObserve
+        | Command::AgentRunCheck
+        | Command::OperationGet { .. }
+        | Command::OperationWait { .. } => AgentIntent::Observe,
         Command::AgentEditCancel { .. } | Command::OperationAck { .. } => AgentIntent::Release,
         Command::Request
         | Command::RecoveryReconcile

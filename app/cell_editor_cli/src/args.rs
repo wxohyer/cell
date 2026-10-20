@@ -65,6 +65,8 @@ Commands:
   package import cancel [HANDLE] Cancel an original unconsumed package plan
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
+  agent observe              Bounded original Run output/diagnostic delta (JSON)
+  agent run check            Explicit exact-Run assertions; never starts/replays Run
   agent workflow validate|explain  Offline bounded batch structure/source checks
   agent workflow run         Strict sequential original requests (aggregate reply)
   agent workflow recover     Observe original operations; never replay writes
@@ -299,6 +301,8 @@ pub enum Command {
     AgentWorkflowExplain,
     AgentWorkflowRun,
     AgentWorkflowRecover,
+    AgentObserve,
+    AgentRunCheck,
     Version,
     Instances,
     SessionList,
@@ -388,6 +392,8 @@ impl Command {
                 | Self::AgentSave
                 | Self::AgentWorkflowValidate
                 | Self::AgentWorkflowExplain
+                | Self::AgentObserve
+                | Self::AgentRunCheck
         )
     }
     pub fn requires_runtime(&self) -> bool {
@@ -417,6 +423,8 @@ impl Command {
                 | Self::AgentWorkflowExplain
                 | Self::AgentWorkflowRun
                 | Self::AgentWorkflowRecover
+                | Self::AgentObserve
+                | Self::AgentRunCheck
                 | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
@@ -1042,6 +1050,8 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["agent", "workflow", "explain"] => Command::AgentWorkflowExplain,
         ["agent", "workflow", "run"] => Command::AgentWorkflowRun,
         ["agent", "workflow", "recover"] => Command::AgentWorkflowRecover,
+        ["agent", "observe"] => Command::AgentObserve,
+        ["agent", "run", "check"] => Command::AgentRunCheck,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

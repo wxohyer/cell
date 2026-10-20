@@ -117,6 +117,14 @@ artifact 环境变量；复合参数组另需 `CELL_TYPED_PARAMETER_TASK_PACKAGE
 项目后续 rebind 包替代测试硬锁的原包。精确路径、物理包 SHA 和 module/canonical digest
 见本版证据。只在编译时设置 helper 摘要，运行时可清空。
 
+现在可直接使用 `python3 -B scripts/run_editor_native_tests.py --target-dir ABS_CACHE
+--output ABS_NEW_DIRECTORY --offline` 编排完整 Editor libtest。脚本复用上述生产 helper
+构建/签名策略，按 Cargo 实际 compiler-artifact 选择原测试可执行文件，将其复制到本次
+`bin/`，同一签后 helper 放到相邻 `Helpers/`（Linux `libexec/`），再清除运行时摘要并执行。
+不会更改生产策略或把未固定的测试转为成功；每次输出保留命令、原 returncode、三流日志及
+二进制 hash。默认 `headless-runtime` 与单测试线程，已 ignored 的测试仍不自动执行。
+具体本轮修复前后结果见 [R32 记录](../../../docs/development/editor-regression-r32.md)。
+
 ```bash
 cargo test --locked -p cell_blueprint_function_wasm --features native-process-profiles --test real_process_profiles -- --test-threads=1
 cargo test --locked -p cell_blueprint_function_wasm --features native-process-profiles --lib process

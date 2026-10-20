@@ -45,6 +45,29 @@ fn contract_is_offline_and_input_free() {
 }
 
 #[test]
+fn explicit_query_contract_declares_the_original_codec_required_fields() {
+    use cell_editor::automation::agent_discovery::AgentQueryInput;
+    let args = args::parse(["agent", "contract"].map(OsString::from)).unwrap();
+    let result = run_with_transport(args, &mut std::io::empty(), &mut NoHost);
+    let query = &result.value["read_inputs"]["agent.query"]["properties"]["query"];
+    assert_eq!(query["required"], json!(["kinds", "include_descendants"]));
+    let asset = "asset:00000000-0000-4000-8000-000000000001";
+    let valid = json!({"asset":asset,"query":{"kinds":[],"include_descendants":false,"limit":2}});
+    let decoded: AgentQueryInput = serde_json::from_value(valid.clone()).unwrap();
+    assert_eq!(decoded.query.limit, Some(2));
+    for required in query["required"].as_array().unwrap() {
+        let mut absent = valid.clone();
+        absent["query"]
+            .as_object_mut()
+            .unwrap()
+            .remove(required.as_str().unwrap());
+        assert!(serde_json::from_value::<AgentQueryInput>(absent).is_err());
+    }
+    // An absent query is still the original default, never an SDK reconstruction.
+    assert!(serde_json::from_value::<AgentQueryInput>(json!({"asset":asset})).is_ok());
+}
+
+#[test]
 fn profile_retains_original_receipt_and_process_status() {
     let raw = json!({"operation":"original","receipt":{"state":"completed","result":{"command_id":"original","status":"applied","result_body_omitted":true,"wire_error":"result_body_unavailable"}}});
     let outcome = output::CliOutcome::value(raw.clone());

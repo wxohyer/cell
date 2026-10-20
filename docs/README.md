@@ -82,6 +82,7 @@
 - [Cell Editor CLI C5a 保存来源校验与发布交付验收记录（本轮macOS完成）](development/cell-editor-cli-c5a-evidence.md)
 - [Cell Editor CLI C5b 项目生命周期与资源交换验收记录（本轮macOS完成）](development/cell-editor-cli-c5b-evidence.md)
 - [Cell Editor CLI C5c 保存配方检查与渲染验收记录（本轮CLI自身范围完成）](development/cell-editor-cli-c5c-evidence.md)
+- [Cell Editor CLI C6 原运行控制与无窗口作者试跑验收记录（本轮macOS限定范围完成）](development/cell-editor-cli-c6-evidence.md)
 - [Cell Editor CLI V2 源码重审（2026-10-19）](development/cell-editor-cli-review-2026-10-19.md)
 - [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)

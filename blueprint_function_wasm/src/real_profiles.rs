@@ -54,6 +54,10 @@ impl ProcessBackend {
     pub fn new(supervisor: Supervisor) -> Self {
         Self { supervisor }
     }
+    /// Observe the same original supervisor; this never starts or prepares work.
+    pub fn drain_state(&self) -> process::SupervisorDrainState {
+        self.supervisor.drain_state()
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn submit(
         &self,

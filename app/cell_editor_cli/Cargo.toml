@@ -6,6 +6,7 @@ description = "Context-checked Editor client and independent project session CLI
 
 [features]
 default = []
+runtime = ["cell_editor/headless-runtime"]
 pathtrace = ["cell_editor/pathtrace", "dep:cell_storage"]
 oidn = ["pathtrace", "cell_editor/pathtrace-denoise-oidn"]
 

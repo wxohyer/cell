@@ -503,6 +503,11 @@ impl CellEditor {
         intent: RuntimeIntent,
     ) -> Reply {
         intent.validate()?;
+        if matches!(intent, RuntimeIntent::HeadlessGraphTrial { .. }) {
+            return Err(BridgeError::unsupported(
+                "graph trial is an explicit windowless Host capability",
+            ));
+        }
         if let RuntimeIntent::CancelStart { sequence } = intent {
             if self
                 .application_run_ui
@@ -579,7 +584,8 @@ impl CellEditor {
         }
         match intent {
             RuntimeIntent::Debug { control } => self.automation_debug_intent(_operation, control),
-            RuntimeIntent::CancelStart { .. }
+            RuntimeIntent::HeadlessGraphTrial { .. }
+            | RuntimeIntent::CancelStart { .. }
             | RuntimeIntent::Start { .. }
             | RuntimeIntent::TestUi { .. } => unreachable!(),
             RuntimeIntent::Pause { .. } => {

@@ -304,6 +304,10 @@ fn real_helper_cancel_late_delivery_reaps_before_refund() {
         assert_eq!(exec.load(Ordering::Acquire), 1);
         assert_eq!(out.load(Ordering::Acquire), 1);
         assert!(call.try_recv().is_none());
+        assert!(
+            backend.drain_state().is_settled(),
+            "actual helper reap and both original guards retired"
+        );
     }
 }
 
@@ -710,7 +714,11 @@ fn actual_helper_completion_notifies_once_after_reap_even_with_late_waker() {
         let result = wait(&call).unwrap();
         assert_eq!(count.load(Ordering::Acquire), 1);
         assert_eq!(output.load(Ordering::Acquire), 0);
+        assert_eq!(backend.drain_state().active_jobs, 0);
+        assert_eq!(backend.drain_state().owned_credits, 1);
+        assert!(!backend.drain_state().is_settled());
         drop(result);
+        assert!(backend.drain_state().is_settled());
         assert_eq!(output.load(Ordering::Acquire), 1);
     }
 }

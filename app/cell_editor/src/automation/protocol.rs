@@ -112,6 +112,9 @@ pub enum Request {
     Project {
         intent: super::ProjectIntent,
     },
+    HeadlessGraphTrial {
+        selection: super::runtime_protocol::HeadlessTrialSelection,
+    },
     Runtime {
         intent: super::RuntimeIntent,
     },

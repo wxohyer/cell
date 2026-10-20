@@ -38,6 +38,10 @@ fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
     drop(stdout);
     let mut closing = false;
     let mut last_tick_error = None;
+    #[cfg(feature = "runtime")]
+    let runtime_clock = std::time::Instant::now();
+    #[cfg(feature = "runtime")]
+    let mut runtime_frames = RuntimeFrames::default();
     loop {
         if signals::STOP_REQUESTED.swap(false, Ordering::Relaxed) {
             host.request_close();
@@ -51,6 +55,14 @@ fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
             }
         } else {
             last_tick_error = None;
+        }
+        // Socket service and observation above never create a normal time turn.
+        // A stalled loop advances at most one fixed frame, never a catch-up burst.
+        #[cfg(feature = "runtime")]
+        if !closing && !host.is_close_requested() {
+            if let Some(delta) = runtime_frames.take_due(runtime_clock.elapsed()) {
+                host.advance_runtime(delta);
+            }
         }
         if closing || host.is_close_requested() {
             match host.try_close() {
@@ -81,7 +93,14 @@ fn run_native(args: &CliArgs) -> Result<serde_json::Value, BridgeError> {
                 }
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        let sleep = std::time::Duration::from_millis(10);
+        #[cfg(feature = "runtime")]
+        let sleep = if closing || host.is_close_requested() {
+            sleep
+        } else {
+            runtime_frames.sleep_for(runtime_clock.elapsed())
+        };
+        std::thread::sleep(sleep);
     }
 }
 
@@ -152,5 +171,82 @@ mod signals {
                 std::io::Error::last_os_error()
             ),
         )
+    }
+}
+
+/// One platform normal turn per elapsed frame deadline, independent of RPC count.
+#[cfg(feature = "runtime")]
+struct RuntimeFrames {
+    next: std::time::Duration,
+}
+#[cfg(feature = "runtime")]
+impl Default for RuntimeFrames {
+    fn default() -> Self {
+        Self { next: Self::FRAME }
+    }
+}
+#[cfg(feature = "runtime")]
+impl RuntimeFrames {
+    const FRAME: std::time::Duration = std::time::Duration::from_nanos(16_666_667);
+    fn sleep_for(&self, elapsed: std::time::Duration) -> std::time::Duration {
+        self.next
+            .saturating_sub(elapsed)
+            .min(std::time::Duration::from_millis(10))
+    }
+    fn take_due(&mut self, elapsed: std::time::Duration) -> Option<std::time::Duration> {
+        if elapsed < self.next {
+            return None;
+        }
+        self.next = elapsed.saturating_add(Self::FRAME);
+        Some(Self::FRAME)
+    }
+}
+#[cfg(all(test, feature = "runtime"))]
+mod frame_tests {
+    use super::RuntimeFrames;
+    use std::time::Duration;
+    #[test]
+    fn service_poll_count_cannot_mint_normal_turns() {
+        let mut schedule = RuntimeFrames::default();
+        assert_eq!(
+            schedule.sleep_for(Duration::ZERO),
+            Duration::from_millis(10)
+        );
+        assert_eq!(
+            schedule.sleep_for(Duration::from_millis(10)),
+            RuntimeFrames::FRAME - Duration::from_millis(10)
+        );
+        assert_eq!(schedule.sleep_for(RuntimeFrames::FRAME), Duration::ZERO);
+        for _ in 0..1000 {
+            assert_eq!(schedule.take_due(Duration::from_millis(10)), None);
+        }
+        assert_eq!(
+            schedule.take_due(Duration::from_millis(17)),
+            Some(RuntimeFrames::FRAME)
+        );
+        for _ in 0..1000 {
+            assert_eq!(schedule.take_due(Duration::from_millis(17)), None);
+        }
+        assert_eq!(
+            schedule.sleep_for(Duration::from_millis(24)),
+            RuntimeFrames::FRAME - Duration::from_millis(7)
+        );
+        assert_eq!(
+            schedule.take_due(Duration::from_millis(34)),
+            Some(RuntimeFrames::FRAME)
+        );
+    }
+    #[test]
+    fn stalled_server_does_not_catch_up_with_unbounded_vm_turns() {
+        let mut schedule = RuntimeFrames::default();
+        assert_eq!(
+            schedule.take_due(Duration::from_secs(100)),
+            Some(RuntimeFrames::FRAME)
+        );
+        assert_eq!(schedule.take_due(Duration::from_secs(100)), None);
+        assert_eq!(
+            schedule.take_due(Duration::from_secs(100) + RuntimeFrames::FRAME),
+            Some(RuntimeFrames::FRAME)
+        );
     }
 }

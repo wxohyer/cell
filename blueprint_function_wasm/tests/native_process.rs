@@ -136,6 +136,11 @@ fn candidate_is_untrusted_and_actual_reap_precedes_receipt_and_credit_refund() {
         reaped(result.pid());
         assert_eq!(execution.load(Ordering::SeqCst), 1);
         assert_eq!(supervisor.active_jobs(), 0);
+        assert_eq!(supervisor.drain_state().owned_credits, 1);
+        assert!(
+            !supervisor.drain_state().is_settled(),
+            "the original candidate still owns its output guard"
+        );
         assert_eq!(result.status(), 0);
         assert_eq!(output.load(Ordering::SeqCst), 0);
         if typed {
@@ -148,6 +153,7 @@ fn candidate_is_untrusted_and_actual_reap_precedes_receipt_and_credit_refund() {
         assert_eq!(output.load(Ordering::SeqCst), 0);
         drop(result);
         assert_eq!(output.load(Ordering::SeqCst), 1);
+        assert!(supervisor.drain_state().is_settled());
     }
 }
 #[test]
@@ -275,6 +281,7 @@ fn cancellation_and_drop_keep_credits_until_actual_child_exit() {
         }
         assert_eq!(execution.load(Ordering::SeqCst), 1);
         assert_eq!(output.load(Ordering::SeqCst), 1);
+        assert!(supervisor.drain_state().is_settled());
     }
     let supervisor = Supervisor::new(plan("no-hello"));
     let execution = Arc::new(AtomicUsize::new(0));
@@ -288,11 +295,41 @@ fn cancellation_and_drop_keep_credits_until_actual_child_exit() {
         .unwrap();
     drop(task);
     let at = Instant::now();
-    while supervisor.active_jobs() != 0 {
+    while !supervisor.drain_state().is_settled() {
         assert!(at.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(execution.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn drain_observation_retains_original_supervisor_after_task_drop_until_actual_reap() {
+    let supervisor = Supervisor::new(plan("hang-execute"));
+    let original = supervisor.clone();
+    let execution = Arc::new(AtomicUsize::new(0));
+    let output = Arc::new(AtomicUsize::new(0));
+    let task = supervisor
+        .launch(
+            Admission::begin(),
+            request(false, false),
+            Box::new(Credit(execution.clone())),
+            Box::new(Credit(output.clone())),
+        )
+        .unwrap();
+    wait_phase(&task, Phase::Executing);
+    let pid = task.pid().unwrap();
+    assert_eq!(original.drain_state().active_jobs, 1);
+    assert_eq!(original.drain_state().owned_credits, 2);
+    drop(task); // request cancellation; keep observing the same original owner
+    let end = Instant::now() + Duration::from_secs(4);
+    while !original.drain_state().is_settled() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    reaped(pid);
+    assert_eq!(execution.load(Ordering::Acquire), 1);
+    assert_eq!(output.load(Ordering::Acquire), 1);
+    assert_eq!(original.drain_state(), supervisor.drain_state());
 }
 #[test]
 fn helper_plan_rejects_missing_relative_and_mismatched_hash_without_cargo_lookup() {

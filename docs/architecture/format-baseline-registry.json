@@ -616,7 +616,8 @@
         "app/cell_editor/src/automation/import_protocol.rs",
         "app/cell_editor/src/resource_exchange_service.rs",
         "app/cell_editor/src/resource_exchange_delivery.rs",
-        "project/src/command.rs"
+        "project/src/command.rs",
+        "app/cell_editor/src/automation/runtime_protocol.rs"
       ]
     },
     {
@@ -636,7 +637,10 @@
         "app/cell_editor/src/automation/resource_package_engine.rs",
         "app/cell_editor/src/resource_exchange_service.rs",
         "app/cell_editor/src/resource_exchange_delivery.rs",
-        "app/cell_editor/src/native_file_delivery.rs"
+        "app/cell_editor/src/native_file_delivery.rs",
+        "app/cell_editor/src/headless_runtime.rs",
+        "app/cell_editor/src/headless_runtime/ui.rs",
+        "app/cell_editor/src/headless_runtime/debug.rs"
       ]
     },
     {
@@ -2009,6 +2013,31 @@
       "owner": "app/cell_editor_cli/src/recipe.rs",
       "format": "cell.automation_cli_reply",
       "policy": "output_only_nested_recipe_projection; success and execute_with_cancellation construct json! values only from original typed report_path/warnings and RenderFailure getters (gpu_unsettled/denoise_unsettled/retained_denoise_known_peak_bytes). Original cell.render_recipe_inspection/render_report artifacts are encoded/published solely by existing helpers, never parsed from stdout or reserialized into a new report. RecipeExecution retains exact Native report path and original RenderFailure through main output/error/termination; no Native RPC, new family/header, author bytes, synthetic Pending or execution grant. json! is audited as a producer, not invented free serde_json calls."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/runtime_protocol.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_manual_headless_trial_codec; HeadlessTrialSelection::deserialize calls deserialize_map(TrialVisitor), requires all seven typed project/asset/project_revision/document_revision/definition/graph/selected fields, selected required nullable via nested Option; duplicate/unknown/missing/sequence rejected without Value intermediate. Only original single Checked Request::HeadlessGraphTrial accepts it on enabled HeadlessSession; GUI and MCP do not advertise it. Internal RuntimeIntent::HeadlessGraphTrial has skip_deserializing, so raw Runtime cannot decode this internal path. Existing plain Runtime/Debug/UI/execution leases and schema family/version remain unchanged."
+    },
+    {
+      "owner": "app/cell_editor/src/headless_runtime.rs",
+      "format": "cell.automation_reply",
+      "policy": "bounded_nested_runtime_projection; original Run/Owner/Instance/UI-region/source-stale states, explicit actual logic/ui_model/scene_model/functions capability and no GPU/physical_audio, typed driver fault stage/tick_attempted/full partial TickReport, bounded output256entries/256KiB with explicit dropped count. Original helper active_jobs/owned_credits/quarantined/settled scalar observation is no new ledger or grant. json! producer only, no free serde calls, no author body/Command/history or fake completion; existing bounded Reply encoder remains authority. Original output rows retain message text/asset and now the original RuntimeMessage.channel as fixed screen/console; preserve both original PrintString effects and their order, never deduplicate equal text/asset or infer extra VM execution. Accepted new start clears cumulative observation queue/dropped count only after dispatch succeeds; rejected start preserves it. Repeated observation is a snapshot, not a fresh delivery; zero-time service does not reappend drained outputs. New channel is the same nested json! producer, not a new serde free call, ledger, permission or schema version. Original RuntimePoll maps ONLY an already-latched preparation outcome revision_conflict to terminal run_start_failed while preserving original cause code/message and internal outcome. Successful-observation transient Busy/RevisionConflict continues through unchanged Engine retry policy; never reissues Start, refreshes source or invents Unknown. No new wire fields, serde calls, family/version, ledger or authority. HeadlessRuntime::observation additionally projects original diagnostics_total and original bounded diagnostic window (4096) in original order. RuntimeError.kind uses an explicit snake_case enum map; each row retains nullable original full typed DebugScope/DebugSource IDs, message_redacted=true, and nullable original LibraryCallError with explicit kind, original bounded code<=256, typed source, message_redacted=true/field_redacted=true. Exactly two added nested json! expressions inside the diagnostic map build error/library metadata; existing outer observation json! adds the counter/window, not a free Serde call. No raw message/field/path/reference/private values, new capture/debug grant/operation or ledger; original all-frozen-assets authorization precedes observation and original VM state/fault thresholds/queues remain unchanged."
+    },
+    {
+      "owner": "app/cell_editor/src/headless_runtime/ui.rs",
+      "format": "cell.automation_reply",
+      "policy": "nested_original_UI_model_projection; uses same RuntimeUiHost semantic observation/action router and exact Run/owner/object/input/region/grant identities. Sensitive values are null, private Widget IDs unavailable, paused/hidden/disabled controls reject; only declared actions allowed. json! producer reuses original bounded Reply, no author edit, GPU presentation or new UI format."
+    },
+    {
+      "owner": "app/cell_editor/src/headless_runtime/debug.rs",
+      "format": "cell.automation_reply",
+      "policy": "nested_original_debug_projection; uses original DebugIntent/Runtime debugger/DebugLease/readback gates and existing debug_output redaction/limits. Unsupported private projections remain explicit, no private stdout parsing or new debugger/author authority. JSON result bounded by existing16MiB encoder, no new report family or free serde calls."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "format": "cell.automation_request",
+      "policy": "feature_gated_runtime_request_producer; decode_runtime_input uses json! to wrap strict named run/debug/UI or explicit execution grant/revoke bodies then calls original decode_request_value/decode_value. Plain Runtime/FunctionPackageExecution reject expected_context/Checked and retain original leases; unique headless_graph_trial requires explicit --session and whole Checked context/strict7selection. Raw/batch use same closed feature-gated facade, no additional schema/serializer call, source refresh or implicit execution grant."
     }
   ],
   "serialization_boundary_audit": [
@@ -5433,7 +5462,7 @@
       "function": "decode_value",
       "serde_call": "serde_json::to_value",
       "count": 1,
-      "review": "nested_request_codec_roundtrip; single commands and fully materialized batch requests share the original strict typed Request/Closed facade roundtrip including checked author/lifecycle requests, nested unknown-key rejection and exact caller context; no latest-source fallback or parallel command schema",
+      "review": "nested_request_codec_roundtrip; single commands and fully materialized batch requests share the original strict typed Request/Closed facade roundtrip including checked author/lifecycle requests, nested unknown-key rejection and exact caller context; no latest-source fallback or parallel command schema C6 optional runtime admits only original plain Runtime/FunctionPackageExecution with exact run/owner/object/grant/debug leases; these reject Checked/expected_context. Only headless_graph_trial is Checked with whole author context. Named/raw/materialized batch share this unchanged strict Request roundtrip; no source refresh or runtime schema copy.",
       "families": [
         "cell.automation_request"
       ]

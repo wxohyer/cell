@@ -153,6 +153,10 @@ impl RuntimeObjectRef {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeIntent {
+    #[serde(skip_deserializing)]
+    HeadlessGraphTrial {
+        selection: HeadlessTrialSelection,
+    },
     Debug {
         control: super::DebugIntent,
     },
@@ -224,6 +228,7 @@ fn required_optional_run<'de, D: serde::Deserializer<'de>>(
 impl RuntimeIntent {
     pub fn operation(&self) -> &'static str {
         match self {
+            Self::HeadlessGraphTrial { .. } => "run.graph_trial",
             Self::Debug { control } => control.operation(),
             Self::CancelStart { .. } => "run.cancel_start",
             Self::Start { .. } => "run.start",
@@ -249,6 +254,7 @@ impl RuntimeIntent {
     }
     pub fn run(&self) -> Option<blueprint::RunId> {
         match self {
+            Self::HeadlessGraphTrial { .. } => None,
             Self::Debug { control } => Some(control.run()),
             Self::CancelStart { .. } | Self::Start { .. } | Self::TestUi { .. } => None,
             Self::Pause { run }
@@ -481,5 +487,174 @@ mod tests {
         ] {
             assert!(tool_request("run.scene_animator.revoke", arguments).is_err());
         }
+    }
+}
+
+/// Headless-only neutral trial identity. It contains no author graph body.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct HeadlessTrialSelection {
+    pub project: db::ProjectId,
+    pub asset: db::AssetId,
+    pub project_revision: cell_project::ProjectRevision,
+    pub document_revision: u64,
+    pub definition: blueprint_editor::DefinitionId,
+    pub graph: blueprint_editor::GraphId,
+    pub selected: Option<blueprint_editor::NodeId>,
+}
+impl From<HeadlessTrialSelection> for cell_publish::compile::TrialSelection {
+    fn from(v: HeadlessTrialSelection) -> Self {
+        Self {
+            project: v.project,
+            asset: v.asset,
+            project_revision: v.project_revision,
+            document_revision: v.document_revision,
+            definition: v.definition,
+            graph: v.graph,
+            selected: v.selected,
+        }
+    }
+}
+impl<'de> Deserialize<'de> for HeadlessTrialSelection {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TrialVisitor;
+        impl<'de> serde::de::Visitor<'de> for TrialVisitor {
+            type Value = HeadlessTrialSelection;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an exact neutral trial object with seven required fields")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let (
+                    mut project,
+                    mut asset,
+                    mut project_revision,
+                    mut document_revision,
+                    mut definition,
+                    mut graph,
+                    mut selected,
+                ) = (None, None, None, None, None, None, None);
+                while let Some(field) = map.next_key::<String>()? {
+                    macro_rules! read {
+                        ($slot:ident) => {{
+                            if $slot.is_some() {
+                                return Err(serde::de::Error::duplicate_field(stringify!($slot)));
+                            }
+                            $slot = Some(map.next_value()?);
+                        }};
+                    }
+                    match field.as_str() {
+                        "project" => read!(project),
+                        "asset" => read!(asset),
+                        "project_revision" => read!(project_revision),
+                        "document_revision" => read!(document_revision),
+                        "definition" => read!(definition),
+                        "graph" => read!(graph),
+                        "selected" => read!(selected),
+                        _ => {
+                            return Err(serde::de::Error::unknown_field(
+                                &field,
+                                &[
+                                    "project",
+                                    "asset",
+                                    "project_revision",
+                                    "document_revision",
+                                    "definition",
+                                    "graph",
+                                    "selected",
+                                ],
+                            ));
+                        }
+                    }
+                }
+                Ok(HeadlessTrialSelection {
+                    project: project.ok_or_else(|| serde::de::Error::missing_field("project"))?,
+                    asset: asset.ok_or_else(|| serde::de::Error::missing_field("asset"))?,
+                    project_revision: project_revision
+                        .ok_or_else(|| serde::de::Error::missing_field("project_revision"))?,
+                    document_revision: document_revision
+                        .ok_or_else(|| serde::de::Error::missing_field("document_revision"))?,
+                    definition: definition
+                        .ok_or_else(|| serde::de::Error::missing_field("definition"))?,
+                    graph: graph.ok_or_else(|| serde::de::Error::missing_field("graph"))?,
+                    selected: selected
+                        .ok_or_else(|| serde::de::Error::missing_field("selected"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(TrialVisitor)
+    }
+}
+
+#[cfg(test)]
+mod headless_trial_codec_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    use serde_json::json;
+    fn selection() -> HeadlessTrialSelection {
+        let mut ids = cell_id::SystemIdGenerator;
+        HeadlessTrialSelection {
+            project: ids.generate(),
+            asset: ids.generate(),
+            project_revision: cell_project::ProjectRevision::new(3),
+            document_revision: 5,
+            definition: ids.generate(),
+            graph: ids.generate(),
+            selected: None,
+        }
+    }
+    fn envelope(selection: serde_json::Value) -> serde_json::Value {
+        json!({"schema_id":super::super::protocol::REQUEST_SCHEMA_ID,"version":super::super::protocol::PROTOCOL_VERSION,
+            "instance":uuid::Uuid::new_v4().to_string(),"request_id":uuid::Uuid::new_v4().to_string(),"grant":"test",
+            "request":{"method":"checked","expected_context":{"host_startup":uuid::Uuid::new_v4().to_string(),"session_generation":1,"project":selection["project"],"published_revision":3,"author_cursor":null},
+                "request":{"method":"headless_graph_trial","selection":selection}}})
+    }
+    #[test]
+    fn native_trial_requires_exact_neutral_seven_field_object_and_required_nullable_selection() {
+        let value = envelope(json!(selection()));
+        let decode = |value: &serde_json::Value| {
+            super::super::editor_ui_protocol::decode_envelope(&serde_json::to_vec(value).unwrap())
+        };
+        assert!(decode(&value).is_ok());
+        let mut missing = value.clone();
+        missing["request"]["request"]["selection"]
+            .as_object_mut()
+            .unwrap()
+            .remove("selected");
+        assert!(decode(&missing).is_err());
+        let mut sequence = value.clone();
+        sequence["request"]["request"]["selection"] = json!([]);
+        assert!(decode(&sequence).is_err());
+        let mut unknown = value.clone();
+        unknown["request"]["request"]["selection"]["body"] = json!({});
+        assert!(decode(&unknown).is_err());
+        let wire = serde_json::to_string(&value)
+            .unwrap()
+            .replace("\"selected\":null", "\"selected\":null,\"selected\":null");
+        assert!(super::super::editor_ui_protocol::decode_envelope(wire.as_bytes()).is_err());
+        let mut wrong = value;
+        wrong["request"]["request"]["selection"]["definition"] =
+            wrong["request"]["request"]["selection"]["asset"].clone();
+        assert!(decode(&wrong).is_err());
+    }
+    #[test]
+    fn internal_trial_can_be_serialized_but_native_runtime_cannot_deserialize_it_or_advertise_gui_tool()
+     {
+        let selection = selection();
+        let internal = RuntimeIntent::HeadlessGraphTrial { selection };
+        let encoded = serde_json::to_value(internal).unwrap();
+        assert!(serde_json::from_value::<RuntimeIntent>(encoded.clone()).is_err());
+        let mut value = envelope(json!(selection));
+        value["request"] = json!({"method":"runtime","intent":encoded});
+        assert!(
+            super::super::editor_ui_protocol::decode_envelope(&serde_json::to_vec(&value).unwrap())
+                .is_err()
+        );
+        assert!(
+            !super::super::runtime_schema::inputs()
+                .iter()
+                .any(|(name, ..)| name.contains("graph_trial"))
+        );
     }
 }

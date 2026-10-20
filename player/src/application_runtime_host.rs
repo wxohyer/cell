@@ -33,6 +33,71 @@ pub use library_object_access::{
 };
 pub use library_public_number::PublicNumberAccess;
 
+/// Process-wide observation of the original Native helper supervisor. It grants
+/// no execution and is not another Run budget. Unsupported is explicit on Web/non-Unix.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeHelperDrainObservation {
+    Unsupported,
+    NotInitialized,
+    State {
+        active_jobs: usize,
+        owned_credits: usize,
+        quarantined: bool,
+    },
+}
+impl NativeHelperDrainObservation {
+    /// Quarantine is an execution prohibition, not evidence a child still lives.
+    pub fn is_settled(self) -> Option<bool> {
+        match self {
+            Self::Unsupported => None,
+            Self::NotInitialized => Some(true),
+            Self::State {
+                active_jobs,
+                owned_credits,
+                ..
+            } => Some(active_jobs == 0 && owned_credits == 0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_helper_drain_tests {
+    use super::NativeHelperDrainObservation as State;
+    #[test]
+    fn native_helper_drain_distinguishes_unsupported_uninitialized_ownership_and_sticky_quarantine()
+    {
+        assert_eq!(State::Unsupported.is_settled(), None);
+        assert_eq!(State::NotInitialized.is_settled(), Some(true));
+        assert_eq!(
+            State::State {
+                active_jobs: 1,
+                owned_credits: 2,
+                quarantined: false
+            }
+            .is_settled(),
+            Some(false)
+        );
+        assert_eq!(
+            State::State {
+                active_jobs: 0,
+                owned_credits: 1,
+                quarantined: false
+            }
+            .is_settled(),
+            Some(false)
+        );
+        assert_eq!(
+            State::State {
+                active_jobs: 0,
+                owned_credits: 0,
+                quarantined: true
+            }
+            .is_settled(),
+            Some(true)
+        );
+    }
+}
+
 /// Product dispatch registration used by static release checks as well as runs.
 /// This describes the shipped Native/Web adapters, without granting execution.
 pub fn supports_function_release_profile(
@@ -186,6 +251,25 @@ impl ApplicationRuntimeHost {
     }
     pub fn pending_external_library_tasks(&self) -> usize {
         self.function_tasks.pending_external_len()
+    }
+    /// Does not invoke a helper provider, initialize a backend, clear quarantine,
+    /// cancel tasks, or retire any caller-owned credit.
+    pub fn native_helper_drain_state(&self) -> NativeHelperDrainObservation {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        {
+            match function_tasks::native::drain_state() {
+                None => NativeHelperDrainObservation::NotInitialized,
+                Some(state) => NativeHelperDrainObservation::State {
+                    active_jobs: state.active_jobs,
+                    owned_credits: state.owned_credits,
+                    quarantined: state.quarantined,
+                },
+            }
+        }
+        #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+        {
+            NativeHelperDrainObservation::Unsupported
+        }
     }
     pub fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;

@@ -1,6 +1,7 @@
 //! Windowless deployment of the original Automation engine and Provider Session.
 //!
-//! No Controller, Widget, runtime, GPU or audio host is constructed. The owning
+//! No Controller, GPU or audio device is constructed. Optional runtime models
+//! are initialized lazily only by explicit runtime controls. The owning
 //! process must keep ticking after a client disconnects or a close is refused.
 use crate::automation::{
     AdmissionGate, Automation, BridgeError, CompletedProjectOutcome, HostAdmission, HostContext,
@@ -17,6 +18,10 @@ use cell_project::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
+#[cfg(feature = "headless-runtime")]
+#[path = "headless_runtime.rs"]
+mod runtime;
+
 /// One long-lived writable binding. Dropping this object is permitted only after
 /// `try_close` returns true. An error never authorizes discarding the Session.
 pub struct HeadlessHost {
@@ -28,6 +33,8 @@ pub struct HeadlessHost {
     recovery: SessionRecoveryHost,
     close_requested: bool,
     receipt_error: Option<BridgeError>,
+    #[cfg(feature = "headless-runtime")]
+    runtime: Option<runtime::HeadlessRuntime>,
 }
 
 impl HeadlessHost {
@@ -86,7 +93,14 @@ impl HeadlessHost {
             recovery,
             close_requested: false,
             receipt_error: None,
+            #[cfg(feature = "headless-runtime")]
+            runtime: None,
         })
+    }
+
+    #[cfg(feature = "headless-runtime")]
+    pub(crate) fn runtime_capabilities() -> Value {
+        runtime::HeadlessRuntime::capabilities()
     }
 
     pub fn instance(&self) -> &Instance {
@@ -95,7 +109,7 @@ impl HeadlessHost {
 
     /// Startup policy is explicit: recovery flush runs, publication requires Save.
     pub fn startup_info(&self) -> Value {
-        json!({
+        let mut value = json!({
             "instance": self.instance(),
             "host_kind": "headless_session",
             "project": self.session.manifest().project_id,
@@ -105,7 +119,16 @@ impl HeadlessHost {
             "author_mode": "session",
             "automatic_save": false,
             "recovery_flush": true,
-        })
+        });
+        #[cfg(feature = "headless-runtime")]
+        {
+            value["runtime"] = runtime::HeadlessRuntime::capabilities();
+        }
+        #[cfg(not(feature = "headless-runtime"))]
+        {
+            value["runtime"] = json!({"enabled":false});
+        }
+        value
     }
 
     /// Pump original receipts first, then the shared recovery scheduler. Any error
@@ -140,10 +163,21 @@ impl HeadlessHost {
         state["observation_kind"] = json!("headless_session_state");
         state["author_state_source"] = json!("document.query");
         state["write_enabled"] = json!(writable && !self.close_requested);
+        #[cfg(feature = "headless-runtime")]
+        if let Some(runtime) = &mut self.runtime {
+            runtime.service(std::time::Duration::ZERO, false);
+        }
+        #[cfg(feature = "headless-runtime")]
+        let runtime_access = self
+            .runtime
+            .as_ref()
+            .and_then(runtime::HeadlessRuntime::access);
+        #[cfg(not(feature = "headless-runtime"))]
+        let runtime_access = None;
         let mut close_intent = false;
         self.automation.pump(
             HostContext {
-                session: Some(session),
+                session: Some(session.clone()),
                 session_generation: 1,
                 state,
                 busy: false,
@@ -151,10 +185,14 @@ impl HeadlessHost {
                     author_query: gate,
                     author_write: gate,
                     save_history: gate,
-                    author_freeze: AdmissionGate::Pending,
+                    author_freeze: if cfg!(feature = "headless-runtime") {
+                        gate
+                    } else {
+                        AdmissionGate::Pending
+                    },
                     saved_publication: gate,
                 },
-                runtime_access: None,
+                runtime_access,
                 authorize: &authorize,
             },
             &mut |intent| {
@@ -162,8 +200,20 @@ impl HeadlessHost {
                     close_intent = true;
                     return Ok(json!({"close_requested":true}));
                 }
+                #[cfg(feature = "headless-runtime")]
+                if matches!(
+                    intent,
+                    crate::automation::ViewIntent::Runtime { .. }
+                        | crate::automation::ViewIntent::RuntimePoll { .. }
+                        | crate::automation::ViewIntent::VerifiedFunctionPackageExecution { .. }
+                ) {
+                    return self
+                        .runtime
+                        .get_or_insert_with(|| runtime::HeadlessRuntime::new(session.clone()))
+                        .handle(intent);
+                }
                 Err(BridgeError::unsupported(
-                    "this operation requires a GUI/runtime Host",
+                    "this operation requires another Host capability",
                 ))
             },
         );
@@ -184,6 +234,15 @@ impl HeadlessHost {
             return Err(BridgeError::new("recovery_required", warning));
         }
         Ok(())
+    }
+
+    /// A normal platform time turn. Service/observe/poll never calls this method.
+    /// No author clock or state changes; all simulation uses the original Player driver.
+    #[cfg(feature = "headless-runtime")]
+    pub fn advance_runtime(&mut self, delta: std::time::Duration) {
+        if let Some(runtime) = &mut self.runtime {
+            runtime.service(delta, true);
+        }
     }
 
     fn consume_completed_results(&mut self) {
@@ -247,6 +306,10 @@ impl HeadlessHost {
     pub fn request_close(&mut self) {
         self.automation.set_accepting_requests(false);
         self.close_requested = true;
+        #[cfg(feature = "headless-runtime")]
+        if let Some(runtime) = &mut self.runtime {
+            runtime.request_close();
+        }
     }
     pub fn is_close_requested(&self) -> bool {
         self.close_requested
@@ -255,12 +318,24 @@ impl HeadlessHost {
     fn resume_admission(&mut self) {
         self.close_requested = false;
         self.automation.set_accepting_requests(true);
+        #[cfg(feature = "headless-runtime")]
+        if let Some(runtime) = &mut self.runtime {
+            runtime.resume_admission();
+        }
     }
 
     /// True alone permits release. Pending work returns false. Unpublished or
     /// indeterminate state refuses close and resumes admission so clients can Save.
     pub fn try_close(&mut self) -> Result<bool, BridgeError> {
         if !self.close_requested {
+            return Ok(false);
+        }
+        #[cfg(feature = "headless-runtime")]
+        if self
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| !runtime.is_drained())
+        {
             return Ok(false);
         }
         // The owning loop has already ticked; never drop the original write future.
@@ -300,6 +375,10 @@ impl HeadlessHost {
 
 /// Host capability subset; the shared policy still checks all affected requirements.
 fn supported_operation(operation: &str) -> bool {
+    #[cfg(feature = "headless-runtime")]
+    if runtime::supported_operation(operation) {
+        return true;
+    }
     matches!(
         operation,
         "publication.validate_saved"
@@ -412,6 +491,17 @@ mod tests {
         (temporary, host, client)
     }
 
+    #[cfg(feature = "headless-runtime")]
+    #[test]
+    fn optional_runtime_stays_uninitialized_for_author_state_observation() {
+        let (_directory, mut host, client) = fixture();
+        assert!(host.runtime.is_none());
+        let _ = host.startup_info();
+        let _ = send(&mut host, &client, None, Request::Attach).unwrap();
+        assert!(host.runtime.is_none());
+        host.tick().unwrap();
+        assert!(host.runtime.is_none());
+    }
     fn enqueue(
         host: &HeadlessHost,
         client: &InProcessClient,

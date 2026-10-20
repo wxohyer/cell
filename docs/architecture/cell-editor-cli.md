@@ -243,6 +243,34 @@ gui=false如实保留，不追加未改GUI renderer门。最新2507/82/f9d候选
 旧双ABI/EXR矩阵保留原窗口；父C5b已提交f45a2ad9，C5c代码与验收记录按同一独立阶段提交交付；
 OIDN SDK与完整RSS未证，C6运行对照/C7安装GUI链路门保持。
 
+## C6 原运行控制与无窗口作者试跑（本轮macOS限定范围完成，2026-10-20）
+
+共享author_run_service是原GUI作者准备closure的薄工厂：同Main/Asset/UiTest/中立
+TrialSelection、freezer/compiler、显式函数grant、Scene/cache、真实EUIregistry与完整
+player_input验证，不提第二VM/loader/Project权威。CLI可选runtime转Editorheadless-runtime，
+默认作者查询/编辑不初始化RunUi/GPU/audio；原ApplicationRun/Player drive_frame唯一推进，
+service/observe/poll为0，可消费原完成/ready续接；serve约60Hz normal固定step，不以RPC
+观察增加normal模拟时间。
+
+普通Runtime/Debug/UI/FunctionPackageExecution原plain协议保run/owner/object/grant/调试
+lease，不接受AuthorContext/Checked；来源变stale仍能按原lease停止。唯一
+headless_graph_trial以完整AuthorContext Checked+map-only strict7 selection接中立试跑，
+GUI/MCP不advertise、内部RuntimeIntent不反序列化。实际profiles只logic/UI/Scene模型与
+显式批准函数，无GPU呈现/physical audio或新helper/声音算法；privateDebug缺口明确拒绝。
+
+机器结果保typed fault/partialtick/明确丢弃输出数及原screen/console channel，保原两效果
+与顺序、不按文本去重；accepted start清队列/rejected不清，累计observe不是新delivery；原NativeSupervisor与Player只读
+DrainObservation观察jobs+原execution/output credits，NoInit读取不初始化/清stickyq。
+Stop/failure/failed-start保原owner到真实退休，pendinglen0不是child/reap证明，新Run不能
+清隔离。原observation另投影diagnostics_total与bounded4096窗，保RuntimeError.kind、
+完整typed scope/source及可空library_error.kind/code（≤256），message/field/path/reference/
+private值脱敏；不改变VM阈值或debug授权。本轮macOS限定范围已验收，见
+[C6记录](../development/cell-editor-cli-c6-evidence.md)：CLI121/132与定向CPU/helper、
+旧channel四profile/Trial/UIpause/Debug、sameRun stale与shared wasm分窗记录；latched准备
+revision_conflict终态保原cause、Engine成功观察瞬态策略不变。最终7d3诊断exact1/0/0及
+新GUI同Run物理click/Pause/Resume/Stop、author query/20文件纯度与原Popen退出0另列，
+不回填旧binary。Native CancelStart未发送及Stop当刻kill未证等限制保持；代码与记录同阶段独立提交。
+
 ## 1. 结论与范围
 
 `cell_editor_cli` 是同一个编辑器产品的命令行前端，支持：

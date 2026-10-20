@@ -24,6 +24,20 @@ M6D2 的正式独立 Number Function profile、SDK 源语言、精确原包证�
 既有 C3/C4 双端 GUI 证据保留原来源，详见
 [D2 组件证据](../docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
 
+## 原 Native process 的排空观察
+
+`process::Supervisor::drain_state` 返回非serde的SupervisorDrainState(active_jobs,
+owned_credits,quarantined)，ProcessBackend只薄转发。owned_credits包原execution/output
+opaque guard，先析构原guard返回再退观察数；cancel/drop本地Task不等于原child已reap/
+输出credit退休，也不退款或增加预算。is_settled只取jobs与credits均0，sticky quarantine
+可在settled后仍禁止新执行；clone共享原supervisor，不能用新Run重置隔离。
+
+Player公开读取口沿原OnceLock.get，不初始化backend/helper/授权。源码阻塞Drop与stickyq
+fixture、实际OS fault peer、真实原runner的cancel/reap/late output各自验证；C6当前接口
+与本轮macOS限定验收及限制见[C6记录](../docs/development/cell-editor-cli-c6-evidence.md)。
+该观察不新增wire/header/family；SDK/Player/OSpeer/原runner七项分层、旧Native与最终
+诊断/GUI窗口分别登记，不由有限guest非零→排空推断Stop当刻仍有child或已验证kill。
+
 ## 静态入口
 
 - `ValidatedModule::validate` 先限制原始字节和解析预算，再执行 Core WASM/profile 验证，

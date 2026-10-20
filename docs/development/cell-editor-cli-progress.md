@@ -25,7 +25,13 @@ C5c自身CLI adapter测试、运行与效果门已完成：旧候选完成双ABI
 最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖复验，Root已查看对应PNG。
 gui=false/未执行GUI，实际新增范围未改GUI作者、输入或renderer，不追加GUI renderer门；
 OIDN SDK/完整RSS限制保留，见[C5c记录](cell-editor-cli-c5c-evidence.md)。代码与本轮验收
-记录按同一C5c独立阶段提交交付。本正式树尚未完成C6/C7阶段，不由前序结果推导通过。
+记录按同一C5c独立阶段提交交付。
+C5c实际提交为858c093d。
+C6本轮macOS原Runtime控制、无窗口logic/UI/Scene/显式函数、Trial/UI/Debug及机器观察范围
+验收完成。最终7d3诊断候选的真实VM exact1/0/0与新GUI同Run物理click、暂停恢复停止、
+作者查询/20文件纯度及原Popen退出0已核；旧Native矩阵、旧GUI与夹具失败分窗保留，见
+[C6记录](cell-editor-cli-c6-evidence.md)。Native CancelStart未观察sequence/未发送、有限guest
+不证明Stop当刻kill等限制保留；代码与记录按同一C6独立阶段提交交付，C7独立验收。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`。开始时保留已有 V2 plan、重审记录和导航改动。
@@ -190,7 +196,7 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 - C5a：本轮macOS Saved来源/GUI空闲与Connected/LocalSaved交付验收完成，旧失败及Canvas/Web/听觉限制见 [C5a记录](cell-editor-cli-c5a-evidence.md)；代码与记录独立提交，C5b/C6不因此完成。
 - C5b：本轮macOS范围验收完成；九组Native/1065检查/14 canaries、GUI三类导入保存冷开、Busy修后两来源交付与原GUI Quit0/82项目文件/正式cold补后态已核，旧失败和live读取限制保留；代码与本轮验收记录纳入同一个独立提交。
 - C5c：自身CLI adapter测试、运行与效果门已完成；旧候选双ABI PNG/EXR与最新父修候选inspect/Compact4 PNG/不覆盖分窗记录。gui=false且未改GUI，不追加GUI renderer门；OIDN SDK/完整RSS未验，代码与验收记录按同一独立阶段提交交付，见[C5c记录](cell-editor-cli-c5c-evidence.md)。
-- C6：后续接入已有Run控制、作者冻结到Player的来源/授权与机器观察，本正式树尚未完成该阶段。
+- C6：本轮macOS限定运行控制/四profile/Trial/UI/Debug与诊断范围验收完成；旧矩阵、新诊断exact和最终GUI窗口独立记录，Native CancelStart/实际kill等限制保持，代码与记录同一独立阶段交付，见[C6记录](cell-editor-cli-c6-evidence.md)。
 - C7：CLI安装/平台与首版完整验收仍待完成。
 
 原共享编译器、Publish、Player 的已有实现仅是依赖基础，未计入本阶段新 CLI 验收结果。

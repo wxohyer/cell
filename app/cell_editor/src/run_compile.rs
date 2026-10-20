@@ -25,7 +25,7 @@ pub struct PreparedRunInput {
         cell_publish::input::FrozenAssetKey,
         Arc<crate::frozen_scene_input::PreparedSceneRuntimeInput>,
     >,
-    pub trial_graph: Option<crate::blueprint_actions::BlueprintEditContext>,
+    pub trial_graph: Option<cell_publish::compile::TrialSelection>,
 }
 impl std::ops::Deref for PreparedRunInput {
     type Target = CompiledRunInput;
@@ -79,6 +79,16 @@ pub fn prepare_graph_trial_from_entry(
         graph,
         selected,
     };
+    prepare_graph_trial_selection(input, specs, selection)
+}
+
+/// Neutral entry shared with non-Widget Hosts. The compatibility GUI wrapper
+/// above converts its view context once and uses this identical compiler path.
+pub fn prepare_graph_trial_selection(
+    input: Arc<FrozenRunInput>,
+    specs: &[HostOperationSpec],
+    selection: cell_publish::compile::TrialSelection,
+) -> Result<PreparedRunInput, String> {
     let mut prepared: PreparedRunInput = cell_publish::compile::prepare_graph_trial(
         input,
         specs,
@@ -86,7 +96,7 @@ pub fn prepare_graph_trial_from_entry(
         selection,
     )?
     .into();
-    prepared.trial_graph = Some(context);
+    prepared.trial_graph = Some(selection);
     Ok(prepared)
 }
 

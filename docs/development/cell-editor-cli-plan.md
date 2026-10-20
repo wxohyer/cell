@@ -231,6 +231,13 @@ C5a 的保存来源验收：允许当前作者 dirty；未保存的改名/移动
 
 ## 8. C6：无窗口运行和调试
 
+2026-10-20：C6实际sharedD5/Runtime/plain lease/唯一Checked trial与原helper排空读取口
+已完成本轮macOS限定范围验收，见[C6记录](cell-editor-cli-c6-evidence.md)。CLI121/132、
+定向CPU/helper、旧channel四profile/Trial/UIpause/Debug、sameRun stale与shared wasm各有
+原窗口；最新7d3诊断exact1/0/0、新GUI同Run物理输入/暂停恢复停止及作者/文件纯度、
+原Popen退出0另列，不据此回填整组为新binary重跑。Native CancelStart未观察sequence/未发送、
+实际取消kill未证等限制保留，代码与记录按同一C6独立阶段提交交付，私有snapshot不是验收commit。
+
 本阶段只做 CLI 接入。`ApplicationRun`、运行 Host、纯编译器、中立 `TrialSelection`、
 RuntimeWaker 与 drive_frame 已存在，删除 V1 对这些内核的再次提取任务。
 
@@ -323,6 +330,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1/C2/C3/C4a/C4b/C4c/C5a/C5b与C5c已完成各自记录范围；C6/C7仍按独立实际门禁推进；
+C1/C2/C3/C4a/C4b/C4c/C5a/C5b/C5c与C6已完成各自记录范围；C7仍按独立实际门禁推进；
 “已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
 完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

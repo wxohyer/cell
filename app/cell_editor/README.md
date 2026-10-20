@@ -46,6 +46,12 @@ C5a已提交e3556a20，以上验收不由C5b接线替代。
 C5b 在新的隔离源码中将 Provider create/新项目初始化提为共享 lifecycle service，
 原 GUI ProjectIntent、Session 与 Command 仍是唯一入口；资源交换/Settings 接入与有界验证范围见
 [C5b记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。本轮macOS范围已验收：九组Native、GUI三类导入保存冷开与Busy修后两来源交付、原71606正常退出/82项目文件镜像/正式冷开均已核。旧export与status FailedBusy保留，不伪造live-after相等；本次收尾App并非ReadOnly界面，只有无作者操作/Save/Run/grant的brief观察与正常Quit。代码与本轮验收记录纳入同一个独立提交。
+C6 `author_run_service` 将GUI原作者准备closure薄委托到共享Main/Asset/UiTest/中立GraphTrial
+工厂，并通过真实runtime_registry/完整player_input校验。可选headless-runtime只在明确
+runtime控制时初始化模型，作者查询/编辑不建RunUi/GPU/audio；原Run/driver/函数批准/
+helper ledger继续唯一。本轮macOS限定运行/诊断与新GUI同Run输入、暂停恢复停止、
+作者纯度及正常退出已验收，旧窗口与Native CancelStart等限制见
+[C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)，代码与记录按同一独立阶段提交交付。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。

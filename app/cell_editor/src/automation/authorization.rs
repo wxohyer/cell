@@ -125,6 +125,7 @@ pub(crate) fn authorize_delegation(
                 | "run.debug.variables"
                 | "run.debug.breakpoints"
                 | "run.start"
+                | "run.graph_trial"
                 | "run.test_ui"
                 | "run.pause"
                 | "run.resume"

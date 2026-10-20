@@ -116,12 +116,17 @@ fn operation_class(operation: &str) -> OperationClass {
         | "session.close"
         | "recovery.restore"
         | "recovery.reconcile" => OperationClass::SaveHistory,
+        "run.graph_trial" => OperationClass::AuthorFreeze,
         _ => OperationClass::AuthorWrite,
     }
 }
 fn headless_request_supported(request: &Request) -> bool {
     match request {
         Request::Checked { request, .. } => headless_request_supported(request),
+        #[cfg(feature = "headless-runtime")]
+        Request::Runtime { .. }
+        | Request::FunctionPackageExecution { .. }
+        | Request::HeadlessGraphTrial { .. } => true,
         Request::Attach
         | Request::State
         | Request::Capabilities
@@ -160,7 +165,8 @@ fn headless_request_supported(request: &Request) -> bool {
 fn requires_author_context(request: &Request) -> bool {
     matches!(
         request,
-        Request::Import3dPrepare { .. }
+        Request::HeadlessGraphTrial { .. }
+            | Request::Import3dPrepare { .. }
             | Request::Import3dCancel { .. }
             | Request::FunctionPackagePrepare { .. }
             | Request::FunctionPackageCancel { .. }
@@ -508,6 +514,7 @@ enum Finished {
         result: Result<(), BridgeError>,
     },
     Runtime {
+        source: SourceLease,
         intent: RuntimeIntent,
         access: Option<RuntimeAccess>,
         expected_revision: cell_project::ProjectRevision,
@@ -986,11 +993,21 @@ impl Automation {
                     unreachable!("cleanup completions use their dedicated receipt identity")
                 }
                 Finished::Runtime {
+                    source,
                     intent,
                     access,
                     expected_revision,
                     check,
                 } => terminal(check.and_then(|_| {
+                    source.check_binding(&ctx)?;
+                    if matches!(
+                        intent,
+                        RuntimeIntent::Start { .. }
+                            | RuntimeIntent::TestUi { .. }
+                            | RuntimeIntent::HeadlessGraphTrial { .. }
+                    ) {
+                        source.check_state()?;
+                    }
                     if completion.generation != ctx.session_generation
                         || access != ctx.runtime_access
                     {
@@ -1001,7 +1018,9 @@ impl Automation {
                     }
                     if matches!(
                         intent,
-                        RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+                        RuntimeIntent::Start { .. }
+                            | RuntimeIntent::TestUi { .. }
+                            | RuntimeIntent::HeadlessGraphTrial { .. }
                     ) {
                         ctx.admission.check(OperationClass::AuthorFreeze)?;
                     }
@@ -1318,6 +1337,16 @@ impl Automation {
                 "attach grant missing or expired",
             ));
         }
+        let headless_trial = matches!(&envelope.request, Request::HeadlessGraphTrial { .. })
+            || matches!(&envelope.request,Request::Checked {request,..} if matches!(request.as_ref(),Request::HeadlessGraphTrial {..}));
+        if headless_trial
+            && (self.instance().host_kind != HostKind::HeadlessSession
+                || !cfg!(feature = "headless-runtime"))
+        {
+            return Err(BridgeError::unsupported(
+                "graph trial requires the explicit windowless runtime feature and Host",
+            ));
+        }
         if self.instance().host_kind == HostKind::HeadlessSession
             && !headless_request_supported(&envelope.request)
         {
@@ -1465,6 +1494,11 @@ impl Automation {
             Request::Breakpoints { intent } => {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
             }
+            Request::HeadlessGraphTrial { selection } => self.start_runtime(
+                RuntimeIntent::HeadlessGraphTrial { selection },
+                request_id,
+                ctx,
+            ),
             Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
             Request::FunctionPackagePrepare {
                 path,
@@ -2238,6 +2272,10 @@ fn observation_asset(state: &Value) -> Option<db::AssetId> {
 }
 fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     let mut capabilities = capabilities();
+    #[cfg(all(feature = "headless-runtime", feature = "memory-authoring-test"))]
+    if ctx.state["host_kind"] == "headless_session" {
+        capabilities["headless_runtime"] = crate::headless::HeadlessHost::runtime_capabilities();
+    }
     capabilities["strict_author_context"] = json!(true);
     capabilities["checked_request_method"] = json!("checked");
     capabilities["author_context_fields"] = json!([

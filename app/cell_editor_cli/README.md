@@ -11,7 +11,7 @@ C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；�
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
 C4a 已接入长期独立可写会话，本轮 macOS 实现与验收见
 [C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
-分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；完整 MCP 和运行控制尚未开放。
+分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；原运行控制的可选 C6 接入见下节，完整 MCP 不开放。
 C4b 的状态/关闭/放弃与明确恢复选择已完成本轮 macOS 验收，范围及限制见
 [C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)；其候选与结果单独登记，不能复用 C4a 运行结论。
 C4c 已完成本轮macOS batch/三域GUI与Headless作者等价、完整Diff/分页/保存重开、五视图
@@ -32,7 +32,13 @@ C5c Native Saved Recipe facade复用原专用inspect/render API，本轮自身CL
 效果门已完成，见[C5c记录](../../docs/development/cell-editor-cli-c5c-evidence.md)。旧候选完成
 双ABI Metal PNG/EXR矩阵，最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖复验。
 gui=false/未执行GUI，本新增范围未改GUI输入或renderer，不追加GUI renderer门；OIDN SDK
-与完整RSS限制保留。代码与本轮验收记录按同一C5c独立阶段提交交付，C6/C7门禁独立。
+与完整RSS限制保留。代码与本轮验收记录按同一C5c独立阶段提交交付。
+C5c实际提交为858c093d。
+C6可选runtime复用原Run/Debug/UI、函数批准及共享作者准备工厂，本轮macOS限定范围已验收，见
+[C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)。最终7d3候选诊断exact回归与
+新GUI同Run物理click/Pause/Resume/Stop、作者查询/20文件纯度及原Popen退出0已核；旧四profile
+矩阵保原窗口，不据此称新binary重跑整组。Native CancelStart未发送、实际取消kill等限制保留。
+代码与验收记录按同一C6独立阶段提交交付，C7发行/安装内容另行整合。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -384,6 +390,70 @@ error 的 gpu_unsettled/denoise_unsettled/retained_denoise_known_peak_bytes 来�
 lifetime 预算，原 Missing 继续保留。CLI 的新 default 空 feature 也没有关闭既有 Editor
 默认作者/GUI 传递依赖，不代表后续发布 profile 已收口。
 
+## 原运行控制与无窗口试跑（C6）
+
+CLI可选 `runtime=[cell_editor/headless-runtime]`；默认关闭，合法命名run/runtime/execution
+在读取body/Provider前Unsupported5。enabled调用须显式已有 `--instance` 或 `--session`，
+`--project`独立读取不能启动Run；原Run/operation/grant ledger不变。本轮macOS限定范围的
+自动、Native、共享wasm与最终GUI验收见[C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)。
+旧channel四profile、source-conflict GUI、父Busy smoke及最终7d3诊断/GUI各保原身份；
+有限guest非零→Stop排空不证明Stop当刻kill，未观察到准备sequence时未发送CancelStart。
+
+```bash
+cargo build --locked -p cell_editor_cli --features runtime --target-dir /Volumes/App/codex/cell-runtime/native-target
+cell_editor_cli --session SESSION_STARTUP_ID --json run start --file /Volumes/App/codex/Cell-editor-cli/c6-prep/requests/start.json
+cell_editor_cli --session SESSION_STARTUP_ID --json run observe --file /Volumes/App/codex/Cell-editor-cli/c6-prep/requests/observe.json
+cell_editor_cli --session SESSION_STARTUP_ID --json run stop --file /Volumes/App/codex/Cell-editor-cli/c6-prep/requests/stop.json
+```
+
+| 命名入口 | body合同（不用method/intent/context覆盖原协议） |
+| --- | --- |
+| `run start` | 原Start字段，保explicit expected_revision与可选原debug开关 |
+| `run test-ui` | 原asset/expected_revision |
+| `run observe` | 明确run，允许null；不按省略值选择另一Run |
+| `run pause/resume/stop` | 原exact run |
+| `run cancel-start` | 原preparation sequence；取消原token、消费原完成 |
+| `runtime ui` | 仅 `{intent:<原UiObserve/UiPerform/Interfaces/显式revoke RuntimeIntent>}` |
+| `runtime debug` | `{control:<原DebugIntent>}`，保run/task/host/core/source/readback等原lease |
+| `function-package execution grant/revoke` | 原project/session_generation/source/package_digest/expected_revision等字段；省action/method，正式verify后才grant/revoke |
+| `run graph-trial` | 仅explicit `--session`；`{expected_context,selection}`，完整AuthorContext及strict7中立选择 |
+
+**普通 Runtime/Debug/UI/FunctionPackageExecution 为plain原Request，不接
+expected_context/Checked**，不要套作者命令包装。原run/owner/object/region/input/grant/
+debug lease须保持，作者cursor变化可让source_stale，却不能仅凭旧作者context禁止Stop。
+start保原PR，执行权限仍当前核查；import/catalog/static合同不自动批准函数执行。
+
+唯一特殊graph-trial是原单层Checked `headless_graph_trial`，selection恰好project、asset、
+project_revision、document_revision、definition、graph、selected七字段；selected必须
+出现且可null，Native/CLI同map-only decoder拒重复/未知/缺字段/array。不生成GUI选择，
+GUI/MCP不advertise；内部RuntimeIntent的同名变体skip_deserializing，CLItyped入口也
+早拒内部变体，不能raw Runtime绕过独立Checked路径。raw/batch仅同feature-gated闭集，
+不放行任意ViewIntent/MCP；原wait/no-wait/ack不自动取消、重放或刷新来源。
+
+Headless原Session惰性装runtime；默认作者查询/编辑不建RunUi/GPU/audio。运行准备和GUI
+同author_run_service、真实EUIregistry/完整player_input验证；service与normal均委托原
+Player drive_frame，只有normal turn输入模拟时间。service/observe/poll时间为0，可消费原
+完成/ready工作但不铸normal时间；serve按约60Hz固定step与下一deadline
+睡眠（最多10ms），每到期最多一步，不按RPC计数推进或做catch-up burst。`--timeout-ms`
+只管客户端响应等待，不是模拟delta或Run取消。
+
+实际capability只声明logic/UI模型/Scene模型/neutral trial和显式批准的函数，没有GPU
+presentation、offscreen renderer或physical audio。UI动作沿原语义路由、敏感value为null、
+过期/paused/隐藏/禁用拒绝；原debug授权/lease/脱敏保持，未装配private投影Unsupported。
+fault保stage/tick_attempted/完整partial_tick；输出保原screen/console channel及消息顺序，
+相同文本不去重；接纳start才清累计队列、拒绝不清，observe snapshot不是新delivery。
+队列有明确output_dropped，不能把有界
+展示缓冲称完整历史。observation另给原diagnostics_total与bounded4096诊断窗，保原
+RuntimeError.kind、完整typed scope/source及可空library_error.kind/code（≤256）；
+message/field/path/reference/private值脱敏，不授debug/capture/grant。所有Run控制不Save/
+discard/修改作者history。
+
+helper排空读原supervisor active_jobs/owned_credits，不能以TaskHost.pending空或Stop已调用
+判断安全退休。原execution/output guard实际析构后才退观察数；Host保原stopped/failure/
+failed-start直到child与credits均0。sticky quarantine即使settled仍禁新launch，不得换Run
+清除。这里不新增helper/VM/loader/ledger/声音算法；OS/原runner分层测试、旧Native矩阵
+与最终7d3候选GUI各单列验收，代码与记录按同一独立阶段提交交付。
+
 ## 批处理（C4c）
 
 C4c 的 `batch --file PATH` 只编排既有 typed Request/回执，不新增作品写入路径；本阶段
@@ -480,7 +550,7 @@ recovery-synced 证据。
 | `operation get OPERATION_ID` | 单次读取原 operation，不自动等待或 ack |
 | `operation wait OPERATION_ID` | 在给定期限内等待原 operation，不重发原请求 |
 | `operation ack OPERATION_ID` | C4c 显式确认已归档完整结果的原 receipt，转为原 tombstone 摘要，不改变作品 |
-| `request` | 接收原 typed Request JSON，仅接纳读取或严格 checked 作者请求 |
+| `request` | 接收原 typed Request JSON；读取/严格checked作者与可选runtime原plain lease合同，只有trial新增Checked |
 
 连接模式的 `capabilities` 描述选定 Host 的能力，其中可能包括写入和运行工具；独立模式只声明
 本地只读 Host 实际可用的集合。
@@ -564,9 +634,11 @@ Host 校验原 startup、Session generation、ProjectId、published revision、a
 GUI Draft、未决作者操作或权限变化导致明确拒绝，
 CLI 不替用户确认/丢弃 Draft、不改写基线、不重放未知写结果。
 
-项目打开/创建、运行/视图控制，以及完整 MCP 仍在连接前拒绝，raw `request`
-无法绕过。`--project` 仅提供上节 C3 的单次只读入口；独立 writer 必须显式
-`session serve --project PATH --write` 并通过精确 `--session` 连接，不隐式创建或接管可写会话。
+项目生命周期只按C5b明确原ProjectIntent/localcreate/open入口；运行只按C6可选闭集，
+任意视图或完整MCP仍在连接前拒绝，raw `request`不能绕过feature/Host gate。
+`--project`不隐式取得作者writer或Run；C5a/C5b/C5c可信本地例外各用原产品helper，独立
+writer须显式 `session serve --project PATH --write`（或原open别名）及精确`--session`，
+不自动接管或换绑。
 
 ## 等待、输出与退出码
 

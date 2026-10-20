@@ -178,45 +178,52 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("batch Request methods must be literal strings"))?;
     // This is the closed frontend admission set, not a copy of any domain schema.
-    let read = matches!(
-        inner_method,
-        "attach"
-            | "state"
-            | "capabilities"
-            | "catalog"
-            | "query"
-            | "discover"
-            | "entrypoint"
-            | "operation"
-            | "operation_ack"
-            | "session_status"
-            | "recovery_candidates"
-            | "project_settings"
-            | "function_package_catalog"
-            | "project"
-    );
-    let author = matches!(
-        inner_method,
-        "prepare"
-            | "apply"
-            | "save_all"
-            | "save_document"
-            | "history"
-            | "save_settings"
-            | "discard_all"
-            | "session_close"
-            | "recovery_restore"
-            | "recovery_reconcile"
-            | "validate_saved"
-            | "publish_saved"
-            | "import3d_prepare"
-            | "import3d_cancel"
-            | "function_package_prepare"
-            | "function_package_cancel"
-            | "resource_package_prepare"
-            | "resource_package_cancel"
-            | "resource_package_export"
-    );
+    let runtime = matches!(inner_method, "runtime" | "function_package_execution");
+    let trial = inner_method == "headless_graph_trial";
+    if (runtime || trial) && !cfg!(feature = "runtime") {
+        return Err(BridgeError::unsupported("runtime batch facade is disabled"));
+    }
+    let read = runtime
+        || matches!(
+            inner_method,
+            "attach"
+                | "state"
+                | "capabilities"
+                | "catalog"
+                | "query"
+                | "discover"
+                | "entrypoint"
+                | "operation"
+                | "operation_ack"
+                | "session_status"
+                | "recovery_candidates"
+                | "project_settings"
+                | "function_package_catalog"
+                | "project"
+        );
+    let author = trial
+        || matches!(
+            inner_method,
+            "prepare"
+                | "apply"
+                | "save_all"
+                | "save_document"
+                | "history"
+                | "save_settings"
+                | "discard_all"
+                | "session_close"
+                | "recovery_restore"
+                | "recovery_reconcile"
+                | "validate_saved"
+                | "publish_saved"
+                | "import3d_prepare"
+                | "import3d_cancel"
+                | "function_package_prepare"
+                | "function_package_cancel"
+                | "resource_package_prepare"
+                | "resource_package_cancel"
+                | "resource_package_export"
+        );
     if (checked && !author) || (!read && !author) {
         // The formal codec still distinguishes malformed/unknown methods from
         // well-formed requests outside the CLI's existing admitted capability set.
@@ -627,6 +634,32 @@ fn run_with_budget(
             return finish("rejected", None, None, 0, None, vec![], code, Some(error));
         }
     };
+    for step in &spec.steps {
+        let inner = if step.request["method"] == "checked" {
+            &step.request["request"]
+        } else {
+            &step.request
+        };
+        if matches!(
+            inner["method"].as_str(),
+            Some("runtime" | "headless_graph_trial" | "function_package_execution")
+        ) {
+            if let Err(error) =
+                crate::require_runtime_target(&args, inner["method"] == "headless_graph_trial")
+            {
+                return finish(
+                    "rejected",
+                    None,
+                    None,
+                    0,
+                    None,
+                    vec![],
+                    output::UNSUPPORTED,
+                    Some(error),
+                );
+            }
+        }
+    }
     let selection_operation = spec.steps[0]
         .literal
         .as_ref()

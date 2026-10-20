@@ -57,6 +57,17 @@ struct SharedBackend {
     plan: HelperPlan,
     backend: Arc<ProcessBackend>,
 }
+// One process supervisor including stopped/old Runs; observation must not initialize it.
+static BACKEND: std::sync::OnceLock<SharedBackend> = std::sync::OnceLock::new();
+fn drain_state_for(
+    cache: &std::sync::OnceLock<SharedBackend>,
+) -> Option<cell_blueprint_function_wasm::process::SupervisorDrainState> {
+    cache.get().map(|shared| shared.backend.drain_state())
+}
+pub(in crate::application_runtime_host) fn drain_state()
+-> Option<cell_blueprint_function_wasm::process::SupervisorDrainState> {
+    drain_state_for(&BACKEND)
+}
 fn backend_for(
     cache: &std::sync::OnceLock<SharedBackend>,
     provider: Option<&crate::platform::NativeHelperProvider>,
@@ -93,7 +104,6 @@ impl Backend {
     ) -> Result<Self, LibraryCallError> {
         // One process supervisor for this App process, including stopped/old Runs.
         // ReapOverdue quarantine therefore cannot be reset by creating another Run.
-        static BACKEND: std::sync::OnceLock<SharedBackend> = std::sync::OnceLock::new();
         let backend = backend_for(&BACKEND, provider)?;
         Ok(Self {
             backend,
@@ -591,6 +601,11 @@ mod policy_admission_tests {
     #[test]
     fn known_unexecuted_policy_failure_does_not_poison_or_replace_the_supervisor() {
         let cache = std::sync::OnceLock::new();
+        assert!(drain_state_for(&cache).is_none());
+        assert!(
+            cache.get().is_none(),
+            "observation cannot initialize a backend or ask a helper provider"
+        );
         assert!(backend_for(&cache, None).is_err());
         assert!(cache.get().is_none());
         let directory = tempfile::tempdir().unwrap();
@@ -602,6 +617,7 @@ mod policy_admission_tests {
         });
         let first = backend_for(&cache, Some(&provider)).unwrap();
         assert!(cache.get().is_some());
+        assert!(drain_state_for(&cache).unwrap().is_settled());
         assert!(backend_for(&cache, None).is_err());
         let different_helper = directory.path().join("different-trusted-helper");
         std::fs::write(&different_helper, b"verified test helper; never executed").unwrap();
@@ -617,5 +633,6 @@ mod policy_admission_tests {
             Arc::ptr_eq(&first, &second),
             "a new Run cannot reset an accepted supervisor or its quarantine"
         );
+        assert_eq!(first.drain_state(), second.drain_state());
     }
 }

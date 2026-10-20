@@ -58,6 +58,12 @@ Commands:
   document save              Save one document through the session (JSON input)
   history undo               Undo through the selected session (JSON input)
   history redo               Redo through the selected session (JSON input)
+  run start|test-ui           Start original runtime from author source (typed JSON)
+  run observe|pause|resume|stop|cancel-start  Original run/sequence controls (typed JSON)
+  run graph-trial             Headless only: exact neutral trial selection (checked JSON)
+  runtime ui                 Original typed UI/interface/grant-revoke intent (JSON)
+  runtime debug              Original typed debugger control and exact leases (JSON)
+  function-package execution grant|revoke  Explicit original package permission request
   recipe inspect             Original saved Recipe CPU report (optional pathtrace)
   recipe render              Original shared RenderJob PNG/EXR (optional pathtrace)
   batch                      Run bounded steps from explicit --file PATH (or -)
@@ -91,6 +97,26 @@ Options (separate option and value with a space):
 for those commands or operation wait, and cannot be combined with --no-wait.
 Project and input paths retain the operating system's native path encoding.
 Recipe facade project/out/OIDN paths require lossless UTF-8 for machine results.
+
+Runtime commands require the optional CLI runtime feature and an explicit existing
+--instance or --session connection. Feature-off named commands return Unsupported
+before input/Provider. --project never starts a run or opens a writable session.
+Original runtime/execution controls retain exact run/owner/object/grant/debug leases
+and reject expected_context/Checked wrappers; author edits cannot invalidate Stop
+merely by advancing the author cursor. Start retains explicit expected_revision.
+run observe requires an explicit run value (null is permitted). Named run bodies
+omit intent/method. runtime ui accepts {intent} with an original UI/interface/revoke
+RuntimeIntent; runtime debug accepts {control} with an original DebugIntent.
+Execution grant/revoke bodies retain all source/package fields and omit action/method;
+verification never automatically grants an import.
+run graph-trial requires --session and {expected_context,selection}; selection has
+exact project,asset,project_revision,document_revision,definition,graph,selected
+fields, with selected required and nullable. No GUI trial context is synthesized.
+Raw/batch expose only these same original runtime requests when feature-enabled.
+Serve service/observe/poll runs at zero simulation time. Only scheduled 60Hz normal
+turns advance the original runtime; no socket request mints an extra VM turn.
+Original operation receipts, wait/no-wait/ack, typed faults and partial-tick proof
+remain unchanged. Run controls never Save, discard, or mutate author history.
 
 Recipe modes are independent Saved --project operations only, before any local
 transport/Provider. Enable CLI pathtrace; oidn forwards the original optional OIDN
@@ -266,13 +292,57 @@ pub enum Command {
     Batch,
     RecipeInspect,
     RecipeRender,
+    Run { action: RunCommand },
+    RuntimeUi,
+    RuntimeDebug,
+    HeadlessGraphTrial,
+    FunctionPackageExecution { grant: bool },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunCommand {
+    Start,
+    TestUi,
+    Observe,
+    Pause,
+    Resume,
+    Stop,
+    CancelStart,
+}
+impl RunCommand {
+    pub fn wire_intent(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::TestUi => "test_ui",
+            Self::Observe => "observe",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Stop => "stop",
+            Self::CancelStart => "cancel_start",
+        }
+    }
 }
 
 impl Command {
+    pub fn requires_runtime(&self) -> bool {
+        matches!(
+            self,
+            Self::Run { .. }
+                | Self::RuntimeUi
+                | Self::RuntimeDebug
+                | Self::HeadlessGraphTrial
+                | Self::FunctionPackageExecution { .. }
+        )
+    }
     pub fn accepts_input(&self) -> bool {
         matches!(
             self,
-            Self::ProjectSettings
+            Self::Run { .. }
+                | Self::RuntimeUi
+                | Self::RuntimeDebug
+                | Self::HeadlessGraphTrial
+                | Self::FunctionPackageExecution { .. }
+                | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
                 | Self::FunctionPackagePrepare
@@ -609,6 +679,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     } else {
         None
     };
+    if command.requires_runtime() {
+        if !cfg!(feature = "runtime") {
+            return Err(ParseError::unavailable(
+                "runtime commands require the optional CLI runtime feature; no input or project was opened",
+            ));
+        }
+        if project.is_some() || (instance.is_none() && session.is_none()) {
+            return Err(ParseError::unavailable(
+                "runtime commands require an explicit --instance or --session connection; --project is read-only",
+            ));
+        }
+        if command == Command::HeadlessGraphTrial && session.is_none() {
+            return Err(ParseError::unavailable(
+                "run graph-trial requires an explicit headless --session; GUI trial context is unavailable",
+            ));
+        }
+    }
     let publication = matches!(command, Command::Validate | Command::Publish);
     if profile.is_some() && !publication && !matches!(command, Command::Help) {
         return Err(ParseError::invalid(
@@ -889,6 +976,31 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["operation", "ack", operation] => Command::OperationAck {
             operation: (*operation).to_owned(),
         },
+        [
+            "run",
+            action @ ("start" | "test-ui" | "observe" | "pause" | "resume" | "stop"
+            | "cancel-start"),
+        ] => Command::Run {
+            action: match *action {
+                "start" => RunCommand::Start,
+                "test-ui" => RunCommand::TestUi,
+                "observe" => RunCommand::Observe,
+                "pause" => RunCommand::Pause,
+                "resume" => RunCommand::Resume,
+                "stop" => RunCommand::Stop,
+                "cancel-start" => RunCommand::CancelStart,
+                _ => unreachable!(),
+            },
+        },
+        ["run", "graph-trial"] => Command::HeadlessGraphTrial,
+        ["runtime", "ui"] => Command::RuntimeUi,
+        ["runtime", "debug"] => Command::RuntimeDebug,
+        ["function-package", "execution", "grant"] => {
+            Command::FunctionPackageExecution { grant: true }
+        }
+        ["function-package", "execution", "revoke"] => {
+            Command::FunctionPackageExecution { grant: false }
+        }
         ["request"] => Command::Request,
         ["batch"] => Command::Batch,
         ["recipe", "inspect"] => Command::RecipeInspect,
@@ -1102,6 +1214,50 @@ mod tests {
                 ParseErrorKind::InvalidArguments,
                 "{input:?}"
             );
+        }
+    }
+
+    #[test]
+    fn runtime_syntax_has_one_optional_connected_surface_and_preserves_wait_controls() {
+        for (words, expected) in [
+            (
+                vec!["run", "start"],
+                Command::Run {
+                    action: RunCommand::Start,
+                },
+            ),
+            (
+                vec!["run", "test-ui"],
+                Command::Run {
+                    action: RunCommand::TestUi,
+                },
+            ),
+            (
+                vec!["run", "cancel-start"],
+                Command::Run {
+                    action: RunCommand::CancelStart,
+                },
+            ),
+            (vec!["runtime", "ui"], Command::RuntimeUi),
+            (vec!["runtime", "debug"], Command::RuntimeDebug),
+            (vec!["run", "graph-trial"], Command::HeadlessGraphTrial),
+            (
+                vec!["function-package", "execution", "grant"],
+                Command::FunctionPackageExecution { grant: true },
+            ),
+        ] {
+            let mut command = vec!["--session", "exact"];
+            command.extend(words);
+            if cfg!(feature = "runtime") {
+                let parsed = arguments(&command).unwrap();
+                assert_eq!(parsed.command, expected);
+                assert!(parsed.command.accepts_input());
+                command.extend(["--file", "-", "--no-wait"]);
+                let parsed = arguments(&command).unwrap();
+                assert!(parsed.no_wait);
+            } else {
+                assert_eq!(arguments(&command).unwrap_err().exit_code(), 5);
+            }
         }
     }
 

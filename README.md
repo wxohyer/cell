@@ -35,7 +35,13 @@ C5c自身CLI Recipe接入的测试、运行与效果门已完成，见
 [C5c记录](docs/development/cell-editor-cli-c5c-evidence.md)。旧候选完成双ABI Metal PNG/EXR矩阵；
 最新2507/82/f9d父修候选完成inspect、Compact4 PNG与不覆盖复验。gui=false/未执行GUI，
 本新增范围未改GUI作者、输入或renderer，不追加GUI renderer门；OIDN SDK与完整RSS未验。
-代码与本轮验收记录按同一C5c独立阶段提交交付；C6/C7仍按各自实际门禁推进。
+代码与本轮验收记录按同一C5c独立阶段提交交付。
+C5c实际提交为 `858c093d2ea9c25ac9e6691657e805bd7b60f04a`。
+C6本轮macOS原运行控制、无窗口四profile/Trial/UI/Debug及有界诊断范围验收已完成，见
+[C6记录](docs/development/cell-editor-cli-c6-evidence.md)。最终7d3诊断候选已构建并经真实VM
+exact回归与新GUI同Run物理click、Pause/Resume/Stop、作者/文件纯度及正常退出验证。
+旧候选四profile矩阵独立保留；Native CancelStart未观察sequence、未发送，实际取消kill、
+GPU呈现/听觉与私有debug不扩称通过。代码与记录按同一C6独立阶段提交交付；C7另行验收。
 
 运行 EUI 验证程序：
 

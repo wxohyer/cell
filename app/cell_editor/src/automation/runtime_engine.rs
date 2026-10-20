@@ -10,7 +10,9 @@ impl Automation {
         intent.validate()?;
         if matches!(
             intent,
-            RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+            RuntimeIntent::Start { .. }
+                | RuntimeIntent::TestUi { .. }
+                | RuntimeIntent::HeadlessGraphTrial { .. }
         ) {
             ctx.admission.check(OperationClass::AuthorFreeze)?;
         }
@@ -68,6 +70,16 @@ impl Automation {
                 "start requires the exact current project revision",
             ));
         }
+        if let RuntimeIntent::HeadlessGraphTrial { selection } = &intent {
+            if selection.project != session.manifest().project_id
+                || selection.project_revision != revision
+            {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "trial selection differs from original project baseline",
+                ));
+            }
+        }
         let access = ctx.runtime_access.clone();
         if access
             .as_ref()
@@ -78,6 +90,7 @@ impl Automation {
                 "invalid frozen runtime closure",
             ));
         }
+        let source = SourceLease::capture(session.clone(), ctx.session_generation)?;
         let project = session.manifest().project_id;
         let generation = ctx.session_generation;
         let operation_context = cell_storage::OperationContext::default()
@@ -145,6 +158,8 @@ impl Automation {
                         operation_context.check(0).map_err(|error| {
                             BridgeError::new("cancelled", error.to_string())
                         })?;
+                    } else if let RuntimeIntent::HeadlessGraphTrial {selection}=&intent {
+                        crate::run_input::read_with_backoff(&operation_context,||session.read_asset_metadata(project,selection.asset,revision)).await.map_err(BridgeError::from)?;
                     } else if let RuntimeIntent::TestUi { asset, .. } = &intent {
                         crate::run_input::read_with_backoff(&operation_context, || {
                             session.read_asset_metadata(project, *asset, revision)
@@ -182,6 +197,7 @@ impl Automation {
                 generation,
                 operation,
                 result: Finished::Runtime {
+                    source,
                     intent,
                     access,
                     expected_revision: revision,
@@ -203,6 +219,95 @@ mod tests {
     use cell_project::{
         DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
     };
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn start_preflight_keeps_original_author_cursor_and_never_loads_same_revision_latest_edit() {
+        let (_temporary, session, mut app) = fixture();
+        let revision = cell_project::ProjectRevision::new(
+            session.current_explorer_snapshot().unwrap().generation,
+        );
+        let cursor = session.author_cursor().unwrap().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        app.start_runtime(
+            RuntimeIntent::Start {
+                expected_revision: revision,
+                debug: false,
+            },
+            id.clone(),
+            &context(&session, 0, None),
+        )
+        .unwrap();
+        let plan = pollster::block_on(session.prepare_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            cell_project::ProjectCommand::CreateFolder {
+                parent: cell_project::ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "accepted during original runtime preflight".into(),
+            },
+            "single author transaction".into(),
+            revision,
+            cursor,
+        ))
+        .unwrap();
+        let accepted = pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
+        assert_eq!(
+            accepted.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            revision.value()
+        );
+        let accepted_history = session.history_state().unwrap();
+        drain(&mut app, &session, 0, None, &mut |_| {
+            panic!("a stale original runtime preflight must not call Host")
+        });
+        assert!(
+            matches!(&app.receipts[&id].state,OperationState::Failed {error} if error.code=="revision_conflict")
+        );
+        assert_ne!(session.author_cursor().unwrap(), Some(cursor));
+        assert_eq!(session.history_state().unwrap(), accepted_history);
+    }
+    #[test]
+    fn graph_trial_is_rejected_by_gui_before_runtime_preflight_or_callback() {
+        let (_temporary, session, mut app) = fixture();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let mut ids = cell_id::SystemIdGenerator;
+        let selection = crate::automation::runtime_protocol::HeadlessTrialSelection {
+            project: source.project,
+            asset: ids.generate(),
+            project_revision: source.published_revision,
+            document_revision: 0,
+            definition: ids.generate(),
+            graph: ids.generate(),
+            selected: None,
+        };
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            instance: app.instance().instance.clone(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            grant: Some(app.grant.clone()),
+            request: Request::Checked {
+                expected_context: source.context(&app.instance().instance),
+                request: Box::new(Request::HeadlessGraphTrial { selection }),
+            },
+        };
+        let decoded = crate::automation::editor_ui_protocol::decode_envelope(
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            app.dispatch(decoded, &context(&session, 0, None), &mut |_| panic!(
+                "GUI must not receive headless Trial"
+            ))
+            .unwrap_err()
+            .code,
+            "unsupported"
+        );
+        assert!(app.receipts.is_empty() && !app.in_flight && app.runtime_preflights.is_empty());
+    }
     #[test]
     fn runtime_preflight_uses_one_context_and_retirement_cancels_original_operation() {
         let (_temp, session, mut app) = fixture();

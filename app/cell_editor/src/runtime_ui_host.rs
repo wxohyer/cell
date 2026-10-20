@@ -52,7 +52,8 @@ impl RuntimeUiHost {
         theme: Theme,
         limits: RuntimeUiHostLimits,
     ) -> Self {
-        let (prepared, failure) = match crate::player_input::prepare(&input, &registry) {
+        let (prepared, failure) = match crate::author_run_service::prepare_player(&input, &registry)
+        {
             Ok(prepared) => (prepared, None),
             Err(error) => {
                 // A rejected candidate owns no decodable author payload and can

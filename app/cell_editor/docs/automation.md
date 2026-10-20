@@ -33,7 +33,18 @@ handle 且原 run cleanup 确证后才返回 known failure phase preparation_fai
 但父 reservation/close-block 保留。Unknown Apply 保 exact apply_operation，只由原 Core
 完整 Accepted receipt 消费，不能 cleanup/ACK。ProjectSettings 为正式只读 Port/manifest_hash 加原 whole context；资源包 export
 actual closure evidence 非 wire，严格 .cellpack output 与既有 .cellapp 分开验证。实现、
-最终 frontend 及本阶段待验证项见 [C5b 记录](../../../docs/development/cell-editor-cli-c5b-evidence.md)。
+最终 frontend、本轮验收及限制见 [C5b 记录](../../../docs/development/cell-editor-cli-c5b-evidence.md)。
+
+C6的可选headless-runtime沿原Runtime/Debug/UI/FunctionPackageExecution plain Request与
+run/owner/object/grant lease；普通控制不收作者Checked/context，source-stale仍允许原Stop。
+只有独立headless_graph_trial为完整AuthorContext Checked+strict7中立selection，内部
+RuntimeIntent变体skip_deserializing、GUI/MCP不advertise。运行与GUI共用author_run_service/
+完整player_input/原drive_frame，service0与normal固定时钟分开；helper排空看原jobs+credits、
+stickyq独立。observation保原diagnostics_total/有界窗与typed kind、scope/source，
+library_error仅bounded code与typed身份，message/field/path/reference/private值脱敏，不授
+debug/capture/grant。本轮限定macOS验收、最终诊断exact与新GUI窗口见
+[C6记录](../../../docs/development/cell-editor-cli-c6-evidence.md)，不把本页旧GUI/runtime
+历史回归移作新candidate通过；代码与记录按同一独立阶段提交交付。
 
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的

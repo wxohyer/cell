@@ -16,6 +16,21 @@ Scene 状态、相机、效果与光栅运行呈现的边界见 [Scene 运行模
 - 独立运行默认关闭编辑器诊断快照；编辑器通过 `start_with_options` 显式启用原诊断预算。
 - `require_pathtrace` 明确返回 Unsupported；本版仅支持光栅，不链接光追管线。
 
+## 原 Native helper 排空观察
+
+`ApplicationRuntimeHost::native_helper_drain_state` 只读原进程级supervisor，公开
+NativeHelperDrainObservation::{Unsupported,NotInitialized,State{active_jobs,owned_credits,
+quarantined}}。原OnceLock.get不初始化helper/backend、不授执行、不重置隔离；Web/非Unix
+Unsupported的is_settled为None，未初始化为Some(true)。State仅jobs==0且credits==0
+表示已排空，sticky quarantine独立且仍禁止新launch。ownedcredits观察原execution/output
+opaque guards，原guard析构返回后才退观察数；不新增budget/ledger或凭pendinglen0退款。
+
+Host须保留原Stop/failure/failed-start owner直到原child+credits退休，不通过新Run清隔离。
+默认作者查询不初始化RunUi/GPU/audio；App可选headless运行与GUI共用原driver/完整输入
+校验，本轮macOS限定能力/验收与限制见[C6记录](../docs/development/cell-editor-cli-c6-evidence.md)。
+sourcefixture与真实helper/OSchild取消/reap证据分开；七项分层、旧Native矩阵与最终
+7d3诊断/GUI窗口分别记录，不能把读取口存在扩大为任意平台/GPU/听觉或Stop当刻kill通过。
+
 ## 依赖与过渡边界
 
 基础 feature 只依赖 `blueprint`、`blueprint_definition`、`cell_runtime` 和 `cell_id`。

@@ -16,11 +16,11 @@ fn arguments(mode: &str) -> args::CliArgs {
             "recipe",
             mode,
             "--project",
-            "/Volumes/App/codex/Cell-editor-cli/c5c/no-source/Project.cell",
+            "/Volumes/App/codex/Cell-editor-cli/c6-prep/no-source/Project.cell",
             "--recipe-asset",
             "asset:01a13a2a-0917-75e0-9d36-729bae92ca15",
             "--out",
-            "/Volumes/App/codex/Cell-editor-cli/c5c/no-recipe-output",
+            "/Volumes/App/codex/Cell-editor-cli/c6-prep/no-recipe-output",
         ]
         .into_iter()
         .map(OsString::from),
@@ -133,11 +133,11 @@ fn recipe_machine_paths_reject_non_utf8_before_provider_or_delivery() {
         OsString::from("recipe"),
         OsString::from("inspect"),
         OsString::from("--project"),
-        OsString::from("/Volumes/App/codex/Cell-editor-cli/c5c/no-source/Project.cell"),
+        OsString::from("/Volumes/App/codex/Cell-editor-cli/c6-prep/no-source/Project.cell"),
         OsString::from("--recipe-asset"),
         OsString::from("asset:01a13a2a-0917-75e0-9d36-729bae92ca15"),
         OsString::from("--out"),
-        OsString::from_vec(b"/Volumes/App/codex/Cell-editor-cli/c5c/\xff".to_vec()),
+        OsString::from_vec(b"/Volumes/App/codex/Cell-editor-cli/c6-prep/\xff".to_vec()),
     ])
     .unwrap();
     let execution = recipe::execute(&args, &mut io::empty());

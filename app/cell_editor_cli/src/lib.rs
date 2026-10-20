@@ -34,6 +34,14 @@ pub fn run_with_transport(
 }
 
 fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> Reply {
+    if args.command.requires_runtime() {
+        if !cfg!(feature = "runtime") {
+            return Err(BridgeError::unsupported(
+                "runtime commands require the optional CLI runtime feature; no body or project was opened",
+            ));
+        }
+        require_runtime_target(&args, args.command == Command::HeadlessGraphTrial)?;
+    }
     match args.command {
         Command::Help => return Ok(json!({"help": args::HELP})),
         Command::Version => return Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
@@ -173,6 +181,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             ));
         }
     }
+    validate_request_target(&args, request.as_request())?;
     let instance = select_target(&args, transport)
         .map_err(|error| retain_operation(error, request_operation_hint(request.as_request())))?;
     execute_request(
@@ -345,6 +354,42 @@ pub(crate) fn select_target(
     }
 }
 
+pub(crate) fn require_runtime_target(args: &CliArgs, trial: bool) -> Result<(), BridgeError> {
+    if args.project.is_some() || (args.instance.is_none() && args.session.is_none()) {
+        return Err(BridgeError::unsupported(
+            "runtime requires an explicit existing --instance or --session; --project remains read-only",
+        ));
+    }
+    if trial && args.session.is_none() {
+        return Err(BridgeError::unsupported(
+            "headless_graph_trial requires an explicit --session; GUI trial context is unavailable",
+        ));
+    }
+    Ok(())
+}
+fn is_headless_trial(request: &Request) -> bool {
+    matches!(request, Request::HeadlessGraphTrial { .. })
+        || matches!(request, Request::Checked { request, .. } if matches!(request.as_ref(), Request::HeadlessGraphTrial { .. }))
+}
+fn validate_request_target(args: &CliArgs, request: &Request) -> Result<(), BridgeError> {
+    let inner = match request {
+        Request::Checked { request, .. } => request.as_ref(),
+        request => request,
+    };
+    if matches!(
+        inner,
+        Request::Runtime { .. }
+            | Request::HeadlessGraphTrial { .. }
+            | Request::FunctionPackageExecution { .. }
+    ) {
+        if !cfg!(feature = "runtime") {
+            return Err(BridgeError::unsupported("runtime facade is disabled"));
+        }
+        require_runtime_target(args, is_headless_trial(request))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn request_operation_hint(request: &Request) -> Option<&str> {
     match request {
         Request::Operation { operation } | Request::OperationAck { operation } => Some(operation),
@@ -367,6 +412,14 @@ pub(crate) fn execute_request(
     transport: &mut impl Transport,
     dispatched: &mut bool,
 ) -> Reply {
+    validate_request_target(args, request.as_request())?;
+    if is_headless_trial(request.as_request())
+        && instance.host_kind != cell_editor::automation::HostKind::HeadlessSession
+    {
+        return Err(BridgeError::unsupported(
+            "headless_graph_trial requires an actual Headless Host; no GUI context fallback is available",
+        ));
+    }
     let ack_only = matches!(request.as_request(), Request::OperationAck { .. });
     let operation = match request.as_request() {
         Request::Operation { operation } | Request::OperationAck { operation } => {
@@ -582,6 +635,15 @@ pub(crate) fn decode_request_value(value: Value) -> Result<Request, BridgeError>
 }
 
 fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeError> {
+    if matches!(
+        command,
+        Command::Run { .. }
+            | Command::RuntimeUi
+            | Command::RuntimeDebug
+            | Command::FunctionPackageExecution { .. }
+    ) {
+        return decode_runtime_input(command, value);
+    }
     if matches!(command, Command::ProjectCreate | Command::ProjectOpen) {
         let object = value.as_object_mut().ok_or_else(|| {
             BridgeError::new(
@@ -634,6 +696,7 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
                 | Command::FunctionPackageCancel { .. }
                 | Command::ResourcePackagePrepare
                 | Command::ResourcePackageCancel { .. }
+                | Command::HeadlessGraphTrial
         ) && !object.contains_key("expected_context")
         {
             return Err(BridgeError::new(
@@ -642,6 +705,7 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
             ));
         }
         let method = match command {
+            Command::HeadlessGraphTrial => "headless_graph_trial",
             Command::AssetList => "catalog",
             Command::ProjectSettings => "project_settings",
             Command::FunctionPackageCatalog => "function_package_catalog",
@@ -710,6 +774,21 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     // The shared protocol helper owns checked decoding. Normalizing the flat
     // convenience body here only supplies its transport envelope; every caller
     // context field remains exactly as read, with no fallback to live state.
+    let inner = if value["method"] == "checked" {
+        &value["request"]
+    } else {
+        &value
+    };
+    if matches!(
+        inner["method"].as_str(),
+        Some("runtime" | "function_package_execution")
+    ) && (value["method"] == "checked" || value.get("expected_context").is_some())
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "runtime and execution permission requests use original run/source leases, without expected_context or Checked wrappers",
+        ));
+    }
     let request = cell_editor::automation::protocol::checked_request_value(value.clone())?;
     normalize_checked_shape(&mut value);
     ReadRequest::try_from(request.clone())?;
@@ -718,6 +797,14 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     }
     if let Request::Project { intent } = &request {
         intent.validate()?;
+    }
+    if let Request::Runtime { intent } = &request {
+        intent.validate()?;
+    }
+    if let Request::FunctionPackageExecution { intent } = &request {
+        intent
+            .validate()
+            .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
     }
     if let Request::Checked { request: inner, .. } = &request {
         match inner.as_ref() {
@@ -785,6 +872,94 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     let encoded = serde_json::to_value(&request)
         .map_err(|error| BridgeError::new("internal", error.to_string()))?;
     reject_unknown_keys(&value, &encoded)?;
+    Ok(request)
+}
+
+fn decode_runtime_input(command: &Command, mut value: Value) -> Result<Request, BridgeError> {
+    if !cfg!(feature = "runtime") {
+        return Err(BridgeError::unsupported("runtime facade is disabled"));
+    }
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| BridgeError::new("invalid_request", "runtime input must be an object"))?;
+    if object.contains_key("method") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "named runtime input omits method",
+        ));
+    }
+    if object.contains_key("expected_context") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "original runtime/execution controls do not accept expected_context; retain exact run/source leases",
+        ));
+    }
+    let wire = match command {
+        Command::RuntimeUi => {
+            // The original RuntimeIntent codec validates every owner/object/grant.
+            let intent = object.remove("intent").ok_or_else(|| {
+                BridgeError::new(
+                    "invalid_request",
+                    "runtime ui requires the original intent object",
+                )
+            })?;
+            if !object.is_empty() {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "runtime ui only accepts intent",
+                ));
+            }
+            json!({"method":"runtime","intent":intent})
+        }
+        Command::Run { .. } | Command::RuntimeDebug => {
+            if object.contains_key("intent") {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "named run/debug input omits intent",
+                ));
+            }
+            let intent = match command {
+                Command::Run { action } => action.wire_intent(),
+                _ => "debug",
+            };
+            object.insert("intent".into(), json!(intent));
+            json!({"method":"runtime","intent":value})
+        }
+        Command::FunctionPackageExecution { grant } => {
+            if object.contains_key("action") {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "named execution permission input omits action",
+                ));
+            }
+            object.insert(
+                "action".into(),
+                json!(if *grant { "grant" } else { "revoke" }),
+            );
+            json!({"method":"function_package_execution","intent":value})
+        }
+        _ => unreachable!(),
+    };
+    let request = decode_request_value(wire)?;
+    if matches!(command, Command::RuntimeUi) {
+        use cell_editor::automation::RuntimeIntent;
+        if !matches!(
+            &request,
+            Request::Runtime {
+                intent: RuntimeIntent::UiObserve { .. }
+                    | RuntimeIntent::UiPerform { .. }
+                    | RuntimeIntent::Interfaces { .. }
+                    | RuntimeIntent::RevokeDiagnostics { .. }
+                    | RuntimeIntent::RevokeUiValue { .. }
+                    | RuntimeIntent::RevokeSceneAnimator { .. }
+                    | RuntimeIntent::RevokePublicNumber { .. }
+            }
+        ) {
+            return Err(BridgeError::unsupported(
+                "runtime ui admits only original UI/interface/revoke controls",
+            ));
+        }
+    }
     Ok(request)
 }
 

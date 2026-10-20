@@ -709,6 +709,42 @@ pub struct Supervisor {
     plan: Arc<HelperPlan>,
     jobs: Arc<AtomicUsize>,
     quarantined: Arc<AtomicBool>,
+    owned_credits: Arc<AtomicUsize>,
+}
+/// Read-only lifecycle observation of this original supervisor, not a budget or grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupervisorDrainState {
+    pub active_jobs: usize,
+    /// Original execution/output guards still owned, including retained output.
+    pub owned_credits: usize,
+    /// Sticky execution prohibition; may remain true after every child/credit retires.
+    pub quarantined: bool,
+}
+impl SupervisorDrainState {
+    pub fn is_settled(self) -> bool {
+        self.active_jobs == 0 && self.owned_credits == 0
+    }
+}
+struct ObservedCredit {
+    original: Option<Box<dyn Send>>,
+    owned: Arc<AtomicUsize>,
+}
+impl ObservedCredit {
+    fn wrap(original: Box<dyn Send>, owned: &Arc<AtomicUsize>) -> Box<dyn Send> {
+        owned.fetch_add(1, Ordering::AcqRel);
+        Box::new(Self {
+            original: Some(original),
+            owned: owned.clone(),
+        })
+    }
+}
+impl Drop for ObservedCredit {
+    fn drop(&mut self) {
+        // Observation can retire only AFTER the original opaque guard returned
+        // its actual credits. Cancellation itself never decrements this counter.
+        drop(self.original.take());
+        self.owned.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 struct Slot(Arc<AtomicUsize>);
 impl Drop for Slot {
@@ -722,10 +758,18 @@ impl Supervisor {
             plan: Arc::new(plan),
             jobs: Arc::new(AtomicUsize::new(0)),
             quarantined: Arc::new(AtomicBool::new(false)),
+            owned_credits: Arc::new(AtomicUsize::new(0)),
         }
     }
     pub fn active_jobs(&self) -> usize {
         self.jobs.load(Ordering::Acquire)
+    }
+    pub fn drain_state(&self) -> SupervisorDrainState {
+        SupervisorDrainState {
+            active_jobs: self.active_jobs(),
+            owned_credits: self.owned_credits.load(Ordering::Acquire),
+            quarantined: self.quarantined.load(Ordering::Acquire),
+        }
     }
     pub fn launch(
         &self,
@@ -773,6 +817,8 @@ impl Supervisor {
             })
             .map_err(|_| error(ErrorKind::Budget, "process job slots full"))?;
         let slot = Slot(self.jobs.clone());
+        let execution_credit = ObservedCredit::wrap(execution_credit, &self.owned_credits);
+        let output_credit = ObservedCredit::wrap(output_credit, &self.owned_credits);
         let shared = Arc::new(Shared {
             cancel: AtomicBool::new(false),
             phase: AtomicU8::new(Phase::Queued as u8),
@@ -1851,6 +1897,76 @@ mod admission_tests {
         fn drop(&mut self) {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
+    }
+    #[test]
+    fn drain_observation_waits_for_the_original_credit_destructor_to_return() {
+        struct BlockedCredit {
+            entered: mpsc::Sender<()>,
+            release: mpsc::Receiver<()>,
+        }
+        impl Drop for BlockedCredit {
+            fn drop(&mut self) {
+                self.entered.send(()).unwrap();
+                self.release.recv().unwrap();
+            }
+        }
+        let supervisor = Supervisor::new(HelperPlan {
+            path: PathBuf::from("/Volumes/App/codex/not-executed"),
+            digest: [0; 32],
+            args: vec![],
+            directory: PathBuf::from("/Volumes/App/codex"),
+        });
+        let (entered, pending) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let credit = ObservedCredit::wrap(
+            Box::new(BlockedCredit {
+                entered,
+                release: blocked,
+            }),
+            &supervisor.owned_credits,
+        );
+        let original = supervisor.clone();
+        let worker = thread::spawn(move || drop(credit));
+        pending.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(original.drain_state().active_jobs, 0);
+        assert_eq!(original.drain_state().owned_credits, 1);
+        assert!(
+            !original.drain_state().is_settled(),
+            "original refund is still executing"
+        );
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(supervisor.drain_state().is_settled());
+    }
+    #[test]
+    fn drain_observation_preserves_sticky_quarantine_after_retirement_and_across_clones() {
+        // Source-level fault injection, not a claim of an unreapable OS fixture.
+        let supervisor = Supervisor::new(HelperPlan {
+            path: PathBuf::from("/Volumes/App/codex/not-executed"),
+            digest: [0; 32],
+            args: vec![],
+            directory: PathBuf::from("/Volumes/App/codex"),
+        });
+        let same = supervisor.clone();
+        supervisor.quarantined.store(true, Ordering::Release);
+        assert!(same.drain_state().quarantined);
+        assert!(
+            same.drain_state().is_settled(),
+            "sticky execution prohibition does not invent a live child"
+        );
+        let module = Arc::new(
+            ValidatedModule::validate(process_fixtures::module(Default::default()).into()).unwrap(),
+        );
+        let request = Request::new([1; 16], module, 0, [2; 32], [3; 48], vec![]).unwrap();
+        assert_eq!(
+            same.launch(Admission::begin(), request, Box::new(()), Box::new(()))
+                .err()
+                .unwrap()
+                .kind,
+            ErrorKind::ReapOverdue
+        );
+        assert!(supervisor.drain_state().quarantined);
+        assert!(supervisor.drain_state().is_settled());
     }
     #[test]
     fn completion_waker_is_once_only_and_late_registration_is_not_lost() {

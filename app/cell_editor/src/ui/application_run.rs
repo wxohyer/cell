@@ -301,10 +301,21 @@ impl CellEditor {
         ) {
             return None;
         }
-        live.host
-            .frozen_input()
-            .trial_graph
-            .map(|graph| (graph, self.application_run_ui.next_sequence))
+        live.host.frozen_input().trial_graph.map(|selection| {
+            (
+                crate::blueprint_actions::BlueprintEditContext {
+                    project: selection.project,
+                    asset: selection.asset,
+                    project_revision: selection.project_revision,
+                    document_revision: selection.document_revision,
+                    graph: blueprint_editor::GraphTarget::Definition {
+                        definition: selection.definition,
+                        graph: selection.graph,
+                    },
+                },
+                self.application_run_ui.next_sequence,
+            )
+        })
     }
     pub(super) fn start_application_target(
         &mut self,
@@ -472,105 +483,63 @@ impl CellEditor {
                     })
             })
         });
-        let specs = ::blueprint::builtin_operation_specs();
+        let entry = if let Some(asset) = ui_test {
+            crate::author_run_service::AuthorRunEntry::UiTest(asset)
+        } else if let Some(asset) = scene_preview {
+            crate::author_run_service::AuthorRunEntry::Asset(asset)
+        } else if let Some(graph) = graph {
+            let blueprint_editor::GraphTarget::Definition {
+                definition,
+                graph: graph_id,
+            } = graph.graph;
+            crate::author_run_service::AuthorRunEntry::GraphTrial(
+                crate::author_run_service::TrialSelection {
+                    project: graph.project,
+                    asset: graph.asset,
+                    project_revision: graph.project_revision,
+                    document_revision: graph.document_revision,
+                    definition,
+                    graph: graph_id,
+                    selected: trial_entry,
+                },
+            )
+        } else {
+            crate::author_run_service::AuthorRunEntry::Main
+        };
+        let request = crate::author_run_service::AuthorRunRequest {
+            project,
+            revision,
+            author_cursor,
+            policy: crate::run_input::RunReadPolicy::ConfirmedAuthor,
+            entry,
+            limits: Default::default(),
+        };
         let cache = self.project_controller.application_resource_cache();
         let function_grants = self.function_execution_approvals.for_project(project);
         let result = self.application_run_ui.tasks.dispatch(move || async move {
             let result = async {
-                // Only immutable reads may retry Busy. Every attempt retains the original
-                // project revision, author cursor and cancellation lease.
-                let cursor = read_run_cursor(session.as_ref(), &context).await?;
-                if cursor != author_cursor {
-                    return Err("运行准备期间作者游标已变化，请重新读取运行来源".into());
+                let prepared = crate::author_run_service::prepare_source(
+                    session.as_ref(),
+                    request,
+                    &function_grants,
+                    Some(cache),
+                    context,
+                )
+                .await?;
+                // Camera/editor-view policy is presentation, kept outside the
+                // common source/compile/permission preparation factory.
+                if prepared.entry == crate::run_compile::RunEntryKind::Scene {
+                    let scene = prepared
+                        .scenes
+                        .get(&prepared.frozen.root)
+                        .ok_or("运行根场景未准备")?;
+                    scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
+                        &scene.source.scene,
+                        &scene.source.projection,
+                        editor_view,
+                    )?;
                 }
-                let input = if let Some(asset) = ui_test.or(scene_preview) {
-                    crate::run_input::resolve_asset(
-                        session.as_ref(),
-                        asset,
-                        revision,
-                        crate::run_input::RunReadPolicy::ConfirmedAuthor,
-                        Default::default(),
-                        context.clone(),
-                    )
-                    .await
-                } else if let Some(graph) = graph {
-                    crate::run_input::resolve_asset(
-                        session.as_ref(),
-                        graph.asset,
-                        revision,
-                        crate::run_input::RunReadPolicy::ConfirmedAuthor,
-                        Default::default(),
-                        context.clone(),
-                    )
-                    .await
-                } else {
-                    crate::run_input::resolve_main(
-                        session.as_ref(),
-                        revision,
-                        crate::run_input::RunReadPolicy::ConfirmedAuthor,
-                        Default::default(),
-                        context.clone(),
-                    )
-                    .await
-                }
-                .map_err(|error| error.to_string())?;
-                if ui_test.is_some()
-                    && input
-                        .assets
-                        .get(&input.root)
-                        .is_none_or(|asset| asset.kind != db::AssetKind::Custom("ui".into()))
-                {
-                    return Err("测试当前界面只接受UI资源".into());
-                }
-                if input.author_cursor != cursor {
-                    return Err("运行准备期间作者游标已变化".into());
-                }
-                context.check(0).map_err(|error| error.to_string())?;
-                let mut prepared = if let Some(graph) = graph {
-                    crate::run_compile::prepare_graph_trial_from_entry(
-                        Arc::new(input),
-                        &specs,
-                        graph,
-                        trial_entry,
-                    )?
-                } else {
-                    crate::run_compile::prepare_run(Arc::new(input), &specs)?
-                };
-                let (task_libraries, sync_libraries) =
-                    crate::frozen_function_input::prepare_functions_with_sync(
-                        &prepared,
-                        session.as_ref(),
-                        &function_grants,
-                        context.clone(),
-                    )
-                    .await?;
-                prepared.function_libraries = Arc::new(task_libraries);
-                prepared.sync_functions = Arc::new(sync_libraries);
-                if matches!(
-                    prepared.entry,
-                    crate::run_compile::RunEntryKind::Scene
-                        | crate::run_compile::RunEntryKind::Prefab
-                ) {
-                    let key = prepared.frozen.root;
-                    let scene = crate::frozen_scene_input::prepare_scene_with_cache(
-                        &prepared.frozen,
-                        session.as_ref(),
-                        key,
-                        context.clone(),
-                        Some(cache),
-                    )
-                    .await?;
-                    if prepared.entry == crate::run_compile::RunEntryKind::Scene {
-                        scene_editor_frontend::scene_camera::RunCameraPlan::from_source(
-                            &scene.source.scene,
-                            &scene.source.projection,
-                            editor_view,
-                        )?;
-                    }
-                    prepared.scenes.insert(key, Arc::new(scene));
-                }
-                context.check(0).map_err(|error| error.to_string())?;
-                Ok(Arc::new(prepared))
+                Ok(prepared)
             }
             .await;
             (sequence, result)
@@ -1455,9 +1424,7 @@ impl CellEditor {
             )?;
             scene_presentation.install_camera_plan(plan);
         }
-        let mut registry = eui::WidgetFactoryRegistry::default();
-        eui_components::register_declarative_factories(&mut registry)
-            .map_err(|error| error.to_string())?;
+        let registry = crate::author_run_service::runtime_registry()?;
         let ui_host = crate::runtime_ui_host::RuntimeUiHost::new(
             input.clone(),
             registry,
@@ -1938,14 +1905,6 @@ impl CellEditor {
 
 /// A transient writer lock is retryable only for this bounded immutable read.
 /// The caller retains the original ProjectRevision and compares the first cursor.
-async fn read_run_cursor(
-    session: &dyn cell_project::ProjectSessionPort,
-    context: &cell_storage::OperationContext,
-) -> Result<Option<cell_project::ProjectEditCursor>, String> {
-    crate::run_input::read_with_backoff(context, || std::future::ready(session.author_cursor()))
-        .await
-        .map_err(|error| error.to_string())
-}
 
 impl CellEditor {
     /// GUI and Bridge revoke the same current Run capability. This only

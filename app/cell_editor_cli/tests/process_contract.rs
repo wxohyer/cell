@@ -131,7 +131,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5c/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c6-prep/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -376,7 +376,7 @@ fn batch_never_opens_an_independent_writer_and_requires_explicit_file() {
 
 #[test]
 fn batch_file_input_keeps_the_same_four_mib_limit() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5c/batch-test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c6-prep/batch-test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("oversized-batch-{}.json", std::process::id()));
     std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
@@ -670,7 +670,7 @@ fn c5b_input_shape_and_original_checked_import_contract_are_not_weakened() {
 #[test]
 fn recipe_feature_off_is_machine_readable_without_opening_source_or_output() {
     let out = format!(
-        "/Volumes/App/codex/Cell-editor-cli/c5c/feature-off-never-created-{}",
+        "/Volumes/App/codex/Cell-editor-cli/c6-prep/feature-off-never-created-{}",
         std::process::id()
     );
     assert!(!std::path::Path::new(&out).exists());
@@ -681,7 +681,7 @@ fn recipe_feature_off_is_machine_readable_without_opening_source_or_output() {
                 "recipe",
                 mode,
                 "--project",
-                "/Volumes/App/codex/Cell-editor-cli/c5c/no-project/Project.cell",
+                "/Volumes/App/codex/Cell-editor-cli/c6-prep/no-project/Project.cell",
                 "--recipe-asset",
                 "asset:01a13a2a-0917-75e0-9d36-729bae92ca15",
                 "--out",
@@ -693,4 +693,71 @@ fn recipe_feature_off_is_machine_readable_without_opening_source_or_output() {
         assert_eq!(value["error"]["code"], "unsupported");
         assert!(!std::path::Path::new(&out).exists());
     }
+}
+
+#[cfg(not(feature = "runtime"))]
+#[test]
+fn runtime_feature_off_named_and_raw_requests_remain_machine_readable_and_closed() {
+    for words in [
+        vec!["--json", "--session", "not-opened", "run", "start"],
+        vec!["--json", "--instance", "not-opened", "runtime", "debug"],
+        vec![
+            "--json",
+            "--session",
+            "not-opened",
+            "function-package",
+            "execution",
+            "grant",
+        ],
+    ] {
+        let (code, value, _) = run(&words, b"invalid body must not be parsed");
+        assert_eq!(code, 5);
+        assert!(value.get("error").is_some());
+    }
+    assert_eq!(
+        run(
+            &["--json", "--session", "not-opened", "request"],
+            br#"{"method":"runtime","intent":{"intent":"observe","run":null}}"#
+        )
+        .0,
+        5
+    );
+}
+
+#[cfg(feature = "runtime")]
+#[test]
+fn enabled_runtime_process_rejects_local_writer_gui_trial_and_incomplete_lease_before_connection() {
+    let project = "/Volumes/App/codex/Cell-editor-cli/c6-prep/no-source/Project.cell";
+    assert_eq!(
+        run(&["--json", "--project", project, "run", "start"], b"unread").0,
+        5
+    );
+    assert_eq!(
+        run(
+            &["--json", "--project", project, "request"],
+            br#"{"method":"runtime","intent":{"intent":"observe","run":null}}"#
+        )
+        .0,
+        5
+    );
+    assert_eq!(
+        run(
+            &["--json", "--instance", "missing", "run", "graph-trial"],
+            b"unread"
+        )
+        .0,
+        5
+    );
+    assert_eq!(
+        run(
+            &["--json", "--session", "missing", "runtime", "debug"],
+            br#"{"control":{"action":"continue","lease":{}}}"#
+        )
+        .0,
+        2
+    );
+    assert_eq!(
+        run(&["--json", "--session", "missing", "run", "observe"], b"{}").0,
+        2
+    );
 }

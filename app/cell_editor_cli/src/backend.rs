@@ -49,6 +49,11 @@ impl TryFrom<Request> for CheckedRequest {
 
     fn try_from(request: Request) -> Result<Self, Self::Error> {
         match request {
+            Request::Runtime {
+                intent: automation::RuntimeIntent::HeadlessGraphTrial { .. },
+            } => Err(BridgeError::unsupported(
+                "internal graph-trial RuntimeIntent is not a CLI capability; use the independent Checked headless_graph_trial request",
+            )),
             Request::Attach
             | Request::State
             | Request::Capabilities
@@ -63,6 +68,11 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::ProjectSettings { .. }
             | Request::FunctionPackageCatalog { .. }
             | Request::Project { .. } => Ok(Self(request)),
+            Request::Runtime { .. } | Request::FunctionPackageExecution { .. }
+                if cfg!(feature = "runtime") =>
+            {
+                Ok(Self(request))
+            }
             Request::Checked {
                 request: ref inner, ..
             } if matches!(
@@ -86,12 +96,13 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::ResourcePackagePrepare { .. }
                     | Request::ResourcePackageCancel { .. }
                     | Request::ResourcePackageExport { .. }
-            ) =>
+            ) || (cfg!(feature = "runtime")
+                && matches!(inner.as_ref(), Request::HeadlessGraphTrial { .. })) =>
             {
                 Ok(Self(request))
             }
             _ => Err(BridgeError::unsupported(
-                "CLI supports reads and checked author/session/recovery requests only; legacy writes, MCP and runtime/view controls are unavailable",
+                "CLI supports reads, checked author/session/recovery and feature-enabled original runtime requests only; legacy writes and arbitrary view/MCP controls are unavailable",
             )),
         }
     }

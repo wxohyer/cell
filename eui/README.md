@@ -213,6 +213,7 @@ cargo run --locked -p ui_showcase
 - [字体注册、匹配与 fallback](docs/fonts.md)
 - [LaTeX 数学公式 Widget 设计](docs/math-formula-design.md)
 - [数学公式实施与验收](docs/math-formula-implementation.md)
+- [数学公式视觉优化与浏览器对照](docs/math-formula-visual-tuning.md)
 - [密码输入与可编辑外观参数](docs/password-and-author-fields.md)
 - [图标包、规格与资源维护](../icons/README.md)
 - [图标资源注册与准备 ADR](../docs/adr/0025-icon-resources.md)

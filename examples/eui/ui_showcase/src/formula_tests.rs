@@ -223,3 +223,49 @@ fn tall_live_formula_can_scroll_to_its_bottom_at_40px() {
         "formula bottom {bottom} must be visible inside {viewport:?}"
     );
 }
+
+#[test]
+fn script_reference_prepares_all_samples_inside_its_visible_slot() {
+    let mut showcase = UiShowcase::build();
+    showcase.execute("nav-formulas");
+    render(&mut showcase);
+    let id = showcase
+        .declarative
+        .output()
+        .id("formula-script-reference")
+        .unwrap();
+    showcase
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let formula = widget.as_any().downcast_ref::<MathFormula>().unwrap();
+            assert_eq!(formula.status(), MathFormulaStatus::Ready);
+            assert_eq!(formula.style().font_size, 28.0);
+            let (size, baseline) = formula.formula_metrics().unwrap();
+            let bounds = formula.bounds();
+            assert!(
+                size.x <= bounds.width() + 0.01 && size.y <= bounds.height() + 0.01,
+                "reference formula {size:?} must fit visible slot {bounds:?}"
+            );
+            assert!(baseline > 0.0 && baseline < size.y);
+            let mut atlas = eui::FontAtlas::with_manager(eui::FontManager::new());
+            let mut renderer = Renderer::new(&mut atlas, None);
+            formula.render(&mut renderer);
+            let mesh = renderer.into_mesh();
+            assert_eq!(mesh.glyphs.len(), 17);
+            for glyph in mesh.glyphs {
+                for position in [glyph.min, glyph.max] {
+                    assert!(position.x.is_finite() && position.y.is_finite());
+                    assert!(
+                        position.x >= bounds.min.x - 0.01
+                            && position.x <= bounds.max.x + 0.01
+                            && position.y >= bounds.min.y - 0.01
+                            && position.y <= bounds.max.y + 0.01,
+                        "reference glyph {position:?} outside {bounds:?}"
+                    );
+                }
+            }
+        })
+        .unwrap();
+}

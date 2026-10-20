@@ -387,8 +387,9 @@ formula.set_style(style)?;
 
 控件遵守 Slot，长公式在自身区域裁剪；用父 ScrollView 查看完整内容。不自动缩小字号、
 折行或混入中文段落。空公式零尺寸，错误显示有界占位；字形资源错误沿宿主整帧失败协议。
-根字号 8–128 逻辑像素，颜色改变仅 Paint，内容和字体改变 Layout。默认字体为既有 EUI
-字体，不承诺数学斜体或完整 TeX 排版。
+根字号 8–128 逻辑像素，颜色改变仅 Paint，内容和字体改变 Layout。默认使用共享的衬线数学字体，Latin/小写Greek变量为斜体、数字和符号为直立；
+显式font-family可覆盖，完整TeX排版不在支持范围。
+视觉规则及证据见 [数学公式视觉优化](math-formula-visual-tuning.md)。
 
 MathStyle::Text 是紧凑数学样式，不表示已有行内富文本。公式内部不可编辑；
 UI Editor 的外部多行源码面板通过 Draft 和现有 Project Command 确认修改。

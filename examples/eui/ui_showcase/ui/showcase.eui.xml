@@ -338,6 +338,10 @@
             <Label class="eyebrow">MATHEMATICS · QUADRATIC FUNCTIONS</Label>
             <Label class="hero-title small-title">数学公式 · 二次函数实验室</Label>
             <Typography variant="paragraph" class="formula-intro">修改 LaTeX 源码，即时观察分式、根式、上下标和推导。下面十个案例保留源码与真实公式显示。</Typography>
+            <Frame class="preview-card" slot-width="100%"><VBox class="formula-script-reference">
+              <Label class="card-title">上下标排版基准 · 与浏览器数学排版对照</Label>
+              <MathFormula id="formula-script-reference" font-size="28" text="x^2\quad x_1\quad x_i^2\quad (x-h)^2\quad f^2\quad y_1"/>
+            </VBox></Frame>
             <Frame class="preview-card" slot-width="100%"><VBox class="preview-content">
               <Label class="page-title">实时公式预览</Label>
               <TextInput id="formula-source-input" class="formula-source-input" slot-width="100%" slot-height="76px" multiline="true" bind="formula.source" placeholder="输入 LaTeX 数学内容"/>

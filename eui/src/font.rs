@@ -24,6 +24,7 @@ mod text_geometry;
 pub use text_geometry::{TextBoundary, TextGeometry, TextLine};
 
 pub use cache::FontCacheStats;
+pub(crate) use manager::MATH_FAMILY;
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
     FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,

@@ -176,3 +176,36 @@ fn formula_layout_performance_evidence() {
     atlas.trim_glyph_cache();
     assert_eq!(formula.status(), MathFormulaStatus::Empty);
 }
+
+#[test]
+fn explicit_formula_font_override_rebuilds_geometry_and_theme_keeps_it() {
+    let mut formula = MathFormula::new(r"y=ax^2+bx+c");
+    formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 300.0)));
+    let mut atlas = FontAtlas::with_manager(FontManager::new());
+    let default_mesh = draw(&formula, &mut atlas);
+    let default_metrics = formula.formula_metrics().unwrap();
+    assert!(!default_mesh.glyphs.is_empty());
+    for family in ["Cell Inter", "Cell JetBrains Mono"] {
+        let mut style = formula.style().clone();
+        style.font_families = Some(FontFamilyList::parse_css(family).unwrap());
+        formula.set_style(style).unwrap();
+        assert!(formula.formula_metrics().is_none());
+        let first = draw(&formula, &mut atlas);
+        let metrics = formula.formula_metrics().unwrap();
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        assert_ne!(
+            metrics.0.x, default_metrics.0.x,
+            "{family} override must affect actual formula geometry"
+        );
+        formula.mark_clean();
+        let second = draw(&formula, &mut atlas);
+        assert_eq!(first.glyphs.len(), second.glyphs.len());
+        assert_eq!(formula.formula_metrics().unwrap(), metrics);
+        let mut style = formula.style().clone();
+        style.color = Theme::light().palette.text;
+        formula.set_style(style).unwrap();
+        assert_eq!(formula.formula_metrics().unwrap(), metrics);
+        draw(&formula, &mut atlas);
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+    }
+}

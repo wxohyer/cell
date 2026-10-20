@@ -190,3 +190,7 @@ UI_SHOWCASE_PAGE=formulas cargo run --locked -p ui_showcase
 当前支持有界 LaTeX 数学子集，输入不包含外层 `$...$` 或完整 document；能力与限制见
 [MathFormula 设计](../../../eui/docs/math-formula-design.md)。Native 编译、实际窗口操作、
 wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验证。
+
+数学公式视觉版增加28px上下标基准行，便于直接比较普通基底、括号、同时上下标和斜体f。
+默认变量为数学斜体，数字/运算符保持直立；代码与Chrome参考见
+[视觉优化记录](../../../eui/docs/math-formula-visual-tuning.md)。

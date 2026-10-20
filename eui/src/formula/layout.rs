@@ -6,8 +6,8 @@
 use math::{Rect, Vec2};
 
 use crate::font::{
-    FontAtlas, FontRequest, FontStyle, TextBoundary, TextGeometry, TextGlyph, TextLayout,
-    TextLayoutOptions, TextLine,
+    FontAtlas, FontFamily, FontFamilyList, FontRequest, FontStyle, MATH_FAMILY, TextBoundary,
+    TextGeometry, TextGlyph, TextLayout, TextLayoutOptions, TextLine,
 };
 
 use super::{
@@ -96,7 +96,7 @@ impl Level {
             Self::Script => 0.7,
             Self::ScriptScript => 0.5,
         };
-        (root * scale).max(6.0)
+        (root * scale).max(3.5)
     }
 
     fn compact(self) -> bool {
@@ -111,6 +111,8 @@ struct FormulaBox {
     ascent: f32,
     descent: f32,
     ink: Option<Rect>,
+    /// Raster/AA envelope is kept separate from structural math ink.
+    paint: Option<Rect>,
     items: Vec<FormulaPaint>,
 }
 
@@ -122,11 +124,23 @@ impl FormulaBox {
         });
     }
 
+    fn include_paint(&mut self, rect: Rect) {
+        self.paint = Some(self.paint.map_or(rect, |old| union(old, rect)));
+    }
+
+    fn paint_bounds(&self) -> Rect {
+        self.paint
+            .map_or_else(|| self.bounds(), |paint| union(self.bounds(), paint))
+    }
+
     fn append_at(&mut self, mut child: Self, offset: Vec2) {
         self.ascent = self.ascent.max(child.ascent - offset.y);
         self.descent = self.descent.max(child.descent + offset.y);
         if let Some(rect) = child.ink {
             self.include_ink(translated(rect, offset));
+        }
+        if let Some(rect) = child.paint {
+            self.include_paint(translated(rect, offset));
         }
         for item in &mut child.items {
             item.translate(offset);
@@ -143,7 +157,7 @@ impl FormulaBox {
     }
 
     fn validate(&self) -> Result<(), FormulaDiagnostic> {
-        let bounds = self.bounds();
+        let bounds = self.paint_bounds();
         if !self.advance.is_finite()
             || !self.ascent.is_finite()
             || !self.descent.is_finite()
@@ -235,7 +249,7 @@ pub(crate) fn prepare_formula(
     };
     let mut result = engine.node(node, Level::root(style), false, 0)?;
     result.validate()?;
-    let bounds = result.bounds();
+    let bounds = result.paint_bounds();
     let offset = Vec2::new(-bounds.min.x, -bounds.min.y);
     for item in &mut result.items {
         item.translate(offset);
@@ -263,7 +277,13 @@ impl LayoutEngine<'_> {
             Node::Row(children) => self.row(children, level, upright, depth + 1),
             Node::Atom { character, .. } => {
                 let mut encoded = [0; 4];
-                self.text(character.encode_utf8(&mut encoded), level, upright)
+                // Variables use math italic; numbers and operators must use the main face.
+                let character = if *character == '-' { '−' } else { *character };
+                self.text(
+                    character.encode_utf8(&mut encoded),
+                    level,
+                    upright || !math_variable(character),
+                )
             }
             Node::Text(text) => self.text(text, level, true),
             Node::Space(em) => {
@@ -341,9 +361,14 @@ impl LayoutEngine<'_> {
             + (4 * glyphs + 2) * std::mem::size_of::<TextBoundary>();
         self.budget.paint(0, bytes)?;
         let mut request = self.request.clone();
-        if upright {
-            request.style = FontStyle::Normal;
+        if request.families.is_none() {
+            request.families = Some(FontFamilyList::new([FontFamily::named(MATH_FAMILY)]));
         }
+        request.style = if upright {
+            FontStyle::Normal
+        } else {
+            FontStyle::Italic
+        };
         if !self.atlas.formula_text_supported(text, &request) {
             return Err(diagnostic(
                 FormulaDiagnosticCode::MissingGlyph,
@@ -383,12 +408,14 @@ impl LayoutEngine<'_> {
         let origin = Vec2::new(0.0, -line.baseline);
         let mut result = FormulaBox {
             advance: line.advance_width,
-            ascent: line.ascent,
-            descent: line.descent,
             ..Default::default()
         };
         for glyph in &layout.glyphs {
-            result.include_ink(expanded(translated(glyph.rect, origin), self.feather * 0.5));
+            let ink = translated(glyph.rect, origin);
+            result.include_ink(ink);
+            result.include_paint(expanded(ink, self.feather * 0.5));
+            result.ascent = result.ascent.max(-ink.min.y);
+            result.descent = result.descent.max(ink.max.y);
         }
         result.items.push(FormulaPaint::Text { layout, origin });
         Ok(result)
@@ -453,14 +480,16 @@ impl LayoutEngine<'_> {
         let numerator_bounds = numerator.bounds();
         let denominator_bounds = denominator.bounds();
         let em = self.em(level);
-        let padding = em * 0.12;
+        let padding = em * 0.10;
         let width = numerator_bounds.width().max(denominator_bounds.width()) + 2.0 * padding;
-        let rule_width = (em * 0.045).max(0.65);
-        let gap = if matches!(level, Level::Display) {
-            em * 0.17
-        } else {
-            em * 0.12
-        };
+        let rule_width = (em * 0.04).max(0.45);
+        let gap = (em
+            * if matches!(level, Level::Display) {
+                0.13
+            } else {
+                0.10
+            })
+        .max(0.75);
         let axis = em * 0.25;
         let numerator_y = -axis - rule_width * 0.5 - gap - numerator_bounds.max.y;
         let denominator_y = -axis + rule_width * 0.5 + gap - denominator_bounds.min.y;
@@ -500,31 +529,37 @@ impl LayoutEngine<'_> {
             .transpose()?;
         let em = self.em(level);
         let base_ink = result.bounds();
-        let x = result.advance.max(base_ink.max.x) + em * 0.04;
+        // Attach to the glyph's advance, applying only its actual italic overhang.
+        // A font's ascender is a line metric, not the visible top of x/h/parentheses.
+        let sup_x = result.advance.max(base_ink.max.x);
+        let sub_x = result.advance;
         let mut sup_y = superscript
             .as_ref()
-            .map(|sup| (-em * 0.60).min(base_ink.min.y + em * 0.25 - sup.bounds().max.y))
+            .map(|sup| (-em * 0.40).min(base_ink.min.y + em * 0.28 - sup.bounds().max.y))
             .unwrap_or(0.0);
         let mut sub_y = subscript
             .as_ref()
-            .map(|sub| (em * 0.28).max(base_ink.max.y - em * 0.10 + sub.ascent * 0.45))
+            .map(|sub| (em * 0.22).max(base_ink.max.y - em * 0.10 - sub.bounds().min.y * 0.25))
             .unwrap_or(0.0);
         if let (Some(sup), Some(sub)) = (&superscript, &subscript) {
             let clearance = sub_y + sub.bounds().min.y - (sup_y + sup.bounds().max.y);
-            let missing = (em * 0.18 - clearance).max(0.0);
+            let missing = (em * 0.12 - clearance).max(0.0);
             sup_y -= missing * 0.5;
             sub_y += missing * 0.5;
         }
         let mut right = result.advance;
         if let Some(sup) = superscript {
+            // Remove side bearing from the attachment, without moving any visible ink left.
+            let x = sup_x - sup.bounds().min.x;
             right = right.max(x + sup.advance);
             result.append_at(sup, Vec2::new(x, sup_y));
         }
         if let Some(sub) = subscript {
+            let x = sub_x - sub.bounds().min.x;
             right = right.max(x + sub.advance);
             result.append_at(sub, Vec2::new(x, sub_y));
         }
-        result.advance = right + em * 0.04;
+        result.advance = right + em * 0.02;
         Ok(result)
     }
 
@@ -538,23 +573,23 @@ impl LayoutEngine<'_> {
         let body = self.node(body, level, upright, depth)?;
         let em = self.em(level);
         let body_bounds = body.bounds();
-        let left = em * 0.62 - body_bounds.min.x;
-        let right = left + body_bounds.max.x + em * 0.08;
-        let top = body_bounds.min.y - em * 0.13;
-        let bottom = body_bounds.max.y.max(em * 0.08);
+        let left = em * 0.56 - body_bounds.min.x;
+        let right = left + body_bounds.max.x + em * 0.07;
+        let top = body_bounds.min.y - em * 0.08;
+        let bottom = body_bounds.max.y.max(em * 0.035);
         let mut result = FormulaBox {
             advance: right,
             ..Default::default()
         };
         result.append_at(body, Vec2::new(left, 0.0));
         let points = [
-            Vec2::new(em * 0.03, -em * 0.15),
-            Vec2::new(em * 0.17, -em * 0.24),
-            Vec2::new(em * 0.32, bottom),
-            Vec2::new(em * 0.53, top),
+            Vec2::new(em * 0.025, -em * 0.12),
+            Vec2::new(em * 0.14, -em * 0.20),
+            Vec2::new(em * 0.27, bottom),
+            Vec2::new(em * 0.48, top),
             Vec2::new(right, top),
         ];
-        self.path(&mut result, &points, (em * 0.055).max(0.75))?;
+        self.path(&mut result, &points, (em * 0.04).max(0.5))?;
         Ok(result)
     }
 
@@ -570,12 +605,12 @@ impl LayoutEngine<'_> {
         let bounds = body.bounds();
         let extent = (-bounds.min.y - axis)
             .max(bounds.max.y + axis)
-            .max(em * 0.5)
-            + em * 0.08;
+            .max(em * 0.40)
+            + em * 0.04;
         let top = -axis - extent;
         let bottom = -axis + extent;
-        let delimiter_width = em * 0.38;
-        let gap = em * 0.10;
+        let delimiter_width = em * 0.26;
+        let gap = em * 0.07;
         let left_width = left.map_or(0.0, |_| delimiter_width + gap);
         let right_width = right.map_or(0.0, |_| delimiter_width + gap);
         let body_width = bounds.width();
@@ -670,7 +705,7 @@ impl LayoutEngine<'_> {
                 ));
             }
         };
-        self.path(result, &points[..count], (em * 0.045).max(0.65))
+        self.path(result, &points[..count], (em * 0.035).max(0.5))
     }
 
     fn lines(
@@ -734,6 +769,7 @@ impl LayoutEngine<'_> {
             item.translate(offset);
         }
         result.ink = result.ink.map(|ink| translated(ink, offset));
+        result.paint = result.paint.map(|paint| translated(paint, offset));
         result.ascent = y * 0.5 + em * 0.25;
         result.descent = (y * 0.5 - em * 0.25).max(0.0);
         if kind == LineKind::Cases {
@@ -745,7 +781,8 @@ impl LayoutEngine<'_> {
 
     fn rule(&mut self, result: &mut FormulaBox, rect: Rect) -> Result<(), FormulaDiagnostic> {
         self.budget.paint(0, 0)?;
-        result.include_ink(expanded(rect, self.feather * 0.5));
+        result.include_ink(rect);
+        result.include_paint(expanded(rect, self.feather * 0.5));
         result.ascent = result.ascent.max(-rect.min.y);
         result.descent = result.descent.max(rect.max.y);
         result.items.push(FormulaPaint::Rule { rect });
@@ -760,10 +797,9 @@ impl LayoutEngine<'_> {
     ) -> Result<(), FormulaDiagnostic> {
         self.budget
             .paint(points.len(), std::mem::size_of_val(points))?;
-        let Some(first) = points.first().copied() else {
+        let Some(_) = points.first() else {
             return Ok(());
         };
-        let mut bounds = Rect::from_min_max(first, first);
         for &point in points {
             if !finite(point) {
                 return Err(diagnostic(
@@ -771,12 +807,17 @@ impl LayoutEngine<'_> {
                     "Non-finite formula decoration",
                 ));
             }
-            bounds = union(bounds, Rect::from_min_max(point, point));
         }
-        // The shared AA stroke permits a miter scale up to four. Include that
-        // outer envelope so sharp radical corners cannot escape their own slot.
-        let ink = expanded(bounds, (width * 0.5 + self.feather * 0.5) * 4.0);
+        // Reuse the renderer's miter math. AA padding is only a final paint envelope,
+        // never another structural gap when radicals or delimiters are nested.
+        let ink = cell_graphics::paint::open_polyline_aa_bounds(points, width, 0.0)
+            .ok_or_else(|| diagnostic(FormulaDiagnosticCode::Layout, "Invalid formula stroke"))?;
+        let paint = cell_graphics::paint::open_polyline_aa_bounds(points, width, self.feather)
+            .ok_or_else(|| {
+                diagnostic(FormulaDiagnosticCode::Layout, "Invalid formula AA stroke")
+            })?;
         result.include_ink(ink);
+        result.include_paint(paint);
         result.ascent = result.ascent.max(-ink.min.y);
         result.descent = result.descent.max(ink.max.y);
         result.items.push(FormulaPaint::Path {
@@ -785,6 +826,12 @@ impl LayoutEngine<'_> {
         });
         Ok(())
     }
+}
+
+fn math_variable(character: char) -> bool {
+    character.is_ascii_alphabetic()
+        || ('α'..='ω').contains(&character)
+        || matches!(character, 'ϑ' | 'ϕ' | 'ϖ' | 'ϱ' | 'ϵ')
 }
 
 fn atom_class(node: &Node) -> Option<AtomClass> {

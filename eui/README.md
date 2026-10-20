@@ -10,6 +10,8 @@
 
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
+- `MathFormula` 复用共享字体图集显示受限 LaTeX 数学公式，支持分式、根式、上下标和两列推导；
+  [支持范围与实施验收](docs/math-formula-implementation.md)单列，完整 TeX 与段落行内混排不在本轮范围。
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
 - `ApplicationLayerHost` 为全屏 Content 和应用级 GlobalOverlays 提供稳定根级 owner；

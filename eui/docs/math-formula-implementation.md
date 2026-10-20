@@ -8,7 +8,7 @@
 | 阶段 | 范围 | 状态 |
 | --- | --- | --- |
 | F1 | 有界 LaTeX 解析、基线度量、数学布局 | 自动化门通过，独立阶段提交 |
-| F2 | MathFormula Widget、Slot、主题、错误和缓存 | 实施中，待验证 |
+| F2 | MathFormula Widget、Slot、主题、错误和缓存 | 自动化门通过，最终视觉见 F4 |
 | F3 | 内置标签、Text 绑定、样式和纯作者校验 | 实施中，待验证 |
 | F4 | UI Editor、Showcase 二次函数案例和最终验收 | 实施中，待验证 |
 
@@ -43,3 +43,16 @@
 初次失败来自新增类型后旧注册数量断言和测试预算样本未达到阈值，已修正对应测试；
 没有压制实现错误。旧注册数量修正归入 F3。布局阶段诊断暂以 `0..0` 标记整式，
 只有语法诊断承诺精确子串位置。字体适配目前直接放在布局模块，未单拆文件。
+
+## F2：MathFormula 展示控件
+
+提供源码更新、根数学样式、主题样式、精确 Slot、默认无焦点/无指针命中、Text语义，
+按 Scene 字体代际保留当前布局。超长源码不保留全文，不截断后当有效输入；错误清除旧几何。
+图集资源失败不缓存为永久内容错误，Host 消费错误后可重新准备并恢复。
+
+- `cargo test --locked -p eui --test math_formula`：5 组通过，包含图集失败重试与恢复。
+- `cargo check --locked -p eui --target wasm32-unknown-unknown`：通过。
+- Native/Web Showcase 候选已编译；最终实际运行与视觉统一在 F4 记录，不将编译当作通过。
+- 原始日志：`logs/f2-f3-test.log`。
+
+接口示例及支持范围见 [组件文档](components.md#mathformula)。

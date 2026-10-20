@@ -27,6 +27,7 @@ pub mod inspector;
 mod inspector_composite;
 pub mod label;
 pub mod list;
+pub mod math_formula;
 pub mod menu;
 pub mod message;
 pub mod modal;
@@ -100,6 +101,10 @@ pub use inspector::{
 };
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use math_formula::{
+    MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
+    MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
+};
 pub use menu::{
     Menu, MenuEntry, MenuError, MenuEvent, MenuMode, MenuStyle, NavigationMenuGroup,
     NavigationMenuItem, NavigationSubMenu,

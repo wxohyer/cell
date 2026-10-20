@@ -367,3 +367,28 @@ semantic region 定制尚未进入本阶段公共契约，后续可在不改变�
 cargo test -p eui
 cargo run -p widgets
 ```
+
+## MathFormula
+
+`MathFormula` 是只读 LaTeX 数学子集控件。支持上下标、分式、平方根、常用符号、
+伸展定界符、两列 aligned/cases；支持表与限制见 [设计](math-formula-design.md)。
+
+```rust,ignore
+let mut formula = eui::MathFormula::new(r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}");
+formula.set_math_style(eui::MathStyle::Display);
+let mut style = formula.style().clone();
+style.font_size = 24.0;
+formula.set_style(style)?;
+```
+
+`text()` 返回额度内源码，超长输入为 None；`diagnostic()`、`status()` 和
+`formula_metrics()` 分别查询错误、当前准备状态及实际尺寸/基线。源码只接受数学内容，
+不带外层美元符。`set_text` 静默更新，不产生作品 Action。
+
+控件遵守 Slot，长公式在自身区域裁剪；用父 ScrollView 查看完整内容。不自动缩小字号、
+折行或混入中文段落。空公式零尺寸，错误显示有界占位；字形资源错误沿宿主整帧失败协议。
+根字号 8–128 逻辑像素，颜色改变仅 Paint，内容和字体改变 Layout。默认字体为既有 EUI
+字体，不承诺数学斜体或完整 TeX 排版。
+
+MathStyle::Text 是紧凑数学样式，不表示已有行内富文本。公式内部不可编辑；
+UI Editor 的外部多行源码面板通过 Draft 和现有 Project Command 确认修改。

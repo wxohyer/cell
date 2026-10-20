@@ -878,10 +878,14 @@ Browser。将库资源拖入 Scene、UI 或 Blueprint 时只能提交目标项�
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
 # 在已有写窗口之外启动一个只读窗口
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell CELL_PROJECT_ACCESS=read-only cargo run --locked -p cell_editor
-cargo test -p cell_editor
+python3 -B scripts/run_editor_native_tests.py --target-dir /Volumes/App/codex/cell-runtime/native-target --output /Volumes/App/codex/Cell-editor-regression/editor-native-01 --offline
 cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
+
+上述 Native 库测试入口固定实际外部函数 helper 并使用全新独立运行目录。完整回归与
+原 32 项问题的分阶段修复见 [R32 记录](../../docs/development/editor-regression-r32.md)；
+编译/测试不能代替 GUI、Web 或声音验收。
 
 Trunk 的 Web 开发默认使用继承 `dev` 的独立 `web-dev` profile，整体 `opt-level=2`，
 `cell_blueprint_function_wasm` 与 `blueprint` 两包显式设为 3，保留 debug assertions

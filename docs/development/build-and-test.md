@@ -49,6 +49,24 @@ GUI 与无窗口执行等价、连续 Update 不改作品、取消/冲突、Appl
 
 ## 聚焦检查
 
+macOS/Linux 的完整 Editor 库测试包含实际外部函数执行，先使用正式 Native 测试入口：
+
+```bash
+python3 -B scripts/run_editor_native_tests.py \
+  --target-dir /Volumes/App/codex/cell-runtime/native-target \
+  --output /Volumes/App/codex/Cell-editor-regression/editor-native-01 --offline
+```
+
+输出目录必须全新；filter/exact/no-run 的使用见
+[R32 分阶段修复记录](editor-regression-r32.md)。入口先准备并固定签后 helper，再编译原
+Editor libtest，将同一测试二进制和 helper 复制到本次独立布局，清除运行时 pin 环境后执行。
+默认单线程限制这些真实执行/后台读取夹具之间的资源竞争，不改变产品的执行预算、断言或
+ignored 项。需要并发复核时显式传 `--test-threads`，保留实际配置与结果。
+
+普通 `cargo test` 不自动取得 Native helper 的构建期摘要；缺少摘要时产品按合同拒绝外部
+函数，不能把设置运行时环境变量或跳过正向测试当作修复。此入口不替代全 workspace、
+Web、平台签名或真实 GUI 验证。
+
 只修改单个 crate 时，优先运行对应包测试：
 
 ```bash

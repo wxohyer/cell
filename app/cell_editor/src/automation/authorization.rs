@@ -34,7 +34,7 @@ pub(crate) fn authorize_delegation(
 ) -> bool {
     if matches!(
         operation,
-        "publication.validate_saved" | "publication.publish_saved"
+        "resource.package.export" | "publication.validate_saved" | "publication.publish_saved"
     ) {
         return project_scope.is_some_and(|scope| {
             requirements.iter().all(|requirement| {
@@ -77,6 +77,7 @@ pub(crate) fn authorize_delegation(
             | "recovery.candidates"
             | "project.catalog"
             | "function_package.catalog"
+            | "project.settings"
             | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"
@@ -106,6 +107,7 @@ pub(crate) fn authorize_delegation(
                 | "command.prepare.move"
                 | "command.prepare.duplicate"
                 | "command.prepare.set_entrypoint"
+                | "command.prepare.settings"
                 | "command.apply"
                 | "project.save_all"
                 | "document.save"
@@ -133,6 +135,8 @@ pub(crate) fn authorize_delegation(
                 | "run.public_number.revoke"
                 | "run.cancel_start"
                 | "run.ui.perform"
+                | "resource.package.prepare"
+                | "resource.package.cancel"
                 | "resource.function_package.prepare"
                 | "resource.function_package.cancel"
                 | "function_package.execution.grant"
@@ -165,7 +169,11 @@ pub(crate) fn authorize_delegation(
                     | "project.resource.set_entrypoint"
             ) || (matches!(
                 operation,
-                "resource.import3d.prepare" | "resource.function_package.prepare" | "command.apply"
+                "resource.import3d.prepare"
+                    | "resource.function_package.prepare"
+                    | "resource.package.prepare"
+                    | "recovery.reconcile"
+                    | "command.apply"
             ) && requirement.capability.as_str() == "project.resource.import"))
     })
 }

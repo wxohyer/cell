@@ -13,10 +13,11 @@ pub(super) enum ImportStatus {
     Applying(String),
     Unknown,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) enum ImportCleanup {
     Gltf(Arc<scene_editor::GltfImportCleanup>),
     FunctionPackage(cell_project::ImportRun),
+    ResourcePackage(cell_project::ImportRun),
 }
 impl ImportCleanup {
     pub(super) async fn cancel(
@@ -24,13 +25,13 @@ impl ImportCleanup {
         session: &dyn cell_project::ProjectSessionPort,
     ) -> Result<(), BridgeError> {
         match self {
-            Self::Gltf(cleanup) => cleanup.cancel(session).await.map_err(|_| {
+            Self::Gltf(cleanup) => cleanup.cancel(session).await.map_err(|error| {
                 BridgeError::new(
                     "storage_unavailable",
-                    "import cleanup failed; reservation retained",
+                    format!("import cleanup failed; reservation retained: {error}"),
                 )
             }),
-            Self::FunctionPackage(run) => session
+            Self::FunctionPackage(run) | Self::ResourcePackage(run) => session
                 .cancel_import(run, cell_storage::OperationContext::default())
                 .await
                 .map_err(Into::into),
@@ -39,12 +40,28 @@ impl ImportCleanup {
 }
 pub(super) struct ImportLease {
     pub operation: &'static str,
+    pub failed_preparation: bool,
+    pub apply_operation: Option<String>,
+    pub source: SourceLease,
     pub session: ProjectSessionHandle,
     pub generation: u64,
     pub cleanup: Option<ImportCleanup>,
     pub budget: u64,
     pub created: Instant,
     pub status: ImportStatus,
+}
+#[derive(Debug)]
+pub(super) struct ImportPreparationFailure {
+    pub error: BridgeError,
+    pub cleanup: Option<ImportCleanup>,
+}
+impl From<BridgeError> for ImportPreparationFailure {
+    fn from(error: BridgeError) -> Self {
+        Self {
+            error,
+            cleanup: None,
+        }
+    }
 }
 fn import_error(error: scene_editor::GltfImportError) -> BridgeError {
     match error {
@@ -60,6 +77,7 @@ fn import_error(error: scene_editor::GltfImportError) -> BridgeError {
     }
 }
 impl Automation {
+    #[cfg(test)]
     pub(super) fn start_import(
         &mut self,
         path: String,
@@ -68,6 +86,24 @@ impl Automation {
         revision: cell_project::ProjectRevision,
         id: String,
         ctx: &HostContext<'_>,
+    ) -> Reply {
+        let source = SourceLease::capture(
+            ctx.session
+                .clone()
+                .ok_or_else(|| BridgeError::new("not_found", "no project session"))?,
+            ctx.session_generation,
+        )?;
+        self.start_import_with_source(path, destination, label, revision, id, ctx, source)
+    }
+    pub(super) fn start_import_with_source(
+        &mut self,
+        path: String,
+        destination: cell_project::ProjectEntryRef,
+        label: String,
+        revision: cell_project::ProjectRevision,
+        id: String,
+        ctx: &HostContext<'_>,
+        source: SourceLease,
     ) -> Reply {
         super::super::import_protocol::validate_source(&path, &destination, &label)?;
         ctx.admission.check(OperationClass::AuthorWrite)?;
@@ -97,20 +133,13 @@ impl Automation {
         if !(ctx.authorize)("resource.import3d.prepare", &[]) {
             return denied();
         }
-        let session = ctx
-            .session
-            .clone()
-            .ok_or_else(|| BridgeError::new("not_found", "no project session"))?;
-        let project = session.manifest().project_id;
-        if session
-            .current_explorer_snapshot()
-            .map_err(BridgeError::from)?
-            .generation
-            != revision.value()
-        {
+        source.check(ctx)?;
+        let session = source.session.clone();
+        let project = source.project;
+        if source.published_revision != revision {
             return Err(BridgeError::new(
                 "revision_conflict",
-                "import requires the exact original project revision",
+                "import requires its exact original checked revision",
             ));
         }
         if matches!(&destination,cell_project::ProjectEntryRef::Project{id} if *id!=project) {
@@ -123,6 +152,9 @@ impl Automation {
             id.clone(),
             ImportLease {
                 operation: "resource.import3d.prepare",
+                failed_preparation: false,
+                apply_operation: None,
+                source: source.clone(),
                 session: session.clone(),
                 generation: ctx.session_generation,
                 cleanup: None,
@@ -154,7 +186,8 @@ impl Automation {
                     return Err(BridgeError::new(
                         "invalid_input",
                         "source must be a regular native file, not a symlink",
-                    ));
+                    )
+                    .into());
                 }
                 let source =
                     crate::gltf_source::GltfSource::read_native(std::path::Path::new(&path))
@@ -166,7 +199,7 @@ impl Automation {
                         })?;
                 let mut dependencies = source.dependencies;
                 let _ = label; // Label belongs to wire correlation; converter creates the authoritative prepared label.
-                pollster::block_on(scene_editor::prepare_gltf_source_auto_into(
+                pollster::block_on(scene_editor::prepare_gltf_source_auto_into_retained(
                     session.as_ref(),
                     project,
                     revision,
@@ -178,13 +211,19 @@ impl Automation {
                     destination,
                     scene_editor::GltfImportProfile::Standard,
                 ))
-                .map_err(import_error)
+                .map_err(|failure| ImportPreparationFailure {
+                    error: import_error(failure.error),
+                    cleanup: failure
+                        .cleanup
+                        .map(|cleanup| ImportCleanup::Gltf(Arc::new(cleanup))),
+                })
             }))
             .unwrap_or_else(|_| {
                 Err(BridgeError::new(
                     "unknown",
                     "import worker panicked; retain staging reservation and inspect recovery",
-                ))
+                )
+                .into())
             });
             let _ = tx.send(Completion {
                 id: worker_id,
@@ -203,7 +242,7 @@ impl Automation {
         &mut self,
         id: &str,
         generation: u64,
-        result: Result<scene_editor::PreparedGltfImport, BridgeError>,
+        result: Result<scene_editor::PreparedGltfImport, ImportPreparationFailure>,
         ctx: &HostContext<'_>,
     ) -> OperationState {
         let Some(mut lease) = self.imports.remove(id) else {
@@ -215,15 +254,14 @@ impl Automation {
             };
         };
         match result {
-            Err(error) => {
-                if matches!(
-                    error.code.as_str(),
-                    "unknown"
-                        | "transport"
-                        | "storage_unavailable"
-                        | "recovery_required"
-                        | "faulted_session"
-                ) {
+            Err(failure) => {
+                let error = failure.error;
+                if let Some(cleanup) = failure.cleanup {
+                    lease.cleanup = Some(cleanup);
+                    lease.failed_preparation = true;
+                    lease.status = ImportStatus::CleanupFailed;
+                    self.imports.insert(id.into(), lease);
+                } else if is_uncertain_code(&error.code) {
                     lease.status = ImportStatus::Unknown;
                     self.imports.insert(id.into(), lease);
                 }
@@ -241,7 +279,7 @@ impl Automation {
                             "project changed during import preparation",
                         ));
                     }
-                    let source = SourceLease::capture(lease.session.clone(), generation)?;
+                    let source = lease.source.clone();
                     source.check(ctx)?;
                     if source.published_revision != plan.preview().expected_revision {
                         return Err(BridgeError::new(
@@ -267,7 +305,11 @@ impl Automation {
                             "import affects requirements outside delegation",
                         ));
                     }
-                    let encoded = encode_bounded(plan.preview(), MAX_RESULT_BYTES / 2)?;
+                    let plan = PreparedPlan::Import {
+                        plan,
+                        expected_edit: source.author_cursor,
+                    };
+                    let encoded = plan.encode_review(&source)?;
                     if self.prepared.values().map(|p| p.bytes).sum::<usize>() + encoded.len()
                         > MAX_PREPARED_BYTES
                     {
@@ -276,7 +318,7 @@ impl Automation {
                             "prepared review registry is full",
                         ));
                     }
-                    Ok((encoded, source))
+                    Ok((encoded, source, plan))
                 })();
                 match check {
                     Err(error) => {
@@ -288,7 +330,7 @@ impl Automation {
                         self.imports.insert(id.into(), lease);
                         OperationState::Failed { error }
                     }
-                    Ok((encoded, source)) => {
+                    Ok((encoded, source, plan)) => {
                         let handle = uuid::Uuid::new_v4().to_string();
                         let review: Value =
                             serde_json::from_slice(&encoded).expect("formal bounded review");
@@ -298,8 +340,8 @@ impl Automation {
                                 generation,
                                 bytes: encoded.len(),
                                 operation: "resource.import3d.prepare".into(),
-                                source,
-                                plan: PreparedPlan::Durable(plan),
+                                source: source.clone(),
+                                plan,
                                 created: Instant::now(),
                             },
                         );
@@ -307,7 +349,7 @@ impl Automation {
                         lease.created = Instant::now();
                         self.imports.insert(handle.clone(), lease);
                         OperationState::Completed {
-                            result: json!({"prepared":handle,"prefab":prefab,"review":review,"expires_in_seconds":300,"profile":"standard","output_budget_bytes":STANDARD_BYTES}),
+                            result: json!({"prepared":handle,"prefab":prefab,"review":review,"context":source.context(&self.instance().instance),"expires_in_seconds":300,"profile":"standard","output_budget_bytes":STANDARD_BYTES}),
                         }
                     }
                 }
@@ -316,6 +358,7 @@ impl Automation {
     }
     pub(super) fn mark_import_apply(&mut self, handle: &str, operation: &str) {
         if let Some(lease) = self.imports.get_mut(handle) {
+            lease.apply_operation = Some(operation.into());
             lease.status = ImportStatus::Applying(operation.into());
         }
     }
@@ -323,7 +366,7 @@ impl Automation {
         let key = self
             .imports
             .iter()
-            .find(|(_, l)| matches!(&l.status,ImportStatus::Applying(id) if id==operation))
+            .find(|(_, lease)| lease.apply_operation.as_deref() == Some(operation))
             .map(|(k, _)| k.clone());
         let Some(key) = key else { return };
         let state = terminal(result.clone());
@@ -400,7 +443,12 @@ impl Automation {
                 "import handle belongs to a different declared source operation",
             ));
         }
-        if lease.generation != ctx.session_generation {
+        if lease.generation != ctx.session_generation
+            || ctx
+                .session
+                .as_ref()
+                .is_none_or(|session| !ProjectSessionHandle::ptr_eq(session, &lease.session))
+        {
             return Err(BridgeError::new(
                 "instance_changed",
                 "import belongs to a retired project",
@@ -433,11 +481,20 @@ impl Automation {
         self.schedule_import_cleanup();
         Ok(json!({"operation":id,"receipt":OperationState::Pending}))
     }
+    pub(super) fn queue_prepared_import_cleanup(&mut self) {
+        for (handle, lease) in &mut self.imports {
+            if matches!(lease.status, ImportStatus::Prepared) {
+                self.prepared.remove(handle);
+                lease.status = ImportStatus::CleanupQueued;
+            }
+        }
+    }
     pub(super) fn maintain_imports(&mut self, generation: u64, busy: bool) {
         for (handle, lease) in &mut self.imports {
             if matches!(lease.status, ImportStatus::Prepared)
                 && (lease.generation != generation
-                    || lease.created.elapsed() >= Duration::from_secs(300))
+                    || lease.created.elapsed() >= Duration::from_secs(300)
+                    || self.closing)
             {
                 self.prepared.remove(handle);
                 lease.status = ImportStatus::CleanupQueued;
@@ -447,7 +504,7 @@ impl Automation {
             self.schedule_import_cleanup();
         }
     }
-    fn schedule_import_cleanup(&mut self) {
+    pub(super) fn schedule_import_cleanup(&mut self) {
         if self.in_flight {
             return;
         }
@@ -479,14 +536,7 @@ impl Automation {
             .map_err(|_| {
                 BridgeError::new("unknown", "import cleanup panicked; reservation retained")
             })
-            .and_then(|r| {
-                r.map_err(|_| {
-                    BridgeError::new(
-                        "storage_unavailable",
-                        "import cleanup failed; reservation retained",
-                    )
-                })
-            });
+            .and_then(|result| result);
             let _ = tx.send(Completion {
                 id: handle.clone(),
                 project,
@@ -502,12 +552,38 @@ impl Automation {
         handle: String,
         result: Result<(), BridgeError>,
     ) -> OperationState {
-        if result.is_ok() {
-            self.imports.remove(&handle);
-        } else if let Some(lease) = self.imports.get_mut(&handle) {
-            lease.status = ImportStatus::CleanupFailed;
+        let removed = if result.is_ok() {
+            self.imports.remove(&handle)
+        } else {
+            if let Some(lease) = self.imports.get_mut(&handle) {
+                lease.status = ImportStatus::CleanupFailed;
+            }
+            None
+        };
+        // This flag comes only from a prepare failure which returned its exact
+        // cleanup ownership before any Apply handle was exposed. Never use a
+        // cleanup success to infer the outcome of an unknown author Apply.
+        if let Some(lease) = removed.filter(|lease| lease.failed_preparation) {
+            let context = lease.source.context(&self.instance().instance);
+            if let Some(receipt) = self.receipts.get_mut(&handle) {
+                if let OperationState::Failed { error } = &receipt.state {
+                    let resolved = OperationState::Completed {
+                        result: json!({"status":"failed","phase":"preparation_failed_cleanup_confirmed","original_error":error,"cleanup_confirmed":true,"context":context,"diagnostics":[{"code":"preparation_failed","message":"original preparation failed; its exact staging cleanup is confirmed; no Apply was dispatched"}],"retry_safe":false}),
+                    };
+                    if let Ok(encoded) = encode_bounded(&resolved, MAX_RESULT_BYTES) {
+                        receipt.state = resolved;
+                        receipt.bytes = encoded.len();
+                        receipt.changed = Instant::now();
+                    }
+                }
+            }
         }
-        let state = terminal(result.map(|_| json!({"cancelled":true,"staging_cleaned":true})));
+        let state = match result {
+            Ok(()) => terminal(Ok(json!({"cancelled":true,"staging_cleaned":true}))),
+            Err(error) => OperationState::Completed {
+                result: json!({"status":"failed","phase":"cleanup_failed","original_error":error,"reservation_retained":true,"diagnostics":[{"code":"cleanup_failed","message":"cleanup attempt did not confirm retirement; original reservation and source are retained"}],"retry_safe":false}),
+            },
+        };
         if let Some(operation) = self.import_cleanup_receipts.remove(&handle)
             && let Some(receipt) = self.receipts.get_mut(&operation)
         {
@@ -618,6 +694,161 @@ mod tests {
         };
         result["prepared"].as_str().unwrap().into()
     }
+    struct HeadlessMode {
+        transport: crate::automation::transport::InProcessTransport,
+        instance: Instance,
+    }
+    impl crate::automation::transport::AutomationTransport for HeadlessMode {
+        fn instance(&self) -> &Instance {
+            &self.instance
+        }
+        fn try_recv(
+            &mut self,
+        ) -> Result<crate::automation::transport::Incoming, std::sync::mpsc::TryRecvError> {
+            crate::automation::transport::AutomationTransport::try_recv(&mut self.transport)
+        }
+        fn set_accepting_requests(&mut self, accepting: bool) {
+            crate::automation::transport::AutomationTransport::set_accepting_requests(
+                &mut self.transport,
+                accepting,
+            )
+        }
+        fn has_pending_requests(&self) -> bool {
+            crate::automation::transport::AutomationTransport::has_pending_requests(&self.transport)
+        }
+    }
+    fn headless_mode(app: &mut Automation, session: &ProjectSessionHandle) {
+        let (transport, _client) =
+            crate::automation::transport::InProcessTransport::new(Arc::new(|| {}));
+        let mut instance =
+            crate::automation::transport::AutomationTransport::instance(&transport).clone();
+        instance.host_kind = HostKind::HeadlessSession;
+        instance.project = Some(session.manifest().project_id);
+        instance.writable = Some(true);
+        app.server = Box::new(HeadlessMode {
+            transport,
+            instance,
+        });
+    }
+    #[test]
+    fn close_prepared_cleanup_has_known_failed_phase_then_original_context_can_close_explicitly() {
+        let (_temp, session, mut app, path) = fixture();
+        headless_mode(&mut app, &session);
+        let handle = prepare(&mut app, &session, path);
+        let original_context = test_author_context(&app, &session);
+        let first = uuid::Uuid::new_v4().to_string();
+        let mut callbacks = 0;
+        let reply = app
+            .start_session_close(
+                first.clone(),
+                original_context.published_revision,
+                &ctx(&session),
+                &mut |_| {
+                    callbacks += 1;
+                    Ok(json!({"close_requested":true}))
+                },
+            )
+            .unwrap();
+        assert_eq!(reply["operation"], first);
+        assert_eq!(reply["receipt"]["state"], "completed");
+        assert_eq!(reply["receipt"]["result"]["status"], "failed");
+        assert_eq!(reply["receipt"]["result"]["close_accepted"], false);
+        assert_eq!(reply["receipt"]["result"]["cleanup_queued"], true);
+        assert_eq!(reply["receipt"]["result"]["diagnostics"][0]["code"], "busy");
+        assert_eq!(callbacks, 0);
+        assert!(!app.closing);
+        assert!(!app.prepared.contains_key(&handle));
+        drain(&mut app, &session);
+        assert!(app.close_is_drained() && !app.has_unresolved_project_results());
+        assert_eq!(
+            test_author_context(&app, &session),
+            original_context,
+            "cleanup cannot refresh or advance the source"
+        );
+        let second = uuid::Uuid::new_v4().to_string();
+        let reply = app
+            .start_session_close(
+                second.clone(),
+                original_context.published_revision,
+                &ctx(&session),
+                &mut |_| {
+                    callbacks += 1;
+                    Ok(json!({"close_requested":true}))
+                },
+            )
+            .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(reply["operation"], second);
+        assert_eq!(reply["receipt"]["result"]["status"], "close_accepted");
+        assert_eq!(callbacks, 1);
+    }
+    #[test]
+    fn unknown_import_blocks_provider_switch_and_prepared_cleanup_defers_host_callback() {
+        let (temporary, session, mut app, path) = fixture();
+        let handle = prepare(&mut app, &session, path.clone());
+        let intent = crate::automation::ProjectIntent::Create {
+            name: "New".into(),
+            locator: cell_project::ProjectLocator::DesktopPath(temporary.path().join("New.cell")),
+            expected_session_generation: 0,
+        };
+        app.mark_import_apply(&handle, "unknown-original");
+        app.prepared.remove(&handle);
+        app.finish_import_apply(
+            "unknown-original",
+            &Err(BridgeError::new("unknown", "named lost reply")),
+        );
+        let mut callbacks = 0;
+        assert_eq!(
+            app.start_lifecycle(
+                intent.clone(),
+                uuid::Uuid::new_v4().to_string(),
+                &ctx(&session),
+                &mut |_| {
+                    callbacks += 1;
+                    Err(BridgeError::unsupported("test Host reached"))
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        assert_eq!(callbacks, 0);
+        assert!(app.imports.contains_key(&handle));
+        let lease = app.imports.remove(&handle).unwrap();
+        pollster::block_on(lease.cleanup.unwrap().cancel(session.as_ref())).unwrap();
+        let prepared = prepare(&mut app, &session, path);
+        assert_eq!(
+            app.start_lifecycle(
+                intent.clone(),
+                uuid::Uuid::new_v4().to_string(),
+                &ctx(&session),
+                &mut |_| {
+                    callbacks += 1;
+                    Err(BridgeError::unsupported("test Host reached"))
+                }
+            )
+            .unwrap_err()
+            .code,
+            "busy"
+        );
+        assert_eq!(callbacks, 0);
+        drain(&mut app, &session);
+        assert!(!app.imports.contains_key(&prepared));
+        app.start_lifecycle(
+            intent,
+            uuid::Uuid::new_v4().to_string(),
+            &ctx(&session),
+            &mut |_| {
+                callbacks += 1;
+                Err(BridgeError::unsupported("test Host reached"))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            callbacks, 1,
+            "only a clean explicit second transition may reach the Host"
+        );
+    }
     #[test]
     fn native_source_prepare_is_unpublished_and_explicit_cancel_releases_exact_staging() {
         let (_temp, session, mut app, path) = fixture();
@@ -664,10 +895,11 @@ mod tests {
         drain(&mut app, &session);
         assert!(app.imports.is_empty());
         assert!(!app.prepared.contains_key(&handle));
-        assert!(app.take_completed_results().iter().any(
-            |r| matches!(&r.result, CompletedProjectOutcome::Command(result)
-                    if result.status == cell_project::ProjectCommandStatus::Applied)
-        ));
+        let completed = app.take_completed_results();
+        #[cfg(feature = "memory-authoring-test")]
+        assert!(completed.iter().any(|r|matches!(&r.result,CompletedProjectOutcome::SessionEdit(result) if result.status==cell_project::ProjectSessionEditStatus::AcceptedInSession)));
+        #[cfg(not(feature = "memory-authoring-test"))]
+        assert!(completed.iter().any(|r|matches!(&r.result,CompletedProjectOutcome::Command(result) if result.status==cell_project::ProjectCommandStatus::Applied)));
         assert!(
             !pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
                 session.manifest().project_id
@@ -712,6 +944,133 @@ mod tests {
         // Test-only confirmed non-publication reconciliation releases the known staged fixture.
         let lease = app.imports.remove(&unknown).unwrap();
         pollster::block_on(lease.cleanup.unwrap().cancel(session.as_ref())).unwrap();
+    }
+    #[test]
+    fn close_queues_exact_prepared_cleanup_but_unknown_and_failed_cleanup_refuse_retirement() {
+        let (_temp, session, mut app, path) = fixture();
+        let handle = prepare(&mut app, &session, path.clone());
+        app.set_accepting_requests(false);
+        assert!(!app.close_is_drained());
+        drain(&mut app, &session);
+        assert!(app.imports.is_empty());
+        assert!(app.close_is_drained());
+        app.set_accepting_requests(true);
+        let unknown = prepare(&mut app, &session, path);
+        app.mark_import_apply(&unknown, "lost-original-apply");
+        app.prepared.remove(&unknown);
+        app.finish_import_apply(
+            "lost-original-apply",
+            &Err(BridgeError::new("unknown", "lost original reply")),
+        );
+        app.set_accepting_requests(false);
+        assert!(matches!(
+            app.imports[&unknown].status,
+            ImportStatus::Unknown
+        ));
+        assert!(app.has_unresolved_project_results());
+        assert!(!app.in_flight, "unknown apply must not schedule cleanup");
+        let lease = app.imports.remove(&unknown).unwrap();
+        // This test alone knows no actual apply was sent; cleanup the real stage.
+        pollster::block_on(lease.cleanup.unwrap().cancel(session.as_ref())).unwrap();
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn import_sealed_plan_keeps_original_cursor_and_accepts_one_author_transaction() {
+        let (_temp, session, mut app, path) = fixture();
+        let before = session.edit_cursor().unwrap();
+        let published = revision(&session);
+        let history = session.history_state().unwrap();
+        let handle = prepare(&mut app, &session, path);
+        let source = &app.prepared[&handle].source;
+        assert_eq!(source.author_cursor, Some(before));
+        assert!(
+            matches!(app.prepared[&handle].plan,PreparedPlan::Import{expected_edit:Some(cursor),..} if cursor==before)
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        app.start_project(
+            Request::Apply { prepared: handle },
+            id.clone(),
+            &ctx(&session),
+            Some(test_author_context(&app, &session)),
+        )
+        .unwrap();
+        drain(&mut app, &session);
+        assert_eq!(revision(&session), published);
+        assert_eq!(session.edit_cursor().unwrap().seq, before.seq + 1);
+        assert_eq!(
+            session.history_state().unwrap().undo_len,
+            history.undo_len + 1
+        );
+        assert!(app.imports.is_empty());
+        assert!(app.take_completed_results().iter().any(|r|matches!(&r.result,CompletedProjectOutcome::SessionEdit(result) if result.status==cell_project::ProjectSessionEditStatus::AcceptedInSession)));
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn original_unknown_import_reconciliation_reads_full_core_receipt_without_replaying_apply() {
+        let (_temp, session, mut app, path) = fixture();
+        let handle = prepare(&mut app, &session, path);
+        let retained = app.prepared.remove(&handle).unwrap();
+        let mut source = retained.source;
+        retained.plan.retain_original_write(&mut source);
+        let original_context = source.context(&app.instance().instance);
+        let original = "lost-import-apply".to_owned();
+        app.mark_import_apply(&handle, &original);
+        let accepted = retained.plan.apply(&session).unwrap();
+        assert!(matches!(accepted, CompletedProjectOutcome::SessionEdit(_)));
+        let history = session.history_state().unwrap();
+        app.finish_import_apply(
+            &original,
+            &Err(BridgeError::new("transport", "named lost apply reply")),
+        );
+        app.unresolved_sources.insert(original.clone(), source);
+        app.receipts.insert(
+            original.clone(),
+            Receipt {
+                bytes: 0,
+                generation: 0,
+                state: OperationState::Failed {
+                    error: BridgeError::new("transport", "named lost apply reply"),
+                },
+                changed: Instant::now(),
+            },
+        );
+        let request = Request::Checked {
+            expected_context: original_context,
+            request: Box::new(Request::RecoveryReconcile {
+                operation: original.clone(),
+            }),
+        };
+        let reply = app
+            .dispatch(
+                Envelope {
+                    schema_id: REQUEST_SCHEMA_ID.into(),
+                    version: PROTOCOL_VERSION,
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    instance: app.instance().instance.clone(),
+                    grant: Some(app.grant.clone()),
+                    request,
+                },
+                &ctx(&session),
+                &mut |_| panic!("no GUI"),
+            )
+            .unwrap();
+        drain(&mut app, &session);
+        assert!(
+            matches!(&app.receipts[&original].state,OperationState::Completed{result} if result["status"]=="accepted_in_session")
+        );
+        assert!(app.imports.is_empty() && app.unresolved_sources.is_empty());
+        assert_eq!(
+            session.history_state().unwrap(),
+            history,
+            "query may not replay original acceptance"
+        );
+        let receipt = &app.receipts[reply["operation"].as_str().unwrap()].state;
+        assert!(matches!(receipt, OperationState::Completed { .. }));
+        assert_eq!(
+            app.take_completed_results().len(),
+            1,
+            "consume original full typed receipt once"
+        );
     }
     #[test]
     fn ttl_and_generation_retirement_cleanup_prepared_jobs_without_publication() {

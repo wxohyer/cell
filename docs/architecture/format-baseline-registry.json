@@ -181,7 +181,8 @@
       "version_constant": "REMOTE_PROJECT_API_VERSION",
       "constant_source": "project/src/remote_http.rs",
       "codec_sources": [
-        "project/src/remote_http.rs"
+        "project/src/remote_http.rs",
+        "project/src/command.rs"
       ],
       "related_types": [
         {
@@ -611,7 +612,11 @@
       "codec_sources": [
         "app/cell_editor/src/automation/protocol.rs",
         "app/cell_editor/src/publication_service.rs",
-        "app/cell_editor/src/publication_delivery.rs"
+        "app/cell_editor/src/publication_delivery.rs",
+        "app/cell_editor/src/automation/import_protocol.rs",
+        "app/cell_editor/src/resource_exchange_service.rs",
+        "app/cell_editor/src/resource_exchange_delivery.rs",
+        "project/src/command.rs"
       ]
     },
     {
@@ -627,7 +632,11 @@
       "codec_sources": [
         "app/cell_editor/src/automation/protocol.rs",
         "app/cell_editor/src/automation/publication_engine.rs",
-        "app/cell_editor/src/publication_delivery.rs"
+        "app/cell_editor/src/publication_delivery.rs",
+        "app/cell_editor/src/automation/resource_package_engine.rs",
+        "app/cell_editor/src/resource_exchange_service.rs",
+        "app/cell_editor/src/resource_exchange_delivery.rs",
+        "app/cell_editor/src/native_file_delivery.rs"
       ]
     },
     {
@@ -909,7 +918,11 @@
       "version_field": "schema_version",
       "codec_sources": [
         "app/cell_editor/src/bin/cell_editor_bridge.rs",
-        "app/cell_editor_cli/src/output.rs"
+        "app/cell_editor_cli/src/output.rs",
+        "app/cell_editor/src/project_lifecycle_service.rs",
+        "app/cell_editor/src/resource_exchange_service.rs",
+        "app/cell_editor/src/resource_exchange_delivery.rs",
+        "app/cell_editor/src/native_file_delivery.rs"
       ],
       "version_literal": 1,
       "decode_policy": "output_only"
@@ -1554,7 +1567,7 @@
     {
       "owner": "project/src/resource_package.rs",
       "format": "cell.resource_package",
-      "policy": "fixed_role_decode_and_validate"
+      "policy": "fixed_role_decode_and_validate Original export assembly retries only each SAME immutable Session Port read through existing retry_immutable_session_read (nine Busy-only attempts), with original context cancellation/budget and fixed project/PR/cursor/asset/pin/role/max_bytes. No whole-export retry/refreeze, no write retry; failed Busy appends no successful bytes/assets/roles or cumulative charge. Non-Busy RevisionConflict/PermissionDenied fail immediately; original exact closure/metadata/current authorization/Head and before-publication validation remain."
     },
     {
       "owner": "project/src/store.rs",
@@ -1684,12 +1697,12 @@
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.automation_request",
-      "policy": "fixed_role_decode_and_validate; C2 nested AuthorContext and single Checked request bind original host_startup/session_generation/project/published_revision/required nullable author_cursor; missing/old context is fail_closed; strict_author_context capability advertises input contract change within current baseline_1; C5a ValidateSaved/PublishSaved remain single Checked requests with explicit profile enum native.raster/web.raster and expected_revision; nested NativeOutput requires path/overwrite, denies unknown fields, validates absolute bounded UTF8 cellapp output; CurrentSaved is an internal trusted adapter, never a wire variant; post-shape Native decoding uses the two publication DTO manual serde trait entrypoints: PublicationProfile string-only and NativeOutput map-only with duplicate/unknown/missing rejection; canonical Serialize shape unchanged"
+      "policy": "fixed_role_decode_and_validate; C2 nested AuthorContext and single Checked request bind original host_startup/session_generation/project/published_revision/required nullable author_cursor; missing/old context is fail_closed; strict_author_context capability advertises input contract change within current baseline_1; C5a ValidateSaved/PublishSaved remain single Checked requests with explicit profile enum native.raster/web.raster and expected_revision; nested NativeOutput requires path/overwrite, denies unknown fields, validates absolute bounded UTF8 cellapp output; CurrentSaved is an internal trusted adapter, never a wire variant; post-shape Native decoding uses the two publication DTO manual serde trait entrypoints: PublicationProfile string-only and NativeOutput map-only with duplicate/unknown/missing rejection; canonical Serialize shape unchanged; C5b import3d/function-package/resource-package prepare/cancel and resource export require the same single Checked caller context; ProjectSettings uses strict_settings_query::deserialize_map with exact project/expected_revision and duplicate/unknown/missing rejection. ResourcePackageExport selection is strict sequence1..2048 with map-only exact typed entries; Native and CLI share these DTOs, no CurrentSaved wire variant."
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "format": "cell.automation_reply",
-      "policy": "fixed_role_decode_and_validate; C5a nested publication result_value preserves original scalar PublicationReport and separate build/delivery phases, Native DeliveryReceipt and bounded DeliveryError including known delivered/durability_unknown; no package bytes, private SourceEvidence, execution approval or second operation registry cross IPC"
+      "policy": "fixed_role_decode_and_validate; C5a nested publication result_value preserves original scalar PublicationReport and separate build/delivery phases, Native DeliveryReceipt and bounded DeliveryError including known delivered/durability_unknown; no package bytes, private SourceEvidence, execution approval or second operation registry cross IPC; C5b ResourceExchangeReport is a bounded nested scalar projection of the same Core actual export and separate delivery receipt/error, creates_execution_approval=false. Shared native_file_delivery owns the reexported delivery DTO definitions; package bytes and Core ResourcePackageSourceEvidence stay in process. Formal SettingsView/manifest_hash retains original context."
     },
     {
       "owner": "app/cell_editor/src/automation/protocol.rs",
@@ -1939,12 +1952,12 @@
     {
       "owner": "app/cell_editor_cli/src/output.rs",
       "format": "cell.automation_cli_reply",
-      "policy": "output_only; C1/C2 CLI wraps original Host results and errors without introducing author schemas; checked writes preserve AcceptedInSession/save/Unknown distinctions"
+      "policy": "output_only; C1/C2 CLI wraps original Host results and errors without introducing author schemas; checked writes preserve AcceptedInSession/save/Unknown distinctions; C5b local lifecycle returns original closed-terminal Create command outcome without a fake endpoint; CurrentSaved resource export uses the same report/delivery projection, no wire authority or new format."
     },
     {
       "owner": "app/cell_editor_cli/src/batch.rs",
       "format": "cell.automation_cli_batch",
-      "policy": "input_only; parse_batch_value requires exact schema_id and u32 version1 constant with explicit fields; shared read_input enforces duplicate-key/depth/4MiB budget before Value; complete literals use original decode_request_value before Host selection, bound templates validate static method/pointer/backward-reference structure then materialize and use same Request codec before dispatch. Bounded sequential run pins original Instance/project/session generation, charges before cloning and reserves complete16MiB results within64MiB output; first nonzero retains original complete receipts and successful prefix without replay, new author schema or implicit save"
+      "policy": "input_only; parse_batch_value requires exact schema_id and u32 version1 constant with explicit fields; shared read_input enforces duplicate-key/depth/4MiB budget before Value; complete literals use original decode_request_value before Host selection, bound templates validate static method/pointer/backward-reference structure then materialize and use same Request codec before dispatch. Bounded sequential run pins original Instance/project/session generation, charges before cloning and reserves complete16MiB results within64MiB output; first nonzero retains original complete receipts and successful prefix without replay, new author schema or implicit save; C5b GUI ProjectIntent Create/Open is allowed only as the final step, like SessionClose; same Instance/project/session generation pin remains, headless cannot rebind."
     },
     {
       "owner": "app/cell_editor/src/publication_service.rs",
@@ -1955,6 +1968,41 @@
       "owner": "app/cell_editor/src/publication_delivery.rs",
       "format": "cell.automation_request",
       "policy": "nested_output_codec; NativeOutput::deserialize calls Deserializer::deserialize_map(OutputVisitor) only, with no sequence visitor or Value intermediate. OutputVisitor::visit_map reads typed String path/bool overwrite, rejects duplicate path/overwrite via duplicate_field, rejects unknown_field and missing_field. Native raw Envelope and CLI therefore use the same object-only DTO before bounded absolute UTF8 cellapp/path validation; no last-key-wins and no new file format."
+    },
+    {
+      "owner": "app/cell_editor/src/automation/import_protocol.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_manual_entry_codec; StrictEntry::deserialize uses deserialize_map(EntryVisitor) with exact project/id, asset/id or folder/path alternatives, duplicate/unknown/missing and foreign identity-field combinations rejected. strict_destination delegates that visitor and rejects asset; strict_selection uses deserialize_seq(SelectionVisitor), nonempty and at most2048 exact entries. No Value intermediate/sequence entry alternative/global ProjectEntryRef change; trait entrypoints are manually audited, not invented free serde calls."
+    },
+    {
+      "owner": "app/cell_editor/src/resource_exchange_service.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_source_codec; ResourcePackageSource::deserialize uses deserialize_str(SourceVisitor), only author/saved labels, no map/unit-enum or numeric alternative and no implicit wire default. ResourceExchangeCandidate.source is Core nonwire actual closure evidence with no Serialize/decoder/grant; no new format family. Export early snapshot/cursor use the same bounded immutable-read helper before calling original Core export once; preserve original caller cancellation and exact source inputs, no whole-export replay/refreeze, source refresh or write retries. Parent Busy reliability fix changes no DTO/serde call, family/version, execution approval or delivery authority."
+    },
+    {
+      "owner": "app/cell_editor/src/resource_exchange_delivery.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_output_codec; NativeOutput::deserialize uses deserialize_map(OutputVisitor), typed String path/bool overwrite, duplicate/unknown/missing rejection, no sequence visitor/Value intermediate. validate requires absolute bounded UTF8 .cellpack; the shared private destination check rejects project paths/aliases and directories. Original publication .cellapp wrapper remains separate/strict. Shared private native_file_delivery mechanics do not broaden either public extension."
+    },
+    {
+      "owner": "app/cell_editor/src/resource_exchange_delivery.rs",
+      "format": "cell.automation_reply",
+      "policy": "output_projection; result_value retains scalar same-export ResourceExchangeReport (Project/PR/source/asset_count/bytes/sha256/creates_execution_approval=false), independent delivery receipt/error, retry_safe=false and delivered/durability_unknown after installation. json! projection introduces no free serde call or family; large bytes/private evidence never cross IPC."
+    },
+    {
+      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
+      "format": "cell.automation_cli_reply",
+      "policy": "trusted_local_terminal_projection; create_closed uses json! around original Provider lifecycle command ID and Created/CreatedNeedsOpen/Rejected/Unknown outcome, closed_terminal=true and retry_safe=false. Unknown/CreatedNeedsOpen keep explicit BridgeError codes plus provider_error_code; no new endpoint/history/receipt ledger/author persistence format. No free serde call is claimed for json! macros."
+    },
+    {
+      "owner": "project/src/command.rs",
+      "format": "cell.automation_request",
+      "policy": "nested_existing_ProjectCommand_field_codec; only ProjectCommand::UpdateProjectSettings.settings uses deserialize_whole_project_settings -> Deserializer::deserialize_map(WholeSettings) -> visit_map. Requires exactly name/author/description/version/icon/main; main is required but nullable via Option<Option<AssetId>>, so omission cannot clear it. Rejects duplicate/unknown/missing keys and sequence input without Value intermediate. Original db::ProjectSettings Serialize field order/values and persisted DB/Manifest defaults remain unchanged. expected_manifest remains required BlobId; no new header/family/free serde_json call, no automatic hash/context refresh or save. C5b original Checked Prepare admits this command through command.prepare.settings, same opaque review/Apply and author history; explicit Settings save is separate."
+    },
+    {
+      "owner": "project/src/command.rs",
+      "format": "cell.remote",
+      "policy": "nested_existing_ProjectCommand_field_codec; only ProjectCommand::UpdateProjectSettings.settings uses deserialize_whole_project_settings -> Deserializer::deserialize_map(WholeSettings) -> visit_map. Requires exactly name/author/description/version/icon/main; main is required but nullable via Option<Option<AssetId>>, so omission cannot clear it. Rejects duplicate/unknown/missing keys and sequence input without Value intermediate. Original db::ProjectSettings Serialize field order/values and persisted DB/Manifest defaults remain unchanged. expected_manifest remains required BlobId; no new header/family/free serde_json call, no automatic hash/context refresh or save. Shared nested command deserialization is audited here too; remote support/authorization remains its original explicit gate and this does not expose a new remote capability."
     }
   ],
   "serialization_boundary_audit": [
@@ -2060,8 +2108,8 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 3,
-      "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog query results and exact Core ProjectSessionLifecycleStatus after binding project/published revision/author cursor; no internal Catalog, SaveFlight, permission state or recovery frames are exposed",
+      "count": 4,
+      "review": "nested_authorized_query_dto; serializes original bounded Entrypoint/Catalog/ProjectSessionLifecycleStatus and formal ProjectSettingsView including manifest_hash after exact Project/PR/source checks. The original whole AuthorContext is added after same captured source survives the read; no internal Catalog, SaveFlight, policy state, recovery frames or new Settings authority.",
       "families": [
         "cell.automation_reply"
       ]
@@ -2120,18 +2168,10 @@
     },
     {
       "owner": "app/cell_editor/src/automation/import_protocol.rs",
-      "function": "strict_destination",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/automation/import_protocol.rs",
       "function": "tool_request",
       "serde_call": "serde_json::from_value",
-      "count": 2,
-      "review": "nested_command_dto; object-only tool arguments select a fixed import Request or explicit grant/revoke action, reject caller action/method overrides and validate FunctionPackageExecutionIntent before dispatch",
+      "count": 3,
+      "review": "nested_request_codec; fixed import/function/package tool names choose the existing typed Request, reject method/action overrides, parse original AuthorContext then wrap author prepare/cancel/export in one Checked request. Explicit function execution intent stays separately validated. No bare revision-only import bypass, new author schema or frontend staging bytes.",
       "families": [
         "cell.automation_request"
       ]
@@ -5426,8 +5466,8 @@
       "owner": "app/cell_editor_cli/src/local.rs",
       "function": "execute",
       "serde_call": "serde_json::to_value",
-      "count": 3,
-      "review": "nested_dto_projection; converts the existing authorized bounded ProjectAssetPage, ProjectDomainView and ProjectEntrypointView from original author/saved Session ports into the existing CLI reply payload; checks original source before/after, clears author operations/affordances and adds explicit read-only Host/source/context metadata, then enforces the existing result budget; no trusted Catalog or new author codec",
+      "count": 4,
+      "review": "nested_authorized_query_dto; original bounded AssetPage/DomainView/EntrypointView plus formal author-only ProjectSettingsView and manifest_hash. Checks original source before/after, clears author affordances, adds read-only metadata/context and enforces existing result budget. Saved Settings is explicitly Unsupported; no private Catalog or Settings decoder.",
       "families": [
         "cell.automation_cli_reply"
       ]
@@ -5543,6 +5583,46 @@
       "review": "nested_original_context_projection; adds the exact original SourceLease AuthorContext to completed publication phase result after same Session pointer/generation/project/revision/cursor and current Saved-closure authorization survive the Host safe install check; Busy retains the original candidate, never serializes cellapp bytes/private SourceEvidence or rebases/replays publication",
       "families": [
         "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/resource_package_engine.rs",
+      "function": "complete_resource_package_import",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_original_review_projection; parses the complete bounded bytes produced by original PreparedPlan::Import::encode_review after exact SourceLease, original author cursor and current authorization checks; opaque original prepared handle and actual sealed identities remain server-owned. No caller author file or new resource-package codec.",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/resource_package_engine.rs",
+      "function": "finish_resource_exchange",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_original_context_projection; serializes only original SourceLease AuthorContext after actual Core ResourcePackageSourceEvidence, pointer/generation/PR/cursor/current-closure authorization and final safe-point file install classification. Same original operation, export report/delivery proof; no bytes, source evidence or execution grant on wire. Worker precheck uses existing SourceLease.check_state_on_worker with the same captured lease and thirty-second outer limit for immutable Busy reads; does not repeat export/assembly, refresh context or retry writes. Post-stage source-fresh and final atomic-install Busy retain their existing original candidate policy; bounded cancellation and original complete report/context projection remain.",
+      "families": [
+        "cell.automation_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "decode_local_selection",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_trusted_local_input; strict shared duplicate/depth/byte JSON reader precedes selection-only object validation, typed Vec<ProjectEntryRef> decoding, 1..2048 bound and exact roundtrip key check. CurrentSaved adapter accepts no context/revision/source/output/method or wire grant and delegates the original resource exchange service. No independent format header/family.",
+      "families": [
+        "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/lib.rs",
+      "function": "decode_local_selection",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_typed_input_roundtrip; encodes the just-decoded selection solely to reject unknown nested keys against the original ProjectEntryRef representation before opening a Provider; no author body, export or output writer.",
+      "families": [
+        "cell.automation_request"
       ]
     }
   ]

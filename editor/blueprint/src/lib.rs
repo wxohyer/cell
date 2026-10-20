@@ -33,7 +33,8 @@ pub use function_package_document::{
     function_package_kind,
 };
 pub use function_package_import::{
-    FunctionPackageImportCandidate, prepare_function_package_import,
+    FunctionPackageImportCandidate, FunctionPackageImportFailure, prepare_function_package_import,
+    prepare_function_package_import_retained,
 };
 pub mod graph_address;
 pub mod inspector_schema;

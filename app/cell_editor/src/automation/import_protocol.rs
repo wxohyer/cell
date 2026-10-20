@@ -62,6 +62,16 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
         ),
     ];
     inputs.extend(function_package_inputs());
+    inputs.extend(resource_package_inputs());
+    for (name, _, schema) in &mut inputs {
+        if checked_import_tool(name) {
+            schema["properties"]["expected_context"] = super::schema::author_context_input();
+            schema["required"]
+                .as_array_mut()
+                .expect("required fields")
+                .push(json!("expected_context"));
+        }
+    }
     inputs
 }
 pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
@@ -99,6 +109,9 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         return Ok(Request::FunctionPackageExecution { intent });
     }
     let method = match name {
+        "resource.package.prepare" => "resource_package_prepare",
+        "resource.package.cancel" => "resource_package_cancel",
+        "resource.package.export" => "resource_package_export",
         "resource.import3d.prepare" => "import3d_prepare",
         "resource.import3d.cancel" => "import3d_cancel",
         "resource.function_package.prepare" => "function_package_prepare",
@@ -116,35 +129,214 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
             "method is selected by tool",
         ));
     }
+    let context = if checked_import_tool(name) {
+        let value = object.remove("expected_context").ok_or_else(|| {
+            BridgeError::new(
+                "context_required",
+                "retain the complete original source context for import/export",
+            )
+        })?;
+        Some(
+            serde_json::from_value::<super::protocol::AuthorContext>(value).map_err(|_| {
+                BridgeError::new("invalid_request", "invalid original source context")
+            })?,
+        )
+    } else {
+        None
+    };
     object.insert("method".into(), json!(method));
-    serde_json::from_value(Value::Object(object)).map_err(|_| {
+    let request = serde_json::from_value(Value::Object(object)).map_err(|_| {
         BridgeError::new(
             "invalid_request",
             "import arguments do not match the declared strict schema",
         )
+    })?;
+    Ok(if let Some(expected_context) = context {
+        Request::Checked {
+            expected_context,
+            request: Box::new(request),
+        }
+    } else {
+        request
     })
 }
 
+pub fn checked_import_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "resource.import3d.prepare"
+            | "resource.import3d.cancel"
+            | "resource.function_package.prepare"
+            | "resource.function_package.cancel"
+            | "resource.package.prepare"
+            | "resource.package.cancel"
+            | "resource.package.export"
+    )
+}
+pub fn validate_resource_package_source(
+    path: &str,
+    destination: &cell_project::ProjectEntryRef,
+) -> Result<(), BridgeError> {
+    let p = std::path::Path::new(path);
+    if path.is_empty()
+        || path.len() > 4096
+        || path.chars().any(char::is_control)
+        || !p.is_absolute()
+        || p.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        })
+        || p.extension()
+            .and_then(|s| s.to_str())
+            .is_none_or(|s| !s.eq_ignore_ascii_case("cellpack"))
+        || matches!(destination, cell_project::ProjectEntryRef::Asset { .. })
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "package source must be a normalized absolute .cellpack file and destination an exact project/folder",
+        ));
+    }
+    Ok(())
+}
+fn resource_package_inputs() -> Vec<(&'static str, &'static str, Value)> {
+    use super::schema::{object, typed_id};
+    let entry = json!({"oneOf":[object(json!({"entry":{"const":"project"},"id":typed_id::<db::ProjectId>()}),&["entry","id"]),object(json!({"entry":{"const":"folder"},"path":{"type":"string","maxLength":1024}}),&["entry","path"])]});
+    vec![
+        (
+            "resource.package.prepare",
+            "Prepare the original bounded .cellpack through Core sealed graph import. Does not accept author content. Retain whole context; review full original handle then command.apply once.",
+            object(
+                json!({"path":{"type":"string","maxLength":4096},"destination":entry,"expected_revision":{"type":"integer","minimum":0}}),
+                &["path", "destination", "expected_revision"],
+            ),
+        ),
+        (
+            "resource.package.cancel",
+            "Cancel only the exact unconsumed package preparation or retry its confirmed cleanup failure. Never cancel Unknown apply.",
+            object(
+                json!({"prepared":{"type":"string","minLength":1,"maxLength":128}}),
+                &["prepared"],
+            ),
+        ),
+        (
+            "resource.package.export",
+            "Export explicit author/saved resources with their actual dependency closure; not a runtime publication. Bytes remain in the original Host task; strict .cellpack output defaults no-clobber.",
+            object(
+                json!({"selection":{"type":"array","minItems":1,"maxItems":2048,"items":{"type":"object"}},"source":{"enum":["author","saved"]},"expected_revision":{"type":"integer","minimum":0},"output":object(json!({"path":{"type":"string","maxLength":4096},"overwrite":{"type":"boolean"}}),&["path","overwrite"])}),
+                &["selection", "source", "expected_revision", "output"],
+            ),
+        ),
+    ]
+}
+
+struct StrictEntry(cell_project::ProjectEntryRef);
+impl<'de> serde::Deserialize<'de> for StrictEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EntryVisitor;
+        impl<'de> serde::de::Visitor<'de> for EntryVisitor {
+            type Value = StrictEntry;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an exact project/id, asset/id or folder/path object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut entry = None;
+                let mut id = None;
+                let mut path = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "entry" => {
+                            if entry.is_some() {
+                                return Err(serde::de::Error::duplicate_field("entry"));
+                            }
+                            entry = Some(map.next_value::<String>()?);
+                        }
+                        "id" => {
+                            if id.is_some() {
+                                return Err(serde::de::Error::duplicate_field("id"));
+                            }
+                            id = Some(map.next_value::<String>()?);
+                        }
+                        "path" => {
+                            if path.is_some() {
+                                return Err(serde::de::Error::duplicate_field("path"));
+                            }
+                            path = Some(map.next_value::<db::AssetPath>()?);
+                        }
+                        _ => {
+                            return Err(serde::de::Error::unknown_field(
+                                &key,
+                                &["entry", "id", "path"],
+                            ));
+                        }
+                    }
+                }
+                let kind = entry.ok_or_else(|| serde::de::Error::missing_field("entry"))?;
+                let target = match (kind.as_str(), id, path) {
+                    ("project", Some(id), None) => cell_project::ProjectEntryRef::Project {
+                        id: id.parse().map_err(serde::de::Error::custom)?,
+                    },
+                    ("asset", Some(id), None) => cell_project::ProjectEntryRef::Asset {
+                        id: id.parse().map_err(serde::de::Error::custom)?,
+                    },
+                    ("folder", None, Some(path)) => cell_project::ProjectEntryRef::Folder { path },
+                    _ => {
+                        return Err(serde::de::Error::custom(
+                            "entry requires exactly its declared identity field",
+                        ));
+                    }
+                };
+                Ok(StrictEntry(target))
+            }
+        }
+        deserializer.deserialize_map(EntryVisitor)
+    }
+}
 pub fn strict_destination<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<cell_project::ProjectEntryRef, D::Error> {
     use serde::Deserialize;
-    let value = Value::deserialize(deserializer)?;
-    let valid = value.as_object().is_some_and(|o| {
-        o.len() == 2
-            && match o.get("entry").and_then(Value::as_str) {
-                Some("project") => o.contains_key("id"),
-                Some("folder") => o.contains_key("path"),
-                _ => false,
-            }
-    });
-    if !valid {
+    let StrictEntry(entry) = StrictEntry::deserialize(deserializer)?;
+    if matches!(entry, cell_project::ProjectEntryRef::Asset { .. }) {
         return Err(serde::de::Error::custom(
-            "strict import destination is project/id or folder/path only",
+            "import destination is project or folder only",
         ));
     }
-    serde_json::from_value(value)
-        .map_err(|_| serde::de::Error::custom("invalid import destination"))
+    Ok(entry)
+}
+pub fn strict_selection<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<cell_project::ProjectEntryRef>, D::Error> {
+    struct SelectionVisitor;
+    impl<'de> serde::de::Visitor<'de> for SelectionVisitor {
+        type Value = Vec<cell_project::ProjectEntryRef>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("1..2048 exact project resource entries")
+        }
+        fn visit_seq<S: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: S,
+        ) -> Result<Self::Value, S::Error> {
+            let mut result = Vec::new();
+            while let Some(StrictEntry(entry)) = sequence.next_element::<StrictEntry>()? {
+                if result.len() >= 2048 {
+                    return Err(serde::de::Error::custom(
+                        "resource selection exceeds 2048 entries",
+                    ));
+                }
+                result.push(entry);
+            }
+            if result.is_empty() {
+                return Err(serde::de::Error::custom("resource selection is empty"));
+            }
+            Ok(result)
+        }
+    }
+    deserializer.deserialize_seq(SelectionVisitor)
 }
 
 pub fn validate_function_source(
@@ -270,11 +462,19 @@ mod function_package_tests {
         ] {
             assert!(validate_function_source(path, &destination, &resource, "Math").is_err());
         }
-        let input = json!({"path":"/source/Math.cellfn","destination":destination,"resource_path":"Math.cellfunclib","display_name":"Math","expected_revision":0});
-        assert!(matches!(
-            tool_request("resource.function_package.prepare", input.clone()).unwrap(),
-            Request::FunctionPackagePrepare { .. }
-        ));
+        let context = json!({"host_startup":"original","session_generation":0,"project":project,"published_revision":0,"author_cursor":null});
+        let input = json!({"path":"/source/Math.cellfn","destination":destination,"resource_path":"Math.cellfunclib","display_name":"Math","expected_revision":0,"expected_context":context});
+        assert!(
+            matches!(tool_request("resource.function_package.prepare", input.clone()).unwrap(),Request::Checked{request,..} if matches!(*request,Request::FunctionPackagePrepare {..}))
+        );
+        let mut missing = input.clone();
+        missing.as_object_mut().unwrap().remove("expected_context");
+        assert_eq!(
+            tool_request("resource.function_package.prepare", missing)
+                .unwrap_err()
+                .code,
+            "context_required"
+        );
         for (field, value) in [
             ("candidate", json!({})),
             ("principal", json!("admin")),

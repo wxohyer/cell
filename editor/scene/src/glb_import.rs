@@ -80,6 +80,25 @@ impl PreparedGltfImport {
         (self.command, self.cleanup, self.prefab)
     }
 }
+/// A preparation failure may still own the exact original staging job.
+#[derive(Debug)]
+pub struct GltfImportPreparationFailure {
+    pub error: GltfImportError,
+    pub cleanup: Option<GltfImportCleanup>,
+}
+impl From<GltfImportError> for GltfImportPreparationFailure {
+    fn from(error: GltfImportError) -> Self {
+        Self {
+            error,
+            cleanup: None,
+        }
+    }
+}
+impl From<ImportError> for GltfImportPreparationFailure {
+    fn from(error: ImportError) -> Self {
+        GltfImportError::Import(error).into()
+    }
+}
 /// Exact ImportRun ownership for explicit cancellation/TTL cleanup. There is no
 /// Drop side effect: after an unknown apply, retain this lease until recovery.
 pub struct GltfImportCleanup {
@@ -330,6 +349,35 @@ pub async fn prepare_gltf_source_auto_into<G: IdGenerator, R: SourceResolver>(
     .await
 }
 
+pub async fn prepare_gltf_source_auto_into_retained<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
+) -> Result<PreparedGltfImport, GltfImportPreparationFailure> {
+    prepare_gltf_inner_retained(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        MAX_GLTF_INPUT_BYTES,
+        ids,
+        context,
+        declares_node_animation(bytes),
+        destination,
+        profile,
+    )
+    .await
+}
+
 fn declares_node_animation(bytes: &[u8]) -> bool {
     let json = if bytes.starts_with(b"glTF") {
         if bytes.len() < 20 || bytes.get(16..20) != Some(b"JSON") {
@@ -438,6 +486,38 @@ async fn prepare_gltf_inner<G: IdGenerator, R: SourceResolver>(
     destination: ProjectEntryRef,
     profile: GltfImportProfile,
 ) -> Result<PreparedGltfImport, GltfImportError> {
+    prepare_gltf_inner_retained(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        input_budget,
+        ids,
+        context,
+        animated,
+        destination,
+        profile,
+    )
+    .await
+    .map_err(|failure| failure.error)
+}
+
+async fn prepare_gltf_inner_retained<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    input_budget: u64,
+    ids: &mut G,
+    context: OperationContext,
+    animated: bool,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
+) -> Result<PreparedGltfImport, GltfImportPreparationFailure> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
     validate_input(bytes, source_name, false)?;
@@ -459,21 +539,38 @@ async fn prepare_gltf_inner<G: IdGenerator, R: SourceResolver>(
     } else {
         StaticGltfImport::begin(&prefixed, options, revision, context.clone()).await?
     };
-    // StaticGltfImport::prepare already cancels its run when conversion/preparation fails.
-    let prepared = job
-        .prepare(&prefixed, bytes, resolver, ids, destination)
-        .await?;
+    // Use the sole converter without automatic retirement so this boundary can
+    // return the exact original job if cleanup cannot be confirmed.
+    let prepared = match job
+        .prepare_retained(&prefixed, bytes, resolver, ids, destination)
+        .await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            return Err(cancel_failed_retained(
+                job,
+                &prefixed,
+                GltfImportError::Import(error),
+                profile.cumulative_bytes(),
+            )
+            .await);
+        }
+    };
     let prefab = match imported_prefab(&prepared) {
         Some(prefab) => prefab,
         None => {
             let error = GltfImportError::InvalidInput(
                 "glTF import did not prepare one unique new Prefab identity".into(),
             );
-            return Err(cancel_failed(&job, &prefixed, error).await);
+            return Err(
+                cancel_failed_retained(job, &prefixed, error, profile.cumulative_bytes()).await,
+            );
         }
     };
     if let Err(error) = check_context(&context, 0) {
-        return Err(cancel_failed(&job, &prefixed, error).await);
+        return Err(
+            cancel_failed_retained(job, &prefixed, error, profile.cumulative_bytes()).await,
+        );
     }
     Ok(PreparedGltfImport {
         command: prepared,
@@ -534,6 +631,24 @@ fn imported_prefab(prepared: &ProjectPreparedCommand) -> Option<AssetId> {
     match (prefabs.next(), prefabs.next()) {
         (Some(prefab), None) => Some(prefab),
         _ => None,
+    }
+}
+
+async fn cancel_failed_retained(
+    job: StaticGltfImport,
+    port: &dyn ProjectSessionCommandPort,
+    error: GltfImportError,
+    output_budget: u64,
+) -> GltfImportPreparationFailure {
+    match job.cancel(port).await {
+        Ok(()) => error.into(),
+        Err(cleanup) => GltfImportPreparationFailure {
+            error: GltfImportError::Cleanup {
+                error: Box::new(error),
+                cleanup,
+            },
+            cleanup: Some(GltfImportCleanup { job, output_budget }),
+        },
     }
 }
 

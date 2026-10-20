@@ -43,6 +43,20 @@ impl Automation {
         if !(ctx.authorize)(&operation, &[]) {
             return denied();
         }
+        if self.has_unresolved_project_results() {
+            return Err(BridgeError::new(
+                "unknown",
+                "retain and reconcile original import/publication before switching this Session",
+            ));
+        }
+        if !self.imports.is_empty() {
+            self.queue_prepared_import_cleanup();
+            self.schedule_import_cleanup();
+            return Err(BridgeError::new(
+                "busy",
+                "original import cleanup must drain before a Provider transition",
+            ));
+        }
         self.receipts.insert(
             id.clone(),
             Receipt {

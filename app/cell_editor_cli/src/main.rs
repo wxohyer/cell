@@ -17,12 +17,21 @@ fn main() -> std::process::ExitCode {
             let json_output = args.json;
             let compact_output = args.command == args::Command::Batch;
             let outcome = match args.project.clone() {
-                Some(_) if args.command == args::Command::SessionServe => serve::run(&args),
+                Some(_)
+                    if matches!(
+                        args.command,
+                        args::Command::SessionServe | args::Command::ProjectOpen
+                    ) =>
+                {
+                    serve::run(&args)
+                }
                 Some(path) => {
                     let mut local = LocalTransport::new(path, args.source);
                     if matches!(
                         args.command,
-                        args::Command::Validate | args::Command::Publish
+                        args::Command::Validate
+                            | args::Command::Publish
+                            | args::Command::ProjectCreate
                     ) && std::io::stdin().is_terminal()
                     {
                         // CurrentSaved has no input body. A terminal is empty

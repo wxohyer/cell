@@ -191,6 +191,9 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
             | "operation_ack"
             | "session_status"
             | "recovery_candidates"
+            | "project_settings"
+            | "function_package_catalog"
+            | "project"
     );
     let author = matches!(
         inner_method,
@@ -206,6 +209,13 @@ fn check_method(request: &Value) -> Result<(bool, bool), BridgeError> {
             | "recovery_reconcile"
             | "validate_saved"
             | "publish_saved"
+            | "import3d_prepare"
+            | "import3d_cancel"
+            | "function_package_prepare"
+            | "function_package_cancel"
+            | "resource_package_prepare"
+            | "resource_package_cancel"
+            | "resource_package_export"
     );
     if (checked && !author) || (!read && !author) {
         // The formal codec still distinguishes malformed/unknown methods from
@@ -262,9 +272,11 @@ fn parse_batch_value(value: Value) -> Result<BatchSpec, BridgeError> {
         } else {
             request
         };
-        if inner["method"] == "session_close" && index + 1 != steps.len() {
+        if matches!(inner["method"].as_str(), Some("session_close" | "project"))
+            && index + 1 != steps.len()
+        {
             return Err(invalid(
-                "session_close may appear only as the final batch step",
+                "session_close and project lifecycle may appear only as the final batch step",
             ));
         }
         let mut bindings = Vec::new();
@@ -409,6 +421,10 @@ fn official_context(
             | Request::SessionStatus
             | Request::RecoveryCandidates
             | Request::SessionClose { .. }
+            | Request::ProjectSettings { .. }
+            | Request::Import3dPrepare { .. }
+            | Request::FunctionPackagePrepare { .. }
+            | Request::ResourcePackagePrepare { .. }
     ) {
         return Ok(None);
     }

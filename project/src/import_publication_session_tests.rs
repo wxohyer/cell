@@ -6,7 +6,7 @@ use db::{AssetKind, AssetPath, BlobReference, ReversibleOperation};
 use std::collections::BTreeMap;
 
 #[test]
-fn unknown_import_retirement_requires_the_complete_unchanged_settled_head() {
+fn unknown_import_retirement_requires_unconsumed_seal_and_complete_unchanged_settled_head() {
     pollster::block_on(async {
         let mut ids = SequenceIdGenerator::new(980_000);
         let principal = PrincipalContext::new(ids.generate());
@@ -59,7 +59,7 @@ fn unknown_import_retirement_requires_the_complete_unchanged_settled_head() {
                 .is_err()
         );
         assert!(
-            session
+            !session
                 .retire_import_if_not_published(&run, &principal, &context)
                 .await
                 .unwrap()

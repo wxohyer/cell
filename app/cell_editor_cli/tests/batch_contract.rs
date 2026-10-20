@@ -430,3 +430,36 @@ fn batch_publication_uses_explicit_original_context_and_stops_on_delivery_failur
         1
     );
 }
+
+#[test]
+fn batch_import_apply_preserves_original_plan_context_and_gui_lifecycle_is_last_only() {
+    let mut fake = Fake::new(vec![
+        complete("source", json!({"context":context()})),
+        complete(
+            "prepare",
+            json!({"prepared":"original-package-plan","context":context(),"review":{"complete_diff":true}}),
+        ),
+        complete(
+            "apply",
+            json!({"status":"accepted_in_session","diff":{"complete":true}}),
+        ),
+    ]);
+    let input = spec(vec![
+        status("source"),
+        json!({"id":"prepare","request":{"method":"resource_package_prepare","path":"/Volumes/App/codex/Cell-editor-cli/c5b/not-read.cellpack","destination":{"entry":"project","id":context()["project"]},"expected_revision":12},"bind":{"/expected_context":{"step":"source","pointer":"/receipt/result/context"}}}),
+        json!({"id":"apply","request":{"method":"apply"},"bind":{"/prepared":{"step":"prepare","pointer":"/receipt/result/prepared"},"/expected_context":{"step":"prepare","pointer":"/receipt/result/context"}}}),
+    ]);
+    let outcome = run(input, &[], &mut fake);
+    assert_eq!(outcome.exit_code, 0, "{}", outcome.value);
+    assert_eq!(
+        fake.requests.last().unwrap()["request"]["prepared"],
+        "original-package-plan"
+    );
+    assert_eq!(fake.requests.last().unwrap()["expected_context"], context());
+    let lifecycle = json!({"id":"open","request":{"method":"project","intent":{"intent":"open","locator":{"kind":"desktop_path","value":"/Volumes/App/codex/Cell-editor-cli/c5b/Open.cell"},"access":"read_only","expected_session_generation":4}}});
+    let mut fake = Fake::new(vec![]);
+    let outcome = run(spec(vec![lifecycle, status("after")]), &[], &mut fake);
+    assert_eq!(outcome.exit_code, 2);
+    assert_eq!(fake.selected, 0);
+    assert!(fake.requests.is_empty());
+}

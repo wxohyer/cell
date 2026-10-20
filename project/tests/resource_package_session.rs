@@ -210,6 +210,307 @@ async fn assert_other(
 }
 
 #[test]
+fn resource_package_source_evidence_uses_actual_closure_current_metadata_and_original_session() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source-evidence.cell");
+        let session = create(&path, 26_100_000).await;
+        let asset = create_asset(&session, "selected.celltest", AssetKind::Material);
+        let unrelated = create_asset(&session, "unrelated.bin", AssetKind::Binary);
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::ReplaceAssetContent {
+                        asset,
+                        role: "content".into(),
+                        bytes: support::adapter().create_document(asset).unwrap()
+                    },
+                    "Save selected"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let original = session
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project: session.manifest().project_id,
+                    asset,
+                    expected_project_revision: session.revision(),
+                    max_bytes: 2 * 1024 * 1024,
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let mut ids = SequenceIdGenerator::new(26_200_000);
+        let rename = session
+            .accept_session_edit(
+                ids.generate(),
+                ProjectCommand::RenameEntry {
+                    target: ProjectEntryRef::Asset { id: asset },
+                    name: "renamed.celltest".into(),
+                },
+                "Unpublished metadata".into(),
+                session.revision(),
+                session.edit_cursor().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rename.status, ProjectSessionEditStatus::AcceptedInSession);
+        let before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.edit_cursor().unwrap(),
+            std::fs::read(path.join(".cell/HEAD.json")).unwrap(),
+        );
+        let selection = [ProjectEntryRef::Asset { id: asset }];
+        let author = export_resource_package(&session, &selection, Default::default())
+            .await
+            .unwrap();
+        let saved = export_saved_resource_package(
+            &session,
+            &selection,
+            session.revision(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(author.source.assets(), &[asset]);
+        assert!(!author.source.assets().contains(&unrelated));
+        assert_eq!(
+            author.source.policy(),
+            ResourcePackageSourcePolicy::ConfirmedAuthor
+        );
+        assert_eq!(
+            saved.package.source.policy(),
+            ResourcePackageSourcePolicy::Saved
+        );
+        assert_eq!(saved.package.source.author_cursor(), Some(before.2));
+        author.source.verify_current(&session).unwrap();
+        author
+            .source
+            .verify_fresh(&session, &Default::default())
+            .await
+            .unwrap();
+        saved
+            .package
+            .source
+            .verify_fresh(&session, &Default::default())
+            .await
+            .unwrap();
+        let readonly = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            author.source.verify_current(&readonly).unwrap_err().code(),
+            ProjectSessionErrorCode::InvalidTarget
+        );
+        let cancel = OperationContext::default();
+        cancel.cancellation.cancel();
+        assert_eq!(
+            saved
+                .package
+                .source
+                .verify_fresh(&session, &cancel)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::Cancelled
+        );
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.edit_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before
+        );
+        // The Saved exchange still carries current selection metadata. Importing
+        // its actual bytes must preserve the renamed path, never the older Saved path.
+        let target = create(&dir.path().join("target-evidence.cell"), 26_300_000).await;
+        let (run, plan) = prepare_resource_package_import(
+            &target,
+            &saved.package.bytes,
+            root(&target),
+            target.revision(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert!(plan.preview().changes.iter().any(|change| matches!(change, ProjectChange::EntryCreated { entry } if entry.relative_path.as_ref().is_some_and(|p| p.as_str().ends_with("renamed.celltest")))));
+        target
+            .cancel_import(&run, Default::default())
+            .await
+            .unwrap();
+        session
+            .accept_session_edit(
+                ids.generate(),
+                ProjectCommand::RenameEntry {
+                    target: ProjectEntryRef::Asset { id: asset },
+                    name: "later.celltest".into(),
+                },
+                "Later metadata".into(),
+                session.revision(),
+                session.edit_cursor().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            author.source.verify_current(&session).unwrap_err().code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            original.document.bytes.as_slice(),
+            session
+                .read_author_document(
+                    ProjectAuthorDocumentRequest {
+                        project: session.manifest().project_id,
+                        asset,
+                        expected_project_revision: session.revision(),
+                        max_bytes: 2 * 1024 * 1024
+                    },
+                    Default::default()
+                )
+                .await
+                .unwrap()
+                .document
+                .bytes
+                .as_slice()
+        );
+    });
+}
+
+#[test]
+fn resource_package_source_fresh_check_rejects_corrupt_saved_content_without_author_changes() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corrupt-source.cell");
+        let session = create(&path, 26_400_000).await;
+        let asset = create_asset(&session, "selected.celltest", AssetKind::Material);
+        let saved_body = session
+            .execute_command(
+                ProjectCommand::ReplaceAssetContent {
+                    asset,
+                    role: "content".into(),
+                    bytes: support::adapter().create_document(asset).unwrap(),
+                },
+                "Save source",
+            )
+            .unwrap();
+        assert_eq!(
+            saved_body.status,
+            ProjectCommandStatus::Applied,
+            "{saved_body:?}"
+        );
+        let saved = export_saved_resource_package(
+            &session,
+            &[ProjectEntryRef::Asset { id: asset }],
+            session.revision(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        saved
+            .package
+            .source
+            .verify_fresh(&session, &Default::default())
+            .await
+            .unwrap();
+        let hash = saved.versions[0].document;
+        let hex = hash.hex();
+        let object = path.join(format!(".cell/objects/{}/{hex}", &hex[..2]));
+        let before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.edit_cursor().unwrap(),
+            std::fs::read(path.join(".cell/HEAD.json")).unwrap(),
+        );
+        std::fs::write(&object, b"corrupt exact source CAS").unwrap();
+        assert!(
+            saved
+                .package
+                .source
+                .verify_fresh(&session, &Default::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.edit_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before
+        );
+    });
+}
+
+#[test]
+fn resource_package_source_fresh_check_accepts_exact_empty_raw_content() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty-source.cell");
+        let session = create(&path, 26_500_000).await;
+        let asset = create_asset(&session, "empty.bin", AssetKind::Binary);
+        let saved = session
+            .execute_command(
+                ProjectCommand::ReplaceAssetContent {
+                    asset,
+                    role: "content".into(),
+                    bytes: vec![],
+                },
+                "Save empty raw source",
+            )
+            .unwrap();
+        assert_eq!(saved.status, ProjectCommandStatus::Applied, "{saved:?}");
+        let before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.edit_cursor().unwrap(),
+            std::fs::read(path.join(".cell/HEAD.json")).unwrap(),
+        );
+        let selection = [ProjectEntryRef::Asset { id: asset }];
+        let author = export_resource_package(&session, &selection, Default::default())
+            .await
+            .unwrap();
+        let saved = export_saved_resource_package(
+            &session,
+            &selection,
+            session.revision(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.versions[0].document, db::BlobId::for_bytes(b""));
+        assert_eq!(saved.versions[0].document_bytes, 0);
+        assert_eq!(saved.versions[0].blobs[0].len, 0);
+        author
+            .source
+            .verify_fresh(&session, &Default::default())
+            .await
+            .unwrap();
+        saved
+            .package
+            .source
+            .verify_fresh(&session, &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.edit_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before
+        );
+    });
+}
+
+#[test]
 fn prepared_package_acceptance_keeps_dirty_root_and_original_ids_until_explicit_save_reopen() {
     pollster::block_on(async {
         let temporary = tempfile::Builder::new()
@@ -394,5 +695,370 @@ fn prepared_package_rejects_stale_author_cursor_without_losing_newer_dirty_edits
             .cancel_import(&run, OperationContext::default())
             .await
             .unwrap();
+    });
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ExportReadInput {
+    Empty,
+    Source(db::ProjectId, ProjectRevision, Option<ProjectEditCursor>),
+    Author(ProjectAuthorDocumentRequest),
+    Saved(ProjectSavedAuthorDocumentRequest),
+    Blob(ProjectResourceBlobRequest),
+    Assets(db::ProjectId, Vec<AssetId>, ProjectRevision),
+    Companions(Vec<AssetId>, ProjectRevision),
+}
+enum ExportReadFailure {
+    OncePerPort,
+    Always(&'static str),
+    Reject(&'static str, ProjectSessionErrorCode),
+    Cancel(&'static str),
+}
+struct ExportReadProbe<'a> {
+    session: &'a DesktopProjectSession,
+    failure: ExportReadFailure,
+    reads: std::sync::Mutex<std::collections::BTreeMap<&'static str, Vec<ExportReadInput>>>,
+}
+impl ExportReadProbe<'_> {
+    fn gate(
+        &self,
+        operation: &'static str,
+        input: ExportReadInput,
+        context: Option<&OperationContext>,
+    ) -> Result<(), ProjectSessionPortError> {
+        let mut reads = self.reads.lock().unwrap();
+        let calls = reads.entry(operation).or_default();
+        calls.push(input);
+        let code = match &self.failure {
+            ExportReadFailure::OncePerPort if calls.len() == 1 => {
+                Some(ProjectSessionErrorCode::Busy)
+            }
+            ExportReadFailure::Always(target) if *target == operation => {
+                Some(ProjectSessionErrorCode::Busy)
+            }
+            ExportReadFailure::Reject(target, code) if *target == operation => Some(*code),
+            ExportReadFailure::Cancel(target) if *target == operation => {
+                context.unwrap().cancellation.cancel();
+                Some(ProjectSessionErrorCode::Busy)
+            }
+            _ => None,
+        };
+        match code {
+            Some(code) => Err(ProjectSessionPortError::new(
+                code,
+                operation,
+                "controlled immutable-reader contention",
+            )),
+            None => Ok(()),
+        }
+    }
+}
+impl ProjectSessionQueryPort for ExportReadProbe<'_> {
+    fn manifest(&self) -> &db::ProjectManifest {
+        self.session.manifest()
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.gate("snapshot", ExportReadInput::Empty, None)?;
+        Ok(self.session.current_explorer_snapshot())
+    }
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.gate("catalog", ExportReadInput::Empty, None)?;
+        Ok(self.session.current_catalog())
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        Ok(self.session.history_state())
+    }
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        self.gate("cursor", ExportReadInput::Empty, None)?;
+        ProjectSessionQueryPort::author_cursor(self.session)
+    }
+    fn capture_resource_package_source(
+        &self,
+        project: db::ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<ProjectEditCursor>,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ResourcePackageSourceHead> {
+        Box::pin(async move {
+            self.gate(
+                "capture",
+                ExportReadInput::Source(project, revision, cursor),
+                Some(&context),
+            )?;
+            self.session
+                .capture_resource_package_source(project, revision, cursor, context)
+                .await
+        })
+    }
+    fn verify_resource_package_source(
+        &self,
+        source: &ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.gate(
+            "verify",
+            ExportReadInput::Source(
+                source.project(),
+                source.project_revision(),
+                source.author_cursor(),
+            ),
+            None,
+        )?;
+        self.session.verify_resource_package_source(source)
+    }
+    fn authorize_asset_views(
+        &self,
+        project: db::ProjectId,
+        assets: &[AssetId],
+        revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.gate(
+            "authorize",
+            ExportReadInput::Assets(project, assets.to_vec(), revision),
+            None,
+        )?;
+        self.session
+            .authorize_asset_views(project, assets, revision)
+    }
+    fn resource_package_companions(
+        &self,
+        assets: &[AssetId],
+        revision: ProjectRevision,
+    ) -> Result<Vec<AssetId>, ProjectSessionPortError> {
+        self.gate(
+            "companions",
+            ExportReadInput::Companions(assets.to_vec(), revision),
+            None,
+        )?;
+        self.session.resource_package_companions(assets, revision)
+    }
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        Box::pin(async move {
+            self.gate(
+                "author",
+                ExportReadInput::Author(request.clone()),
+                Some(&context),
+            )?;
+            self.session.read_author_document(request, context).await
+        })
+    }
+    fn read_saved_author_document(
+        &self,
+        request: ProjectSavedAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument> {
+        Box::pin(async move {
+            self.gate(
+                "saved",
+                ExportReadInput::Saved(request.clone()),
+                Some(&context),
+            )?;
+            self.session
+                .read_saved_author_document(request, context)
+                .await
+        })
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            self.gate(
+                "blob",
+                ExportReadInput::Blob(request.clone()),
+                Some(&context),
+            )?;
+            self.session.read_resource_blob(request, context).await
+        })
+    }
+}
+impl ProjectSessionAdapterPort for ExportReadProbe<'_> {
+    fn register_domain_adapter(
+        &self,
+        _: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        panic!("an immutable export must not register adapters")
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        Ok(self.session.registered_domain_adapter_count())
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.session.registered_domain_names()
+    }
+}
+impl ProjectSessionCommandPort for ExportReadProbe<'_> {
+    fn execute_command<'a>(
+        &'a self,
+        _: ProjectCommand,
+        _: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        panic!("an immutable export must not execute author Commands")
+    }
+}
+impl ProjectSessionExternalPort for ExportReadProbe<'_> {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        panic!("an immutable export must not reload or replace original authority")
+    }
+}
+
+#[test]
+fn resource_package_export_busy_reads_keep_exact_inputs_and_do_not_retry_source_failures() {
+    pollster::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export-contention.cell");
+        let session = create(&path, 29_700_000).await;
+        let asset = create_asset(&session, "selected.celltest", AssetKind::Material);
+        let raw = create_asset(&session, "selected.bin", AssetKind::Binary);
+        for (asset, bytes) in [
+            (asset, support::adapter().create_document(asset).unwrap()),
+            (raw, b"complete raw immutable content".to_vec()),
+        ] {
+            assert_eq!(
+                session
+                    .execute_command(
+                        ProjectCommand::ReplaceAssetContent {
+                            asset,
+                            role: "content".into(),
+                            bytes,
+                        },
+                        "Save exact export fixture"
+                    )
+                    .unwrap()
+                    .status,
+                ProjectCommandStatus::Applied
+            );
+        }
+        let selection = [root(&session)];
+        let before = (
+            session.current_catalog(),
+            session.history_state(),
+            session.edit_cursor().unwrap(),
+            std::fs::read(path.join(".cell/HEAD.json")).unwrap(),
+        );
+        for saved in [false, true] {
+            let baseline = if saved {
+                export_saved_resource_package(
+                    &session,
+                    &selection,
+                    session.revision(),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .package
+            } else {
+                export_resource_package(&session, &selection, Default::default())
+                    .await
+                    .unwrap()
+            };
+            let probe = ExportReadProbe {
+                session: &session,
+                failure: ExportReadFailure::OncePerPort,
+                reads: Default::default(),
+            };
+            let package = if saved {
+                export_saved_resource_package(
+                    &probe,
+                    &selection,
+                    session.revision(),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .package
+            } else {
+                export_resource_package(&probe, &selection, Default::default())
+                    .await
+                    .unwrap()
+            };
+            assert_eq!(
+                package.bytes, baseline.bytes,
+                "all full bodies/roles/pins/metadata remain the same original package"
+            );
+            assert_eq!(package.asset_count, 2);
+            assert_eq!(package.source.assets(), baseline.source.assets());
+            assert_eq!(
+                package.source.author_cursor(),
+                baseline.source.author_cursor()
+            );
+            assert_eq!(
+                package.source.project_revision(),
+                baseline.source.project_revision()
+            );
+            let reads = probe.reads.lock().unwrap();
+            for key in [
+                "cursor",
+                "snapshot",
+                "catalog",
+                "capture",
+                "blob",
+                "saved",
+                "companions",
+                "verify",
+            ] {
+                let calls = &reads[key];
+                assert!(calls.len() >= 2, "{key} must survive one Busy");
+                assert_eq!(
+                    calls[0], calls[1],
+                    "{key} must retry the SAME exact read, not recapture or use latest"
+                );
+            }
+            let key = if saved { "authorize" } else { "author" };
+            assert_eq!(reads[key][0], reads[key][1]);
+        }
+        for (failure, expected, calls) in [
+            (
+                ExportReadFailure::Always("saved"),
+                ProjectSessionErrorCode::Busy,
+                9,
+            ),
+            (
+                ExportReadFailure::Reject("saved", ProjectSessionErrorCode::RevisionConflict),
+                ProjectSessionErrorCode::RevisionConflict,
+                1,
+            ),
+            (
+                ExportReadFailure::Reject("saved", ProjectSessionErrorCode::PermissionDenied),
+                ProjectSessionErrorCode::PermissionDenied,
+                1,
+            ),
+            (
+                ExportReadFailure::Cancel("saved"),
+                ProjectSessionErrorCode::Cancelled,
+                1,
+            ),
+        ] {
+            let probe = ExportReadProbe {
+                session: &session,
+                failure,
+                reads: Default::default(),
+            };
+            let result =
+                export_resource_package(&probe, &selection, OperationContext::default()).await;
+            assert_eq!(
+                result
+                    .err()
+                    .expect("failed read cannot return export bytes or an output candidate")
+                    .code(),
+                expected
+            );
+            assert_eq!(probe.reads.lock().unwrap()["saved"].len(), calls);
+        }
+        assert_eq!(
+            (
+                session.current_catalog(),
+                session.history_state(),
+                session.edit_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before,
+            "Busy, rejection and cancellation must preserve complete original authority"
+        );
     });
 }

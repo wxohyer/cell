@@ -72,10 +72,14 @@ mod resource_read;
 #[cfg(feature = "memory-first-authoring")]
 pub mod session_autosave;
 pub mod session_recovery;
+pub use history::{
+    ResourcePackageSourceEvidence, ResourcePackageSourceHead, ResourcePackageSourcePolicy,
+};
 pub use resource_package::{
-    RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, SavedResourcePackageExport,
-    SavedResourcePackageVersion, export_resource_package, export_saved_resource_package,
-    import_resource_package, prepare_resource_package_import, validate_resource_package,
+    RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, ResourcePackageImportError,
+    SavedResourcePackageExport, SavedResourcePackageVersion, export_resource_package,
+    export_saved_resource_package, import_resource_package, prepare_resource_package_import,
+    prepare_resource_package_import_retained, validate_resource_package,
 };
 mod read_retry;
 pub mod retention;
@@ -132,6 +136,8 @@ pub use explorer_projection::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
+#[cfg(feature = "memory-first-authoring")]
+pub use history::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectSessionSaveResult;
 pub use history::{

@@ -20,6 +20,21 @@ CurrentSaved没有wire variant。本轮真实GUI/Connected/LocalSaved包同字�
 [C5a 记录](../../../docs/development/cell-editor-cli-c5a-evidence.md)与
 [CLI 保存发布](../../cell_editor_cli/README.md#保存来源校验与发布c5a)。旧 Bridge/MCP
 工具不因 Request 增加就自动开放相同命名入口。
+C5b 原 import3d/function-package/package prepare/cancel 与资源包 export 均要求单层
+Checked 完整 caller context，tool/MCP 同步，不留 revision-only 旁路；导入仍原 opaque
+plan/Apply/完整 Diff/cleanup，Unknown 核原 Core edit_receipts，不按 Published Head
+清理。C5b exact close 排了原 Prepared cleanup 时，原 Completed result 明确 failed/
+close_accepted:false/cleanup_queued:true、busy 与原 context（CLI1），排空后须显式第二次
+close；普通 active Busy 仍7。ProjectIntent 授权后在 callback 前挡住 Unknown，Known
+Prepared 先排原清理并 Busy，不调用 Provider。
+prepare-failure 在从未暴露 Apply
+handle 且原 run cleanup 确证后才返回 known failure phase preparation_failed_cleanup_confirmed，
+保 original_error/context 并允许 ACK；cleanup attempt 失败 phase cleanup_failed 可 ACK，
+但父 reservation/close-block 保留。Unknown Apply 保 exact apply_operation，只由原 Core
+完整 Accepted receipt 消费，不能 cleanup/ACK。ProjectSettings 为正式只读 Port/manifest_hash 加原 whole context；资源包 export
+actual closure evidence 非 wire，严格 .cellpack output 与既有 .cellapp 分开验证。实现、
+最终 frontend 及本阶段待验证项见 [C5b 记录](../../../docs/development/cell-editor-cli-c5b-evidence.md)。
+
 正式内嵌行为作者操作由 UI / Scene / Prefab 自己的 Domain Adapter 发布，
 仍通过 `ProjectCommand::ApplySemanticAction` 的准备、审阅与应用执行。Bridge 不按操作名称的
 `blueprint.*` 前缀将请求重定向到另一份 Blueprint 资产：`asset` 永远是拥有内嵌定义的原资源。

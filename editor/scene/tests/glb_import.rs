@@ -190,6 +190,7 @@ enum Fault {
     None,
     CancelAfterStage,
     CancelBeforeApply,
+    CancelPreparedAndCleanup,
     CancelAfterApply,
     RejectApply,
     RejectApplyAndCleanup,
@@ -338,7 +339,10 @@ impl ProjectSessionCommandPort for Probe<'_> {
                 !context.cancellation.is_cancelled(),
                 "cleanup must use a live cancellation context"
             );
-            if matches!(self.fault, Fault::RejectApplyAndCleanup) {
+            if matches!(
+                self.fault,
+                Fault::RejectApplyAndCleanup | Fault::CancelPreparedAndCleanup
+            ) {
                 return Err(Error::new(
                     Code::StorageUnavailable,
                     "cancel import",
@@ -384,6 +388,9 @@ impl ProjectSessionCommandPort for Probe<'_> {
             self.expected_prefab
                 .set(Some(plan.preview().imported_assets[&prefab_key].asset));
             self.assert_unpublished();
+            if matches!(self.fault, Fault::CancelPreparedAndCleanup) {
+                self.cancel_token();
+            }
             Ok(plan)
         })
     }
@@ -1169,5 +1176,43 @@ fn teaching_four_stroke_glb_formally_prepares_applies_and_reopens_real_animation
         assert_eq!(content(&reopened, prefab_id).await, prefab_bytes);
         assert_eq!(content(&reopened, model_id).await, model_bytes);
         assert_eq!(content(&reopened, animation_id).await, animation_bytes);
+    });
+}
+
+#[test]
+fn retained_prepare_failure_keeps_exact_gltf_job_until_cleanup_is_confirmed() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let probe = Probe::new(&f.session, Fault::CancelPreparedAndCleanup);
+        let mut resolver = TriangleSource {
+            bytes: Arc::from(Vec::<u8>::new()),
+            calls: 0,
+            missing: true,
+        };
+        let failure = scene_editor::prepare_gltf_source_auto_into_retained(
+            &probe,
+            probe.manifest().project_id,
+            probe.session.revision(),
+            &triangle_glb(),
+            "retained.glb",
+            &mut resolver,
+            &mut f.ids,
+            OperationContext::default(),
+            ProjectEntryRef::Project {
+                id: probe.manifest().project_id,
+            },
+            scene_editor::GltfImportProfile::Standard,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(failure.error, GltfImportError::Cleanup { .. }));
+        let cleanup = failure
+            .cleanup
+            .expect("cleanup failure must retain original job");
+        assert_eq!(cleanup.output_budget_bytes(), 128 * 1024 * 1024);
+        assert_eq!(probe.apply_calls.get(), 0);
+        probe.assert_unpublished();
+        cleanup.cancel(&f.session).await.unwrap();
+        probe.assert_run_cancelled().await;
     });
 }

@@ -403,6 +403,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<bool, ProjectResourceSessionError> {
         let mut state = self.import_run(run, principal)?.clone();
         context.check(0)?;
+        // A consumed seal may already be AcceptedInSession while disk Head is
+        // unchanged. Disk-only publication absence cannot retire that authority.
+        if state.phase == Phase::Consumed {
+            return Ok(false);
+        }
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));

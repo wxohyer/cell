@@ -39,9 +39,11 @@ mod function_package_picker;
 pub mod headless;
 mod library_diagnostics;
 pub mod material_draft_input;
+mod native_file_delivery;
 mod output_service;
 mod player_function_helper;
 mod player_input;
+pub mod project_lifecycle_service;
 pub mod publication_delivery;
 pub mod publication_service;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
@@ -53,6 +55,8 @@ pub mod recipe_render_job_cli;
 #[cfg(feature = "pathtrace")]
 pub mod recipe_render_png;
 pub mod render_recipe_input;
+pub mod resource_exchange_delivery;
+pub mod resource_exchange_service;
 pub mod run_compile;
 pub mod run_input;
 mod run_output;

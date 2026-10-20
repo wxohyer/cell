@@ -893,3 +893,80 @@ fn ack_cannot_escalate_c3_and_raw_ack_id_is_validated_before_selection() {
         assert!(fake.requests.is_empty());
     }
 }
+
+#[test]
+fn known_close_cleanup_busy_is_terminal_failure_without_auto_close_or_context_refresh() {
+    let context = original_context();
+    let reply = json!({"operation":"original-close","receipt":{"state":"completed","result":{
+        "status":"failed","close_accepted":false,"cleanup_queued":true,
+        "diagnostics":[{"code":"busy","message":"opaque cleanup note"}],
+        "context":context,"retry_safe":false
+    }}});
+    let mut fake = Fake::new(
+        json!({"strict_author_context":true,"checked_request_method":"checked"}),
+        Err(BridgeError::new(
+            "unexpected",
+            "known terminal refusal must not wait or retry",
+        )),
+    );
+    fake.replies.push_back(Ok(reply.clone()));
+    let bytes =
+        serde_json::to_vec(&json!({"expected_context":context,"expected_revision":0})).unwrap();
+    let outcome = run_with_transport(
+        parsed(&["--session", "exact-session", "session", "close"]),
+        &mut bytes.as_slice(),
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(outcome.value, reply);
+    assert_eq!(outcome.value["receipt"]["result"]["close_accepted"], false);
+    assert_eq!(
+        fake.requests,
+        vec![
+            json!({"method":"capabilities"}),
+            json!({"method":"checked","expected_context":context,"request":{"method":"session_close","expected_revision":0}})
+        ]
+    );
+    assert_eq!(fake.sessions_selected, ["exact-session"]);
+    assert!(fake.waits.is_empty());
+    assert!(fake.replies.is_empty());
+}
+
+#[test]
+fn ordinary_author_failed_busy_with_original_operation_stays_undetermined_without_replay() {
+    let context = original_context();
+    let reply = json!({"operation":"original-apply","receipt":{"state":"failed","error":{"code":"busy","message":"opaque author note"}}});
+    let mut fake = Fake::new(
+        json!({"strict_author_context":true,"checked_request_method":"checked"}),
+        Err(BridgeError::new(
+            "unexpected",
+            "failed receipt must not replay or wait",
+        )),
+    );
+    fake.replies.push_back(Ok(reply.clone()));
+    let bytes = serde_json::to_vec(&json!({"expected_context":context})).unwrap();
+    let outcome = run_with_transport(
+        parsed(&[
+            "--session",
+            "exact-session",
+            "command",
+            "apply",
+            "original-plan",
+        ]),
+        &mut bytes.as_slice(),
+        &mut fake,
+    );
+    assert_eq!(outcome.exit_code, 7);
+    assert_eq!(outcome.value, reply);
+    assert_eq!(outcome.value["operation"], "original-apply");
+    assert_eq!(
+        fake.requests,
+        vec![
+            json!({"method":"capabilities"}),
+            json!({"method":"checked","expected_context":context,"request":{"method":"apply","prepared":"original-plan"}})
+        ]
+    );
+    assert_eq!(fake.sessions_selected, ["exact-session"]);
+    assert!(fake.waits.is_empty());
+    assert!(fake.replies.is_empty());
+}

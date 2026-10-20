@@ -99,6 +99,34 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    fn capture_resource_package_source(
+        &self,
+        _project: db::ProjectId,
+        _revision: crate::ProjectRevision,
+        _cursor: Option<crate::ProjectEditCursor>,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ResourcePackageSourceHead> {
+        unsupported_import("capture resource package source")
+    }
+    fn verify_resource_package_source(
+        &self,
+        _source: &crate::ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "verify resource package source",
+            "provider has no exact resource exchange source verifier",
+        ))
+    }
+    /// Original accepted receipt, never a disk-only NotApplied inference. None is unknown.
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepared_session_edit_outcome<'a>(
+        &'a self,
+        _ticket: &'a crate::ProjectPreparedOutcomeTicket,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'a, Option<crate::ProjectSessionEditResult>> {
+        unsupported_import("prepared session edit outcome")
+    }
     /// Presentation capability only; virtual and remote providers have no OS path.
     fn supports_local_paths(&self) -> bool {
         false

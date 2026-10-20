@@ -3568,8 +3568,11 @@ impl EuiApplication for CellEditor {
         if let Some(automation) = &mut self.automation {
             automation.set_accepting_requests(false);
         }
+        self.project_controller
+            .resume_retained_import_observation_for_close();
         self.pump_automation();
         self.project_controller.cancel_runtime_export_for_close();
+        self.project_controller.cancel_package_export_for_close();
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         let engine_drained = self.automation.as_ref().is_none_or(|automation| {
             automation.close_is_drained() && !automation.has_unresolved_project_results()
@@ -5154,6 +5157,10 @@ impl CellEditor {
                 }
                 Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
                 #[cfg(not(target_arch = "wasm32"))]
+                Ok(PackageFileResult::ResourceSelected(selected)) => self
+                    .project_controller
+                    .select_package_export_output(selected),
+                #[cfg(not(target_arch = "wasm32"))]
                 Ok(PackageFileResult::RuntimeSelected(selected)) => self
                     .project_controller
                     .select_runtime_export_output(selected),
@@ -5168,6 +5175,7 @@ impl CellEditor {
                 }),
                 Err(error) => {
                     self.project_controller.cancel_runtime_export_selection();
+                    self.project_controller.cancel_package_export_selection();
                     crate::scene_ui::status(error)
                 }
             };
@@ -5189,11 +5197,31 @@ impl CellEditor {
     }
     fn handoff_ready_exports(&mut self) -> bool {
         let mut changed = false;
-        if !self.package_picker.is_pending()
-            && let Some(bytes) = self.project_controller.take_package_export()
-        {
-            self.package_picker.save(bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(outcome) = self.project_controller.service_package_export_delivery() {
+            self.apply_project_outcome(outcome);
             changed = true;
+        }
+        if !self.package_picker.is_pending() {
+            match self.project_controller.package_export_needs_selection() {
+                Ok(true) => {
+                    changed = true;
+                    self.project_controller.package_export_selection_started();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.package_picker.choose_resource_output();
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(bytes) = self.project_controller.take_package_export_for_browser() {
+                        self.package_picker.save(bytes);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    changed = true;
+                    self.apply_project_outcome(crate::scene_ui::status(format!(
+                        "资源包来源已失效，未交付：{error}"
+                    )));
+                }
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(outcome) = self.project_controller.service_runtime_export_delivery() {

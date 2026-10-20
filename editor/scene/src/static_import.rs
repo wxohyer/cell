@@ -88,6 +88,22 @@ impl StaticGltfImport {
             .await
             .map_err(sink_error)
     }
+    pub(crate) async fn prepare_retained<
+        P: ProjectSessionCommandPort + ?Sized,
+        R: SourceResolver,
+        G: IdGenerator,
+    >(
+        &self,
+        port: &P,
+        root: &[u8],
+        resolver: &mut R,
+        ids: &mut G,
+        destination: ProjectEntryRef,
+    ) -> Result<ProjectPreparedCommand, ImportError> {
+        self.prepare_inner(port, root, resolver, ids, destination)
+            .await
+    }
+
     pub async fn prepare<
         P: ProjectSessionCommandPort + ?Sized,
         R: SourceResolver,

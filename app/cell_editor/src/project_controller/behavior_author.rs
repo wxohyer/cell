@@ -3,15 +3,7 @@ use super::*;
 pub(super) async fn initialize_new_editor_project(
     session: &dyn ProjectSessionPort,
 ) -> Result<(), String> {
-    register_session_adapters(session)?;
-    let catalog = session.current_catalog().map_err(|e| e.to_string())?;
-    if catalog.schema_version != 1 {
-        return Err("新项目不是当前格式基线".into());
-    }
-    if !catalog.assets.is_empty() || !catalog.retired_assets.is_empty() {
-        return Err("新项目初始化收到非空资源目录".into());
-    }
-    Ok(())
+    crate::project_lifecycle_service::initialize_new_editor_project(session).await
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

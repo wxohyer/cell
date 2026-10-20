@@ -14,6 +14,7 @@ cell_id::define_id!(pub struct ProjectCommandId("projectcmd"));
 pub enum ProjectCommand {
     /// One reversible publication for project information and its main entrypoint.
     UpdateProjectSettings {
+        #[serde(deserialize_with = "deserialize_whole_project_settings")]
         settings: db::ProjectSettings,
         expected_manifest: db::BlobId,
     },
@@ -101,6 +102,153 @@ pub enum ProjectCommand {
     DiscardAllSessionEdits,
     ReloadExternalChanges,
     CloseProject,
+}
+
+/// This command replaces the whole settings value. Missing `main` is not an
+/// instruction to clear it; explicit null is. Keep persisted DB defaults and
+/// serialization unchanged, and leave business validation to ProjectSettings.
+fn deserialize_whole_project_settings<'de, D>(
+    deserializer: D,
+) -> Result<db::ProjectSettings, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{Error, MapAccess, Visitor};
+    const FIELDS: &[&str] = &["name", "author", "description", "version", "icon", "main"];
+    struct WholeSettings;
+    impl<'de> Visitor<'de> for WholeSettings {
+        type Value = db::ProjectSettings;
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map containing all six project settings fields")
+        }
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let (mut name, mut author, mut description, mut version, mut icon) =
+                (None, None, None, None, None);
+            let mut main: Option<Option<AssetId>> = None;
+            macro_rules! field {
+                ($value:ident, $key:literal) => {{
+                    if $value.is_some() {
+                        return Err(A::Error::duplicate_field($key));
+                    }
+                    $value = Some(map.next_value()?);
+                }};
+            }
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "name" => field!(name, "name"),
+                    "author" => field!(author, "author"),
+                    "description" => field!(description, "description"),
+                    "version" => field!(version, "version"),
+                    "icon" => field!(icon, "icon"),
+                    "main" => field!(main, "main"),
+                    _ => return Err(A::Error::unknown_field(&key, FIELDS)),
+                }
+            }
+            Ok(db::ProjectSettings {
+                name: name.ok_or_else(|| A::Error::missing_field("name"))?,
+                author: author.ok_or_else(|| A::Error::missing_field("author"))?,
+                description: description.ok_or_else(|| A::Error::missing_field("description"))?,
+                version: version.ok_or_else(|| A::Error::missing_field("version"))?,
+                icon: icon.ok_or_else(|| A::Error::missing_field("icon"))?,
+                main: main.ok_or_else(|| A::Error::missing_field("main"))?,
+            })
+        }
+    }
+    deserializer.deserialize_map(WholeSettings)
+}
+
+#[cfg(test)]
+mod settings_command_codec_tests {
+    use super::*;
+    use serde_json::{Value, json};
+    fn command(settings: Value) -> Value {
+        json!({"command":"update_project_settings", "settings":settings,
+            "expected_manifest":db::BlobId::for_bytes(b"original manifest")})
+    }
+    #[test]
+    fn update_project_settings_strict_whole_command_decode_preserves_serialization_and_db_defaults()
+    {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let main: AssetId = SequenceIdGenerator::new(991_000).generate();
+        for main in [None, Some(main)] {
+            let settings = db::ProjectSettings {
+                name: "Title".into(),
+                author: "Author".into(),
+                description: "Description".into(),
+                version: "1".into(),
+                icon: "book".into(),
+                main,
+            };
+            let original = ProjectCommand::UpdateProjectSettings {
+                settings: settings.clone(),
+                expected_manifest: db::BlobId::for_bytes(b"original manifest"),
+            };
+            let serialized = serde_json::to_string(&original).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ProjectCommand>(&serialized).unwrap(),
+                original
+            );
+            // Command field customization must not change DB serialization order/values.
+            let db_serialized = serde_json::to_string(&settings).unwrap();
+            assert!(serialized.contains(&format!("\"settings\":{db_serialized}")));
+            assert!(db_serialized.starts_with("{\"name\":\"Title\",\"author\":\"Author\",\"description\":\"Description\",\"version\":\"1\",\"icon\":\"book\",\"main\":"));
+        }
+        let settings = json!({"name":"Title","author":"","description":"","version":"","icon":"cube","main":null});
+        for field in ["name", "author", "description", "version", "icon", "main"] {
+            let mut missing = settings.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<ProjectCommand>(command(missing)).is_err(),
+                "missing {field}"
+            );
+            // Exercise duplicates from raw JSON, including duplicate explicit null main.
+            let mut duplicate = serde_json::to_string(&settings).unwrap();
+            duplicate.pop();
+            duplicate.push_str(&format!(
+                ",\"{field}\":{}}}",
+                serde_json::to_string(&settings[field]).unwrap()
+            ));
+            let raw = format!(
+                "{{\"command\":\"update_project_settings\",\"settings\":{duplicate},\"expected_manifest\":\"{}\"}}",
+                db::BlobId::for_bytes(b"original manifest")
+            );
+            assert!(
+                serde_json::from_str::<ProjectCommand>(&raw).is_err(),
+                "duplicate {field}"
+            );
+        }
+        let mut unknown = settings.clone();
+        unknown["unexpected"] = json!(false);
+        assert!(serde_json::from_value::<ProjectCommand>(command(unknown)).is_err());
+        for nonmap in [
+            Value::Null,
+            json!([]),
+            json!(["Title", "", "", "", "cube", null]),
+            json!(true),
+            json!(17),
+            json!("Title"),
+        ] {
+            assert!(serde_json::from_value::<ProjectCommand>(command(nonmap)).is_err());
+        }
+        let mut missing_manifest = command(settings.clone());
+        missing_manifest
+            .as_object_mut()
+            .unwrap()
+            .remove("expected_manifest");
+        assert!(serde_json::from_value::<ProjectCommand>(missing_manifest).is_err());
+        let mut db_missing_main = settings;
+        db_missing_main.as_object_mut().unwrap().remove("main");
+        assert_eq!(
+            serde_json::from_value::<db::ProjectSettings>(db_missing_main)
+                .unwrap()
+                .main,
+            None,
+            "persisted DB defaults are intentionally unchanged"
+        );
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

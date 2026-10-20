@@ -314,6 +314,15 @@ fn supported_operation(operation: &str) -> bool {
             | "project.catalog"
             | "document.query"
             | "capabilities.discover"
+            | "project.settings"
+            | "function_package.catalog"
+            | "resource.import3d.prepare"
+            | "resource.import3d.cancel"
+            | "resource.function_package.prepare"
+            | "resource.function_package.cancel"
+            | "resource.package.prepare"
+            | "resource.package.cancel"
+            | "resource.package.export"
             | "project.entrypoint"
             | "command.prepare.semantic"
             | "command.prepare.extract"
@@ -323,6 +332,7 @@ fn supported_operation(operation: &str) -> bool {
             | "command.prepare.move"
             | "command.prepare.duplicate"
             | "command.prepare.set_entrypoint"
+            | "command.prepare.settings"
             | "command.apply"
             | "project.save_all"
             | "document.save"
@@ -369,7 +379,7 @@ mod tests {
     }
 
     fn fixture() -> (tempfile::TempDir, HeadlessHost, InProcessClient) {
-        let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4b/host-tests");
+        let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/host-tests");
         std::fs::create_dir_all(root).unwrap();
         let temporary = tempfile::Builder::new()
             .prefix("headless-")

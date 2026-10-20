@@ -16,6 +16,8 @@ pub(crate) enum PackageFileResult {
     Published(bool),
     #[cfg(not(target_arch = "wasm32"))]
     RuntimeSelected(Option<crate::publication_delivery::NativeOutput>),
+    #[cfg(not(target_arch = "wasm32"))]
+    ResourceSelected(Option<crate::resource_exchange_delivery::NativeOutput>),
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +204,61 @@ impl ResourcePackagePicker {
             })
             .transpose()
             .map(PackageFileResult::RuntimeSelected);
+        self.0.lock().unwrap().result = Some(result);
+    }
+    /// Native resource export chooses a location only. The original Session-bound
+    /// artifact and final installation stay with the Controller delivery lane.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn choose_resource_output(&self) {
+        if self.is_pending() {
+            return;
+        }
+        self.0.lock().unwrap().pending = true;
+        let choose = || {
+            rfd::FileDialog::new()
+                .set_title("保存资源包（请选择新文件）")
+                .set_file_name("Resources.cellpack")
+                .add_filter("Cell 资源包", &["cellpack"])
+                .save_file()
+        };
+        #[cfg(test)]
+        let path = {
+            let choice = {
+                let mut state = self.0.lock().unwrap();
+                let choice = state.test_save_selection.take();
+                if choice.is_some() {
+                    state.test_save_requests += 1;
+                }
+                choice
+            };
+            choice.unwrap_or_else(choose)
+        };
+        #[cfg(not(test))]
+        let path = choose();
+        let result = path
+            .map(|mut path| {
+                if path.extension().is_none() {
+                    path.set_extension("cellpack");
+                }
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cellpack"))
+                {
+                    return Err("资源包必须保存为 .cellpack 文件".to_owned());
+                }
+                let path = path
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "发布输出路径必须是 UTF-8，不能使用有损路径".to_owned())?;
+                let output = crate::resource_exchange_delivery::NativeOutput {
+                    path,
+                    overwrite: false,
+                };
+                output.validate().map_err(|error| error.to_string())?;
+                Ok(output)
+            })
+            .transpose()
+            .map(PackageFileResult::ResourceSelected);
         self.0.lock().unwrap().result = Some(result);
     }
     fn save_as(&self, bytes: Vec<u8>, kind: ExportKind) {

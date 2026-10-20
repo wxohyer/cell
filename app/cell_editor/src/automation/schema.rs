@@ -49,6 +49,7 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "duplicate_assets",
         "delete_entries",
         "set_entrypoint",
+        "update_project_settings",
         "apply_semantic_action",
         "extract_domain_artifact",
         "commit_working_copy",
@@ -152,7 +153,23 @@ fn defs() -> Map<String, Value> {
     d.insert("SemanticValue".into(),json!({"oneOf":[variant("kind","null",json!({}),&[]),scalar("bool",json!({"type":"boolean"})),scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX})),scalar("number",json!({"type":"number","description":"Finite f64; NaN and infinities are unavailable in JSON."})),scalar("text",json!({"type":"string"})),scalar("list",array(reference("SemanticValue"))),scalar("object",json!({"type":"object","propertyNames":reference("SemanticName"),"additionalProperties":reference("SemanticValue")})),scalar("reference",reference("SemanticRef"))]}));
     d.insert("SemanticActionRequest".into(),object(json!({"request_id":reference("SemanticRequestId"),"target":reference("SemanticRef"),"operation":reference("SemanticName"),"arguments":{"type":"object","propertyNames":reference("SemanticName"),"properties":{"ui.slot":reference("SlotValueStoredSlot")},"additionalProperties":reference("SemanticValue")},"expected_revision":nullable(reference("ProjectRevision")),"dry_run":{"type":"boolean"}}),&["request_id","target","operation","arguments","expected_revision","dry_run"]));
     d.insert("ProjectImportFile".into(),object(json!({"name":{"type":"string"},"bytes":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255},"description":"Encoded request still obeys the bridge 4 MiB limit."}}),&["name","bytes"]));
+    d.insert(
+        "ProjectSettings".into(),
+        object(
+            json!({
+                "name":{"type":"string"},"author":{"type":"string"},
+                "description":{"type":"string"},"version":{"type":"string"},
+                "icon":{"type":"string"},"main":nullable(reference("AssetId"))
+            }),
+            &["name", "author", "description", "version", "icon", "main"],
+        ),
+    );
     let mut commands = vec![
+        command(
+            "update_project_settings",
+            json!({"settings":reference("ProjectSettings"),"expected_manifest":{"type":"string","pattern":"^blob:[0-9a-fA-F]{64}$","description":"Exact manifest_hash from the original formal project.settings result. Complete settings replacement; no implicit save or fresh hash lookup."}}),
+            &["settings", "expected_manifest"],
+        ),
         command(
             "create_folder",
             json!({"parent":reference("ProjectEntryRef"),"name":{"type":"string"}}),
@@ -573,7 +590,8 @@ mod tests {
             .iter()
             .map(|v| v["properties"]["command"]["const"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
+        assert!(names.contains("update_project_settings"));
         assert!(names.contains("extract_domain_artifact"));
         assert_eq!(
             definitions["BridgePreparedCommand"]["oneOf"]
@@ -657,6 +675,17 @@ mod tests {
                 asset,
                 role: "source".into(),
                 bytes: vec![1],
+            },
+            ProjectCommand::UpdateProjectSettings {
+                settings: db::ProjectSettings {
+                    name: "Formal settings".into(),
+                    author: String::new(),
+                    description: String::new(),
+                    version: String::new(),
+                    icon: "cube".into(),
+                    main: Some(asset),
+                },
+                expected_manifest: db::BlobId::for_bytes(b"original manifest"),
             },
             ProjectCommand::SetEntrypoint {
                 role: "main".into(),

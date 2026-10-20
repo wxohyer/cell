@@ -54,12 +54,11 @@ pub fn error_exit_code(error: &BridgeError) -> u8 {
 
 fn code_exit_code(code: &str) -> u8 {
     match code {
-        "invalid_request" | "invalid_arguments" | "invalid_json" | "input_too_large" => {
-            INVALID_INPUT
-        }
+        "invalid_request" | "invalid_arguments" | "invalid_json" | "input_too_large"
+        | "invalid_locator" => INVALID_INPUT,
         "permission_denied" | "read_only" | "authentication_required" | "access_denied" => DENIED,
         "revision_conflict" | "conflict" | "path_conflict" | "lease_busy" | "external_conflict"
-        | "external_change" | "unpublished_state" => CONFLICT,
+        | "external_change" | "unpublished_state" | "already_exists" => CONFLICT,
         "unsupported" | "unavailable_in_stage" => UNSUPPORTED,
         "transport"
         | "storage_unavailable"

@@ -22,6 +22,12 @@ C5a已完成本轮macOS validate/publish、真实GUI Native空闲交付、连接
 同字节对照及受控退出；范围/旧panic与资源候选限制见
 [C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)。不称Canvas文字/Web浏览器/听觉通过，
 代码与记录同批独立提交，隔离snapshot不作验收identity。
+C5a实际提交为e3556a20。
+C5b本轮macOS项目/资源交换接入已验收：九组Native、1065检查/14 canaries、GUI导入/
+保存冷开与Busy修后Author/Saved完整交付均已核；原GUI正常Quit0、82项目文件镜像与
+正式cold PR5/seq0/fullpub补后态。旧两个export与两个status FailedBusy保留，不能写成
+live-after full status查询成功；代码与本轮验收记录纳入同一个独立提交，见[C5b记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
+本次正式树不带入C5c/C6/C7尚未整合的CLI功能或验收结论。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -236,6 +242,107 @@ Native 输出必须为项目外、4096 UTF-8 字节以内的绝对 `.cellapp` �
 来源核验的已知 permission_denied/revision_conflict/recovery_required/cancelled 等 code
 按原 Port→BridgeError 映射进入 delivery error/diagnostics，沿用原退出分类；普通交付 I/O
 使用 publication_delivery_failed。不能用单个“发布失败”抹去已知错误类别或已安装事实。
+
+## 项目生命周期与资源交换（C5b 本轮macOS验收完成）
+
+本节对应新隔离源码的实际接口；已核自动/Native/三类GUI导入保存冷开与剩余新候选connected GUI export实际验证见
+[C5b 记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。不继承 C5a 通过或将
+私有 snapshot 当验收提交。下列输入继续使用同一正式 Request codec、原 operation
+get/wait/ack 与原 opaque plan；CLI 不读源包正文入 JSON，不写项目目录或自建 staging。
+
+| 命令 | 连接 GUI/headless 的输入与含义 |
+| --- | --- |
+| `import3d prepare` | 原 expected_context + path/destination/label/expected_revision，正式 glTF/GLB converter 返回原 prepared/review |
+| `import3d cancel [HANDLE]` | 原 expected_context + prepared，仅取消原未消费准备；不是 Undo |
+| `function-package prepare` | 原 expected_context + path/destination/resource_path/display_name/expected_revision；正规 `.cellfn`，目的 `.cellfunclib`，导入不授执行权限 |
+| `function-package cancel [HANDLE]` | 原 expected_context + prepared，沿原 ImportRun cleanup |
+| `function-package catalog` | 只读 `{project,expected_revision}`，返回正式静态目录/来源，不批准运行 |
+| `package import prepare` | 原 expected_context + path/destination/expected_revision，经 Core `.cellpack` 密封候选图 |
+| `package import apply [HANDLE]` | 原 `command apply` 的同一输入/处理；明确确认一次原计划，不是一键 prepare+apply |
+| `package import cancel [HANDLE]` | 原 expected_context + prepared；handle 不能跨 import 种类/会话使用 |
+| `package export` | body 为 selection/source/expected_revision/expected_context，flags 给 `--output ABS.cellpack [--overwrite]`，source 明确 author/saved |
+| `project settings` | 只读 `{query:{project,expected_revision}}`，原正式 SettingsView 包括 manifest_hash，结果添加原 whole context |
+
+命名 body 不加 method。取消/Apply 的 handle 可由命令参数或 body 的 prepared 给出，不能
+同时出现。raw/batch 则使用原单层 Checked 的正式方法 `import3d_prepare/cancel`、
+`function_package_prepare/cancel`、`resource_package_prepare/cancel/export`；Settings 与
+function catalog 是只读 Request。裸 revision-only import 写现在明确拒绝；原 MCP/tool
+适配也升级完整 context，不留较弱 Native 旁路。
+
+Native destination/selection 使用窄严格 entry decoder：仅 project/id、asset/id 或
+folder/path 的 exact 两字段对象，重复/未知/缺字段和错误形状拒绝；destination 不接受
+asset。export selection 1..2048 项。source 只接受字符串 author/saved，output 只接受
+`{path,overwrite}` 对象；`.cellpack` 与既有 `.cellapp` 分别验证，不能互换扩展绕过。
+源文件须为规范绝对路径，glTF/GLB 沿原外部依赖校验与预算；`.cellfn` 原 1..16 MiB、
+无 symlink 正规 FD reader 保持；`.cellpack` 沿同私有 bounded reader 与 Core 512 MiB
+上限、原 Host aggregate staging/review/receipt 预算，不扩大每类或累计容量。
+
+prepare 不改变作者 cursor/history/Published Head。Apply 只接受同一次密封候选与原 cursor，
+完整 Diff 在接受前经 Core 8 MiB（预留 64 KiB）回执预算检查；不截断成功 Diff。已接受的
+迟到结果仍消费；Unknown 用原 opaque ticket 读取 Core 原完整 edit_receipts，不凭 Published
+Head 猜 NotApplied/取消。Applying/Unknown、清理失败继续保留原 Session/cleanup/reservation；
+显式 ACK 不等于取消、恢复或重放授权。close 先排原未消费准备清理，未解决不释放 writer。
+prepare 失败且未暴露 Apply handle 时，原 run 清理确证后，父 operation 才能返回已知失败
+phase `preparation_failed_cleanup_confirmed`，保完整 original_error/原 context，并允许显式
+ACK；不是 Applied/Accepted，不提供 Diff。cleanup 子 attempt 失败则为已知失败 phase
+`cleanup_failed`/reservation_retained:true（CLI1），该 attempt 可 ACK，父 lease 仍阻 close，
+须显式重试同 run cleanup。Unknown Apply 不适用，原 exact apply operation 继续保留，
+只消费 Core 同 ticket 的完整原 Accepted receipt；清理/ACK 均不得替代未知结果解决。
+若 exact、已授权的本次 close 确实排了原 Prepared 清理，原 operation 是 Completed，内层
+result 为 `status:failed, close_accepted:false, cleanup_queued:true`，diagnostics.code=busy，
+保原 context/retry_safe:false，CLI 退出1。它未接受关闭、不是 Unknown；原清理排空后须
+显式再发一次 close，不能自动重试或刷新 context。普通作者工作 active 的 Busy/Pending
+仍为7。GUI/signal pause 可自动排原准备清理并 drain；未知 import 继续阻止关闭/切换。
+GUI ProjectIntent 在授权后、Provider callback 前拒绝 Unknown；Known Prepared 先原清理
+并 Busy，callback 尚未调用，不允许以换项目清掉原 staging/作者结果。
+
+资源包 export 复用 GUI 的同一 Core 导出与 actual-closure evidence：author 包含已确认
+未保存正文；saved 只改变正文/精确 pins 的读取，selection/path/name/tags 仍来自同次当前
+Catalog，**不是 C5a Saved-main 的历史 metadata 根**。report 只含原 Project/PR/source、
+asset_count/bytes/sha256/creates_execution_approval:false，结果分开 export 与 delivery，
+大包字节与非 wire evidence 不传 IPC。最终安装仍核原 Session/generation/PR/cursor、当前
+实际闭包权限，Busy 保原 candidate；默认 no-clobber、显式 overwrite、已安装后同步失败
+保 delivered/receipt 的合同同既有 Native 文件交付，不创建运行批准。
+
+同不可变Port读的Busy窄修复用原retry_immutable_session_read，最多九次并保原取消、
+project/PR/cursor/asset/pin/role/max_bytes；非Busy立即返回，不重新whole-export/refreeze，
+不重试写入。worker用同一SourceLease预检，poststage/final-install保原candidate策略不变。
+对应memory-first-authoring exact1已通过，旧两个GUI FailedBusy仍保留，新候选实际GUI
+导出尚待，不能把单元回归当实际成功。
+
+独立本地有两个窄例外，均不是原 Checked 写请求的降级路径：
+
+```bash
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5b/qa/New.cell --name New --json project create
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5b/qa/New.cell --write --json project open
+cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5b/qa/Saved.cell --json package export --file /Volumes/App/codex/Cell-editor-cli/c5b/requests/selection.json --output /Volumes/App/codex/Cell-editor-cli/c5b/outputs/export.cellpack
+```
+
+create 经同一 Provider 原 lifecycle Create，返回 closed_terminal、原 command_id 与
+Created/CreatedNeedsOpen/Rejected/Unknown，不伪造 live endpoint；Unknown 不自动重试。
+CreatedNeedsOpen 表示创建已成立，不能改为 Rejected/再建。open 必须 `--write`，就是原
+前台 session serve；用其实际 startup ID 后续连接，headless 始终固定 binding，不 rebind。
+GUI create/open 不给 `--project`，body 是原 ProjectIntent 的 locator/access/
+expected_session_generation，由 GUI lifecycle sequence/generation attach；它在 batch 中
+必须为最后一步，所选 headless 不支持这些 ProjectIntent。
+
+local package export 默认 Saved，经一次惰性 ReadOnly Provider 绑定与同一产品 helper。
+它允许 file/stdin **selection-only** JSON `{"selection":[...]}`，严格 1..2048 typed entries，
+不接受 context/PR/source/output/method 等历史或 Native 字段，也拒绝等待控制；显式 author
+为 Unsupported5。没有新增 Native CurrentSaved Request、writer lease、包解析器或文件 writer。
+其它单次 `--project` 仍不能导入/Apply。`project settings` 的本地 author 视图也来自正式
+Port/manifest_hash；`--source saved` 明确 Unsupported5，不能用当前设置冒充 Saved 投影。
+
+修改设置仍使用原 `command prepare`，不新增另一写入口：从上述读取保留原
+manifest_hash/context/PR，将 `update_project_settings` 的 expected_manifest 设为原 hash，
+settings 给完整 name/author/description/version/icon/main 六字段对象。main 必须出现，
+明确 null 才表示清空；重复/未知/缺失字段、array/map-enum 等错误形状由 Core 字段 codec
+拒绝。业务值与入口资源仍经 Project 正式验证，CLI 不自动查新 hash/context。
+准备/审阅后 `command apply` 接受一次作者事务，Undo/Redo 使用同一历史；随后显式
+`project save-settings` 发布设置，不将 Accepted 或 prepare 当作已保存；目标 GUI 既有
+autosave 策略独立，CLI 不为这条命令隐式 Save。该字段 decoder
+只约束原 Command，既有 DB/Manifest 默认值及 Serialize 顺序/值保持。
+
 
 ## 批处理（C4c）
 

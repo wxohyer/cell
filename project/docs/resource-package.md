@@ -28,6 +28,24 @@ Content 路径；已有资源不覆盖。Session 为所有候选分配新资产�
 包提供的
 依赖不是权威，规范正文会再次经过领域引用、权限、关系和保存校验。
 
+导出使用同一个有界 unique frontier：initial selection、当前/历史引用与 companions
+都在入队前检查唯一资产总数，seen 包括排队和已处理，最多2048，第2049个新ID明确
+BudgetExceeded。重复 Root/重叠 Folder/Asset 不重复入队，相同 selection 不重复扫描；
+取消检查贯穿展开。去重不减少正文、精确 pin、metadata 或逐资产/role 权限核验。
+
+
+## 延迟交付的原闭包证据
+
+`ResourcePackageExport.source` 从同次实际导出结果产生非 wire 的
+`ResourcePackageSourceEvidence`，绑定原 opaque Session/Head/PR/cursor、当前目录 metadata、
+实际内容摘要和最小精确 pin/blob 库存；不保存正文、不编码到包或回执，也不是权限 grant。
+`verify_fresh` 在 staging 后沿原授权读口核原 Head 与内容，`verify_current` 在最终安装
+安全点非阻塞核原 Session、metadata、当前 project.view 与 actual closure asset.view。
+CAS 物理内容可以按 hash/len 去重，逐资产/版本/role 的 metadata/ACL 核验不去重。
+两种 export 都保留同次当前 Catalog selection/path/name/tags；Saved 仍只选择保存内容，
+不可称为历史目录快照。App `.cellpack` 外部交付与 GUI/CLI 当前待验证范围见
+[C5b 记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
+
 ## 密封计划与未保存作者状态
 
 内存作者调用方在准备前捕获原 Session 的完整编辑游标，并保留原 provider、项目身份和

@@ -322,6 +322,7 @@ impl Fixture {
         let principal = PrincipalContext::new(ids.generate());
         let mut catalog = db::ResourceCatalog::new(project, "Accepted sealed import");
         for capability in [
+            "project.view",
             "asset.view",
             "project.resource.import",
             "project.resource.create",
@@ -492,6 +493,126 @@ impl Fixture {
         register(&mut session);
         session
     }
+}
+
+#[test]
+fn sealed_import_original_ticket_returns_full_accepted_receipt_and_disk_only_retirement_stays_unknown()
+ {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (plan, run, _) = f.prepare().await;
+        let ticket = plan.outcome_ticket();
+        let other_preparation = f
+            .session
+            .prepared_outcomes
+            .ticket(f.session.state.catalog.project_id, &plan.request);
+        let mut different_request = plan.request.clone();
+        different_request.label = "different request sharing command ID".into();
+        let different_preparation = f
+            .session
+            .prepared_outcomes
+            .ticket(f.session.state.catalog.project_id, &different_request);
+        let cursor = f.session.edit_cursor();
+        let head = f.storage.head();
+        assert!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &ticket, cursor)
+                .unwrap()
+                .is_none()
+        );
+        let result = f.session.accept_prepared_in_session(plan, cursor).await;
+        accepted(&result);
+        assert_eq!(f.storage.head(), head);
+        let original = f
+            .session
+            .prepared_session_edit_outcome(&f.principal, &ticket, cursor)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            original, result,
+            "complete original Diff, IDs, history and cursor must come from authority"
+        );
+        assert!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &other_preparation, cursor)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &different_preparation, cursor)
+                .unwrap()
+                .is_none()
+        );
+        let stranger = PrincipalContext::new(f.commands.generate());
+        assert_eq!(
+            f.session
+                .prepared_session_edit_outcome(&stranger, &ticket, cursor)
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &ticket, result.to)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !f.session
+                .retire_import_if_not_published(&run, &f.principal, &OperationContext::default())
+                .await
+                .unwrap(),
+            "unchanged disk Head cannot disprove memory acceptance"
+        );
+        assert!(
+            f.session
+                .cancel_import(&run, &f.principal, &OperationContext::default())
+                .await
+                .is_err()
+        );
+        let reopened = f.reopen(ProjectAccessMode::ReadOnly).await;
+        assert!(
+            reopened
+                .prepared_session_edit_outcome(&f.principal, &ticket, cursor)
+                .unwrap()
+                .is_none()
+        );
+        let affected = *f
+            .session
+            .state
+            .catalog
+            .assets
+            .keys()
+            .find(|id| **id != f.other)
+            .unwrap();
+        let deny = PolicyRule::new(
+            f.commands.generate(),
+            SubjectSelector::Principal(f.principal.principal()),
+            "asset.view".parse().unwrap(),
+            db::asset_scope(&f.session.state.catalog, affected).unwrap(),
+            Effect::Deny,
+        );
+        // Inject a policy revocation at the authority boundary without publishing
+        // the pending import; the original receipt must not disclose denied assets.
+        f.session.state.catalog.policies.insert(deny).unwrap();
+        assert_eq!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &ticket, cursor)
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert_eq!(f.storage.head(), head);
+        f.session.edit_receipts.remove(&result.command_id);
+        assert!(
+            f.session
+                .prepared_session_edit_outcome(&f.principal, &ticket, cursor)
+                .unwrap()
+                .is_none(),
+            "expired complete receipt is unknown; unchanged revision cannot reconstruct success or NotApplied"
+        );
+    });
 }
 
 fn register(session: &mut Session) {

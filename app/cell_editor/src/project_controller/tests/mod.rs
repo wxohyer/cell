@@ -620,6 +620,8 @@ fn browser_state_controller(
     register_session_adapters(session.as_ref()).unwrap();
     let project = session.manifest().project_id;
     let mut controller = ProjectController {
+        package_import_cleanup: None,
+        import_unknown: None,
         package_export: None,
         runtime_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
@@ -1232,6 +1234,8 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     .unwrap();
 
     let mut controller = ProjectController {
+        package_import_cleanup: None,
+        import_unknown: None,
         package_export: None,
         runtime_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(

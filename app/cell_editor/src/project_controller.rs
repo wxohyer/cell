@@ -128,7 +128,9 @@ struct ProjectAccessPresentation {
 }
 
 pub struct ProjectController {
-    package_export: Option<Vec<u8>>,
+    package_export: Option<resource_packages::PackageExport>,
+    package_import_cleanup: Option<resource_packages::PackageImportCleanup>,
+    import_unknown: Option<resource_packages::UnknownImport>,
     runtime_export: Option<run_release_export::RuntimeExport>,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
@@ -398,7 +400,23 @@ enum ProjectTaskEvent {
         sequence: u64,
         event: Box<ProjectTaskEvent>,
     },
-    PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
+    PackageExported {
+        project: ProjectId,
+        session: ProjectSessionHandle,
+        generation: u64,
+        result: Result<
+            crate::resource_exchange_service::ResourceExchangeCandidate,
+            ProjectSessionPortError,
+        >,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    PackageExportStaged {
+        candidate: Arc<crate::resource_exchange_service::ResourceExchangeCandidate>,
+        result: Result<
+            crate::resource_exchange_delivery::StagedFile,
+            crate::resource_exchange_delivery::DeliveryError,
+        >,
+    },
     SavedRunExported {
         project: ProjectId,
         session: cell_project::ProjectSessionHandle,
@@ -412,6 +430,27 @@ enum ProjectTaskEvent {
             crate::publication_delivery::StagedFile,
             crate::publication_delivery::DeliveryError,
         >,
+    },
+    ImportUnknownRequired {
+        unknown: resource_packages::UnknownImport,
+        error: ProjectSessionPortError,
+    },
+    #[cfg(feature = "memory-authoring-test")]
+    ImportUnknownObserved {
+        session: ProjectSessionHandle,
+        command: cell_project::ProjectCommandId,
+        result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
+    },
+    PackageImportCleanupRequired {
+        session: ProjectSessionHandle,
+        cleanup: Arc<resource_packages::OriginalImportCleanup>,
+        context: OperationContext,
+        error: ProjectSessionPortError,
+    },
+    PackageImportCleanupCompleted {
+        session: ProjectSessionHandle,
+        cleanup: Arc<resource_packages::OriginalImportCleanup>,
+        result: Result<(), ProjectSessionPortError>,
     },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
@@ -577,6 +616,8 @@ impl ProjectController {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
                 package_export: None,
+                package_import_cleanup: None,
+                import_unknown: None,
                 runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
@@ -644,6 +685,8 @@ impl ProjectController {
         {
             let mut controller = Self {
                 package_export: None,
+                package_import_cleanup: None,
+                import_unknown: None,
                 runtime_export: None,
                 resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                     editor_resources::resource_cache::ResourceCacheLimits {
@@ -989,7 +1032,11 @@ impl ProjectController {
         if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
             return true;
         }
-        self.external_command_pending || self.recovery_pending || self.local_pending_operation()
+        self.external_command_pending
+            || self.recovery_pending
+            || self.package_import_cleanup.is_some()
+            || self.import_unknown.is_some()
+            || self.local_pending_operation()
     }
 
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
@@ -1007,6 +1054,8 @@ impl ProjectController {
             return true;
         }
         self.recovery_pending
+            || self.package_import_cleanup.is_some()
+            || self.import_unknown.is_some()
             || self.author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
@@ -1040,7 +1089,16 @@ impl ProjectController {
         #[cfg(not(feature = "memory-authoring-test"))]
         let activation_retry = false;
         self.tasks.is_pending()
+            || self
+                .import_unknown
+                .as_ref()
+                .is_some_and(|unknown| unknown.has_work())
             || self.runtime_export_work_pending()
+            || self.package_export.is_some()
+            || self
+                .package_import_cleanup
+                .as_ref()
+                .is_some_and(|cleanup| cleanup.has_work())
             || activation_retry
             || self.session_save_pending()
             || self.material_author_read_requested()
@@ -1907,67 +1965,103 @@ impl ProjectController {
             };
             return self.dispatch_task(
                 move || async move {
-                    let result = async {
-                        let prepared = scene_editor::prepare_gltf_source_auto_into(
-                            session.as_ref(),
-                            project,
-                            revision,
-                            &bytes,
-                            &source_name,
-                            &mut dependencies,
-                            &mut cell_id::SystemIdGenerator,
-                            context,
-                            destination,
-                            if cfg!(target_arch = "wasm32") {
-                                scene_editor::GltfImportProfile::Standard
-                            } else {
-                                scene_editor::GltfImportProfile::Extended
-                            },
-                        )
-                        .await?;
-                        let (plan, cleanup, prefab) = prepared.into_parts();
-                        // Transport errors are unknown outcomes: do not cancel or replay.
-                        let accepted = session.accept_prepared_session_edit(plan, cursor).await?;
-                        if accepted.status
-                            != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                        {
-                            let cause = scene_editor::GltfImportError::Session(
-                                ProjectSessionPortError::new(
-                                    if accepted.status
-                                        == cell_project::ProjectSessionEditStatus::Conflict
-                                    {
-                                        ProjectSessionErrorCode::RevisionConflict
-                                    } else {
-                                        ProjectSessionErrorCode::InvalidRequest
-                                    },
-                                    "accept glTF import",
-                                    accepted
-                                        .diagnostics
-                                        .first()
-                                        .map(|d| d.message.clone())
-                                        .unwrap_or_else(|| {
-                                            format!(
-                                                "import was not accepted: {:?}",
-                                                accepted.status
-                                            )
-                                        }),
-                                ),
-                            );
-                            return Err(match cleanup.cancel(session.as_ref()).await {
-                                Ok(()) => cause,
-                                Err(cleanup) => scene_editor::GltfImportError::Cleanup {
-                                    error: Box::new(cause),
-                                    cleanup,
+                    let prepared = match scene_editor::prepare_gltf_source_auto_into_retained(
+                        session.as_ref(),
+                        project,
+                        revision,
+                        &bytes,
+                        &source_name,
+                        &mut dependencies,
+                        &mut cell_id::SystemIdGenerator,
+                        context.clone(),
+                        destination,
+                        if cfg!(target_arch = "wasm32") {
+                            scene_editor::GltfImportProfile::Standard
+                        } else {
+                            scene_editor::GltfImportProfile::Extended
+                        },
+                    )
+                    .await
+                    {
+                        Ok(prepared) => prepared,
+                        Err(failure) => {
+                            return match failure.cleanup {
+                                Some(cleanup) => ProjectTaskEvent::PackageImportCleanupRequired {
+                                    session,
+                                    cleanup: Arc::new(
+                                        resource_packages::OriginalImportCleanup::Gltf(cleanup),
+                                    ),
+                                    context,
+                                    error: ProjectSessionPortError::new(
+                                        ProjectSessionErrorCode::StorageUnavailable,
+                                        "prepare glTF import",
+                                        failure.error.to_string(),
+                                    ),
                                 },
-                            });
+                                None => ProjectTaskEvent::SceneSessionImportCompleted {
+                                    project,
+                                    session,
+                                    result: Err(failure.error),
+                                },
+                            };
                         }
-                        Ok((prefab, accepted))
+                    };
+                    let (plan, cleanup, prefab) = prepared.into_parts();
+                    let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Gltf(cleanup));
+                    let ticket = match plan.outcome_ticket() {
+                        Ok(ticket) => ticket,
+                        Err(error) => {
+                            return ProjectTaskEvent::PackageImportCleanupRequired {
+                                session,
+                                cleanup,
+                                context,
+                                error,
+                            };
+                        }
+                    };
+                    let accepted = match session.accept_prepared_session_edit(plan, cursor).await {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            return resource_packages::unknown_import_event(
+                                session,
+                                cleanup,
+                                ticket,
+                                Some(cursor),
+                                "导入glTF",
+                                Some(prefab),
+                                error,
+                            );
+                        }
+                    };
+                    if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                    {
+                        let error = ProjectSessionPortError::new(
+                            if accepted.status == cell_project::ProjectSessionEditStatus::Conflict {
+                                ProjectSessionErrorCode::RevisionConflict
+                            } else {
+                                ProjectSessionErrorCode::InvalidRequest
+                            },
+                            "accept glTF import",
+                            format!("import was not accepted: {:?}", accepted.status),
+                        );
+                        return match cleanup.cancel(session.as_ref(), context.clone()).await {
+                            Ok(()) => ProjectTaskEvent::SceneSessionImportCompleted {
+                                project,
+                                session,
+                                result: Err(scene_editor::GltfImportError::Session(error)),
+                            },
+                            Err(cleanup_error) => ProjectTaskEvent::PackageImportCleanupRequired {
+                                session,
+                                cleanup,
+                                context,
+                                error: cleanup_error,
+                            },
+                        };
                     }
-                    .await;
                     ProjectTaskEvent::SceneSessionImportCompleted {
                         project,
                         session,
-                        result,
+                        result: Ok((prefab, accepted)),
                     }
                 },
                 "正在导入 glTF 到项目会话…".into(),
@@ -1975,7 +2069,7 @@ impl ProjectController {
         }
         let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_gltf_source_auto_into(
+                let prepared = match scene_editor::prepare_gltf_source_auto_into_retained(
                     session.as_ref(),
                     project,
                     revision,
@@ -1983,7 +2077,7 @@ impl ProjectController {
                     &source_name,
                     &mut dependencies,
                     &mut cell_id::SystemIdGenerator,
-                    context,
+                    context.clone(),
                     destination,
                     if cfg!(target_arch = "wasm32") {
                         scene_editor::GltfImportProfile::Standard
@@ -1991,8 +2085,77 @@ impl ProjectController {
                         scene_editor::GltfImportProfile::Extended
                     },
                 )
-                .await;
-                ProjectTaskEvent::SceneImportCompleted { project, result }
+                .await
+                {
+                    Ok(prepared) => prepared,
+                    Err(failure) => {
+                        return match failure.cleanup {
+                            Some(cleanup) => ProjectTaskEvent::PackageImportCleanupRequired {
+                                session,
+                                cleanup: Arc::new(resource_packages::OriginalImportCleanup::Gltf(
+                                    cleanup,
+                                )),
+                                context,
+                                error: ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::StorageUnavailable,
+                                    "prepare glTF import",
+                                    failure.error.to_string(),
+                                ),
+                            },
+                            None => ProjectTaskEvent::SceneImportCompleted {
+                                project,
+                                result: Err(failure.error),
+                            },
+                        };
+                    }
+                };
+                let (plan, cleanup, prefab) = prepared.into_parts();
+                let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Gltf(cleanup));
+                let ticket = match plan.outcome_ticket() {
+                    Ok(ticket) => ticket,
+                    Err(error) => {
+                        return ProjectTaskEvent::PackageImportCleanupRequired {
+                            session,
+                            cleanup,
+                            context,
+                            error,
+                        };
+                    }
+                };
+                let applied = match session.apply_prepared(plan).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return resource_packages::unknown_import_event(
+                            session,
+                            cleanup,
+                            ticket,
+                            None,
+                            "导入glTF",
+                            Some(prefab),
+                            error,
+                        );
+                    }
+                };
+                if applied.status != ProjectCommandStatus::Applied {
+                    return match cleanup.cancel(session.as_ref(), context.clone()).await {
+                        Ok(()) => ProjectTaskEvent::SceneImportCompleted {
+                            project,
+                            result: Err(scene_editor::GltfImportError::NotApplied(Box::new(
+                                applied,
+                            ))),
+                        },
+                        Err(error) => ProjectTaskEvent::PackageImportCleanupRequired {
+                            session,
+                            cleanup,
+                            context,
+                            error,
+                        },
+                    };
+                }
+                ProjectTaskEvent::SceneImportCompleted {
+                    project,
+                    result: Ok(scene_editor::ImportedScenePrefab { prefab, applied }),
+                }
             },
             "正在导入 glTF…".into(),
         );
@@ -2003,6 +2166,9 @@ impl ProjectController {
     }
 
     pub fn scene_cancel_import(&mut self) -> ProjectControllerOutcome {
+        if self.import_unknown.is_some() {
+            return outcome("原导入应用结果尚未确认，保留原票据；不能按取消清理或重新应用");
+        }
         if let Some(token) = &self.scene_import_cancel {
             token.cancel();
             outcome("已请求取消导入，正在等待结果与清理…")
@@ -2802,34 +2968,24 @@ impl ProjectController {
             };
             self.dispatch_task(
                 move || async move {
-                    match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
-                        .execute(cell_project::ProjectLifecycleRequest::create(
-                            ProjectCreateRequest {
-                                name,
-                                locator: Some(ProjectLocator::DesktopPath(root)),
-                            },
-                        ))
-                        .await
-                        .into_session()
+                    match crate::project_lifecycle_service::execute_create(
+                        provider.as_ref(),
+                        cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
+                            name,
+                            locator: Some(ProjectLocator::DesktopPath(root)),
+                        }),
+                    )
+                    .await
+                    .into_session()
                     {
-                        Ok(session) => {
-                            if let Err(error) =
-                                behavior_author::initialize_new_editor_project(session.as_ref())
-                                    .await
-                            {
-                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
-                                    error,
-                                ));
-                            }
-                            ProjectTaskEvent::ProjectOpened {
-                                label: format!("创建项目 · {}", session.manifest().name),
-                                session,
-                                projects: Vec::new(),
-                                browser_state: None,
-                                scene_tool_state: None,
-                                scene_tool_warning: None,
-                            }
-                        }
+                        Ok(session) => ProjectTaskEvent::ProjectOpened {
+                            label: format!("创建项目 · {}", session.manifest().name),
+                            session,
+                            projects: Vec::new(),
+                            browser_state: None,
+                            scene_tool_state: None,
+                            scene_tool_warning: None,
+                        },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
                 },
@@ -3968,16 +4124,36 @@ impl ProjectController {
                 publication,
                 result,
             } => self.accept_runtime_export_stage(publication, result),
-            ProjectTaskEvent::PackageExported(result) => match result {
-                Ok(export) => {
-                    self.package_export = Some(export.bytes);
-                    outcome(format!(
-                        "已打包 {} 项资源及依赖，请选择项目外的保存位置",
-                        export.asset_count
-                    ))
-                }
-                Err(error) => scene_port_outcome(error),
-            },
+            ProjectTaskEvent::PackageExported {
+                project,
+                session,
+                generation,
+                result,
+            } => self.accept_package_export(project, session, generation, result),
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::PackageExportStaged { candidate, result } => {
+                self.accept_package_export_stage(candidate, result)
+            }
+            ProjectTaskEvent::ImportUnknownRequired { unknown, error } => {
+                self.retain_import_unknown(unknown, error)
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            ProjectTaskEvent::ImportUnknownObserved {
+                session,
+                command,
+                result,
+            } => self.accept_import_unknown_observation(session, command, result),
+            ProjectTaskEvent::PackageImportCleanupRequired {
+                session,
+                cleanup,
+                context,
+                error,
+            } => self.retain_package_import_cleanup(session, cleanup, context, error),
+            ProjectTaskEvent::PackageImportCleanupCompleted {
+                session,
+                cleanup,
+                result,
+            } => self.accept_package_import_cleanup(session, cleanup, result),
             ProjectTaskEvent::PackageImportCompleted { result } => match result {
                 Ok(result) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                     result,
@@ -4697,6 +4873,13 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        if let Some(outcome) = self.service_package_import_cleanup() {
+            return Some(outcome);
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(outcome) = self.service_import_unknown_observation() {
+            return Some(outcome);
+        }
         if let Some(outcome) = self.poll_recent_projects() {
             return Some(outcome);
         }
@@ -5009,23 +5192,18 @@ impl ProjectController {
         let pending_status = format!("正在创建 Web 项目“{}”…", name.trim());
         self.dispatch_task(
             move || async move {
-                let event = match provider
-                    .create_project(ProjectCreateRequest {
+                let event = match crate::project_lifecycle_service::execute_create(
+                    provider.as_ref(),
+                    cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
                         name,
                         locator: None,
-                    })
-                    .await
+                    }),
+                )
+                .await
+                .into_session()
                 {
                     Ok(session) => match provider.list_projects().await {
                         Ok(projects) => {
-                            if let Err(error) =
-                                behavior_author::initialize_new_editor_project(session.as_ref())
-                                    .await
-                            {
-                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
-                                    error,
-                                ));
-                            }
                             let label = format!("创建项目 · {}", session.manifest().name);
                             ProjectTaskEvent::ProjectOpened {
                                 label,

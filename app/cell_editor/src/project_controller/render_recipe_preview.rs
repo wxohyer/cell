@@ -801,7 +801,7 @@ mod controlled_busy_tests {
                 while !worker_release.load(Ordering::Acquire) {
                     std::thread::yield_now();
                 }
-                ProjectTaskEvent::PackageExported(Err(ProjectSessionPortError::new(
+                ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
                     ProjectSessionErrorCode::Unsupported,
                     "controlled root completion",
                     "no author write",

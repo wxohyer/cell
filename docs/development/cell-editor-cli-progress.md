@@ -16,7 +16,11 @@ C5a在独立隔离source已完成本轮macOS Saved-main发布交付范围：原�
 App真实GUI空闲交付/连接Checked/LocalSaved同字节与受控退出均已核，见
 [C5a记录](cell-editor-cli-c5a-evidence.md)。旧失败/计数/未知exit保留，Canvas文字/Web/听觉
 不计通过；代码与记录同批独立提交，实际身份见Git。C4c已提交f75fe4ba，私有snapshot
-非验收commit；C5b/C6仍独立进行，后续范围不在此提前标完成。
+非验收commit；后续范围独立整合，不由前序结果提前标完成。
+C5a实际提交为e3556a20。
+C5b生命周期/Settings与glTF、函数包、资源包接入已有九组Native、完整版本证明和
+GUI导入保存冷开证据；Busy修后完整两来源交付、原GUI退出0、82项目文件镜像及正式冷开后态已核，本轮macOS范围验收完成，旧FailedBusy/live读取限制保留，代码与本轮验收记录纳入同一个独立提交，见[C5b记录](cell-editor-cli-c5b-evidence.md)。
+本正式树尚未整合C5c/C6/C7实现，不借独立准备结果提前宣布完成。
 
 本轮起点为分支 `codex/cell-editor-cli-c1`、HEAD
 `1b8795070bdf881076a7d85a5a5ebf85ba46d056`。开始时保留已有 V2 plan、重审记录和导航改动。
@@ -179,7 +183,8 @@ SHA-256 为 `fb49fc7ee9849489c6aaf3972325d8c9d1fb8b8c2d52546aa2cf3d3767752967`�
 - C4a 已完成：长期可写 Session、统一 Command、保存与 Undo/Redo；实施/验收见 [C4a 记录](cell-editor-cli-c4a-evidence.md)。
 - C4b 已完成本轮范围：完整关闭/恢复与失败结果，见 [C4b 记录](cell-editor-cli-c4b-evidence.md)；C4c已完成本轮batch/三域作者等价、五图Inspector重开与受控正常退出，见 [C4c记录](cell-editor-cli-c4c-evidence.md)。
 - C5a：本轮macOS Saved来源/GUI空闲与Connected/LocalSaved交付验收完成，旧失败及Canvas/Web/听觉限制见 [C5a记录](cell-editor-cli-c5a-evidence.md)；代码与记录独立提交，C5b/C6不因此完成。
-- C5b/C5c：资源导入/交换与Recipe按各自阶段继续，未在本C5a交付范围验收完成。
+- C5b：本轮macOS范围验收完成；九组Native/1065检查/14 canaries、GUI三类导入保存冷开、Busy修后两来源交付与原GUI Quit0/82项目文件/正式cold补后态已核，旧失败和live读取限制保留；代码与本轮验收记录纳入同一个独立提交。
+- C5c：Recipe仍按独立阶段整合，本正式树尚未带入该新增CLI实现。
 - C6：后续接入已有Run控制、作者冻结到Player的来源/授权与机器观察，本正式树尚未完成该阶段。
 - C7：CLI安装/平台与首版完整验收仍待完成。
 

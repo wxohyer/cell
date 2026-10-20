@@ -22,6 +22,11 @@ Host、builtin catalog、实际builtin检查和目标函数profile支持由组�
 [阶段计划](../docs/development/cell-player-refactor-plan.md)。本包的构建、测试与Native/Web实际
 运行由专用测试 Agent 统一验证；文档不将尚未执行的门禁记为通过。
 
+C5b 的 `.cellpack` 资源交换继续由 Project 原 export/prepare/sealed-import 拥有；App
+只复用同一次 Core closure evidence 与严格外部文件交付，不把资源交换改称运行发行或执行
+授权。两种 Saved metadata 合同的差异与本阶段未验收范围见
+[C5b 记录](../docs/development/cell-editor-cli-c5b-evidence.md)。
+
 ## 运行发行构建
 
 `build::publish_saved_main` 从最后保存入口调用唯一冻结器/编译器，输出真正 `.cellapp`：

@@ -1,5 +1,5 @@
 //! Bounded Native function-package source preparation and explicit local permission intents.
-use super::import_engine::{ImportCleanup, ImportStatus};
+use super::import_engine::{ImportCleanup, ImportPreparationFailure, ImportStatus};
 use super::*;
 use crate::function_package_execution::{
     FunctionPackageExecutionIntent, verify_function_package_execution,
@@ -84,6 +84,7 @@ impl Automation {
         self.in_flight = true;
         self.mutating = mutating;
     }
+    #[cfg(test)]
     pub(super) fn start_function_import(
         &mut self,
         path: String,
@@ -94,13 +95,43 @@ impl Automation {
         id: String,
         ctx: &HostContext<'_>,
     ) -> Reply {
+        let source = self.function_request_source(PREPARE, &id, ctx, None, revision)?;
+        self.start_function_import_with_source(
+            path,
+            destination,
+            resource_path,
+            display_name,
+            revision,
+            id,
+            ctx,
+            source,
+        )
+    }
+    pub(super) fn start_function_import_with_source(
+        &mut self,
+        path: String,
+        destination: ProjectEntryRef,
+        resource_path: db::AssetPath,
+        display_name: String,
+        revision: ProjectRevision,
+        id: String,
+        ctx: &HostContext<'_>,
+        source: SourceLease,
+    ) -> Reply {
         super::super::import_protocol::validate_function_source(
             &path,
             &destination,
             &resource_path,
             &display_name,
         )?;
-        let source = self.function_request_source(PREPARE, &id, ctx, None, revision)?;
+        let current = self.function_request_source(PREPARE, &id, ctx, None, revision)?;
+        source.check(ctx)?;
+        if current.context(&self.instance().instance) != source.context(&self.instance().instance) {
+            return Err(BridgeError::new(
+                "revision_conflict",
+                "function preparation differs from original checked source",
+            ));
+        }
         if matches!(&destination, ProjectEntryRef::Project { id } if *id != source.project) {
             return Err(BridgeError::new(
                 "invalid_target",
@@ -121,6 +152,9 @@ impl Automation {
             id.clone(),
             ImportLease {
                 operation: PREPARE,
+                failed_preparation: false,
+                apply_operation: None,
+                source: source.clone(),
                 session: source.session.clone(),
                 generation: source.generation,
                 cleanup: None,
@@ -135,7 +169,7 @@ impl Automation {
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let bytes = super::function_package_source::read_native(&path)?;
-                pollster::block_on(blueprint_editor::prepare_function_package_import(
+                pollster::block_on(blueprint_editor::prepare_function_package_import_retained(
                     source.session.as_ref(),
                     &bytes,
                     destination,
@@ -144,13 +178,17 @@ impl Automation {
                     revision,
                     OperationContext::default(),
                 ))
-                .map_err(BridgeError::from)
+                .map_err(|failure| ImportPreparationFailure {
+                    error: BridgeError::from(failure.error),
+                    cleanup: failure.run.map(ImportCleanup::FunctionPackage),
+                })
             }))
             .unwrap_or_else(|_| {
                 Err(BridgeError::new(
                     "unknown",
                     "function import worker panicked; staging reservation retained",
-                ))
+                )
+                .into())
             });
             let _ = tx.send(Completion {
                 id: operation_id,
@@ -169,7 +207,7 @@ impl Automation {
         &mut self,
         id: &str,
         source: SourceLease,
-        result: Result<blueprint_editor::FunctionPackageImportCandidate, BridgeError>,
+        result: Result<blueprint_editor::FunctionPackageImportCandidate, ImportPreparationFailure>,
         ctx: &HostContext<'_>,
     ) -> OperationState {
         let Some(mut lease) = self.imports.remove(id) else {
@@ -179,8 +217,14 @@ impl Automation {
         };
         let candidate = match result {
             Ok(candidate) => candidate,
-            Err(error) => {
-                if is_uncertain_code(&error.code) {
+            Err(failure) => {
+                let error = failure.error;
+                if let Some(cleanup) = failure.cleanup {
+                    lease.cleanup = Some(cleanup);
+                    lease.failed_preparation = true;
+                    lease.status = ImportStatus::CleanupFailed;
+                    self.imports.insert(id.into(), lease);
+                } else if is_uncertain_code(&error.code) {
                     lease.status = ImportStatus::Unknown;
                     self.imports.insert(id.into(), lease);
                 }
@@ -251,7 +295,7 @@ impl Automation {
                         generation: source.generation,
                         bytes,
                         operation: PREPARE.into(),
-                        source,
+                        source: source.clone(),
                         plan,
                         created: Instant::now(),
                     },
@@ -260,7 +304,7 @@ impl Automation {
                 lease.created = Instant::now();
                 self.imports.insert(handle.clone(), lease);
                 OperationState::Completed {
-                    result: json!({"prepared":handle,"review":review,"expires_in_seconds":300,"execution_granted":false}),
+                    result: json!({"prepared":handle,"review":review,"context":source.context(&self.instance().instance),"expires_in_seconds":300,"execution_granted":false}),
                 }
             }
         }
@@ -457,6 +501,219 @@ mod tests {
             state => panic!("{state:?}"),
         }
     }
+    struct FailedPreparationCleanup {
+        inner: ProjectSessionHandle,
+        failed_cancels: std::sync::atomic::AtomicUsize,
+    }
+    impl cell_project::ProjectSessionQueryPort for FailedPreparationCleanup {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.inner.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<cell_project::ProjectExplorerSnapshot, cell_project::ProjectSessionPortError>
+        {
+            self.inner.current_explorer_snapshot()
+        }
+        fn current_catalog(
+            &self,
+        ) -> Result<db::ResourceCatalog, cell_project::ProjectSessionPortError> {
+            self.inner.current_catalog()
+        }
+        fn history_state(
+            &self,
+        ) -> Result<cell_project::ProjectHistoryState, cell_project::ProjectSessionPortError>
+        {
+            self.inner.history_state()
+        }
+        fn author_cursor(
+            &self,
+        ) -> Result<Option<cell_project::ProjectEditCursor>, cell_project::ProjectSessionPortError>
+        {
+            self.inner.author_cursor()
+        }
+    }
+    impl cell_project::ProjectSessionAdapterPort for FailedPreparationCleanup {
+        fn register_domain_adapter(
+            &self,
+            adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+        ) -> Result<(), cell_project::ProjectSessionPortError> {
+            self.inner.register_domain_adapter(adapter)
+        }
+        fn registered_domain_adapter_count(
+            &self,
+        ) -> Result<usize, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_adapter_count()
+        }
+        fn registered_domain_names(
+            &self,
+        ) -> Result<Vec<String>, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_names()
+        }
+    }
+    impl cell_project::ProjectSessionCommandPort for FailedPreparationCleanup {
+        fn execute_command(
+            &self,
+            command: cell_project::ProjectCommand,
+            label: String,
+        ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectCommandResult> {
+            self.inner.execute_command(command, label)
+        }
+        fn begin_import(
+            &self,
+            budget: cell_project::ImportBudget,
+            revision: ProjectRevision,
+            context: OperationContext,
+        ) -> cell_project::ProjectSessionFuture<'_, cell_project::ImportRun> {
+            self.inner.begin_import(budget, revision, context)
+        }
+        fn stage_import_blob<'a>(
+            &'a self,
+            _run: &'a cell_project::ImportRun,
+            _bytes: &'a [u8],
+            _context: OperationContext,
+        ) -> cell_project::ProjectSessionFuture<'a, cell_project::StagedBlob> {
+            Box::pin(async {
+                Err(cell_project::ProjectSessionPortError::new(
+                    cell_project::ProjectSessionErrorCode::PermissionDenied,
+                    "named stage fault",
+                    "stage rejected before any Apply",
+                ))
+            })
+        }
+        fn cancel_import<'a>(
+            &'a self,
+            run: &'a cell_project::ImportRun,
+            context: OperationContext,
+        ) -> cell_project::ProjectSessionFuture<'a, ()> {
+            Box::pin(async move {
+                if self
+                    .failed_cancels
+                    .fetch_update(
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                        |left| left.checked_sub(1),
+                    )
+                    .is_ok()
+                {
+                    return Err(cell_project::ProjectSessionPortError::new(
+                        cell_project::ProjectSessionErrorCode::StorageUnavailable,
+                        "named cleanup fault",
+                        "cleanup completion not observed",
+                    ));
+                }
+                self.inner.cancel_import(run, context).await
+            })
+        }
+    }
+    impl cell_project::ProjectSessionExternalPort for FailedPreparationCleanup {
+        fn reload_external_changes(&self) -> cell_project::ProjectSessionFuture<'_, ()> {
+            self.inner.reload_external_changes()
+        }
+    }
+    #[test]
+    fn failed_cleanup_attempt_can_ack_while_original_run_blocks_close_then_retry_settles_parent() {
+        let (_temp, inner, mut app, path) = fixture();
+        let before = (
+            inner.current_catalog().unwrap(),
+            inner.author_cursor().unwrap(),
+            inner.history_state().unwrap(),
+        );
+        let session: ProjectSessionHandle = Arc::new(FailedPreparationCleanup {
+            inner: inner.clone(),
+            failed_cancels: std::sync::atomic::AtomicUsize::new(2),
+        });
+        let parent = uuid::Uuid::new_v4().to_string();
+        app.start_function_import(
+            path,
+            ProjectEntryRef::Project {
+                id: session.manifest().project_id,
+            },
+            db::AssetPath::new("Retained.cellfunclib").unwrap(),
+            "Retained".into(),
+            revision(&session),
+            parent.clone(),
+            &ctx(&session),
+        )
+        .unwrap();
+        drain(&mut app, &session, &mut |_| panic!("no GUI"));
+        let original_error = match &app.receipts[&parent].state {
+            OperationState::Failed { error } => error.clone(),
+            state => panic!("{state:?}"),
+        };
+        assert!(app.imports[&parent].failed_preparation);
+        assert!(app.acknowledge(&parent, 0).is_err());
+        let run = match app.imports[&parent].cleanup.as_ref().unwrap() {
+            ImportCleanup::FunctionPackage(run) => run.id(),
+            _ => panic!("exact function run"),
+        };
+        let first = uuid::Uuid::new_v4().to_string();
+        app.cancel_import_for_operation(
+            parent.clone(),
+            first.clone(),
+            &ctx(&session),
+            "resource.function_package.cancel",
+            PREPARE,
+        )
+        .unwrap();
+        drain(&mut app, &session, &mut |_| panic!("no GUI"));
+        let OperationState::Completed { result } = &app.receipts[&first].state else {
+            panic!("known cleanup attempt failure")
+        };
+        assert_eq!(result["status"], "failed");
+        assert_eq!(result["phase"], "cleanup_failed");
+        assert_eq!(result["reservation_retained"], true);
+        assert_eq!(result["original_error"]["code"], "storage_unavailable");
+        assert_eq!(
+            result["original_error"]["message"],
+            "cleanup completion not observed"
+        );
+        app.acknowledge(&first, 0).unwrap();
+        assert!(app.has_unresolved_project_results());
+        assert!(matches!(
+            app.imports[&parent].status,
+            ImportStatus::CleanupFailed
+        ));
+        assert!(
+            matches!(app.imports[&parent].cleanup.as_ref(),Some(ImportCleanup::FunctionPackage(retained)) if retained.id()==run)
+        );
+        assert!(app.acknowledge(&parent, 0).is_err());
+        let second = uuid::Uuid::new_v4().to_string();
+        app.cancel_import_for_operation(
+            parent.clone(),
+            second.clone(),
+            &ctx(&session),
+            "resource.function_package.cancel",
+            PREPARE,
+        )
+        .unwrap();
+        drain(&mut app, &session, &mut |_| panic!("no GUI"));
+        let OperationState::Completed { result } = &app.receipts[&parent].state else {
+            panic!("original preparation must settle known failure")
+        };
+        assert_eq!(result["phase"], "preparation_failed_cleanup_confirmed");
+        assert_eq!(result["status"], "failed");
+        assert_eq!(result["cleanup_confirmed"], true);
+        assert_eq!(
+            result["original_error"],
+            serde_json::to_value(original_error).unwrap()
+        );
+        assert!(result.get("changes").is_none() && result.get("diff").is_none());
+        assert!(app.imports.is_empty() && !app.has_unresolved_project_results());
+        app.acknowledge(&parent, 0).unwrap();
+        assert!(matches!(
+            app.receipts[&second].state,
+            OperationState::Completed { .. }
+        ));
+        assert_eq!(
+            (
+                inner.current_catalog().unwrap(),
+                inner.author_cursor().unwrap(),
+                inner.history_state().unwrap()
+            ),
+            before
+        );
+    }
     #[test]
     fn function_import_prepare_permission_and_cancel_preserve_author_state() {
         let (_temp, session, mut app, path) = fixture();
@@ -625,6 +882,18 @@ mod tests {
             &Err(BridgeError::new("unknown", "transport outcome unknown")),
         );
         assert!(matches!(app.imports[&handle].status, ImportStatus::Unknown));
+        assert_eq!(
+            app.imports[&handle].apply_operation.as_deref(),
+            Some("unknown-apply")
+        );
+        app.finish_import_apply(
+            "unrelated-operation",
+            &Ok(json!({"status":"accepted_in_session"})),
+        );
+        assert!(
+            app.imports.contains_key(&handle),
+            "another operation cannot retire an unknown import"
+        );
         assert!(
             app.cancel_import_for_operation(
                 handle,
@@ -636,5 +905,17 @@ mod tests {
             .is_err()
         );
         assert_eq!(app.imports.len(), 1);
+        app.receipts.insert(
+            "unknown-apply".into(),
+            Receipt {
+                bytes: 0,
+                generation: 0,
+                state: OperationState::Failed {
+                    error: BridgeError::new("unknown", "original Apply unresolved"),
+                },
+                changed: Instant::now(),
+            },
+        );
+        assert!(app.acknowledge("unknown-apply", 0).is_err());
     }
 }

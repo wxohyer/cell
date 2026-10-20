@@ -59,6 +59,29 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             "timeout must be in 0..=30000 milliseconds",
         ));
     }
+    if args.command == Command::ProjectCreate && args.project.is_some() {
+        require_empty_input(stdin)?;
+        let name = args.name.clone().ok_or_else(|| {
+            BridgeError::new("invalid_request", "standalone create requires --name NAME")
+        })?;
+        return transport.local_create(name);
+    }
+    if args.command == Command::ResourcePackageExport && args.project.is_some() {
+        if args.source != args::ProjectSource::Saved {
+            return Err(BridgeError::unsupported(
+                "local package export supports CurrentSaved only",
+            ));
+        }
+        if args.no_wait || args.timeout_ms != args::DEFAULT_TIMEOUT_MS {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "local package export has no cross-process wait controls",
+            ));
+        }
+        let output = package_output(&args)?;
+        let selection = decode_local_selection(read_input(&args.input, stdin)?)?;
+        return transport.local_resource_export(selection, output);
+    }
     if matches!(args.command, Command::Validate | Command::Publish) && args.project.is_some() {
         if args.source != args::ProjectSource::Saved {
             return Err(BridgeError::unsupported(
@@ -71,19 +94,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
                 "CurrentSaved publication accepts no file/context or async receipt controls",
             ));
         }
-        let mut supplied = [0u8; 1];
-        if stdin.read(&mut supplied).map_err(|error| {
-            BridgeError::new(
-                "invalid_request",
-                format!("cannot inspect local publication input: {error}"),
-            )
-        })? != 0
-        {
-            return Err(BridgeError::new(
-                "invalid_request",
-                "CurrentSaved publication accepts no JSON/body or historical source context",
-            ));
-        }
+        require_empty_input(stdin)?;
         let output = publication_output(&args)?;
         return transport.local_publication(args.profile, output);
     }
@@ -93,6 +104,9 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         Command::Capabilities => (Request::Capabilities, None, false, false),
         Command::SessionStatus => (Request::SessionStatus, None, false, false),
         Command::RecoveryList => (Request::RecoveryCandidates, None, false, false),
+        Command::ResourcePackageExport => {
+            (decode_package_export(&args, stdin)?, None, false, false)
+        }
         Command::Validate | Command::Publish => {
             (decode_publication_input(&args, stdin)?, None, false, false)
         }
@@ -145,12 +159,112 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
     let request = ReadRequest::try_from(request)?;
     if args.project.is_some() {
         request.require_local_read()?;
+        if args.source == args::ProjectSource::Saved
+            && matches!(request.as_request(), Request::ProjectSettings { .. })
+        {
+            return Err(BridgeError::unsupported(
+                "settings query exposes the formal author settings view; saved settings projection is unavailable",
+            ));
+        }
     }
     let instance = select_target(&args, transport)
         .map_err(|error| retain_operation(error, request_operation_hint(request.as_request())))?;
     execute_request(
         &args, &instance, request, wait_only, get_only, transport, &mut false,
     )
+}
+
+fn require_empty_input(stdin: &mut dyn Read) -> Result<(), BridgeError> {
+    let mut supplied = [0u8; 1];
+    if stdin.read(&mut supplied).map_err(|error| {
+        BridgeError::new(
+            "invalid_request",
+            format!("cannot inspect standalone input: {error}"),
+        )
+    })? != 0
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "this standalone operation accepts no JSON/body or historical source context",
+        ));
+    }
+    Ok(())
+}
+fn validate_package_selection(
+    selection: &[cell_project::ProjectEntryRef],
+) -> Result<(), BridgeError> {
+    if selection.is_empty() || selection.len() > cell_project::IMPORT_GRAPH_ASSETS {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "resource package selection requires 1..2048 exact entries",
+        ));
+    }
+    Ok(())
+}
+fn decode_local_selection(value: Value) -> Result<Vec<cell_project::ProjectEntryRef>, BridgeError> {
+    let object=value.as_object().filter(|object|object.len()==1 && object.contains_key("selection"))
+        .ok_or_else(||BridgeError::new("invalid_request","CurrentSaved resource export input is exactly {selection:[...]}; historical/native source fields are unavailable"))?;
+    let source = object.get("selection").unwrap();
+    let count = source.as_array().map(Vec::len).ok_or_else(|| {
+        BridgeError::new("invalid_request", "resource selection must be an array")
+    })?;
+    if count == 0 || count > cell_project::IMPORT_GRAPH_ASSETS {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "resource selection requires 1..2048 entries",
+        ));
+    }
+    let selection: Vec<cell_project::ProjectEntryRef> = serde_json::from_value(source.clone())
+        .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+    let encoded = serde_json::to_value(&selection)
+        .map_err(|error| BridgeError::new("internal", error.to_string()))?;
+    reject_unknown_keys(source, &encoded)?;
+    validate_package_selection(&selection)?;
+    Ok(selection)
+}
+fn package_output(
+    args: &CliArgs,
+) -> Result<cell_editor::resource_exchange_delivery::NativeOutput, BridgeError> {
+    let path = args
+        .output
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .ok_or_else(|| {
+            BridgeError::new(
+                "invalid_request",
+                "package export requires lossless UTF-8 --output ABS.cellpack",
+            )
+        })?;
+    let output = cell_editor::resource_exchange_delivery::NativeOutput {
+        path: path.into(),
+        overwrite: args.overwrite,
+    };
+    output
+        .validate()
+        .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+    Ok(output)
+}
+fn decode_package_export(args: &CliArgs, stdin: &mut dyn Read) -> Result<Request, BridgeError> {
+    let output = package_output(args)?;
+    let mut value = read_input(&args.input, stdin)?;
+    let object = value.as_object_mut().ok_or_else(|| {
+        BridgeError::new("invalid_request", "package export input must be an object")
+    })?;
+    if object.contains_key("method") || object.contains_key("output") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "package export output comes from flags; input contains source/selection/context/revision only",
+        ));
+    }
+    if !object.contains_key("expected_context") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "package export requires the complete original expected_context",
+        ));
+    }
+    object.insert("method".into(), json!("resource_package_export"));
+    object.insert("output".into(), json!(output));
+    decode_request_value(value)
 }
 
 fn publication_output(args: &CliArgs) -> Result<Option<NativeOutput>, BridgeError> {
@@ -462,6 +576,29 @@ pub(crate) fn decode_request_value(value: Value) -> Result<Request, BridgeError>
 }
 
 fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeError> {
+    if matches!(command, Command::ProjectCreate | Command::ProjectOpen) {
+        let object = value.as_object_mut().ok_or_else(|| {
+            BridgeError::new(
+                "invalid_request",
+                "project lifecycle input must be an object",
+            )
+        })?;
+        if object.contains_key("method") || object.contains_key("intent") {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "named project lifecycle input omits method/intent",
+            ));
+        }
+        object.insert(
+            "intent".into(),
+            json!(if *command == Command::ProjectCreate {
+                "create"
+            } else {
+                "open"
+            }),
+        );
+        return decode_request_value(json!({"method":"project","intent":value}));
+    }
     let object = value.as_object_mut().ok_or_else(|| {
         BridgeError::new("invalid_request", "request input must be a JSON object")
     })?;
@@ -485,6 +622,12 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
                 | Command::DocumentSave
                 | Command::HistoryUndo
                 | Command::HistoryRedo
+                | Command::Import3dPrepare
+                | Command::Import3dCancel { .. }
+                | Command::FunctionPackagePrepare
+                | Command::FunctionPackageCancel { .. }
+                | Command::ResourcePackagePrepare
+                | Command::ResourcePackageCancel { .. }
         ) && !object.contains_key("expected_context")
         {
             return Err(BridgeError::new(
@@ -494,6 +637,14 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
         }
         let method = match command {
             Command::AssetList => "catalog",
+            Command::ProjectSettings => "project_settings",
+            Command::FunctionPackageCatalog => "function_package_catalog",
+            Command::Import3dPrepare => "import3d_prepare",
+            Command::Import3dCancel { .. } => "import3d_cancel",
+            Command::FunctionPackagePrepare => "function_package_prepare",
+            Command::FunctionPackageCancel { .. } => "function_package_cancel",
+            Command::ResourcePackagePrepare => "resource_package_prepare",
+            Command::ResourcePackageCancel { .. } => "resource_package_cancel",
             Command::DocumentQuery => "query",
             Command::DocumentDiscover => "discover",
             Command::Entrypoint => "entrypoint",
@@ -516,6 +667,15 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
         };
         object.insert("method".into(), json!(method));
         if let Command::CommandApply {
+            prepared: Some(prepared),
+        }
+        | Command::Import3dCancel {
+            prepared: Some(prepared),
+        }
+        | Command::FunctionPackageCancel {
+            prepared: Some(prepared),
+        }
+        | Command::ResourcePackageCancel {
             prepared: Some(prepared),
         } = command
         {
@@ -550,9 +710,49 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     if let Request::Operation { operation } | Request::OperationAck { operation } = &request {
         validate_operation(operation)?;
     }
+    if let Request::Project { intent } = &request {
+        intent.validate()?;
+    }
     if let Request::Checked { request: inner, .. } = &request {
         match inner.as_ref() {
-            Request::Apply { prepared } => validate_handle(prepared)?,
+            Request::Apply { prepared }
+            | Request::Import3dCancel { prepared }
+            | Request::FunctionPackageCancel { prepared }
+            | Request::ResourcePackageCancel { prepared } => validate_handle(prepared)?,
+            Request::Import3dPrepare {
+                path,
+                destination,
+                label,
+                ..
+            } => {
+                cell_editor::automation::import_protocol::validate_source(path, destination, label)?
+            }
+            Request::FunctionPackagePrepare {
+                path,
+                destination,
+                resource_path,
+                display_name,
+                ..
+            } => cell_editor::automation::import_protocol::validate_function_source(
+                path,
+                destination,
+                resource_path,
+                display_name,
+            )?,
+            Request::ResourcePackagePrepare {
+                path, destination, ..
+            } => cell_editor::automation::import_protocol::validate_resource_package_source(
+                path,
+                destination,
+            )?,
+            Request::ResourcePackageExport {
+                output, selection, ..
+            } => {
+                validate_package_selection(selection)?;
+                output
+                    .validate()
+                    .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+            }
             Request::RecoveryReconcile { operation } => validate_operation(operation)?,
             Request::PublishSaved { output, .. } => {
                 output

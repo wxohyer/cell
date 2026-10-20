@@ -30,7 +30,7 @@ impl ProjectPreparedOutcomeTicket {
     pub fn command_id(&self) -> crate::ProjectCommandId {
         self.0.command
     }
-    fn same_preparation(&self, other: &Self) -> bool {
+    pub(super) fn same_preparation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
@@ -94,6 +94,9 @@ impl Default for PreparedOutcomes {
     }
 }
 impl PreparedOutcomes {
+    pub(super) fn source_binding(&self) -> Weak<()> {
+        Arc::downgrade(&self.owner)
+    }
     pub(super) fn noop_result(
         &self,
         request: &ProjectCommandRequest,
@@ -273,6 +276,94 @@ impl PreparedOutcomes {
     }
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn prepared_session_edit_outcome(
+        &self,
+        principal: &PrincipalContext,
+        ticket: &ProjectPreparedOutcomeTicket,
+        expected: ProjectEditCursor,
+    ) -> Result<Option<ProjectSessionEditResult>, ProjectCommandError> {
+        self.authorize(principal, "project.view")?;
+        if ticket.0.principal != principal.principal() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                "prepared author outcome belongs to another principal",
+            ));
+        }
+        if !self
+            .prepared_outcomes
+            .owns(ticket, self.state.catalog.project_id)
+        {
+            return Ok(None);
+        }
+        let Some((request, result, Some(binding))) = self.edit_receipts.get(&ticket.command_id())
+        else {
+            return Ok(None);
+        };
+        if !binding.same_preparation(ticket)
+            || request.expected != expected
+            || request.command.principal != *principal
+        {
+            return Ok(None);
+        }
+        // Author receipt is complete: authorize every affected asset before
+        // returning any body, dependency, name or path from its original Diff.
+        let mut assets = std::collections::BTreeSet::new();
+        for change in &result.changes {
+            match change {
+                ProjectChange::EntryCreated { entry } => {
+                    if let crate::ProjectEntryRef::Asset { id } = &entry.key {
+                        assets.insert(*id);
+                    }
+                }
+                ProjectChange::EntryRemoved { target }
+                | ProjectChange::EntryRenamed { target, .. }
+                | ProjectChange::EntryMoved { target, .. } => {
+                    if let crate::ProjectEntryRef::Asset { id } = target {
+                        assets.insert(*id);
+                    }
+                }
+                ProjectChange::AssetRevisionChanged { asset, .. }
+                | ProjectChange::Semantic { asset, .. }
+                | ProjectChange::WorkingCopyChanged { asset, .. } => {
+                    assets.insert(*asset);
+                }
+                ProjectChange::AssetDependenciesChanged {
+                    asset,
+                    before,
+                    after,
+                } => {
+                    assets.insert(*asset);
+                    for edge in before.iter().chain(after) {
+                        assets.insert(edge.source);
+                        assets.insert(edge.target);
+                    }
+                }
+                ProjectChange::EntrypointChanged { before, after, .. } => {
+                    assets.extend(before);
+                    assets.extend(after);
+                }
+                _ => {}
+            }
+        }
+        if assets.len() > 4096
+            || assets
+                .len()
+                .checked_add(1)
+                .and_then(|n| n.checked_mul(self.state.catalog.policies.rules().count()))
+                .is_none_or(|n| n > 4_000_000)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "prepared author outcome authorization exceeds budget",
+            ));
+        }
+        super::asset_query::bounded_json(&self.state.catalog.policies, 4 * 1024 * 1024)?;
+        for asset in assets {
+            crate::external_plan::authorize(&self.state, principal, "asset.view", Some(asset))?;
+        }
+        Ok(Some(result.clone()))
+    }
     /// Metadata-only observation. No storage reads, recovery writes, body comparisons or replay.
     pub fn prepared_command_outcome(
         &self,

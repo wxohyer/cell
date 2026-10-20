@@ -120,6 +120,13 @@ pub fn tools() -> Value {
             false
         ),
         tool(
+            "project.settings",
+            "Read the original formal SettingsView including manifest_hash at exact project/revision; retains complete source context, no Catalog projection.",
+            json!({"query":{"type":"object","properties":{"project":{"type":"string"},"expected_revision":revision},"required":["project","expected_revision"],"additionalProperties":false}}),
+            &["query"],
+            true
+        ),
+        tool(
             "project.entrypoint",
             "Read one current authorized entrypoint and its registered type policy at the exact project revision; does not use cached Manifest.",
             json!({"query":{"type":"object","properties":{"project":{"type":"string"},"expected_revision":revision,"role":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$"}},"required":["project","expected_revision","role"],"additionalProperties":false}}),
@@ -336,7 +343,8 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             args["timeout_ms"].as_u64().unwrap_or(30000),
         );
     }
-    if name.starts_with("resource.import3d.")
+    if name.starts_with("resource.package.")
+        || name.starts_with("resource.import3d.")
         || name.starts_with("resource.function_package.")
         || name.starts_with("function_package.")
     {
@@ -373,6 +381,7 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         "command.apply" => "apply",
         "operation.get" => "operation",
         "operation.ack" => "operation_ack",
+        "project.settings" => "project_settings",
         "project.entrypoint" => "entrypoint",
         "project.save_all" => "save_all",
         "document.save" => "save_document",

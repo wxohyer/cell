@@ -14,6 +14,9 @@ use crate::{
 
 #[cfg(feature = "memory-first-authoring")]
 const MAX_EDIT_RECEIPTS: usize = 256;
+/// Complete import Diff plus bounded surrounding receipt fits the existing wire budget.
+#[cfg(feature = "memory-first-authoring")]
+pub const PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
 
 #[cfg(feature = "memory-first-authoring")]
 pub(super) struct PreparedIncrementalEdit {
@@ -221,8 +224,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             command: prepared.request.clone(),
             expected,
         };
-        self.accept_in_session_with_plan(&request, Some(prepared), false, None, false)
-            .await
+        let ticket = prepared.outcome_ticket.clone();
+        let already_observed = self.edit_receipts.contains_key(&request.command.command_id);
+        let result = self
+            .accept_in_session_with_plan(&request, Some(prepared), false, None, false)
+            .await;
+        if !already_observed && result.status == ProjectSessionEditStatus::AcceptedInSession {
+            if let Some((original, _, binding)) =
+                self.edit_receipts.get_mut(&request.command.command_id)
+            {
+                // Never relabel an existing accepted receipt with a different
+                // preparation, even when caller command IDs are reused.
+                if original == &request && binding.is_none() {
+                    *binding = Some(ticket);
+                }
+            }
+        }
+        result
     }
 
     #[cfg(feature = "memory-first-authoring")]
@@ -235,7 +253,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         verified_noop: bool,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
-        if let Some((previous, receipt)) = self.edit_receipts.get(&command.command_id) {
+        if let Some((previous, receipt, _)) = self.edit_receipts.get(&command.command_id) {
             return if previous == request {
                 receipt.clone()
             } else {
@@ -821,6 +839,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 };
                 let no_history = matches!(command.command, ProjectCommand::CreateCheckpoint { .. });
                 let changes = change.forward_changes().to_vec();
+                if import.is_some()
+                    && let Err(error) = super::asset_query::bounded_json(
+                        &changes,
+                        PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES - 64 * 1024,
+                    )
+                {
+                    return self.edit_failure(command, error);
+                }
                 let mut candidate = self.state.clone();
                 if let Some(bases) = &reviewed_bases {
                     for (asset, base) in bases {
@@ -1025,7 +1051,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) {
         let command_id = request.command.command_id;
         self.edit_receipts
-            .insert(command_id, (request.clone(), receipt.clone()));
+            .insert(command_id, (request.clone(), receipt.clone(), None));
         self.accepted_edit_ids.insert(command_id);
         self.edit_receipt_order.push_back(command_id);
         while self.edit_receipt_order.len() > MAX_EDIT_RECEIPTS {

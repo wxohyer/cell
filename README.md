@@ -25,6 +25,12 @@ C4c实际提交为 `f75fe4baf4734e23ed059bc7c8683f1b26e5ac1b`。
 C5a已完成本轮macOS Saved-main校验、GUI空闲发布/连接Checked/LocalSaved同字节交付与
 受控正常退出，证据见 [C5a记录](docs/development/cell-editor-cli-c5a-evidence.md)。Canvas文字、
 Web浏览器与听觉未计通过；私有snapshot非验收提交，代码与记录按同C5a独立提交交付。
+C5a实际提交为 `e3556a20f8b435a62961a9ff79493e2da8188ff2`。
+C5b本轮macOS项目生命周期、Settings与资源交换验收已完成：九组Native、全版本1065检查/
+14 canaries、三类GUI导入保存冷开，以及Busy修后Author/Saved各一次完整交付、原GUI
+正常退出与82项目文件/正式冷开后态补证均已核。旧FailedBusy与未取得live-after状态的限制
+保留，见[C5b记录](docs/development/cell-editor-cli-c5b-evidence.md)；代码与本轮验收记录纳入同一个独立提交。
+C5c/C6/C7的实现与验收不在本次正式树整合范围内，不由C5b结果推导通过。
 
 运行 EUI 验证程序：
 

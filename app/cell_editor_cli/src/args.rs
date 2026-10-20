@@ -1,6 +1,9 @@
 //! CLI syntax only. Parsing never opens a file, connects to a Host, or executes a request.
 
-use cell_editor::{publication_delivery::NativeOutput, publication_service::PublicationProfile};
+use cell_editor::{
+    publication_delivery::NativeOutput, publication_service::PublicationProfile,
+    resource_exchange_delivery::NativeOutput as PackageOutput,
+};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -25,6 +28,18 @@ Commands:
   recovery reconcile         Reconcile an original uncertain save/discard/restore (JSON input)
   attach                     Inspect the selected connection
   project info               Read current project state
+  project settings           Query formal author settings/manifest_hash (JSON input)
+  project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
+  project open               GUI lifecycle JSON, or --project PATH --write foreground open
+  import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
+  import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
+  function-package prepare   Prepare a bounded .cellfn import (checked JSON input)
+  function-package cancel [HANDLE]  Cancel the original .cellfn prepared import
+  function-package catalog   Read the original project function catalog (JSON input)
+  package import prepare     Prepare a bounded .cellpack graph (checked JSON input)
+  package import apply [HANDLE]  Apply the original opaque package plan once
+  package import cancel [HANDLE] Cancel an original unconsumed package plan
+  package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
   validate                   Validate the saved main closure for a fixed profile
   publish                    Build/deliver saved main; requires --output ABS_PATH
@@ -56,8 +71,9 @@ Options (separate option and value with a space):
   --project PATH             Open a native project read-only, without a GUI
   --source author|saved      Project source (default: author); requires --project
   --profile PROFILE          native.raster (default) or web.raster; publication only
-  --output PATH              Absolute UTF-8 output path; publish only
-  --overwrite                Explicitly allow replacement; publish only
+  --output PATH              Absolute UTF-8 output; publish .cellapp or package export .cellpack
+  --overwrite                Explicitly allow replacement; publish/package export only
+  --name NAME                Standalone project create only
   --file PATH                JSON input file; '-' means stdin (default)
   --timeout-ms N             Wait budget, 0..30000 ms (default: 30000)
   --no-wait                  Return the original operation receipt without waiting
@@ -96,7 +112,24 @@ complete prior successful results into missing object keys only; no baseline is
 overwritten. The first nonzero result stops; earlier edits are not rolled back,
 and saving requires an explicit step. Batch limits: 4 MiB input/resolved request,
 64 steps, 256 bindings, 64 MiB total output. SessionClose must be last.
-Preview perform and MCP are unavailable.
+Import prepare/cancel require original complete expected_context; prepare retains
+expected_revision. Apply uses the same command apply handle/context contract.
+No source bytes are read by this frontend or put in JSON. Cancelling is not Undo;
+Applying/Unknown handles stay owned by the original engine and are never replayed.
+.cellfn import/catalog does not grant execution. Imports use fixed original budgets.
+Connected package export body has selection, source (author|saved), original
+expected_context/expected_revision; flags provide output. Saved .cellpack uses
+saved bodies with the same current Catalog metadata, not D5's historical saved root.
+Local --project package export means CurrentSaved, requires only {selection:[...]}
+from --file/stdin, and rejects historical/native body fields and wait controls.
+Selection is 1..2048 typed entries. Explicit local author source is unsupported.
+Project settings returns the formal author view, manifest_hash and original context;
+--project supports author only, and saved settings is explicitly unavailable.
+Standalone create returns closed_terminal with the original command ID; it does
+not advertise a live session. Open --project PATH --write aliases session serve.
+GUI create/open uses original locator/access/expected_session_generation JSON;
+selected headless sessions cannot rebind. GUI lifecycle in batch must be last.
+Preview perform, function execution grants and MCP remain unavailable.
 Session close/discard and settings save require the complete original
 expected_context and expected_revision. Recovery restore/reconcile require the
 complete original expected_context and explicit candidate/original operation. Discard is project-wide: unpublished
@@ -135,6 +168,7 @@ pub struct CliArgs {
     pub profile: PublicationProfile,
     pub output: Option<PathBuf>,
     pub overwrite: bool,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -172,6 +206,17 @@ pub enum Command {
     DocumentQuery,
     DocumentDiscover,
     Entrypoint,
+    ProjectSettings,
+    Import3dPrepare,
+    Import3dCancel { prepared: Option<String> },
+    FunctionPackagePrepare,
+    FunctionPackageCancel { prepared: Option<String> },
+    FunctionPackageCatalog,
+    ResourcePackagePrepare,
+    ResourcePackageCancel { prepared: Option<String> },
+    ResourcePackageExport,
+    ProjectCreate,
+    ProjectOpen,
     CommandPrepare,
     CommandApply { prepared: Option<String> },
     ProjectSave,
@@ -190,7 +235,18 @@ impl Command {
     pub fn accepts_input(&self) -> bool {
         matches!(
             self,
-            Self::Validate
+            Self::ProjectSettings
+                | Self::Import3dPrepare
+                | Self::Import3dCancel { .. }
+                | Self::FunctionPackagePrepare
+                | Self::FunctionPackageCancel { .. }
+                | Self::FunctionPackageCatalog
+                | Self::ResourcePackagePrepare
+                | Self::ResourcePackageCancel { .. }
+                | Self::ResourcePackageExport
+                | Self::ProjectCreate
+                | Self::ProjectOpen
+                | Self::Validate
                 | Self::Publish
                 | Self::AssetList
                 | Self::DocumentQuery
@@ -281,6 +337,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut profile = None;
     let mut output = None;
     let mut overwrite = false;
+    let mut name = None;
     let mut help = false;
     let mut version = false;
     let mut words = Vec::new();
@@ -309,6 +366,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                     "saved" => ProjectSource::Saved,
                     _ => return Err(ParseError::invalid("--source requires author or saved")),
                 });
+            }
+            Some("--name") => {
+                if name.is_some() {
+                    return Err(ParseError::invalid("--name may be specified only once"));
+                }
+                name = Some(text_value(&mut args, "--name")?);
             }
             Some("--profile") => {
                 if profile.is_some() {
@@ -421,9 +484,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             "--profile is only available for validate/publish",
         ));
     }
-    if (output.is_some() || overwrite) && !matches!(command, Command::Publish | Command::Help) {
+    if (output.is_some() || overwrite)
+        && !matches!(
+            command,
+            Command::Publish | Command::ResourcePackageExport | Command::Help
+        )
+    {
         return Err(ParseError::invalid(
-            "--output/--overwrite are only available for publish",
+            "--output/--overwrite are only available for publish/package export",
         ));
     }
     if matches!(command, Command::Publish) {
@@ -439,6 +507,53 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         }
         .validate()
         .map_err(|error| ParseError::invalid(error.to_string()))?;
+    }
+    if matches!(command, Command::ResourcePackageExport) {
+        let path = output
+            .as_ref()
+            .and_then(|path| path.to_str())
+            .ok_or_else(|| {
+                ParseError::invalid("package export requires lossless UTF-8 --output ABS.cellpack")
+            })?;
+        PackageOutput {
+            path: path.into(),
+            overwrite,
+        }
+        .validate()
+        .map_err(|error| ParseError::invalid(error.to_string()))?;
+    }
+    if name.is_some()
+        && !(matches!(command, Command::ProjectCreate) && project.is_some())
+        && !matches!(command, Command::Help)
+    {
+        return Err(ParseError::invalid(
+            "--name is only for standalone project create --project PATH",
+        ));
+    }
+    if matches!(command, Command::ProjectCreate) && project.is_some() {
+        if name.is_none() {
+            return Err(ParseError::invalid(
+                "standalone project create requires --name NAME",
+            ));
+        }
+        if input.is_some() || no_wait || timeout_ms.is_some() || source.is_some() || write {
+            return Err(ParseError::invalid(
+                "standalone create is a terminal Provider operation, without input/source/write/wait controls",
+            ));
+        }
+    }
+    if matches!(command, Command::ResourcePackageExport) && project.is_some() {
+        if source == Some(ProjectSource::Author) {
+            return Err(ParseError::unavailable(
+                "independent package export supports CurrentSaved only; explicit author is unavailable",
+            ));
+        }
+        if no_wait || timeout_ms.is_some() {
+            return Err(ParseError::invalid(
+                "CurrentSaved package export completes locally without cross-process wait controls",
+            ));
+        }
+        source = Some(ProjectSource::Saved);
     }
     if publication && project.is_some() {
         if source == Some(ProjectSource::Author) {
@@ -504,15 +619,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             "discovery commands do not accept a target selector",
         ));
     }
-    if matches!(command, Command::SessionServe) {
+    if matches!(command, Command::SessionServe)
+        || (matches!(command, Command::ProjectOpen) && project.is_some())
+    {
         if project.is_none() || !write {
             return Err(ParseError::invalid(
-                "session serve requires --project PATH --write",
+                "foreground session serve/project open requires --project PATH --write",
             ));
         }
-        if source.is_some() {
+        if source.is_some()
+            || (matches!(command, Command::ProjectOpen)
+                && (input.is_some() || no_wait || timeout_ms.is_some()))
+        {
             return Err(ParseError::invalid(
-                "session serve does not accept --source",
+                "foreground open accepts no source/JSON/wait controls; use C3 reads for a reader",
             ));
         }
     } else if write && !matches!(command, Command::Help) {
@@ -543,6 +663,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         profile: profile.unwrap_or_default(),
         output,
         overwrite,
+        name,
     })
 }
 
@@ -595,6 +716,30 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["recovery", "restore"] => Command::RecoveryRestore,
         ["recovery", "reconcile"] => Command::RecoveryReconcile,
         ["attach"] => Command::Attach,
+        ["project", "settings"] => Command::ProjectSettings,
+        ["project", "create"] => Command::ProjectCreate,
+        ["project", "open"] => Command::ProjectOpen,
+        ["import3d", "prepare"] => Command::Import3dPrepare,
+        ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },
+        ["import3d", "cancel", prepared] => Command::Import3dCancel {
+            prepared: Some((*prepared).into()),
+        },
+        ["function-package", "prepare"] => Command::FunctionPackagePrepare,
+        ["function-package", "catalog"] => Command::FunctionPackageCatalog,
+        ["function-package", "cancel"] => Command::FunctionPackageCancel { prepared: None },
+        ["function-package", "cancel", prepared] => Command::FunctionPackageCancel {
+            prepared: Some((*prepared).into()),
+        },
+        ["package", "import", "prepare"] => Command::ResourcePackagePrepare,
+        ["package", "import", "apply"] => Command::CommandApply { prepared: None },
+        ["package", "import", "apply", prepared] => Command::CommandApply {
+            prepared: Some((*prepared).into()),
+        },
+        ["package", "import", "cancel"] => Command::ResourcePackageCancel { prepared: None },
+        ["package", "import", "cancel", prepared] => Command::ResourcePackageCancel {
+            prepared: Some((*prepared).into()),
+        },
+        ["package", "export"] => Command::ResourcePackageExport,
         ["project", "info"] => Command::ProjectInfo,
         ["capabilities"] => Command::Capabilities,
         ["validate"] => Command::Validate,
@@ -1054,6 +1199,167 @@ mod tests {
             parse([OsString::from("publish"), OsString::from("--output"), path]).unwrap_err();
         assert_eq!(error.kind, ParseErrorKind::InvalidArguments);
         assert!(error.message.contains("UTF-8"));
+    }
+
+    #[test]
+    fn c5b_named_imports_use_explicit_handles_and_original_apply_alias() {
+        for (words, expected) in [
+            (vec!["import3d", "prepare"], Command::Import3dPrepare),
+            (
+                vec!["function-package", "prepare"],
+                Command::FunctionPackagePrepare,
+            ),
+            (
+                vec!["function-package", "catalog"],
+                Command::FunctionPackageCatalog,
+            ),
+            (
+                vec!["package", "import", "prepare"],
+                Command::ResourcePackagePrepare,
+            ),
+            (
+                vec!["package", "import", "apply", "opaque"],
+                Command::CommandApply {
+                    prepared: Some("opaque".into()),
+                },
+            ),
+            (
+                vec!["package", "import", "cancel", "opaque"],
+                Command::ResourcePackageCancel {
+                    prepared: Some("opaque".into()),
+                },
+            ),
+            (vec!["project", "settings"], Command::ProjectSettings),
+        ] {
+            let parsed = arguments(&words).unwrap();
+            assert_eq!(parsed.command, expected);
+            assert!(parsed.command.accepts_input());
+        }
+    }
+
+    #[test]
+    fn cellpack_output_is_a_separate_strict_wrapper_and_local_source_is_explicit() {
+        let local = arguments(&[
+            "--project",
+            "P.cell",
+            "package",
+            "export",
+            "--output",
+            "/Volumes/App/codex/Cell-editor-cli/c5b/a.cellpack",
+            "--file",
+            "selection.json",
+        ])
+        .unwrap();
+        assert_eq!(local.source, ProjectSource::Saved);
+        assert!(!local.overwrite);
+        for words in [
+            vec!["package", "export"],
+            vec!["package", "export", "--output", "/tmp/a.cellapp"],
+            vec!["publish", "--output", "/tmp/a.cellpack"],
+            vec![
+                "package",
+                "export",
+                "--output",
+                "/tmp/a.cellpack",
+                "--profile",
+                "native.raster",
+            ],
+            vec![
+                "--project",
+                "P.cell",
+                "package",
+                "export",
+                "--output",
+                "/tmp/a.cellpack",
+                "--no-wait",
+            ],
+            vec![
+                "--project",
+                "P.cell",
+                "package",
+                "export",
+                "--output",
+                "/tmp/a.cellpack",
+                "--timeout-ms",
+                "0",
+            ],
+        ] {
+            assert_eq!(
+                arguments(&words).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{words:?}"
+            );
+        }
+        assert_eq!(
+            arguments(&[
+                "--project",
+                "P.cell",
+                "--source",
+                "author",
+                "package",
+                "export",
+                "--output",
+                "/tmp/a.cellpack"
+            ])
+            .unwrap_err()
+            .kind,
+            ParseErrorKind::Unavailable
+        );
+    }
+
+    #[test]
+    fn local_create_is_terminal_and_open_is_an_explicit_foreground_writer() {
+        let create = arguments(&[
+            "project",
+            "create",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5b/New.cell",
+            "--name",
+            "New",
+        ])
+        .unwrap();
+        assert_eq!(create.command, Command::ProjectCreate);
+        assert_eq!(create.name.as_deref(), Some("New"));
+        let open = arguments(&[
+            "project",
+            "open",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5b/New.cell",
+            "--write",
+        ])
+        .unwrap();
+        assert_eq!(open.command, Command::ProjectOpen);
+        for words in [
+            vec!["--project", "P.cell", "project", "create"],
+            vec![
+                "--project",
+                "P.cell",
+                "project",
+                "create",
+                "--name",
+                "New",
+                "--file",
+                "-",
+            ],
+            vec!["--project", "P.cell", "project", "open"],
+            vec![
+                "--project",
+                "P.cell",
+                "project",
+                "open",
+                "--write",
+                "--source",
+                "saved",
+            ],
+            vec!["project", "open", "--write"],
+            vec!["project", "create", "--name", "GUIusesJSON"],
+        ] {
+            assert_eq!(
+                arguments(&words).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{words:?}"
+            );
+        }
     }
 
     #[test]

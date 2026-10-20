@@ -31,7 +31,8 @@ impl CheckedRequest {
             | Request::Catalog { .. }
             | Request::Query { .. }
             | Request::Discover { .. }
-            | Request::Entrypoint { .. } => Ok(()),
+            | Request::Entrypoint { .. }
+            | Request::ProjectSettings { .. } => Ok(()),
             _ => Err(BridgeError::unsupported(
                 "independent C3 projects support reads only; authoring and long-lived operation receipts require a connected session",
             )),
@@ -58,7 +59,10 @@ impl TryFrom<Request> for CheckedRequest {
             | Request::Operation { .. }
             | Request::OperationAck { .. }
             | Request::SessionStatus
-            | Request::RecoveryCandidates => Ok(Self(request)),
+            | Request::RecoveryCandidates
+            | Request::ProjectSettings { .. }
+            | Request::FunctionPackageCatalog { .. }
+            | Request::Project { .. } => Ok(Self(request)),
             Request::Checked {
                 request: ref inner, ..
             } if matches!(
@@ -75,6 +79,13 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::RecoveryReconcile { .. }
                     | Request::ValidateSaved { .. }
                     | Request::PublishSaved { .. }
+                    | Request::Import3dPrepare { .. }
+                    | Request::Import3dCancel { .. }
+                    | Request::FunctionPackagePrepare { .. }
+                    | Request::FunctionPackageCancel { .. }
+                    | Request::ResourcePackagePrepare { .. }
+                    | Request::ResourcePackageCancel { .. }
+                    | Request::ResourcePackageExport { .. }
             ) =>
             {
                 Ok(Self(request))
@@ -110,6 +121,22 @@ pub trait Transport {
     ) -> Reply {
         Err(BridgeError::unsupported(
             "this transport has no trusted CurrentSaved publication binding",
+        ))
+    }
+    /// Standalone lifecycle creation returns a terminal Provider result, never
+    /// a claim that this one-shot frontend hosts a live session.
+    fn local_resource_export(
+        &mut self,
+        _selection: Vec<cell_project::ProjectEntryRef>,
+        _output: cell_editor::resource_exchange_delivery::NativeOutput,
+    ) -> Reply {
+        Err(BridgeError::unsupported(
+            "this transport has no trusted CurrentSaved resource export adapter",
+        ))
+    }
+    fn local_create(&mut self, _name: String) -> Reply {
+        Err(BridgeError::unsupported(
+            "this transport has no trusted standalone create adapter",
         ))
     }
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply;

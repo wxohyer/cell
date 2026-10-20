@@ -39,6 +39,87 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn capture_resource_package_source(
+        &self,
+        project: db::ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<crate::ProjectEditCursor>,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ResourcePackageSourceHead> {
+        Box::pin(async move {
+            let operation = "capture resource package source";
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error(operation, e))?;
+            let result = resource
+                .capture_resource_package_source(
+                    &self.principal,
+                    project,
+                    revision,
+                    cursor,
+                    &context,
+                )
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    operation,
+                    "external project generation changed",
+                ));
+            }
+            Ok(result)
+        })
+    }
+    fn verify_resource_package_source(
+        &self,
+        source: &crate::ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        let operation = "verify resource package source";
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                operation,
+                "another operation owns the project session",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                operation,
+                "external project generation changed",
+            ));
+        }
+        resource.verify_resource_package_source(&self.principal, source)
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepared_session_edit_outcome<'a>(
+        &'a self,
+        ticket: &'a crate::ProjectPreparedOutcomeTicket,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'a, Option<crate::ProjectSessionEditResult>> {
+        Box::pin(async move {
+            let operation = "prepared session edit outcome";
+            let resource = self.resource.try_borrow().map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                )
+            })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    operation,
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .prepared_session_edit_outcome(&self.principal, ticket, expected_edit)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))
+        })
+    }
+
     fn prepared_command_outcome<'a>(
         &'a self,
         ticket: &'a crate::ProjectPreparedOutcomeTicket,

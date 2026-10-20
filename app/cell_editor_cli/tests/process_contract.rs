@@ -131,7 +131,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5a/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -376,7 +376,7 @@ fn batch_never_opens_an_independent_writer_and_requires_explicit_file() {
 
 #[test]
 fn batch_file_input_keeps_the_same_four_mib_limit() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5a/batch-test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/batch-test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("oversized-batch-{}.json", std::process::id()));
     std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
@@ -527,4 +527,141 @@ fn publication_process_preserves_closed_checked_and_fixed_profile_contract() {
         .0,
         2
     );
+}
+
+#[test]
+fn c5b_unsupported_local_sources_and_historical_export_body_fail_before_provider() {
+    let missing = "/Volumes/App/codex/Cell-editor-cli/c5b/no-project/Project.cell";
+    let project = serde_json::json!("project:01a13a2a-0917-75e0-9d36-729bae92ca15");
+    let query =
+        serde_json::to_vec(&serde_json::json!({"query":{"project":project,"expected_revision":0}}))
+            .unwrap();
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                missing,
+                "--source",
+                "saved",
+                "project",
+                "settings"
+            ],
+            &query
+        )
+        .0,
+        5
+    );
+    for body in [
+        serde_json::json!({"selection":[],"expected_context":{}}),
+        serde_json::json!({"selection":[],"source":"saved"}),
+        serde_json::json!({"selection":[],"method":"resource_package_export"}),
+    ] {
+        let input = serde_json::to_vec(&body).unwrap();
+        assert_eq!(
+            run(
+                &[
+                    "--json",
+                    "--project",
+                    missing,
+                    "package",
+                    "export",
+                    "--output",
+                    "/Volumes/App/codex/Cell-editor-cli/c5b/not-created.cellpack"
+                ],
+                &input
+            )
+            .0,
+            2
+        );
+    }
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "--project",
+                missing,
+                "project",
+                "create",
+                "--name",
+                "NotCreated"
+            ],
+            br#"{"expected_context":{}}"#
+        )
+        .0,
+        2
+    );
+    assert_eq!(
+        run(&["--json", "--project", missing, "project", "open"], b"").0,
+        2
+    );
+}
+
+#[test]
+fn c5b_input_shape_and_original_checked_import_contract_are_not_weakened() {
+    for args in [
+        vec!["--json", "import3d", "prepare"],
+        vec!["--json", "import3d", "cancel", "opaque"],
+        vec!["--json", "function-package", "prepare"],
+        vec!["--json", "package", "import", "prepare"],
+        vec!["--json", "package", "import", "apply", "opaque"],
+    ] {
+        assert_eq!(run(&args, br#"{}"#).0, 2);
+    }
+    assert_eq!(
+        run(
+            &["--json", "request"],
+            br#"{"method":"resource_package_cancel","prepared":"opaque"}"#
+        )
+        .0,
+        5
+    );
+    assert_eq!(
+        run(
+            &["--json", "request"],
+            br#"{"method":"import3d_cancel","prepared":"opaque"}"#
+        )
+        .0,
+        5
+    );
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "package",
+                "export",
+                "--output",
+                "/Volumes/App/codex/Cell-editor-cli/c5b/wrong.cellapp"
+            ],
+            b""
+        )
+        .0,
+        2
+    );
+    assert_eq!(
+        run(
+            &[
+                "--json",
+                "publish",
+                "--output",
+                "/Volumes/App/codex/Cell-editor-cli/c5b/wrong.cellpack"
+            ],
+            b""
+        )
+        .0,
+        2
+    );
+    let base = serde_json::json!({"method":"checked","expected_context":{"host_startup":"original","session_generation":1,"project":"project:01a13a2a-0917-75e0-9d36-729bae92ca15","published_revision":0,"author_cursor":null},"request":{"method":"resource_package_export","source":"saved","selection":[{"entry":"project","id":"project:01a13a2a-0917-75e0-9d36-729bae92ca15"}],"expected_revision":0,"output":{"path":"/Volumes/App/codex/Cell-editor-cli/c5b/no.cellpack","overwrite":false}}});
+    for field in ["source", "output"] {
+        let mut bad = base.clone();
+        bad["request"][field] = if field == "source" {
+            serde_json::json!({"saved":null})
+        } else {
+            serde_json::json!(["/tmp/no.cellpack", false])
+        };
+        assert_eq!(
+            run(&["--json", "request"], &serde_json::to_vec(&bad).unwrap()).0,
+            2
+        );
+    }
 }

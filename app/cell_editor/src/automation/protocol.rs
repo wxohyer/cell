@@ -168,6 +168,26 @@ pub enum Request {
         expected_revision: ProjectRevision,
         output: crate::publication_delivery::NativeOutput,
     },
+    ProjectSettings {
+        #[serde(deserialize_with = "strict_settings_query")]
+        query: cell_project::ProjectSettingsQuery,
+    },
+    ResourcePackagePrepare {
+        path: String,
+        #[serde(deserialize_with = "super::import_protocol::strict_destination")]
+        destination: cell_project::ProjectEntryRef,
+        expected_revision: ProjectRevision,
+    },
+    ResourcePackageCancel {
+        prepared: String,
+    },
+    ResourcePackageExport {
+        #[serde(deserialize_with = "super::import_protocol::strict_selection")]
+        selection: Vec<cell_project::ProjectEntryRef>,
+        source: crate::resource_exchange_service::ResourcePackageSource,
+        expected_revision: ProjectRevision,
+        output: crate::resource_exchange_delivery::NativeOutput,
+    },
     SessionStatus,
     RecoveryCandidates,
     SaveSettings {
@@ -208,6 +228,52 @@ pub enum Request {
         target: uuid::Uuid,
         action: PreviewAction,
     },
+}
+fn strict_settings_query<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<cell_project::ProjectSettingsQuery, D::Error> {
+    struct QueryVisitor;
+    impl<'de> serde::de::Visitor<'de> for QueryVisitor {
+        type Value = cell_project::ProjectSettingsQuery;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("settings query object with exactly project and expected_revision")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut project = None;
+            let mut revision = None;
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "project" => {
+                        if project.is_some() {
+                            return Err(serde::de::Error::duplicate_field("project"));
+                        }
+                        project = Some(map.next_value()?);
+                    }
+                    "expected_revision" => {
+                        if revision.is_some() {
+                            return Err(serde::de::Error::duplicate_field("expected_revision"));
+                        }
+                        revision = Some(map.next_value()?);
+                    }
+                    _ => {
+                        return Err(serde::de::Error::unknown_field(
+                            &key,
+                            &["project", "expected_revision"],
+                        ));
+                    }
+                }
+            }
+            Ok(cell_project::ProjectSettingsQuery {
+                project: project.ok_or_else(|| serde::de::Error::missing_field("project"))?,
+                expected_revision: revision
+                    .ok_or_else(|| serde::de::Error::missing_field("expected_revision"))?,
+            })
+        }
+    }
+    deserializer.deserialize_map(QueryVisitor)
 }
 fn required_author_cursor<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -610,6 +676,10 @@ pub enum OperationState {
 pub fn capabilities() -> Value {
     let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.diagnostics.revoke","run.ui_value.revoke","run.scene_animator.revoke","run.public_number.revoke","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
+        features.push(serde_json::json!("project.settings"));
+        features.push(serde_json::json!("resource.package.prepare"));
+        features.push(serde_json::json!("resource.package.cancel"));
+        features.push(serde_json::json!("resource.package.export"));
         features.push(serde_json::json!("publication.validate_saved"));
         features.push(serde_json::json!("publication.publish_saved"));
         for (name, ..) in super::editor_ui_protocol::inputs() {
@@ -954,5 +1024,134 @@ mod publication_codec_tests {
             .unwrap()
             .remove("overwrite");
         assert!(serde_json::from_value::<Request>(absent).is_err());
+    }
+}
+
+#[cfg(test)]
+mod resource_codec_tests {
+    use super::*;
+    use serde_json::json;
+    fn checked_envelope() -> Value {
+        let project: db::ProjectId =
+            cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+        json!({"schema_id":REQUEST_SCHEMA_ID,"version":PROTOCOL_VERSION,"request_id":uuid::Uuid::new_v4().to_string(),"instance":uuid::Uuid::new_v4().to_string(),"grant":null,"request":{"method":"checked","expected_context":{"host_startup":"original","session_generation":1,"project":project,"published_revision":1,"author_cursor":null},"request":{"method":"resource_package_export","selection":[{"entry":"project","id":project}],"source":"author","expected_revision":1,"output":{"path":"/tmp/Export.cellpack","overwrite":false}}}})
+    }
+    fn decode(value: Value) -> Result<Envelope, BridgeError> {
+        super::super::editor_ui_protocol::decode_envelope(&serde_json::to_vec(&value).unwrap())
+    }
+    #[test]
+    fn native_exchange_preserves_closed_entry_source_and_output_shapes() {
+        let value = checked_envelope();
+        assert!(decode(value.clone()).is_ok());
+        for field in ["principal", "unknown"] {
+            let mut bad = value.clone();
+            bad["request"]["request"]["selection"][0][field] = json!("override");
+            assert!(decode(bad).is_err());
+        }
+        let mut bad = value.clone();
+        bad["request"]["request"]["selection"] = json!([]);
+        assert!(decode(bad).is_err());
+        let mut bad = value.clone();
+        bad["request"]["request"]["selection"] = json!({"entry":"project"});
+        assert!(decode(bad).is_err());
+        let mut bad = value.clone();
+        bad["request"]["request"]["source"] = json!({"author":null});
+        assert!(decode(bad).is_err());
+        let mut bad = value;
+        bad["request"]["request"]["output"] = json!(["/tmp/Export.cellpack", false]);
+        assert!(decode(bad).is_err());
+    }
+    #[test]
+    fn native_exchange_selection_budget_accepts_2048_entries_and_rejects_2049_before_export() {
+        let mut value = checked_envelope();
+        let entry = value["request"]["request"]["selection"][0].clone();
+        value["request"]["request"]["selection"] = json!(vec![entry.clone(); 2048]);
+        assert!(
+            decode(value.clone()).is_ok(),
+            "2048 is a syntax budget only; this test never exports"
+        );
+        value["request"]["request"]["selection"]
+            .as_array_mut()
+            .unwrap()
+            .push(entry);
+        assert!(decode(value).is_err());
+    }
+    #[test]
+    fn native_exchange_rejects_entry_sequences_and_unrecognized_source_labels() {
+        let value = checked_envelope();
+        let project = value["request"]["expected_context"]["project"].clone();
+        let mut bad = value.clone();
+        bad["request"]["request"]["selection"] = json!([["project", project]]);
+        assert!(decode(bad).is_err());
+        for source in ["latest", "confirmed", "Saved"] {
+            let mut bad = value.clone();
+            bad["request"]["request"]["source"] = json!(source);
+            assert!(decode(bad).is_err());
+        }
+    }
+    #[test]
+    fn native_import_destination_and_export_entries_reject_raw_duplicate_identity_fields() {
+        for destination in [false, true] {
+            for field in ["entry", "id", "path"] {
+                let mut value = checked_envelope();
+                let project = value["request"]["expected_context"]["project"].clone();
+                let entry = if field == "path" {
+                    json!({"entry":"folder","path":"Assets"})
+                } else {
+                    json!({"entry":"project","id":project})
+                };
+                if destination {
+                    value["request"]["request"] = json!({"method":"resource_package_prepare","path":"/tmp/Source.cellpack","destination":entry,"expected_revision":1});
+                } else {
+                    value["request"]["request"]["selection"] = json!([entry.clone()]);
+                }
+                assert!(decode(value.clone()).is_ok());
+                let canonical = serde_json::to_string(&value).unwrap();
+                let needle = format!(
+                    "\"{field}\":{}",
+                    serde_json::to_string(&entry[field]).unwrap()
+                );
+                let duplicate = canonical.replacen(&needle, &format!("{needle},{needle}"), 1);
+                assert_ne!(duplicate, canonical, "must inject raw duplicate {field}");
+                assert!(
+                    super::super::editor_ui_protocol::decode_envelope(duplicate.as_bytes())
+                        .is_err(),
+                    "duplicate {field}, destination={destination}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn native_import_destination_is_only_exact_project_or_folder_object() {
+        let mut value = checked_envelope();
+        let project = value["request"]["expected_context"]["project"].clone();
+        value["request"]["request"] = json!({"method":"resource_package_prepare","path":"/tmp/Source.cellpack","destination":{"entry":"project","id":project},"expected_revision":1});
+        assert!(decode(value.clone()).is_ok());
+        for extra in ["principal", "unknown", "kind"] {
+            let mut bad = value.clone();
+            bad["request"]["request"]["destination"][extra] = json!("project");
+            assert!(decode(bad).is_err());
+        }
+        let mut bad = value.clone();
+        bad["request"]["request"]["destination"] = json!(["project", project]);
+        assert!(decode(bad).is_err());
+        let asset: db::AssetId = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+        let mut bad = value;
+        bad["request"]["request"]["destination"] = json!({"entry":"asset","id":asset});
+        assert!(decode(bad).is_err());
+    }
+    #[test]
+    fn native_settings_query_is_exact_object_and_rejects_unknown_identity_fields() {
+        let mut value = checked_envelope();
+        let project = value["request"]["expected_context"]["project"].clone();
+        value["request"] =
+            json!({"method":"project_settings","query":{"project":project,"expected_revision":1}});
+        assert!(decode(value.clone()).is_ok());
+        let mut bad = value.clone();
+        bad["request"]["query"]["catalog"] = json!(true);
+        assert!(decode(bad).is_err());
+        let mut bad = value;
+        bad["request"]["query"] = json!([project, 1]);
+        assert!(decode(bad).is_err());
     }
 }

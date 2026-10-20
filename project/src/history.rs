@@ -9,9 +9,17 @@ use std::sync::Arc;
 
 #[path = "prepared_outcome.rs"]
 mod prepared_outcome;
+#[path = "resource_package_source.rs"]
+mod resource_package_source;
 pub use prepared_outcome::{
     ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
     ProjectPreparedOutcomeUnknownReason,
+};
+pub(crate) use resource_package_source::{
+    ResourcePackageAssetSource, ResourcePackageVersionSource,
+};
+pub use resource_package_source::{
+    ResourcePackageSourceEvidence, ResourcePackageSourceHead, ResourcePackageSourcePolicy,
 };
 
 use crate::{
@@ -87,6 +95,8 @@ pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };
+#[cfg(feature = "memory-first-authoring")]
+pub use session_edit::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 pub use session_edit::{
     ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage, ProjectSessionEditRequest,
     ProjectSessionEditResult, ProjectSessionEditStatus,
@@ -126,8 +136,14 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     saved_through_seq: u64,
     published_state: Option<ProjectResourceState>,
     #[cfg(feature = "memory-first-authoring")]
-    edit_receipts:
-        BTreeMap<crate::ProjectCommandId, (ProjectSessionEditRequest, ProjectSessionEditResult)>,
+    edit_receipts: BTreeMap<
+        crate::ProjectCommandId,
+        (
+            ProjectSessionEditRequest,
+            ProjectSessionEditResult,
+            Option<ProjectPreparedOutcomeTicket>,
+        ),
+    >,
     #[cfg(feature = "memory-first-authoring")]
     edit_receipt_order: VecDeque<crate::ProjectCommandId>,
     #[cfg(feature = "memory-first-authoring")]

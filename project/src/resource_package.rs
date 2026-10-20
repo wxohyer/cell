@@ -18,6 +18,7 @@ const OPERATION: &str = "resource package";
 pub struct ResourcePackageExport {
     pub bytes: Vec<u8>,
     pub asset_count: usize,
+    pub source: ResourcePackageSourceEvidence,
 }
 
 /// Read-only exact saved-version inventory derived from the encoded package.
@@ -111,6 +112,38 @@ fn check(context: &OperationContext, bytes: u64) -> Result<(), ProjectSessionPor
     context
         .check(bytes)
         .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))
+}
+
+/// One bounded frontier for initial selections, current/historical references
+/// and companion fixed points. Seen includes queued and completed assets.
+#[derive(Default)]
+struct ExportFrontier {
+    pending: VecDeque<AssetId>,
+    seen: BTreeSet<AssetId>,
+}
+impl ExportFrontier {
+    fn enqueue(
+        &mut self,
+        asset: AssetId,
+        context: &OperationContext,
+    ) -> Result<(), ProjectSessionPortError> {
+        check(context, 0)?;
+        if self.seen.contains(&asset) {
+            return Ok(());
+        }
+        if self.seen.len() >= IMPORT_GRAPH_ASSETS {
+            return Err(budget());
+        }
+        self.seen.insert(asset);
+        self.pending.push_back(asset);
+        Ok(())
+    }
+    fn pop(&mut self) -> Option<AssetId> {
+        self.pending.pop_front()
+    }
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
 }
 
 pub(crate) fn is_opaque_package_kind(kind: &AssetKind) -> bool {
@@ -236,12 +269,14 @@ async fn export_resource_package_inner(
     if selection.is_empty() || selection.len() > IMPORT_GRAPH_ASSETS {
         return Err(invalid("select resources or folders to export"));
     }
-    let author_cursor = if policy == ExportPolicy::SavedOnly {
-        session.author_cursor()?
-    } else {
-        None
-    };
-    let snapshot = session.current_explorer_snapshot()?;
+    let author_cursor = crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(session.author_cursor())
+    })
+    .await?;
+    let snapshot = crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(session.current_explorer_snapshot())
+    })
+    .await?;
     let revision = ProjectRevision::new(snapshot.generation);
     if expected_revision.is_some_and(|expected| expected != revision) {
         return Err(ProjectSessionPortError::new(
@@ -250,15 +285,32 @@ async fn export_resource_package_inner(
             "project changed before saved package export",
         ));
     }
-    let catalog = session.current_catalog()?;
+    let catalog = crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(session.current_catalog())
+    })
+    .await?;
+    let head = crate::retry_immutable_session_read(&context, OPERATION, || {
+        session.capture_resource_package_source(
+            snapshot.project_id,
+            revision,
+            author_cursor,
+            context.clone(),
+        )
+    })
+    .await?;
     if policy == ExportPolicy::SavedOnly
         && (catalog.project_id != snapshot.project_id
             || session.manifest().project_id != snapshot.project_id)
     {
         return Err(invalid("saved package source project identity differs"));
     }
-    let mut pending = VecDeque::new();
+    let mut pending = ExportFrontier::default();
+    let mut selected = BTreeSet::new();
     for entry in selection {
+        check(&context, 0)?;
+        if !selected.insert(entry) {
+            continue;
+        }
         if !snapshot
             .entries
             .iter()
@@ -267,19 +319,20 @@ async fn export_resource_package_inner(
             return Err(invalid("selected resource or folder is no longer present"));
         }
         match entry {
-            ProjectEntryRef::Asset { id } => pending.push_back(*id),
+            ProjectEntryRef::Asset { id } => pending.enqueue(*id, &context)?,
             ProjectEntryRef::Project { id } if *id == snapshot.project_id => {
-                pending.extend(catalog.assets.keys().copied())
+                for id in catalog.assets.keys() {
+                    pending.enqueue(*id, &context)?;
+                }
             }
             ProjectEntryRef::Folder { path } => {
                 let prefix = format!("{}/", path.as_str());
-                pending.extend(
-                    catalog
-                        .assets
-                        .values()
-                        .filter(|a| a.path.as_str().starts_with(&prefix))
-                        .map(|a| a.id),
-                );
+                for asset in catalog.assets.values() {
+                    check(&context, 0)?;
+                    if asset.path.as_str().starts_with(&prefix) {
+                        pending.enqueue(asset.id, &context)?;
+                    }
+                }
             }
             _ => return Err(invalid("export selection belongs to another project")),
         }
@@ -294,7 +347,7 @@ async fn export_resource_package_inner(
     let mut needed_saved = BTreeSet::new();
     let mut loaded_saved = BTreeSet::new();
     loop {
-        let Some(id) = pending.pop_front() else {
+        let Some(id) = pending.pop() else {
             if let Some((asset, pin)) = needed_saved
                 .iter()
                 .find(|key| !loaded_saved.contains(*key))
@@ -309,8 +362,8 @@ async fn export_resource_package_inner(
                         invalid("package exact source revision is absent or has a wrong owner")
                     })?;
                 let (hash, document, references) = if is_opaque_package_kind(&record.kind) {
-                    let read = session
-                        .read_resource_blob(
+                    let read = crate::retry_immutable_session_read(&context, OPERATION, || {
+                        session.read_resource_blob(
                             ProjectResourceBlobRequest {
                                 project: snapshot.project_id,
                                 asset,
@@ -321,7 +374,8 @@ async fn export_resource_package_inner(
                             },
                             context.clone(),
                         )
-                        .await?;
+                    })
+                    .await?;
                     if policy == ExportPolicy::SavedOnly {
                         check_saved_blob(
                             &read,
@@ -335,8 +389,8 @@ async fn export_resource_package_inner(
                     }
                     (read.blob, read.bytes, Vec::new())
                 } else {
-                    let read = session
-                        .read_saved_author_document(
+                    let read = crate::retry_immutable_session_read(&context, OPERATION, || {
+                        session.read_saved_author_document(
                             ProjectSavedAuthorDocumentRequest {
                                 project: snapshot.project_id,
                                 asset,
@@ -346,7 +400,8 @@ async fn export_resource_package_inner(
                             },
                             context.clone(),
                         )
-                        .await?;
+                    })
+                    .await?;
                     if policy == ExportPolicy::SavedOnly
                         && (read.project != snapshot.project_id
                             || read.project_revision != revision
@@ -391,8 +446,8 @@ async fn export_resource_package_inner(
                     .collect();
                 for blob in &blobs {
                     if !objects.contains_key(&blob.blob) {
-                        let read = session
-                            .read_resource_blob(
+                        let read = crate::retry_immutable_session_read(&context, OPERATION, || {
+                            session.read_resource_blob(
                                 ProjectResourceBlobRequest {
                                     project: snapshot.project_id,
                                     asset,
@@ -403,7 +458,8 @@ async fn export_resource_package_inner(
                                 },
                                 context.clone(),
                             )
-                            .await?;
+                        })
+                        .await?;
                         if policy == ExportPolicy::SavedOnly {
                             check_saved_blob(
                                 &read,
@@ -422,7 +478,7 @@ async fn export_resource_package_inner(
                     }
                 }
                 for reference in &references {
-                    pending.push_back(reference.asset);
+                    pending.enqueue(reference.asset, &context)?;
                     if let Some(pin) = reference.pinned_revision {
                         needed_saved.insert((reference.asset, pin));
                     }
@@ -443,8 +499,13 @@ async fn export_resource_package_inner(
                 continue;
             }
             let included: Vec<_> = assets.keys().copied().collect();
-            let companions = session.resource_package_companions(&included, revision)?;
-            pending.extend(companions.into_iter().filter(|id| !assets.contains_key(id)));
+            let companions = crate::retry_immutable_session_read(&context, OPERATION, || {
+                std::future::ready(session.resource_package_companions(&included, revision))
+            })
+            .await?;
+            for companion in companions {
+                pending.enqueue(companion, &context)?;
+            }
             if pending.is_empty() {
                 break;
             }
@@ -457,7 +518,14 @@ async fn export_resource_package_inner(
             return Err(budget());
         }
         if policy == ExportPolicy::SavedOnly {
-            session.authorize_asset_views(snapshot.project_id, &[id], revision)?;
+            crate::retry_immutable_session_read(&context, OPERATION, || {
+                std::future::ready(session.authorize_asset_views(
+                    snapshot.project_id,
+                    &[id],
+                    revision,
+                ))
+            })
+            .await?;
         }
         let record = catalog
             .assets
@@ -474,8 +542,8 @@ async fn export_resource_package_inner(
                     "byte-only resource must have exactly one content role",
                 ));
             }
-            let content = session
-                .read_resource_blob(
+            let content = crate::retry_immutable_session_read(&context, OPERATION, || {
+                session.read_resource_blob(
                     ProjectResourceBlobRequest {
                         project: snapshot.project_id,
                         asset: id,
@@ -486,7 +554,8 @@ async fn export_resource_package_inner(
                     },
                     context.clone(),
                 )
-                .await?;
+            })
+            .await?;
             if policy == ExportPolicy::SavedOnly {
                 check_saved_blob(
                     &content,
@@ -538,8 +607,8 @@ async fn export_resource_package_inner(
                 let pin = record
                     .current_revision
                     .ok_or_else(|| invalid("saved package resource has no saved revision"))?;
-                let saved = session
-                    .read_saved_author_document(
+                let saved = crate::retry_immutable_session_read(&context, OPERATION, || {
+                    session.read_saved_author_document(
                         ProjectSavedAuthorDocumentRequest {
                             project: snapshot.project_id,
                             asset: id,
@@ -549,7 +618,8 @@ async fn export_resource_package_inner(
                         },
                         context.clone(),
                     )
-                    .await?;
+                })
+                .await?;
                 let version = catalog
                     .revisions
                     .get(&pin)
@@ -574,8 +644,8 @@ async fn export_resource_package_inner(
                 }
                 (saved.bytes, Some(pin), saved.references, false)
             } else {
-                let author = session
-                    .read_author_document(
+                let author = crate::retry_immutable_session_read(&context, OPERATION, || {
+                    session.read_author_document(
                         ProjectAuthorDocumentRequest {
                             project: snapshot.project_id,
                             asset: id,
@@ -584,7 +654,8 @@ async fn export_resource_package_inner(
                         },
                         context.clone(),
                     )
-                    .await?;
+                })
+                .await?;
                 (
                     author.document.bytes.as_ref().clone(),
                     author.saved_revision,
@@ -617,7 +688,7 @@ async fn export_resource_package_inner(
                     pinned_targets.insert(reference.asset);
                 }
             }
-            pending.push_back(reference.asset);
+            pending.enqueue(reference.asset, &context)?;
         }
         let blobs = record
             .current_revision
@@ -651,8 +722,8 @@ async fn export_resource_package_inner(
                 return Err(budget());
             }
             check(&context, total)?;
-            let data = session
-                .read_resource_blob(
+            let data = crate::retry_immutable_session_read(&context, OPERATION, || {
+                session.read_resource_blob(
                     ProjectResourceBlobRequest {
                         project: snapshot.project_id,
                         asset: id,
@@ -663,7 +734,8 @@ async fn export_resource_package_inner(
                     },
                     context.clone(),
                 )
-                .await?;
+            })
+            .await?;
             if policy == ExportPolicy::SavedOnly {
                 check_saved_blob(
                     &data,
@@ -704,7 +776,13 @@ async fn export_resource_package_inner(
             "a pinned dependency has unsaved changes; save it before packaging",
         ));
     }
-    if session.current_explorer_snapshot()?.generation != revision.value() {
+    if crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(session.current_explorer_snapshot())
+    })
+    .await?
+    .generation
+        != revision.value()
+    {
         return Err(ProjectSessionPortError::new(
             ProjectSessionErrorCode::RevisionConflict,
             OPERATION,
@@ -732,11 +810,18 @@ async fn export_resource_package_inner(
     } else {
         Vec::new()
     };
-    if policy == ExportPolicy::SavedOnly {
-        let latest = session.current_explorer_snapshot()?;
+    {
+        let latest = crate::retry_immutable_session_read(&context, OPERATION, || {
+            std::future::ready(session.current_explorer_snapshot())
+        })
+        .await?;
         if latest.project_id != snapshot.project_id
             || latest.generation != revision.value()
-            || session.author_cursor()? != author_cursor
+            || crate::retry_immutable_session_read(&context, OPERATION, || {
+                std::future::ready(session.author_cursor())
+            })
+            .await?
+                != author_cursor
         {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::RevisionConflict,
@@ -745,8 +830,53 @@ async fn export_resource_package_inner(
             ));
         }
     }
+    let sources = package
+        .assets
+        .iter()
+        .map(|asset| {
+            Ok(crate::history::ResourcePackageAssetSource {
+                record: catalog.assets[&asset.source.asset].clone(),
+                author: policy == ExportPolicy::ConfirmedAuthor && asset.raw_content.is_none(),
+                content: asset
+                    .raw_content
+                    .unwrap_or_else(|| BlobId::for_bytes(&asset.document)),
+                bytes: asset
+                    .raw_content
+                    .map(|id| objects[&id].len() as u64)
+                    .unwrap_or(asset.document.len() as u64),
+                versions: asset
+                    .saved_images
+                    .iter()
+                    .map(|image| {
+                        catalog
+                            .revisions
+                            .get(&image.revision)
+                            .map(crate::history::ResourcePackageVersionSource::new)
+                            .ok_or_else(|| invalid("package source version absent"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProjectSessionPortError>>()?;
+    let source = ResourcePackageSourceEvidence::new(
+        head,
+        if policy == ExportPolicy::SavedOnly {
+            ResourcePackageSourcePolicy::Saved
+        } else {
+            ResourcePackageSourcePolicy::ConfirmedAuthor
+        },
+        sources,
+    );
+    crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(source.verify_current(session))
+    })
+    .await?;
     Ok(SavedResourcePackageExport {
-        package: ResourcePackageExport { bytes, asset_count },
+        package: ResourcePackageExport {
+            bytes,
+            asset_count,
+            source,
+        },
         project: snapshot.project_id,
         revision,
         versions,
@@ -1104,6 +1234,54 @@ pub async fn prepare_resource_package_import(
     expected_revision: ProjectRevision,
     context: OperationContext,
 ) -> Result<(ImportRun, ProjectPreparedCommand), ProjectSessionPortError> {
+    prepare_resource_package_import_retained(
+        session,
+        bytes,
+        destination,
+        expected_revision,
+        context,
+    )
+    .await
+    .map_err(|failure| failure.error)
+}
+
+/// The original run is retained when failed preparation cleanup is not confirmed.
+#[derive(Debug)]
+pub struct ResourcePackageImportError {
+    pub error: ProjectSessionPortError,
+    pub run: Option<ImportRun>,
+}
+pub async fn prepare_resource_package_import_retained(
+    session: &dyn ProjectSessionPort,
+    bytes: &[u8],
+    destination: ProjectEntryRef,
+    expected_revision: ProjectRevision,
+    context: OperationContext,
+) -> Result<(ImportRun, ProjectPreparedCommand), ResourcePackageImportError> {
+    let mut retained = None;
+    prepare_resource_package_import_inner(
+        session,
+        bytes,
+        destination,
+        expected_revision,
+        context,
+        &mut retained,
+    )
+    .await
+    .map_err(|error| ResourcePackageImportError {
+        error,
+        run: retained,
+    })
+}
+
+async fn prepare_resource_package_import_inner(
+    session: &dyn ProjectSessionPort,
+    bytes: &[u8],
+    destination: ProjectEntryRef,
+    expected_revision: ProjectRevision,
+    context: OperationContext,
+    retained: &mut Option<ImportRun>,
+) -> Result<(ImportRun, ProjectPreparedCommand), ProjectSessionPortError> {
     check(&context, bytes.len() as u64)?;
     let (package, objects) = decode(bytes)?;
     let snapshot = session.current_explorer_snapshot()?;
@@ -1154,6 +1332,7 @@ pub async fn prepare_resource_package_import(
     let run = session
         .begin_import(ImportBudget::default(), expected_revision, context.clone())
         .await?;
+    *retained = Some(run.clone());
     let prepared = async {
         let mut staged = BTreeMap::new();
         let auxiliary: BTreeSet<_> = package
@@ -1266,7 +1445,10 @@ pub async fn prepare_resource_package_import(
     }
     .await;
     match prepared {
-        Ok(prepared) => Ok((run, prepared)),
+        Ok(prepared) => {
+            *retained = None;
+            Ok((run, prepared))
+        }
         Err(error) => {
             if let Err(cleanup) = session
                 .cancel_import(&run, OperationContext::default())
@@ -1282,6 +1464,7 @@ pub async fn prepare_resource_package_import(
                     ),
                 ));
             }
+            *retained = None;
             Err(error)
         }
     }
@@ -1291,6 +1474,576 @@ pub async fn prepare_resource_package_import(
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod export_budget {
+        use super::*;
+        use std::cell::Cell;
+        struct Probe<'a> {
+            session: &'a DesktopProjectSession,
+            reads: Cell<usize>,
+            denied: Option<AssetId>,
+            cancel_after_capture: bool,
+        }
+        impl Probe<'_> {
+            fn read(&self, asset: AssetId) -> Result<(), ProjectSessionPortError> {
+                self.reads.set(self.reads.get() + 1);
+                if self.denied == Some(asset) {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::PermissionDenied,
+                        OPERATION,
+                        "asset.view denied by provider",
+                    ));
+                }
+                Ok(())
+            }
+        }
+        impl ProjectSessionQueryPort for Probe<'_> {
+            fn manifest(&self) -> &db::ProjectManifest {
+                self.session.manifest()
+            }
+            fn current_explorer_snapshot(
+                &self,
+            ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+                Ok(self.session.current_explorer_snapshot())
+            }
+            fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+                Ok(self.session.current_catalog())
+            }
+            fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+                Ok(self.session.history_state())
+            }
+            fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+                ProjectSessionQueryPort::author_cursor(self.session)
+            }
+            fn authorize_asset_views(
+                &self,
+                project: db::ProjectId,
+                assets: &[AssetId],
+                revision: ProjectRevision,
+            ) -> Result<(), ProjectSessionPortError> {
+                if assets.iter().any(|asset| self.denied == Some(*asset)) {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::PermissionDenied,
+                        OPERATION,
+                        "asset.view denied by provider",
+                    ));
+                }
+                self.session
+                    .authorize_asset_views(project, assets, revision)
+            }
+            fn capture_resource_package_source(
+                &self,
+                project: db::ProjectId,
+                revision: ProjectRevision,
+                cursor: Option<ProjectEditCursor>,
+                context: OperationContext,
+            ) -> ProjectSessionFuture<'_, ResourcePackageSourceHead> {
+                Box::pin(async move {
+                    let head = self
+                        .session
+                        .capture_resource_package_source(project, revision, cursor, context.clone())
+                        .await?;
+                    if self.cancel_after_capture {
+                        context.cancellation.cancel();
+                    }
+                    Ok(head)
+                })
+            }
+            fn verify_resource_package_source(
+                &self,
+                source: &ResourcePackageSourceEvidence,
+            ) -> Result<(), ProjectSessionPortError> {
+                self.session.verify_resource_package_source(source)
+            }
+            fn resource_package_companions(
+                &self,
+                assets: &[AssetId],
+                revision: ProjectRevision,
+            ) -> Result<Vec<AssetId>, ProjectSessionPortError> {
+                self.session.resource_package_companions(assets, revision)
+            }
+            fn read_resource_blob(
+                &self,
+                request: ProjectResourceBlobRequest,
+                context: OperationContext,
+            ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+                Box::pin(async move {
+                    self.read(request.asset)?;
+                    self.session.read_resource_blob(request, context).await
+                })
+            }
+            fn read_author_document(
+                &self,
+                request: ProjectAuthorDocumentRequest,
+                context: OperationContext,
+            ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+                Box::pin(async move {
+                    self.read(request.asset)?;
+                    self.session.read_author_document(request, context).await
+                })
+            }
+            fn read_saved_author_document(
+                &self,
+                request: ProjectSavedAuthorDocumentRequest,
+                context: OperationContext,
+            ) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument> {
+                Box::pin(async move {
+                    self.read(request.asset)?;
+                    self.session
+                        .read_saved_author_document(request, context)
+                        .await
+                })
+            }
+        }
+        impl ProjectSessionAdapterPort for Probe<'_> {
+            fn register_domain_adapter(
+                &self,
+                _: std::sync::Arc<dyn ProjectDomainAdapter>,
+            ) -> Result<(), ProjectSessionPortError> {
+                panic!("export cannot register adapters")
+            }
+            fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+                ProjectSessionAdapterPort::registered_domain_adapter_count(self.session)
+            }
+            fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+                ProjectSessionAdapterPort::registered_domain_names(self.session)
+            }
+        }
+        impl ProjectSessionCommandPort for Probe<'_> {
+            fn execute_command<'a>(
+                &'a self,
+                _: ProjectCommand,
+                _: String,
+            ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+                panic!("export cannot execute Commands")
+            }
+        }
+        impl ProjectSessionExternalPort for Probe<'_> {
+            fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+                panic!("export cannot reload")
+            }
+        }
+        async fn fixture(count: usize) -> (tempfile::TempDir, DesktopProjectSession, Vec<AssetId>) {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("frontier.cell");
+            let mut ids = SequenceIdGenerator::new(984_000);
+            let project = ids.generate();
+            let _workspace = db::ProjectWorkspace::create(
+                &path,
+                db::ProjectManifest::new(project, "export frontier"),
+            )
+            .unwrap();
+            let mut catalog = db::ResourceCatalog::new(project, "export frontier");
+            let now = catalog.created_at;
+            let assets = (0..count).map(|_| ids.generate()).collect::<Vec<AssetId>>();
+            for (index, asset) in assets.iter().enumerate() {
+                catalog.assets.insert(
+                    *asset,
+                    db::AssetRecord {
+                        id: *asset,
+                        kind: AssetKind::Binary,
+                        path: AssetPath::new(format!("Selected/{index}.bin")).unwrap(),
+                        display_name: format!("small asset {index}"),
+                        tags: Default::default(),
+                        current_revision: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                );
+            }
+            let storage = cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Project, &path)
+                .build()
+                .unwrap();
+            drop(
+                ProjectResourceSession::create_with_system_ids(
+                    storage,
+                    ProjectResourceState::new(catalog, Default::default()).unwrap(),
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .unwrap(),
+            );
+            let session = DesktopProjectSession::open(&path, ProjectAccessMode::Writable)
+                .await
+                .unwrap();
+            (temp, session, assets)
+        }
+        #[test]
+        fn resource_package_export_frontier_repeated_root_and_overlap_preserve_package_source_and_permissions()
+         {
+            pollster::block_on(async {
+                let (temp, session, ids) = fixture(2).await;
+                for (index, asset) in ids.iter().enumerate() {
+                    let result = session
+                        .execute_command(
+                            ProjectCommand::ReplaceAssetContent {
+                                asset: *asset,
+                                role: "content".into(),
+                                bytes: vec![index as u8],
+                            },
+                            "Save tiny source",
+                        )
+                        .unwrap();
+                    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+                }
+                let root = ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                };
+                let repeated = vec![root.clone(); IMPORT_GRAPH_ASSETS];
+                let overlap = vec![
+                    ProjectEntryRef::Folder {
+                        path: AssetPath::new("Selected").unwrap(),
+                    },
+                    root.clone(),
+                    ProjectEntryRef::Asset { id: ids[0] },
+                    root.clone(),
+                ];
+                let before = (
+                    session.current_catalog(),
+                    session.history_state(),
+                    session.revision(),
+                    std::fs::read(temp.path().join("frontier.cell/.cell/HEAD.json")).unwrap(),
+                );
+                for policy in [ExportPolicy::ConfirmedAuthor, ExportPolicy::SavedOnly] {
+                    let probe = Probe {
+                        session: &session,
+                        reads: Cell::new(0),
+                        denied: None,
+                        cancel_after_capture: false,
+                    };
+                    let once = export_resource_package_inner(
+                        &probe,
+                        std::slice::from_ref(&root),
+                        Some(session.revision()),
+                        policy,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+                    let once_reads = probe.reads.get();
+                    for selection in [&repeated, &overlap] {
+                        probe.reads.set(0);
+                        let result = export_resource_package_inner(
+                            &probe,
+                            selection,
+                            Some(session.revision()),
+                            policy,
+                            Default::default(),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(result.package.bytes, once.package.bytes);
+                        assert_eq!(result.package.asset_count, 2);
+                        assert_eq!(result.package.source.assets(), once.package.source.assets());
+                        assert_eq!(
+                            probe.reads.get(),
+                            once_reads,
+                            "selection overlap must not repeat any source read"
+                        );
+                    }
+                    let denied = Probe {
+                        session: &session,
+                        reads: Cell::new(0),
+                        denied: Some(ids[0]),
+                        cancel_after_capture: false,
+                    };
+                    for selection in [
+                        std::slice::from_ref(&root),
+                        repeated.as_slice(),
+                        overlap.as_slice(),
+                    ] {
+                        assert_eq!(
+                            export_resource_package_inner(
+                                &denied,
+                                selection,
+                                Some(session.revision()),
+                                policy,
+                                Default::default()
+                            )
+                            .await
+                            .unwrap_err()
+                            .code(),
+                            ProjectSessionErrorCode::PermissionDenied
+                        );
+                    }
+                }
+                assert_eq!(
+                    (
+                        session.current_catalog(),
+                        session.history_state(),
+                        session.revision(),
+                        std::fs::read(temp.path().join("frontier.cell/.cell/HEAD.json")).unwrap()
+                    ),
+                    before
+                );
+            });
+        }
+        #[test]
+        fn resource_package_export_frontier_rejects_2049_unique_before_body_reads_and_checks_cancel()
+         {
+            pollster::block_on(async {
+                // Metadata-only fixture: no thousands of body buffers/files needed.
+                let (temp, session, _) = fixture(IMPORT_GRAPH_ASSETS + 1).await;
+                let root = ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                };
+                let folder = ProjectEntryRef::Folder {
+                    path: AssetPath::new("Selected").unwrap(),
+                };
+                let before = (
+                    session.current_catalog(),
+                    session.history_state(),
+                    session.revision(),
+                    std::fs::read(temp.path().join("frontier.cell/.cell/HEAD.json")).unwrap(),
+                );
+                for policy in [ExportPolicy::ConfirmedAuthor, ExportPolicy::SavedOnly] {
+                    let probe = Probe {
+                        session: &session,
+                        reads: Cell::new(0),
+                        denied: None,
+                        cancel_after_capture: false,
+                    };
+                    for selection in [
+                        vec![root.clone()],
+                        vec![root.clone(); IMPORT_GRAPH_ASSETS],
+                        vec![folder.clone(), root.clone()],
+                    ] {
+                        let error = export_resource_package_inner(
+                            &probe,
+                            &selection,
+                            Some(session.revision()),
+                            policy,
+                            Default::default(),
+                        )
+                        .await
+                        .unwrap_err();
+                        assert_eq!(error, budget());
+                        assert_eq!(
+                            probe.reads.get(),
+                            0,
+                            "over-budget selection must fail before any body read"
+                        );
+                    }
+                    let cancelled = Probe {
+                        session: &session,
+                        reads: Cell::new(0),
+                        denied: None,
+                        cancel_after_capture: true,
+                    };
+                    assert_eq!(
+                        export_resource_package_inner(
+                            &cancelled,
+                            std::slice::from_ref(&root),
+                            Some(session.revision()),
+                            policy,
+                            Default::default()
+                        )
+                        .await
+                        .unwrap_err()
+                        .code(),
+                        ProjectSessionErrorCode::Cancelled
+                    );
+                    assert_eq!(cancelled.reads.get(), 0);
+                }
+                assert_eq!(
+                    (
+                        session.current_catalog(),
+                        session.history_state(),
+                        session.revision(),
+                        std::fs::read(temp.path().join("frontier.cell/.cell/HEAD.json")).unwrap()
+                    ),
+                    before
+                );
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    struct CleanupUnavailable<'a>(&'a DesktopProjectSession);
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ProjectSessionQueryPort for CleanupUnavailable<'_> {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.0.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+            Ok(self.0.current_explorer_snapshot())
+        }
+        fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+            Ok(self.0.history_state())
+        }
+        fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+            Ok(self.0.current_catalog())
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ProjectSessionAdapterPort for CleanupUnavailable<'_> {
+        fn register_domain_adapter(
+            &self,
+            a: std::sync::Arc<dyn ProjectDomainAdapter>,
+        ) -> Result<(), ProjectSessionPortError> {
+            ProjectSessionAdapterPort::register_domain_adapter(self.0, a)
+        }
+        fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+            ProjectSessionAdapterPort::registered_domain_adapter_count(self.0)
+        }
+        fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+            ProjectSessionAdapterPort::registered_domain_names(self.0)
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ProjectSessionExternalPort for CleanupUnavailable<'_> {
+        fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ProjectSessionCommandPort for CleanupUnavailable<'_> {
+        fn execute_command<'a>(
+            &'a self,
+            _: ProjectCommand,
+            _: String,
+        ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+            panic!("preparation cannot execute")
+        }
+        fn begin_import(
+            &self,
+            budget: ImportBudget,
+            expected: ProjectRevision,
+            context: OperationContext,
+        ) -> ProjectSessionFuture<'_, ImportRun> {
+            self.0.begin_import(budget, expected, context)
+        }
+        fn seal_import<'a>(
+            &'a self,
+            run: &'a ImportRun,
+            context: OperationContext,
+        ) -> ProjectSessionFuture<'a, SealedImport> {
+            self.0.seal_import(run, context)
+        }
+        fn prepare_import_graph(
+            &self,
+            _: SealedImport,
+            _: ImportCandidateGraph,
+            _: ProjectEntryRef,
+            _: String,
+            _: ProjectRevision,
+            _: OperationContext,
+        ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
+            Box::pin(async { Err(invalid("injected candidate validation failure")) })
+        }
+        fn cancel_import<'a>(
+            &'a self,
+            _: &'a ImportRun,
+            _: OperationContext,
+        ) -> ProjectSessionFuture<'a, ()> {
+            Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::StorageUnavailable,
+                    "cancel import",
+                    "injected cleanup storage failure",
+                ))
+            })
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn failed_package_preparation_returns_original_run_when_cleanup_is_unconfirmed() {
+        pollster::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("retained.cell");
+            let project = SequenceIdGenerator::new(983_000).generate();
+            let _workspace = db::ProjectWorkspace::create(
+                &root,
+                db::ProjectManifest::new(project, "retained cleanup"),
+            )
+            .unwrap();
+            let storage = cell_storage::DesktopFsStorage::builder()
+                .mount(cell_storage::StorageScheme::Project, &root)
+                .build()
+                .unwrap();
+            let state = ProjectResourceState::new(
+                db::ResourceCatalog::new(project, "retained cleanup"),
+                Default::default(),
+            )
+            .unwrap();
+            drop(
+                ProjectResourceSession::create_with_system_ids(
+                    storage,
+                    state,
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .unwrap(),
+            );
+            let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+                .await
+                .unwrap();
+            let before = (
+                session.current_catalog(),
+                session.revision(),
+                session.history_state(),
+                std::fs::read(root.join(".cell/HEAD.json")).unwrap(),
+            );
+            let port = CleanupUnavailable(&session);
+            let (package, objects) = fixture();
+            let bytes = encode(&package, &objects).unwrap();
+            let failure = prepare_resource_package_import_retained(
+                &port,
+                &bytes,
+                ProjectEntryRef::Project { id: project },
+                session.revision(),
+                Default::default(),
+            )
+            .await
+            .err()
+            .expect("injected failure");
+            assert_eq!(
+                failure.error.code(),
+                ProjectSessionErrorCode::StorageUnavailable
+            );
+            assert!(
+                failure
+                    .error
+                    .provider_message()
+                    .contains("candidate validation")
+            );
+            let run = failure
+                .run
+                .expect("original opaque run cannot be lost on cleanup failure");
+            session
+                .cancel_import(&run, Default::default())
+                .await
+                .unwrap();
+            let invalid = prepare_resource_package_import_retained(
+                &port,
+                b"bad package",
+                ProjectEntryRef::Project { id: project },
+                session.revision(),
+                Default::default(),
+            )
+            .await
+            .err()
+            .expect("injected failure");
+            assert!(
+                invalid.run.is_none(),
+                "prebegin failures have no run to retain"
+            );
+            assert_eq!(
+                (
+                    session.current_catalog(),
+                    session.revision(),
+                    session.history_state(),
+                    std::fs::read(root.join(".cell/HEAD.json")).unwrap()
+                ),
+                before
+            );
+        });
+    }
 
     fn fixture() -> (Package, BTreeMap<BlobId, Vec<u8>>) {
         let mut ids = SequenceIdGenerator::new(982_000);

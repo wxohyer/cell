@@ -32,6 +32,12 @@ fn open_at(parent: &File, name: &std::ffi::OsStr, directory: bool) -> Result<Fil
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 pub(super) fn read_native(path: &str) -> Result<Vec<u8>, BridgeError> {
+    read_bounded(path, MAX_BYTES)
+}
+pub(super) fn read_resource_package(path: &str) -> Result<Vec<u8>, BridgeError> {
+    read_bounded(path, cell_project::RESOURCE_PACKAGE_MAX_BYTES)
+}
+fn read_bounded(path: &str, maximum: u64) -> Result<Vec<u8>, BridgeError> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err(invalid("source requires an absolute path"));
@@ -45,19 +51,19 @@ pub(super) fn read_native(path: &str) -> Result<Vec<u8>, BridgeError> {
             _ => return Err(invalid("source requires normalized absolute path")),
         }
     }
-    read_fd(current)
+    read_fd(current, maximum)
 }
-fn read_fd(mut file: File) -> Result<Vec<u8>, BridgeError> {
+fn read_fd(mut file: File, maximum: u64) -> Result<Vec<u8>, BridgeError> {
     let metadata = file
         .metadata()
         .map_err(|_| invalid("source metadata unavailable"))?;
     if !metadata.is_file() {
         return Err(invalid("function package source must be a regular file"));
     }
-    if metadata.len() == 0 || metadata.len() > MAX_BYTES {
+    if metadata.len() == 0 || metadata.len() > maximum {
         return Err(BridgeError::new(
             "budget_exceeded",
-            "function package must contain 1..16 MiB",
+            "import source exceeds its declared byte budget",
         ));
     }
     let expected = metadata.len() as usize;

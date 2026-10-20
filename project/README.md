@@ -14,6 +14,15 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 asset-only API 保持不变。4 MiB 编码策略预算只属于新 Saved 分支；CurrentAuthor 不新增策略
 序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)。
 
+原 `ProjectCommand::UpdateProjectSettings.settings` 使用局部 whole-settings decoder：
+只接 name/author/description/version/icon/main 完整 map，main required nullable，拒
+duplicate/unknown/missing/sequence。原 ProjectSettings DB/Manifest defaults 和 Serialize
+顺序/值不变；这是原 Command 字段校验，不是新持久格式。调用方须保原 SettingsView 的
+manifest_hash/context/PR，经 prepare/Apply 接受作者事务，正式保存发布与接受分离；本阶段用
+显式 Settings save 接入，
+不能自动刷新 hash 或以缺 main 隐式清空入口。C5b 接入与定向证据见
+[阶段记录](../docs/development/cell-editor-cli-c5b-evidence.md)。
+
 `ProjectSessionQueryPort::supports_local_paths` 只表示定位能力；默认false，Web／Remote不提供
 本机目录。Desktop的`query_local_project_root(project, expected_revision)`核实project.view、
 完整项目身份、精确PR、recovery与settled Head，返回绑定Session的真实根。该查询不读取main、
@@ -90,6 +99,29 @@ Saved 导出首尾复核原 ProjectRevision 与作者游标；目录选择、名
 派生，不是第二份项目或依赖权威。此 API 不生成执行授权、不实例化 guest、不包含 Session
 权限、个人状态、缓存或运行输出，也不单独证明 Native/Web 离线发行验收通过。
 
+
+C5b 新增 `ResourcePackageExport.source` 为同一次实际导出闭包的非 wire
+`ResourcePackageSourceEvidence`：原 opaque Session/Head/PR/cursor、同次当前 Catalog 资产
+metadata、正文摘要/长度及最小确切版本 id/asset/blob-role/hash/len 库存；不保存正文、不额外克隆未入包的 AssetRevision
+作者/时间/parent/message metadata；原 AssetRecord 的 created_at/updated_at 等当前 metadata
+仍保留作 exact record 比较。不 Serialize，也不授读取/执行权限。author/saved 两种
+exchange 都保持当前 selection/path/name/tags；saved 仅改变内容/精确 pin 来源。
+
+延迟交付先用 async `verify_fresh` 经原授权读口复核同 Head、正文/精确块，再由原 Host
+安全点调用非阻塞 `verify_current` 检查同 opaque Session、PR/cursor/recovery、当前
+project.view 与实际资产 asset.view/metadata/pins。物理 CAS 内容按 (hash,len) 去重读取，
+每资产/每 pin/每 role 的 metadata 和当前 ACL 仍逐项核对，读后再核；不能把共享 Blob
+当作共享授权。当前策略预算为 (actual assets + 1 project.view) × rules ≤4M 与 4 MiB
+编码策略，原其它 CurrentAuthor 路径不因此改变。Busy/Unsupported 不能当通过，不重导出
+或展开一个新闭包。当前接入与未验证项见 [C5b 记录](../docs/development/cell-editor-cli-c5b-evidence.md)。
+
+原 edit_receipts 为接受的 prepared import 额外关联 exact opaque preparation ticket，
+`prepared_session_edit_outcome(ticket, expected_edit)` 只返回原完整
+`ProjectSessionEditResult`；None 仍未知，不是 NotApplied。返回前核原 Principal、project.view
+与所有受影响/引用目标资产的当前 view 权限。已消费 import 不能因磁盘 Head 未变而退休。
+Core 在接受导入前以既有有界编码器检查完整 forward Diff ≤8 MiB−64 KiB，预算失败不安装
+作者状态或消费 import；不截断或按磁盘结果重建成功 Diff。retained prepare 错误仅保留
+清理未确定时的原 ImportRun，原 facade 与新入口共用同一正式准备主体，无第二账本。
 
 ## 多 Blob 导入
 

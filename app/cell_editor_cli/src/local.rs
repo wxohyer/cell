@@ -99,8 +99,15 @@ impl LocalTransport {
                 | Request::Query { .. }
                 | Request::Discover { .. }
                 | Request::Entrypoint { .. }
+                | Request::ProjectSettings { .. }
         ) {
             return Err(local_unsupported());
+        }
+        if self.source == ProjectSource::Saved && matches!(request, Request::ProjectSettings { .. })
+        {
+            return Err(BridgeError::unsupported(
+                "formal saved settings query is unavailable; use the author settings view",
+            ));
         }
         if instance.instance != self.instance.instance {
             return Err(BridgeError::new(
@@ -117,6 +124,11 @@ impl LocalTransport {
         let mut value = match request {
             Request::Attach | Request::State => project_info(&context, &binding.canonical_path),
             Request::Capabilities => capabilities(session, source)?,
+            Request::ProjectSettings { query } => {
+                let view = pollster::block_on(session.query_project_settings(query))?;
+                check_result_source(view.project, view.revision, &context)?;
+                serde_json::to_value(view).map_err(json_error)?
+            }
             Request::Catalog { query } => {
                 let page = pollster::block_on(match source {
                     ProjectSource::Author => session.query_assets(query),
@@ -179,6 +191,43 @@ impl Transport for LocalTransport {
         }
         // A token only. Admission still precedes Provider I/O in request().
         Ok(self.instance.clone())
+    }
+
+    fn local_resource_export(
+        &mut self,
+        selection: Vec<cell_project::ProjectEntryRef>,
+        output: cell_editor::resource_exchange_delivery::NativeOutput,
+    ) -> Reply {
+        if self.source != ProjectSource::Saved {
+            return Err(BridgeError::unsupported(
+                "independent resource export requires CurrentSaved",
+            ));
+        }
+        crate::validate_package_selection(&selection)?;
+        output
+            .validate()
+            .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+        let binding = self.open()?;
+        require_read_only(&binding.session)?;
+        let value = cell_editor::resource_exchange_delivery::run_current_saved(
+            &binding.session,
+            &selection,
+            Some(output),
+        )?;
+        encode_bounded(&value, MAX_RESULT_BYTES)?;
+        Ok(value)
+    }
+
+    fn local_create(&mut self, name: String) -> Reply {
+        let value = pollster::block_on(cell_editor::project_lifecycle_service::create_closed(
+            &self.provider,
+            cell_project::ProjectCreateRequest {
+                name,
+                locator: Some(cell_project::ProjectLocator::DesktopPath(self.path.clone())),
+            },
+        ));
+        encode_bounded(&value, MAX_RESULT_BYTES)?;
+        Ok(value)
     }
 
     fn local_publication(
@@ -314,6 +363,7 @@ fn capabilities(session: &ProjectSessionHandle, source: ProjectSource) -> Reply 
         "write_enabled":false,
         "strict_author_context":false,
         "query_sources":["author","saved"],
+        "project_settings":{"available":source==ProjectSource::Author,"source":"author","saved_supported":false},
         "current_saved_publication":{
             "available":source==ProjectSource::Saved,
             "profiles":["native.raster","web.raster"],
@@ -509,6 +559,31 @@ mod tests {
                 Ok(test_path())
             })
         }
+        fn query_project_settings(
+            &self,
+            query: cell_project::ProjectSettingsQuery,
+        ) -> ProjectSessionFuture<'_, cell_project::ProjectSettingsView> {
+            Box::pin(async move {
+                assert_eq!(query.project, self.manifest.project_id);
+                assert_eq!(query.expected_revision, ProjectRevision::new(4));
+                self.author_reads.fetch_add(1, Ordering::SeqCst);
+                Ok(cell_project::ProjectSettingsView {
+                    project: self.manifest.project_id,
+                    revision: ProjectRevision::new(4),
+                    settings: db::ProjectSettings {
+                        name: "Formal author settings".into(),
+                        author: "".into(),
+                        description: "".into(),
+                        version: "1".into(),
+                        icon: "".into(),
+                        main: None,
+                    },
+                    read_only: true,
+                    manifest_hash: db::BlobId::for_bytes(b"original-formal-settings"),
+                    external_settings: None,
+                })
+            })
+        }
         fn query_assets(&self, _: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage> {
             Box::pin(async move { Ok(self.page(false)) })
         }
@@ -592,6 +667,54 @@ mod tests {
         assert_eq!(port.author_reads.load(Ordering::SeqCst), 1);
         assert_eq!(port.saved_reads.load(Ordering::SeqCst), 1);
         assert_eq!(*port.cursor.lock().unwrap(), cursor);
+    }
+
+    #[test]
+    fn author_settings_uses_formal_port_hash_and_same_context_without_catalog_or_file_reads() {
+        let port = Arc::new(Port::new(ProjectAccessMode::ReadOnly));
+        let cursor = *port.cursor.lock().unwrap();
+        let mut host = retained(ProjectSource::Author, &port);
+        let instance = host.select_instance(None).unwrap();
+        let request = Request::ProjectSettings {
+            query: cell_project::ProjectSettingsQuery {
+                project: port.manifest.project_id,
+                expected_revision: ProjectRevision::new(4),
+            },
+        };
+        let result = host
+            .request(&instance, ReadRequest::try_from(request).unwrap())
+            .unwrap();
+        assert_eq!(result["settings"]["name"], "Formal author settings");
+        assert_eq!(
+            result["manifest_hash"],
+            json!(db::BlobId::for_bytes(b"original-formal-settings"))
+        );
+        assert_eq!(result["source"], "author");
+        assert_eq!(result["context"]["author_cursor"], json!(cursor));
+        assert_eq!(port.author_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(*port.cursor.lock().unwrap(), cursor);
+    }
+
+    #[test]
+    fn saved_settings_is_unsupported_before_provider_open() {
+        let mut host = LocalTransport::new(
+            "/Volumes/App/codex/Cell-editor-cli/c5b/no-settings/Project.cell",
+            ProjectSource::Saved,
+        );
+        let instance = host.select_instance(None).unwrap();
+        let request = Request::ProjectSettings {
+            query: cell_project::ProjectSettingsQuery {
+                project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+                expected_revision: ProjectRevision::new(4),
+            },
+        };
+        assert_eq!(
+            host.request(&instance, ReadRequest::try_from(request).unwrap())
+                .unwrap_err()
+                .code,
+            "unsupported"
+        );
+        assert!(host.binding.is_none());
     }
 
     #[test]

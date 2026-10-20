@@ -21,6 +21,7 @@ type SourceObservation = (ProjectId, AssetId, Option<AssetRevisionId>, BlobId);
 #[derive(Default)]
 struct ExactAdapter {
     observations: Mutex<Vec<SourceObservation>>,
+    relations: bool,
 }
 fn invalid(message: impl ToString) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message.to_string())
@@ -43,6 +44,33 @@ impl ProjectDomainAdapter for ExactAdapter {
         bytes: &[u8],
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
         support::TestAdapter::default().referenced_assets(bytes)
+    }
+    fn validates_relations(&self) -> bool {
+        self.relations
+    }
+    fn validate_relations(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        if !self.relations {
+            return Ok(ProjectDomainRelationCheck::Complete);
+        }
+        let missing = self
+            .referenced_assets(bytes)?
+            .into_iter()
+            .filter(|reference| {
+                descriptors
+                    .get(reference.asset, reference.pinned_revision)
+                    .is_none()
+            })
+            .collect::<Vec<_>>();
+        Ok(if missing.is_empty() {
+            ProjectDomainRelationCheck::Complete
+        } else {
+            ProjectDomainRelationCheck::Require(missing)
+        })
     }
     fn prepare_import_document(
         &self,
@@ -222,6 +250,186 @@ fn save(session: &DesktopProjectSession, asset: AssetId) -> AssetRevisionId {
     session.current_catalog().assets[&asset]
         .current_revision
         .unwrap()
+}
+
+#[test]
+fn author_source_verification_preserves_relation_budget_for_multiple_exact_versions() {
+    pollster::block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("relation-budget.cell");
+        let adapter = Arc::new(ExactAdapter {
+            relations: true,
+            ..Default::default()
+        });
+        let source = create(&path, 4_110_000, adapter).await;
+        let mut ids = SequenceIdGenerator::new(4_120_000);
+        let context = OperationContext::default();
+        let run = source
+            .begin_import(ImportBudget::default(), source.revision(), context.clone())
+            .await
+            .unwrap();
+        let seal = source.seal_import(&run, context.clone()).await.unwrap();
+        let plan = source
+            .prepare_import_graph(
+                seal,
+                ImportCandidateGraph {
+                    assets: vec![
+                        support::candidate("owner", AssetKind::Model),
+                        support::candidate("child", AssetKind::Material),
+                    ],
+                    ..Default::default()
+                },
+                root(&source),
+                "Saved relation roots".into(),
+                source.revision(),
+                context.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            source.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let catalog = source.current_catalog();
+        let owner = catalog
+            .asset_by_path(&AssetPath::new("Imported/owner.celltest").unwrap())
+            .unwrap()
+            .id;
+        let child = catalog
+            .asset_by_path(&AssetPath::new("Imported/child.celltest").unwrap())
+            .unwrap()
+            .id;
+        let first = catalog.assets[&child].current_revision.unwrap();
+        let first_bytes = author(&source, child).await.document.bytes;
+        let mut child_doc: support::TestDocument = serde_json::from_slice(&first_bytes).unwrap();
+        let padding = "x".repeat(1024);
+        child_doc.note = format!("v2-{padding}");
+        replace(&source, &mut ids, child, child_doc.clone()).await;
+        let second = save(&source, child);
+        assert_ne!(first, second);
+        child_doc.note = format!("v3-{padding}");
+        replace(&source, &mut ids, child, child_doc.clone()).await;
+        let third = save(&source, child);
+        let saved_bytes = author(&source, child).await.document.bytes;
+        assert_ne!(second, third);
+        child_doc.note = format!("v4-{padding}");
+        replace(&source, &mut ids, child, child_doc).await;
+        let mut owner_doc: support::TestDocument =
+            serde_json::from_slice(&author(&source, owner).await.document.bytes).unwrap();
+        owner_doc.bindings.insert(
+            "material".into(),
+            ImportAssetIdentity {
+                asset: child,
+                revision: Some(first),
+            },
+        );
+        owner_doc.bindings.insert(
+            "link".into(),
+            ImportAssetIdentity {
+                asset: child,
+                revision: Some(second),
+            },
+        );
+        owner_doc.direct_assets.push(child); // floating current V3 alongside historical V1/V2
+        replace(&source, &mut ids, owner, owner_doc).await;
+        save(&source, owner);
+        let draft = author(&source, child).await;
+        assert!(draft.document.dirty);
+        assert_eq!(draft.saved_revision, Some(third));
+        assert_eq!(draft.document.bytes.len(), saved_bytes.len());
+        assert_ne!(draft.document.bytes, saved_bytes);
+        let before = (
+            source.current_catalog(),
+            source.history_state(),
+            source.author_cursor().unwrap(),
+            std::fs::read(path.join(".cell/HEAD.json")).unwrap(),
+        );
+
+        // Reproduce the former verifier's cap through the REAL author reader.
+        // This body is one image, but relation validation owns both Saved V3
+        // and distinct Author V4; the owner also requires exact V1 and V2.
+        let body_len = draft.document.bytes.len() as u64;
+        let old_error = source
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project: before.0.project_id,
+                    asset: child,
+                    expected_project_revision: source.revision(),
+                    max_bytes: body_len,
+                },
+                context.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(old_error.code(), ProjectSessionErrorCode::BudgetExceeded);
+        assert!(
+            old_error.provider_message().contains(&format!(
+                "requested {}, budget {}",
+                body_len * 2,
+                body_len
+            )),
+            "{old_error}"
+        );
+        let package = export_resource_package(
+            &source,
+            &[ProjectEntryRef::Asset { id: owner }],
+            context.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(package.asset_count, 2);
+        assert_eq!(package.source.assets().len(), 2);
+        package
+            .source
+            .verify_fresh(&source, &context)
+            .await
+            .unwrap();
+        assert_eq!(author(&source, child).await, draft);
+        assert_eq!(
+            (
+                source.current_catalog(),
+                source.history_state(),
+                source.author_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before
+        );
+        let tiny = package
+            .source
+            .verify_fresh(&source, &context.clone().with_budget(1))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            tiny.code(),
+            ProjectSessionErrorCode::BudgetExceeded,
+            "caller budget is not relaxed"
+        );
+
+        // The larger VALIDATION allowance cannot substitute V2 for exact V1.
+        let first_hash = BlobId::for_bytes(&first_bytes);
+        let hex = first_hash.hex();
+        std::fs::write(
+            path.join(format!(".cell/objects/{}/{hex}", &hex[..2])),
+            b"damaged historical V1",
+        )
+        .unwrap();
+        assert!(
+            package
+                .source
+                .verify_fresh(&source, &context)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            (
+                source.current_catalog(),
+                source.history_state(),
+                source.author_cursor().unwrap(),
+                std::fs::read(path.join(".cell/HEAD.json")).unwrap()
+            ),
+            before
+        );
+    });
 }
 #[test]
 fn old_pin_and_current_author_have_distinct_exact_images_after_one_import_undo_and_reopen() {

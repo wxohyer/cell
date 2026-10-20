@@ -83,69 +83,65 @@ impl ProjectController {
         self.lifecycle.active = Some(sequence);
         self.dispatch_task(
             move || async move {
-                let result = async {
-                    super::lifecycle_guard::guard_author_state(
-                        old_session.as_ref().map(|session| {
-                            session.as_ref() as &dyn cell_project::ProjectSessionPort
-                        }),
-                    )
-                    .await?;
-                    let (session, label, created) = match intent {
-                        crate::automation::ProjectIntent::Create { name, locator, .. } => {
-                            let session = cell_project::ProjectLifecycleCommands::trusted_local(
-                                provider.as_ref(),
-                            )
-                            .execute(cell_project::ProjectLifecycleRequest::create(
-                                ProjectCreateRequest {
-                                    name,
-                                    locator: Some(locator),
-                                },
-                            ))
-                            .await
-                            .into_session()
-                            .map_err(ProjectTaskFailure::Store)?;
-                            behavior_author::initialize_new_editor_project(session.as_ref())
+                let result =
+                    async {
+                        super::lifecycle_guard::guard_author_state(old_session.as_ref().map(
+                            |session| session.as_ref() as &dyn cell_project::ProjectSessionPort,
+                        ))
+                        .await?;
+                        let (session, label, created) = match intent {
+                            crate::automation::ProjectIntent::Create { name, locator, .. } => {
+                                let session = crate::project_lifecycle_service::execute_create(
+                                    provider.as_ref(),
+                                    cell_project::ProjectLifecycleRequest::create(
+                                        ProjectCreateRequest {
+                                            name,
+                                            locator: Some(locator),
+                                        },
+                                    ),
+                                )
                                 .await
-                                .map_err(ProjectTaskFailure::Internal)?;
-                            (session, "创建项目", true)
-                        }
-                        crate::automation::ProjectIntent::Open {
-                            locator, access, ..
-                        } => (
+                                .into_session()
+                                .map_err(ProjectTaskFailure::Store)?;
+                                (session, "创建项目", true)
+                            }
+                            crate::automation::ProjectIntent::Open {
+                                locator, access, ..
+                            } => (
+                                provider
+                                    .open_project(locator, access)
+                                    .await
+                                    .map_err(ProjectTaskFailure::Store)?,
+                                "打开项目",
+                                false,
+                            ),
+                        };
+                        let project = session.manifest().project_id;
+                        let browser_state = if created {
+                            None
+                        } else {
                             provider
-                                .open_project(locator, access)
+                                .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
                                 .await
-                                .map_err(ProjectTaskFailure::Store)?,
-                            "打开项目",
-                            false,
-                        ),
-                    };
-                    let project = session.manifest().project_id;
-                    let browser_state = if created {
-                        None
-                    } else {
-                        provider
-                            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|bytes| decode_browser_state(&bytes))
-                    };
-                    let (scene_tool_state, scene_tool_warning) = if created {
-                        (None, None)
-                    } else {
-                        read_scene_tool_state(&provider, project).await
-                    };
-                    Ok::<_, ProjectTaskFailure>(ProjectTaskEvent::ProjectOpened {
-                        label: format!("{label} · {}", session.manifest().name),
-                        session,
-                        projects: Vec::new(),
-                        browser_state,
-                        scene_tool_state,
-                        scene_tool_warning,
-                    })
-                }
-                .await;
+                                .ok()
+                                .flatten()
+                                .and_then(|bytes| decode_browser_state(&bytes))
+                        };
+                        let (scene_tool_state, scene_tool_warning) = if created {
+                            (None, None)
+                        } else {
+                            read_scene_tool_state(&provider, project).await
+                        };
+                        Ok::<_, ProjectTaskFailure>(ProjectTaskEvent::ProjectOpened {
+                            label: format!("{label} · {}", session.manifest().name),
+                            session,
+                            projects: Vec::new(),
+                            browser_state,
+                            scene_tool_state,
+                            scene_tool_warning,
+                        })
+                    }
+                    .await;
                 ProjectTaskEvent::LifecycleCompleted {
                     sequence,
                     event: Box::new(result.unwrap_or_else(ProjectTaskEvent::Failed)),

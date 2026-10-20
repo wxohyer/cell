@@ -33,6 +33,75 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn capture_resource_package_source(
+        &self,
+        project: db::ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<crate::ProjectEditCursor>,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ResourcePackageSourceHead> {
+        Box::pin(async move {
+            let operation = "capture resource package source";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            pollster::block_on(resource.capture_resource_package_source(
+                &self.principal,
+                project,
+                revision,
+                cursor,
+                &context,
+            ))
+        })
+    }
+    fn verify_resource_package_source(
+        &self,
+        source: &crate::ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        let operation = "verify resource package source";
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                operation,
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => {
+                desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+            }
+        })?;
+        resource.verify_resource_package_source(&self.principal, source)
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepared_session_edit_outcome<'a>(
+        &'a self,
+        ticket: &'a crate::ProjectPreparedOutcomeTicket,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'a, Option<crate::ProjectSessionEditResult>> {
+        Box::pin(async move {
+            let operation = "prepared session edit outcome";
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    operation,
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error(operation, DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+            resource
+                .prepared_session_edit_outcome(&self.principal, ticket, expected_edit)
+                .map_err(|e| ProjectSessionPortError::from_command(operation, e.code, e.message))
+        })
+    }
+
     fn supports_local_paths(&self) -> bool {
         true
     }

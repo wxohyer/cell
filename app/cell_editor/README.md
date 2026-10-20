@@ -42,6 +42,10 @@ C5a 把 GUI、连接与单次只读 CLI 的保存发布装配统一到 `publicat
 保存或运行授权。本轮真实GUI菜单/保存弹窗后空闲交付、连接Checked与LocalSaved包全字节
 相等及受控退出已通过，正确资源候选/旧panic/Canvas文字未显示等限制见
 [C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)，不借作者Inspector称RuntimeUI渲染通过。
+C5a已提交e3556a20，以上验收不由C5b接线替代。
+C5b 在新的隔离源码中将 Provider create/新项目初始化提为共享 lifecycle service，
+原 GUI ProjectIntent、Session 与 Command 仍是唯一入口；资源交换/Settings 接入与有界验证范围见
+[C5b记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。本轮macOS范围已验收：九组Native、GUI三类导入保存冷开与Busy修后两来源交付、原71606正常退出/82项目文件镜像/正式冷开均已核。旧export与status FailedBusy保留，不伪造live-after相等；本次收尾App并非ReadOnly界面，只有无作者操作/Save/Run/grant的brief观察与正常Quit。代码与本轮验收记录纳入同一个独立提交。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。

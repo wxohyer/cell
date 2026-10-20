@@ -13,6 +13,8 @@ mod import_engine;
 mod lifecycle_engine;
 #[path = "publication_engine.rs"]
 mod publication_engine;
+#[path = "resource_package_engine.rs"]
+mod resource_package_engine;
 #[path = "session_engine.rs"]
 mod session_engine;
 use cell_id::IdGeneratorExt;
@@ -94,13 +96,15 @@ impl HostAdmission {
 }
 fn operation_class(operation: &str) -> OperationClass {
     match operation {
-        "publication.validate_saved" | "publication.publish_saved" => {
+        "resource.package.export" | "publication.validate_saved" | "publication.publish_saved" => {
             OperationClass::SavedPublication
         }
         "project.catalog"
         | "document.query"
         | "capabilities.discover"
         | "project.entrypoint"
+        | "project.settings"
+        | "function_package.catalog"
         | "session.status"
         | "recovery.candidates" => OperationClass::AuthorQuery,
         "project.save_all"
@@ -129,6 +133,15 @@ fn headless_request_supported(request: &Request) -> bool {
         | Request::Operation { .. }
         | Request::OperationAck { .. }
         | Request::Entrypoint { .. }
+        | Request::ProjectSettings { .. }
+        | Request::Import3dPrepare { .. }
+        | Request::Import3dCancel { .. }
+        | Request::FunctionPackagePrepare { .. }
+        | Request::FunctionPackageCancel { .. }
+        | Request::FunctionPackageCatalog { .. }
+        | Request::ResourcePackagePrepare { .. }
+        | Request::ResourcePackageCancel { .. }
+        | Request::ResourcePackageExport { .. }
         | Request::SaveAll { .. }
         | Request::SaveDocument { .. }
         | Request::History { .. }
@@ -147,7 +160,14 @@ fn headless_request_supported(request: &Request) -> bool {
 fn requires_author_context(request: &Request) -> bool {
     matches!(
         request,
-        Request::ValidateSaved { .. }
+        Request::Import3dPrepare { .. }
+            | Request::Import3dCancel { .. }
+            | Request::FunctionPackagePrepare { .. }
+            | Request::FunctionPackageCancel { .. }
+            | Request::ResourcePackagePrepare { .. }
+            | Request::ResourcePackageCancel { .. }
+            | Request::ResourcePackageExport { .. }
+            | Request::ValidateSaved { .. }
             | Request::PublishSaved { .. }
             | Request::Prepare { .. }
             | Request::Apply { .. }
@@ -181,6 +201,11 @@ struct Tombstone {
 #[cfg(feature = "memory-authoring-test")]
 #[derive(Clone)]
 enum OriginalWrite {
+    Import {
+        ticket: cell_project::ProjectPreparedOutcomeTicket,
+        expected_edit: cell_project::ProjectEditCursor,
+        requirements: Vec<AuthorizationRequirement>,
+    },
     Save {
         command_id: cell_project::ProjectCommandId,
         scope: cell_project::ProjectSessionSaveScope,
@@ -356,6 +381,22 @@ impl PreparedPlan {
     }
     fn retain_original_write(&self, source: &mut SourceLease) {
         #[cfg(feature = "memory-authoring-test")]
+        if let Self::Import {
+            plan,
+            expected_edit: Some(expected_edit),
+        } = self
+        {
+            if let (Ok(ticket), Ok(requirements)) =
+                (plan.outcome_ticket(), plan.authorization_requirements())
+            {
+                source.original_write = Some(OriginalWrite::Import {
+                    ticket,
+                    expected_edit: *expected_edit,
+                    requirements: requirements.to_vec(),
+                });
+            }
+        }
+        #[cfg(feature = "memory-authoring-test")]
         if let Self::Save { plan, label } = self {
             source.original_write = Some(OriginalWrite::Save {
                 command_id: plan.preview().command_id,
@@ -425,7 +466,10 @@ enum Finished {
     },
     FunctionImportPrepared {
         source: SourceLease,
-        result: Result<blueprint_editor::FunctionPackageImportCandidate, BridgeError>,
+        result: Result<
+            blueprint_editor::FunctionPackageImportCandidate,
+            import_engine::ImportPreparationFailure,
+        >,
     },
     FunctionExecution {
         source: SourceLease,
@@ -445,7 +489,20 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
-    ImportPrepared(Box<Result<scene_editor::PreparedGltfImport, BridgeError>>),
+    ImportPrepared(
+        Box<Result<scene_editor::PreparedGltfImport, import_engine::ImportPreparationFailure>>,
+    ),
+    ResourcePackagePrepared {
+        source: SourceLease,
+        result: Result<
+            (cell_project::ImportRun, ProjectPreparedCommand),
+            import_engine::ImportPreparationFailure,
+        >,
+    },
+    ResourceExchange {
+        source: SourceLease,
+        result: Result<crate::resource_exchange_delivery::BuiltExchange, BridgeError>,
+    },
     ImportCleaned {
         handle: String,
         result: Result<(), BridgeError>,
@@ -708,6 +765,10 @@ impl Automation {
     pub fn set_accepting_requests(&mut self, accepting: bool) {
         self.closing = !accepting;
         self.server.set_accepting_requests(accepting);
+        if !accepting {
+            self.queue_prepared_import_cleanup();
+            self.schedule_import_cleanup();
+        }
     }
     /// A Host may release its original Session only after all admitted work and
     /// typed receipts have been consumed. Client disconnection does not affect this gate.
@@ -719,6 +780,15 @@ impl Automation {
             && self.runtime_preflights.is_empty()
             && self.lifecycle_pending.is_empty()
             && self.completed_results.is_empty()
+            && !self.imports.values().any(|lease| {
+                matches!(
+                    lease.status,
+                    import_engine::ImportStatus::Preparing
+                        | import_engine::ImportStatus::Prepared
+                        | import_engine::ImportStatus::CleanupQueued
+                        | import_engine::ImportStatus::Cleaning
+                )
+            })
             && !self
                 .receipts
                 .values()
@@ -727,6 +797,13 @@ impl Automation {
     /// Indeterminate original writes retain their source even after a worker returns.
     pub fn has_unresolved_project_results(&self) -> bool {
         !self.unresolved_sources.is_empty()
+            || self.imports.values().any(|lease| {
+                matches!(
+                    lease.status,
+                    import_engine::ImportStatus::Unknown
+                        | import_engine::ImportStatus::CleanupFailed
+                )
+            })
     }
     pub fn take_completed_results(&mut self) -> Vec<CompletedProjectResult> {
         std::mem::take(&mut self.completed_results)
@@ -808,11 +885,22 @@ impl Automation {
             }
         }
         if let Some(completion) = self.publication_pending.take() {
-            self.finish_publication(completion, &ctx);
+            if matches!(completion.result, Finished::ResourceExchange { .. }) {
+                self.finish_resource_exchange(completion, &ctx);
+            } else {
+                self.finish_publication(completion, &ctx);
+            }
         }
         while let Ok(completion) = self.rx.try_recv() {
-            if matches!(completion.result, Finished::Publication { .. }) {
-                self.finish_publication(completion, &ctx);
+            if matches!(
+                completion.result,
+                Finished::Publication { .. } | Finished::ResourceExchange { .. }
+            ) {
+                if matches!(completion.result, Finished::ResourceExchange { .. }) {
+                    self.finish_resource_exchange(completion, &ctx);
+                } else {
+                    self.finish_publication(completion, &ctx);
+                }
                 continue;
             }
             #[cfg(feature = "memory-authoring-test")]
@@ -844,6 +932,12 @@ impl Automation {
                 self.finish_import_apply(&completion.id, result);
             }
             let state = match completion.result {
+                Finished::ResourcePackagePrepared { source, result } => {
+                    self.complete_resource_package_import(&completion.id, source, result, &ctx)
+                }
+                Finished::ResourceExchange { .. } => {
+                    unreachable!("exchange has retained completion")
+                }
                 Finished::Publication { .. } => {
                     unreachable!("publication uses retained original completion")
                 }
@@ -1257,6 +1351,7 @@ impl Automation {
                 "Host is closing; request was not admitted",
             ));
         }
+        let mut checked_source = None;
         let checked_context = if let Request::Checked {
             expected_context,
             request,
@@ -1307,6 +1402,7 @@ impl Automation {
                     "author state differs from the exact original context",
                 ));
             }
+            checked_source = Some(current);
             envelope.request = *request;
             Some(expected_context)
         } else {
@@ -1376,7 +1472,7 @@ impl Automation {
                 resource_path,
                 display_name,
                 expected_revision,
-            } => self.start_function_import(
+            } => self.start_function_import_with_source(
                 path,
                 destination,
                 resource_path,
@@ -1384,6 +1480,7 @@ impl Automation {
                 expected_revision,
                 request_id,
                 ctx,
+                checked_source.expect("checked import source"),
             ),
             Request::FunctionPackageCancel { prepared } => self.cancel_import_for_operation(
                 prepared,
@@ -1404,8 +1501,35 @@ impl Automation {
                 destination,
                 label,
                 expected_revision,
-            } => self.start_import(path, destination, label, expected_revision, request_id, ctx),
+            } => self.start_import_with_source(
+                path,
+                destination,
+                label,
+                expected_revision,
+                request_id,
+                ctx,
+                checked_source.expect("checked import source"),
+            ),
             Request::Import3dCancel { prepared } => self.cancel_import(prepared, request_id, ctx),
+            Request::ResourcePackagePrepare {
+                path,
+                destination,
+                expected_revision,
+            } => self.start_resource_package_import(
+                path,
+                destination,
+                expected_revision,
+                request_id,
+                ctx,
+                checked_source.expect("checked resource package source"),
+            ),
+            Request::ResourcePackageCancel { prepared } => self.cancel_import_for_operation(
+                prepared,
+                request_id,
+                ctx,
+                "resource.package.cancel",
+                "resource.package.prepare",
+            ),
             Request::Project { intent } => self.start_lifecycle(intent, request_id, ctx, _view),
             Request::SessionClose { expected_revision } => {
                 self.start_session_close(request_id, expected_revision, ctx, _view)
@@ -1723,6 +1847,8 @@ impl Automation {
         let (operation, mutating) = match &request {
             Request::ValidateSaved { .. } => ("publication.validate_saved", false),
             Request::PublishSaved { .. } => ("publication.publish_saved", false),
+            Request::ProjectSettings { .. } => ("project.settings", false),
+            Request::ResourcePackageExport { .. } => ("resource.package.export", false),
             Request::Catalog { .. } => ("project.catalog", false),
             Request::SessionStatus => ("session.status", false),
             Request::RecoveryCandidates => ("recovery.candidates", false),
@@ -1760,6 +1886,20 @@ impl Automation {
         }
         if !(ctx.authorize)(operation, &[]) {
             return denied();
+        }
+        if let Request::ResourcePackageExport {
+            selection, output, ..
+        } = &request
+        {
+            output
+                .validate()
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+            if selection.is_empty() || selection.len() > 2048 {
+                return Err(BridgeError::new(
+                    "budget_exceeded",
+                    "resource export selection requires 1..2048 original entries",
+                ));
+            }
         }
         if let Request::PublishSaved { output, .. } = &request {
             output
@@ -1864,7 +2004,9 @@ impl Automation {
         }
         let publication_context = matches!(
             request,
-            Request::ValidateSaved { .. } | Request::PublishSaved { .. }
+            Request::ValidateSaved { .. }
+                | Request::PublishSaved { .. }
+                | Request::ResourcePackageExport { .. }
         )
         .then(cell_storage::OperationContext::default);
         if let Some(context) = &publication_context {
@@ -1909,6 +2051,19 @@ impl Automation {
                     }
                 }
                 let finished = match request {
+                    Request::ResourcePackageExport {
+                        selection,
+                        source: policy,
+                        expected_revision,
+                        output,
+                    } => resource_package_engine::build_exchange(
+                        source.clone().expect("exchange source"),
+                        selection,
+                        policy,
+                        expected_revision,
+                        output,
+                        publication_context.expect("exchange context"),
+                    ),
                     Request::ValidateSaved {
                         profile,
                         expected_revision,
@@ -2194,6 +2349,7 @@ fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
         Undo => "history.undo",
         Redo => "history.redo",
         SetEntrypoint { .. } => "command.prepare.set_entrypoint",
+        UpdateProjectSettings { .. } => "command.prepare.settings",
         _ => "command.prepare.unsupported",
     }
 }
@@ -2262,7 +2418,8 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
         | SaveAll
         | Undo
         | Redo
-        | SetEntrypoint { .. } => Ok(()),
+        | SetEntrypoint { .. }
+        | UpdateProjectSettings { .. } => Ok(()),
         _ => Err(BridgeError::unsupported(
             "use a declared bounded operation; filesystem and lifecycle commands are unavailable",
         )),
@@ -2353,6 +2510,13 @@ fn run(
     source: Option<SourceLease>,
 ) -> Finished {
     let result: Reply = match request {
+        Request::ProjectSettings { query } => pollster::block_on(session.query_project_settings(query)).and_then(|view| {
+            let source=source.as_ref().expect("settings query captures source");
+            if view.project != source.project || view.revision != source.published_revision {
+                return Err(cell_project::ProjectSessionPortError::new(cell_project::ProjectSessionErrorCode::RevisionConflict,"query project settings","settings result differs from original source"));
+            }
+            Ok(view)
+        }).map(|view|serde_json::to_value(view).expect("typed SettingsView")).map_err(Into::into),
         Request::ValidateSaved { profile, expected_revision } => {
             return publication_engine::build(source.expect("publication retains exact source"), profile, expected_revision, None, cell_storage::OperationContext::default());
         }
@@ -3133,6 +3297,374 @@ mod tests {
         );
         assert!(!app.has_work());
         assert!(app.receipts.is_empty());
+    }
+    #[test]
+    fn settings_query_returns_formal_manifest_hash_and_original_context_without_catalog() {
+        let (_temp, session, mut app) = fixture();
+        let before = (
+            session.current_catalog().unwrap(),
+            session.author_cursor().unwrap(),
+            session.history_state().unwrap(),
+        );
+        let request = Request::ProjectSettings {
+            query: cell_project::ProjectSettingsQuery {
+                project: session.manifest().project_id,
+                expected_revision: revision(&session),
+            },
+        };
+        let start = dispatch(&mut app, &session, request).unwrap();
+        let result = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let view = &result["receipt"]["result"];
+        assert!(
+            view["manifest_hash"]
+                .as_str()
+                .unwrap()
+                .parse::<db::BlobId>()
+                .is_ok()
+        );
+        assert_eq!(view["project"], json!(session.manifest().project_id));
+        assert_eq!(view["context"]["published_revision"], view["revision"]);
+        assert!(view.get("catalog").is_none() && view.get("assets").is_none());
+        assert_eq!(
+            (
+                session.current_catalog().unwrap(),
+                session.author_cursor().unwrap(),
+                session.history_state().unwrap()
+            ),
+            before
+        );
+    }
+    fn settings_native_dispatch(
+        app: &mut Automation,
+        session: &ProjectSessionHandle,
+        request: Request,
+        expected_context: Option<AuthorContext>,
+    ) -> Reply {
+        let request = match expected_context {
+            Some(expected_context) => Request::Checked {
+                expected_context,
+                request: Box::new(request),
+            },
+            None => request,
+        };
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request,
+        };
+        // Exercise the same decoder used by Native, with no CLI normalization or
+        // test helper that captures a replacement author baseline.
+        let decoded = super::super::editor_ui_protocol::decode_envelope(
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+        app.dispatch(decoded, &context(session, 0), &mut |_| {
+            panic!("settings need no GUI callback")
+        })
+    }
+    fn settings_native_terminal(
+        app: &mut Automation,
+        session: &ProjectSessionHandle,
+        request: Request,
+        original: Option<&Value>,
+    ) -> Value {
+        let expected = original.map(|value| serde_json::from_value(value.clone()).unwrap());
+        let start = settings_native_dispatch(app, session, request, expected).unwrap();
+        finish(app, session, start["operation"].as_str().unwrap())
+    }
+    fn settings_native_view(app: &mut Automation, session: &ProjectSessionHandle) -> Value {
+        let terminal = settings_native_terminal(
+            app,
+            session,
+            Request::ProjectSettings {
+                query: cell_project::ProjectSettingsQuery {
+                    project: session.manifest().project_id,
+                    expected_revision: revision(session),
+                },
+            },
+            None,
+        );
+        assert_eq!(terminal["receipt"]["state"], "completed", "{terminal}");
+        terminal["receipt"]["result"].clone()
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn native_settings_query_hash_drives_one_author_edit_history_explicit_save_and_reopen() {
+        let (temporary, session, mut app) = fixture();
+        let original = settings_native_view(&mut app, &session);
+        let original_cursor = session.author_cursor().unwrap().unwrap();
+        let original_revision = revision(&session);
+        let mut settings: db::ProjectSettings =
+            serde_json::from_value(original["settings"].clone()).unwrap();
+        settings.name = "Formal title after one acceptance".into();
+        settings.author = "Author through Command".into();
+        let command = ProjectCommand::UpdateProjectSettings {
+            settings: settings.clone(),
+            expected_manifest: serde_json::from_value(original["manifest_hash"].clone()).unwrap(),
+        };
+        let prepared = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: command.clone(),
+                label: "完整设置原哈希".into(),
+                expected_revision: original_revision,
+            },
+            Some(&original["context"]),
+        );
+        assert_eq!(prepared["receipt"]["state"], "completed", "{prepared}");
+        assert_eq!(session.author_cursor().unwrap(), Some(original_cursor));
+        assert_eq!(revision(&session), original_revision);
+        let review = &prepared["receipt"]["result"];
+        assert_eq!(review["context"], original["context"]);
+        assert!(
+            review["review"]["authorization_requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|requirement| requirement["capability"] == "project.settings.edit")
+        );
+        let applied = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: review["prepared"].as_str().unwrap().into(),
+            },
+            Some(&original["context"]),
+        );
+        assert_eq!(applied["receipt"]["state"], "completed", "{applied}");
+        assert_eq!(
+            applied["receipt"]["result"]["status"],
+            "accepted_in_session"
+        );
+        let accepted = session.author_cursor().unwrap().unwrap();
+        assert_eq!(accepted.session, original_cursor.session);
+        assert_eq!(accepted.seq, original_cursor.seq + 1);
+        assert_eq!(revision(&session), original_revision);
+        let after = settings_native_view(&mut app, &session);
+        assert_eq!(after["settings"], json!(settings));
+        assert_eq!(after["manifest_hash"], original["manifest_hash"]);
+        // Reusing the original observation cannot accept another edit.
+        assert_eq!(
+            settings_native_dispatch(
+                &mut app,
+                &session,
+                Request::Prepare {
+                    command,
+                    label: "stale original context".into(),
+                    expected_revision: original_revision,
+                },
+                Some(serde_json::from_value(original["context"].clone()).unwrap())
+            )
+            .unwrap_err()
+            .code,
+            "revision_conflict"
+        );
+        let undone = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::History {
+                redo: false,
+                expected_revision: original_revision,
+            },
+            Some(&after["context"]),
+        );
+        assert_eq!(
+            undone["receipt"]["result"]["status"], "accepted_in_session",
+            "{undone}"
+        );
+        let undo_view = settings_native_view(&mut app, &session);
+        assert_eq!(undo_view["settings"], original["settings"]);
+        let redone = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::History {
+                redo: true,
+                expected_revision: original_revision,
+            },
+            Some(&undo_view["context"]),
+        );
+        assert_eq!(
+            redone["receipt"]["result"]["status"], "accepted_in_session",
+            "{redone}"
+        );
+        let redo_view = settings_native_view(&mut app, &session);
+        assert_eq!(redo_view["settings"], json!(settings));
+        let saved = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::SaveSettings {
+                expected_revision: original_revision,
+            },
+            Some(&redo_view["context"]),
+        );
+        assert_eq!(saved["receipt"]["state"], "completed", "{saved}");
+        assert_eq!(
+            saved["receipt"]["result"]["command"]["status"], "applied",
+            "{saved}"
+        );
+        let published = settings_native_view(&mut app, &session);
+        assert_ne!(published["manifest_hash"], original["manifest_hash"]);
+        let before_conflict = session.author_cursor().unwrap();
+        let stale_hash = settings_native_terminal(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::UpdateProjectSettings {
+                    settings: db::ProjectSettings {
+                        name: "must not replace accepted title".into(),
+                        ..settings.clone()
+                    },
+                    expected_manifest: serde_json::from_value(original["manifest_hash"].clone())
+                        .unwrap(),
+                },
+                label: "old hash with fresh explicit context".into(),
+                expected_revision: revision(&session),
+            },
+            Some(&published["context"]),
+        );
+        assert_eq!(stale_hash["receipt"]["state"], "failed", "{stale_hash}");
+        assert_eq!(stale_hash["receipt"]["error"]["code"], "revision_conflict");
+        assert_eq!(session.author_cursor().unwrap(), before_conflict);
+        assert_eq!(
+            settings_native_view(&mut app, &session)["settings"],
+            json!(settings)
+        );
+        drop(app);
+        drop(session);
+        let reopened = pollster::block_on(
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"))
+                .open_project(
+                    ProjectLocator::DesktopPath(temporary.path().join("Automation.cell")),
+                    cell_project::ProjectAccessMode::ReadOnly,
+                ),
+        )
+        .unwrap();
+        let mut reopened_app = Automation::start(Arc::new(|| {})).unwrap();
+        let readback = settings_native_view(&mut reopened_app, &reopened);
+        assert_eq!(readback["settings"], json!(settings));
+        assert_eq!(readback["manifest_hash"], published["manifest_hash"]);
+        assert_eq!(readback["read_only"], true);
+    }
+    #[test]
+    fn native_settings_whole_command_requires_checked_context_and_current_write_grant() {
+        let (temporary, writer, original_app) = fixture();
+        drop(original_app);
+        drop(writer);
+        let session = pollster::block_on(
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"))
+                .open_project(
+                    ProjectLocator::DesktopPath(temporary.path().join("Automation.cell")),
+                    cell_project::ProjectAccessMode::ReadOnly,
+                ),
+        )
+        .unwrap();
+        let mut app = Automation::start(Arc::new(|| {})).unwrap();
+        let original = settings_native_view(&mut app, &session);
+        assert_eq!(original["read_only"], true);
+        let command = ProjectCommand::UpdateProjectSettings {
+            settings: serde_json::from_value(original["settings"].clone()).unwrap(),
+            expected_manifest: serde_json::from_value(original["manifest_hash"].clone()).unwrap(),
+        };
+        let request = Request::Prepare {
+            command,
+            label: "no implicit authority".into(),
+            expected_revision: revision(&session),
+        };
+        let before = (
+            session.author_cursor().unwrap(),
+            session.history_state().unwrap(),
+        );
+        assert_eq!(
+            settings_native_dispatch(&mut app, &session, request.clone(), None)
+                .unwrap_err()
+                .code,
+            "context_required"
+        );
+        let scope = "project"
+            .parse::<cell_permission::ScopePath>()
+            .unwrap()
+            .child(session.manifest().project_id.to_string())
+            .unwrap();
+        let authorize = |operation: &str, requirements: &[AuthorizationRequirement]| {
+            super::super::authorization::authorize_host_operation(
+                operation,
+                requirements,
+                Some(&scope),
+                true,
+                session.access_mode().unwrap() == cell_project::ProjectAccessMode::Writable,
+            )
+        };
+        let envelope = Envelope {
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request: Request::Checked {
+                expected_context: serde_json::from_value(original["context"].clone()).unwrap(),
+                request: Box::new(request),
+            },
+        };
+        let decoded = super::super::editor_ui_protocol::decode_envelope(
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap();
+        let read_only = HostContext {
+            authorize: &authorize,
+            ..context(&session, 0)
+        };
+        assert_eq!(
+            app.dispatch(decoded, &read_only, &mut |_| panic!("no GUI"))
+                .unwrap_err()
+                .code,
+            "permission_denied"
+        );
+        assert!(!app.in_flight && app.prepared.is_empty());
+        assert_eq!(
+            (
+                session.author_cursor().unwrap(),
+                session.history_state().unwrap()
+            ),
+            before
+        );
+        assert_eq!(
+            settings_native_view(&mut app, &session)["settings"],
+            original["settings"]
+        );
+    }
+    #[test]
+    fn import_native_methods_require_original_checked_context_before_source_io() {
+        let (_temp, session, mut app) = fixture();
+        for request in [
+            Request::Import3dPrepare {
+                path: "/missing/source.glb".into(),
+                destination: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                label: "source".into(),
+                expected_revision: revision(&session),
+            },
+            Request::FunctionPackageCancel {
+                prepared: "missing".into(),
+            },
+            Request::ResourcePackagePrepare {
+                path: "/missing/source.cellpack".into(),
+                destination: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                expected_revision: revision(&session),
+            },
+        ] {
+            assert_eq!(
+                raw_dispatch(&mut app, &session, request).unwrap_err().code,
+                "context_required"
+            );
+        }
+        assert!(app.imports.is_empty() && app.receipts.is_empty() && !app.has_work());
     }
     fn saved_publication_fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
         let (temporary, session, app) = fixture();

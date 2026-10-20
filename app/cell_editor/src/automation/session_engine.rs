@@ -114,6 +114,7 @@ pub(super) fn authorize_lifecycle_request(
             .as_ref()
             .expect("original proof checked")
         {
+            OriginalWrite::Import { requirements, .. } => ("command.apply", requirements.clone()),
             OriginalWrite::Save {
                 scope,
                 requirements,
@@ -216,18 +217,6 @@ impl Automation {
         }
         let result = (|| {
             ctx.admission.check(OperationClass::SaveHistory)?;
-            if self.in_flight || self.mutating || ctx.busy || !self.completed_results.is_empty() {
-                return Err(BridgeError::new(
-                    "busy",
-                    "drain original author work before closing",
-                ));
-            }
-            if !self.unresolved_sources.is_empty() {
-                return Err(BridgeError::new(
-                    "unknown",
-                    "original publication remains unresolved; reconcile before closing",
-                ));
-            }
             #[cfg(feature = "memory-authoring-test")]
             let close_requirements = project_requirements(
                 ctx.session
@@ -251,6 +240,36 @@ impl Automation {
                 return Err(BridgeError::new(
                     "revision_conflict",
                     "close revision differs from original context",
+                ));
+            }
+            if self.in_flight || self.mutating || ctx.busy || !self.completed_results.is_empty() {
+                return Err(BridgeError::new(
+                    "busy",
+                    "drain original author work before closing",
+                ));
+            }
+            if self.has_unresolved_project_results() {
+                return Err(BridgeError::new(
+                    "unknown",
+                    "original publication remains unresolved; reconcile before closing",
+                ));
+            }
+            // Only this exact authorized close may retire known unused plans.
+            let cleanup_queued = self
+                .imports
+                .values()
+                .any(|lease| matches!(lease.status, import_engine::ImportStatus::Prepared));
+            self.queue_prepared_import_cleanup();
+            self.schedule_import_cleanup();
+            if cleanup_queued {
+                return Ok(
+                    json!({"status":"failed","close_accepted":false,"cleanup_queued":true,"project":source.project,"context":source.context(&self.instance().instance),"diagnostics":[{"code":"busy","message":"original prepared import cleanup was queued; close was not accepted; explicitly close again after it drains"}],"retry_safe":false}),
+                );
+            }
+            if self.in_flight {
+                return Err(BridgeError::new(
+                    "busy",
+                    "original import cleanup is still running",
                 ));
             }
             #[cfg(feature = "memory-authoring-test")]
@@ -307,6 +326,9 @@ impl Automation {
                 CompletedProjectOutcome::SessionDiscard(discard) => {
                     discard.command.status == cell_project::ProjectCommandStatus::Applied
                 }
+                CompletedProjectOutcome::SessionEdit(edit) => {
+                    edit.status == cell_project::ProjectSessionEditStatus::AcceptedInSession
+                }
                 CompletedProjectOutcome::SessionRecovery { .. } => true,
                 _ => false,
             };
@@ -343,6 +365,9 @@ impl Automation {
             }
             Err(error) => Err(error),
         };
+        if proved {
+            self.finish_import_apply(&original_operation, &reply);
+        }
         let original_state = terminal(reply.clone());
         if proved && is_acknowledgeable(&original_state) {
             if let Some(original) = self.receipts.get_mut(&original_operation) {
@@ -425,6 +450,16 @@ pub(super) fn lifecycle_run(source: SourceLease, request: Request) -> Finished {
                     )
                 })?;
                 match original {
+                    OriginalWrite::Import {
+                        ticket,
+                        expected_edit,
+                        ..
+                    } => {
+                        match pollster::block_on(session.prepared_session_edit_outcome(ticket,*expected_edit)).map_err(BridgeError::from)? {
+                            Some(result) if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession => Ok(CompletedProjectOutcome::SessionEdit(result)),
+                            _ => Err(BridgeError::new("unknown","original sealed import acceptance is not observed; keep its run and ticket, do not replay or cancel")),
+                        }
+                    }
                     OriginalWrite::Save {
                         command_id,
                         scope,

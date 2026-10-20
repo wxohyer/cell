@@ -37,56 +37,140 @@ impl ProjectController {
         } else {
             None
         };
-        self.dispatch_task(move || async move {
-            if session.current_explorer_snapshot().map(|snapshot| snapshot.generation) != Ok(selected.revision.value()) {
-                return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::RevisionConflict, "import function package", "选择函数包期间项目版本已改变，请重新选择",
-                )));
-            }
-            let candidate = match blueprint_editor::prepare_function_package_import(
-                session.as_ref(), &selected.bytes, selected.destination, path, display_name,
-                selected.revision, OperationContext::default(),
-            ).await {
-                Ok(candidate) => candidate,
-                Err(error) => return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
-            };
-            let blueprint_editor::FunctionPackageImportCandidate { run, prepared } = candidate;
-            let command_id = prepared.preview().command_id;
-            #[cfg(feature = "memory-authoring-test")]
-            if let Some(cursor) = author_cursor {
-                return match session.accept_prepared_session_edit(prepared, cursor).await {
-                    Ok(accepted) => {
-                        if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                            && let Err(cleanup) = session.cancel_import(&run, OperationContext::default()).await {
-                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                                    cleanup.code(), "import function package", format!("函数包未被会话接受，暂存清理失败：{cleanup}"),
-                                )));
-                            }
-                        ProjectTaskEvent::SessionHistoryCompleted {
-                            project: selected.project, session, label: "导入外部函数包".into(), result: Ok(accepted),
-                            blueprint: None, scene_selection: None, effects: CommandCompletionEffects::default(),
-                        }
-                    }
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                        error.code(), "import function package",
-                        format!("{error}；命令 {command_id} 的函数包导入结果尚未确认，请刷新项目检查，未自动重试"),
-                    ))),
-                };
-            }
-            // Unknown apply results keep their staging witness; never cancel or retry blindly.
-            let result = session.apply_prepared(prepared).await.map_err(|error| ProjectSessionPortError::new(
-                error.code(), "import function package",
-                format!("{error}；命令 {command_id} 的发布结果尚未确认，请刷新项目检查，未自动重试"),
-            ));
-            if let Ok(applied) = &result
-                && applied.status != ProjectCommandStatus::Applied
-                && let Err(cleanup) = session.cancel_import(&run, OperationContext::default()).await {
-                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                        cleanup.code(), "import function package", format!("函数包未发布，暂存清理失败：{cleanup}"),
-                    )));
+        let context = OperationContext::default();
+        self.dispatch_task(
+            move || async move {
+                if session
+                    .current_explorer_snapshot()
+                    .map(|snapshot| snapshot.generation)
+                    != Ok(selected.revision.value())
+                {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "import function package",
+                            "选择函数包期间项目版本已改变，请重新选择",
+                        ),
+                    ));
                 }
-            ProjectTaskEvent::PackageImportCompleted { result }
-        }, "正在校验并导入外部函数包…".into())
+                let candidate = match blueprint_editor::prepare_function_package_import_retained(
+                    session.as_ref(),
+                    &selected.bytes,
+                    selected.destination,
+                    path,
+                    display_name,
+                    selected.revision,
+                    context.clone(),
+                )
+                .await
+                {
+                    Ok(candidate) => candidate,
+                    Err(failure) => {
+                        return match failure.run {
+                            Some(run) => ProjectTaskEvent::PackageImportCleanupRequired {
+                                session,
+                                cleanup: Arc::new(resource_packages::OriginalImportCleanup::Run(
+                                    run,
+                                )),
+                                context,
+                                error: failure.error,
+                            },
+                            None => {
+                                ProjectTaskEvent::Failed(ProjectTaskFailure::Session(failure.error))
+                            }
+                        };
+                    }
+                };
+                let blueprint_editor::FunctionPackageImportCandidate { run, prepared } = candidate;
+                let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Run(run.clone()));
+                let ticket = match prepared.outcome_ticket() {
+                    Ok(ticket) => ticket,
+                    Err(error) => {
+                        return ProjectTaskEvent::PackageImportCleanupRequired {
+                            session,
+                            cleanup,
+                            context,
+                            error,
+                        };
+                    }
+                };
+                #[cfg(feature = "memory-authoring-test")]
+                if let Some(cursor) = author_cursor {
+                    return match session.accept_prepared_session_edit(prepared, cursor).await {
+                        Ok(accepted) => {
+                            if accepted.status
+                                != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                                && let Err(cleanup) =
+                                    session.cancel_import(&run, context.clone()).await
+                            {
+                                return ProjectTaskEvent::PackageImportCleanupRequired {
+                                    session,
+                                    cleanup: Arc::new(
+                                        resource_packages::OriginalImportCleanup::Run(run),
+                                    ),
+                                    context,
+                                    error: ProjectSessionPortError::new(
+                                        cleanup.code(),
+                                        "import function package",
+                                        format!("函数包未被会话接受，暂存清理失败：{cleanup}"),
+                                    ),
+                                };
+                            }
+                            ProjectTaskEvent::SessionHistoryCompleted {
+                                project: selected.project,
+                                session,
+                                label: "导入外部函数包".into(),
+                                result: Ok(accepted),
+                                blueprint: None,
+                                scene_selection: None,
+                                effects: CommandCompletionEffects::default(),
+                            }
+                        }
+                        Err(error) => resource_packages::unknown_import_event(
+                            session,
+                            cleanup,
+                            ticket,
+                            Some(cursor),
+                            "导入外部函数包",
+                            None,
+                            error,
+                        ),
+                    };
+                }
+                // Unknown apply results keep their staging witness; never cancel or retry blindly.
+                let result = match session.apply_prepared(prepared).await {
+                    Ok(result) => Ok(result),
+                    Err(error) => {
+                        return resource_packages::unknown_import_event(
+                            session,
+                            cleanup,
+                            ticket,
+                            None,
+                            "导入外部函数包",
+                            None,
+                            error,
+                        );
+                    }
+                };
+                if let Ok(applied) = &result
+                    && applied.status != ProjectCommandStatus::Applied
+                    && let Err(cleanup) = session.cancel_import(&run, context.clone()).await
+                {
+                    return ProjectTaskEvent::PackageImportCleanupRequired {
+                        session,
+                        cleanup: Arc::new(resource_packages::OriginalImportCleanup::Run(run)),
+                        context,
+                        error: ProjectSessionPortError::new(
+                            cleanup.code(),
+                            "import function package",
+                            format!("函数包未发布，暂存清理失败：{cleanup}"),
+                        ),
+                    };
+                }
+                ProjectTaskEvent::PackageImportCompleted { result }
+            },
+            "正在校验并导入外部函数包…".into(),
+        )
     }
 }
 

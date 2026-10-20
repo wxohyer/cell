@@ -1,6 +1,6 @@
 # Cell Editor CLI 与 GUI 共用架构
 
-原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围（提交f75fe4ba）；C5a本轮macOS Saved/D5/GUI发布交付验收完成**。
+原稿日期：2026-10-18。状态：**V1 架构基线；V2 已完成 C1/C2/C3 的已记录范围，C4a/C4b 已完成本轮 macOS 验收；C4c 已完成本轮macOS作者等价与Inspector重开范围（提交f75fe4ba）；C5a本轮macOS Saved/D5/GUI发布交付验收完成；C5b本轮macOS生命周期/Settings/资源交换与GUI正常退出、镜像/正式冷开后态验收完成，旧live状态读取限制保留，代码与本轮验收记录纳入同一个独立提交**。
 用户已确定两种模式都要支持，并要求 CLI 和 GUI 共用 Command 与项目会话能力。
 当前实施边界以[阶段计划 V2](../development/cell-editor-cli-plan.md)为准，
 实际实现和验证见[阶段记录](../development/cell-editor-cli-progress.md)。
@@ -203,6 +203,27 @@ PublicationProfile、NativeOutput、DeliveryError/Receipt 与 phase result 都�
 DTO，原 PublicationReport 的 family/version 不变；SourceEvidence/新同步 Rust Port 不登记
 为wire格式。本轮编译/自动/Native实际/GUI保存交付已分别取得证据；Canvas文字、
 Web浏览器与声音未计通过。旧17产物/862调用/192测试保持旧窗口，不借新GUI证明回填。
+
+## C5b 项目生命周期与资源交换（本轮macOS验收完成，2026-10-20）
+
+本节记录已实现接入与本轮macOS有界验收，实际入口、证据和限制见
+[C5b 记录](../development/cell-editor-cli-c5b-evidence.md)。共享 lifecycle service 只委托原
+Provider/Create 与新 Session Adapter 初始化，GUI 继续原 ProjectIntent/sequence/generation，
+headless 保持固定 binding；独立 open 只作原前台 serve --write 别名，不增 rebind。
+
+glTF、`.cellfn`、`.cellpack` 沿原 Checked SourceLease、密封计划、ImportRun cleanup、
+opaque prepared 和原 Apply/完整作者回执。prepare 不推进作者 cursor；Unknown 必须核原
+Core 完整 edit_receipts，不能凭已发布 Head 清理或重放。 exact close 若仅排了原 Prepared
+cleanup，Completed result 明确 failed/close_accepted:false/cleanup_queued:true（CLI1），
+原 context 保留，排空后须显式第二次 close。ProjectIntent 在授权后、Provider callback
+前拒绝 Unknown 或先清理 Known Prepared 并 Busy；换绑不是未知 import 的解决方式。资源包导出的 actual closure
+证据由同次 Core 导出产生且非 wire；Saved 正文配同次当前 Catalog metadata，不能改称
+C5a Saved-main 的历史 metadata 根。新 `.cellpack` 与原 `.cellapp` 各保严格输出 wrapper，
+共用私有 Native 文件交付后端仍须复核原来源，包字节不进 JSON。
+
+Settings 读取经正式 query_project_settings 返回原 whole context/manifest_hash，不在
+App 重构项目设置或作者历史。以上是本轮已实现的边界，编译、自动/实际、GUI与commit
+均以本阶段证据单列。C5b九组Native/全版本与GUI导入保存冷开、Busy修后两来源whole-export、原GUI Quit0和82项目文件/正式cold后态已核；原export/status FailedBusy保留，未取得live-after full status不被改写；前序C4c/C5a以独立提交完成，不由C5b源码替代验收。
 
 ## 1. 结论与范围
 

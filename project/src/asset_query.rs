@@ -288,7 +288,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         assets: &[AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<(), crate::ProjectSessionPortError> {
-        self.authorize_asset_views_from(principal, project, assets, expected_revision, false)
+        self.authorize_asset_views_from(principal, project, assets, expected_revision, false, false)
     }
 
     /// Current-principal/policy project.view plus the same asset authorization as
@@ -300,7 +300,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         assets: &[AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<(), crate::ProjectSessionPortError> {
-        self.authorize_asset_views_from(principal, project, assets, expected_revision, true)
+        self.authorize_asset_views_from(principal, project, assets, expected_revision, true, true)
+    }
+
+    pub(crate) fn authorize_resource_package_asset_views(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        assets: &[AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<(), crate::ProjectSessionPortError> {
+        self.authorize_asset_views_from(principal, project, assets, expected_revision, false, true)
     }
 
     fn authorize_asset_views_from(
@@ -310,10 +320,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         assets: &[AssetId],
         expected_revision: ProjectRevision,
         saved: bool,
+        project_view: bool,
     ) -> Result<(), crate::ProjectSessionPortError> {
         use crate::{ProjectSessionErrorCode as Code, ProjectSessionPortError};
         let operation = if saved {
             "authorize saved publication asset views"
+        } else if project_view {
+            "authorize resource package asset views"
         } else {
             "authorize asset views"
         };
@@ -355,7 +368,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let check_policy_budget = || {
             if assets
                 .len()
-                .checked_add(usize::from(saved))
+                .checked_add(usize::from(project_view))
                 .and_then(|checks| checks.checked_mul(self.state.catalog.policies.rules().count()))
                 .is_none_or(|checks| checks > MAX_POLICY_CHECKS)
             {
@@ -366,14 +379,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             Ok(())
         };
-        if saved {
+        if project_view {
             check_policy_budget()?;
             bounded_json(&self.state.catalog.policies, MAX_POLICY_BYTES).map_err(|error| {
                 ProjectSessionPortError::from_command(operation, error.code, error.message)
             })?;
-            // Saved publication includes Project metadata as well as asset bodies.
-            // Match its authoritative snapshot requirement before disclosing even
-            // the existence of a source, using CURRENT policy rather than Saved grants.
+            // Both publication and resource exchange expose Project metadata.
+            // Check current policy before disclosing source existence.
             crate::external_plan::authorize(&self.state, principal, "project.view", None).map_err(
                 |error| ProjectSessionPortError::from_command(operation, error.code, error.message),
             )?;
@@ -392,7 +404,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "asset authorization group contains an unknown or retired asset",
             ));
         }
-        if !saved {
+        if !project_view {
             check_policy_budget()?;
         }
         for asset in assets {

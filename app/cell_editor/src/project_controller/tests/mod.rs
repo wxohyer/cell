@@ -1764,7 +1764,7 @@ pub(crate) fn drain_scene_tasks(
             controller.scene.load_plan.is_some(),
             controller.author_read_requested()
         );
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(1));
     }
     outcomes
 }
@@ -1784,6 +1784,16 @@ pub(crate) struct BackgroundPollObservationForTest {
 }
 
 impl BackgroundPollObservationForTest {
+    pub(crate) fn needs_thumbnail_metadata_qualification(&self) -> bool {
+        !self.source_reads
+            && !self.thumbnail_io
+            && !self.thumbnail_presentation_only
+            && matches!(
+                self.reasons.as_slice(),
+                [BackgroundPollReasonForTest::ProjectBrowserThumbnails]
+            )
+    }
+
     pub(crate) fn blocks_author_boundary(&self) -> bool {
         self.source_reads
             || self.thumbnail_io
@@ -1793,6 +1803,55 @@ impl BackgroundPollObservationForTest {
                     !self.thumbnail_presentation_only
                 }
             })
+    }
+}
+
+#[test]
+fn thumbnail_metadata_waiter_keeps_real_io_and_other_controller_debt_blocked() {
+    let sole_metadata = || BackgroundPollObservationForTest {
+        reasons: vec![BackgroundPollReasonForTest::ProjectBrowserThumbnails],
+        source_reads: false,
+        thumbnail_io: false,
+        thumbnail_presentation_only: false,
+    };
+    let ready = sole_metadata();
+    assert!(ready.needs_thumbnail_metadata_qualification());
+    assert!(ready.blocks_author_boundary());
+    for candidate in [
+        BackgroundPollObservationForTest {
+            source_reads: true,
+            ..sole_metadata()
+        },
+        BackgroundPollObservationForTest {
+            thumbnail_io: true,
+            ..sole_metadata()
+        },
+        BackgroundPollObservationForTest {
+            thumbnail_presentation_only: true,
+            ..sole_metadata()
+        },
+        BackgroundPollObservationForTest {
+            reasons: vec![],
+            ..sole_metadata()
+        },
+        BackgroundPollObservationForTest {
+            reasons: vec![
+                BackgroundPollReasonForTest::ProjectBrowserThumbnails,
+                BackgroundPollReasonForTest::Controller("publication"),
+            ],
+            ..sole_metadata()
+        },
+    ] {
+        assert!(!candidate.needs_thumbnail_metadata_qualification());
+        if candidate.source_reads
+            || candidate.thumbnail_io
+            || candidate
+                .reasons
+                .iter()
+                .any(|r| matches!(r, BackgroundPollReasonForTest::Controller(_)))
+        {
+            assert!(candidate.blocks_author_boundary());
+        }
     }
 }
 

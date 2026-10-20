@@ -1,0 +1,26 @@
+{
+  "label": "s1-before",
+  "command": [
+    "cargo",
+    "+1.99.0",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_cancel_retirement",
+    "--",
+    "--ignored",
+    "--test-threads=1",
+    "--nocapture"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 101,
+  "seconds": 110.51033020019531,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s1-before.log",
+  "sha256": "f011471374c9eaada5b14164ff150b37c027c6e7de7b35c28d48e8f10b6f672b"
+}

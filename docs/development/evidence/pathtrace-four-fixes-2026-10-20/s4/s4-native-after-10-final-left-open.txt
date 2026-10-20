@@ -1,0 +1,81 @@
+Window: "Cell Editor", App: Cell Pathtrace Review Final.
+0 standard window Cell Editor, Secondary Actions: Raise
+	1 container
+		2 tab group (settable) Activity Bar, Value: project
+		3 tab group (settable) Spot Soft Edge.cellrenderrecipe
+			4 tab (settable, boolean) Spot Soft Edge.cellrenderrecipe, Value: on
+			5 text (settable) 光追 · 采样完成 · 工作 epoch 1 · 64/64 SPP
+前台候选 1 / epoch 1 · 批次请求 4096 / 公平上限 4096 / 最近实际 4096 像素 · 降噪 Off
+			6 button 重新读取
+			7 button 光栅
+			8 button 光追 · 当前
+			9 button 暂停
+			10 button 取消
+		11 tab group (settable) 属性
+			12 tab (settable, boolean) 函数, Value: off
+			13 tab (settable, boolean) 变量, Value: off
+			14 tab (settable, boolean) 属性, Value: on
+			15 tab (settable, boolean) 调试, Value: off
+			16 tab group (settable) 渲染配方
+				17 stepper (disabled, settable) 1
+				18 text (settable) 环境强度
+				19 stepper (settable) 1
+				20 text (settable) 环境旋转（弧度）
+				21 stepper (settable) 0
+				22 text (settable) 输出宽度
+				23 stepper (settable) 128
+				24 text (settable) 输出高度
+				25 stepper (settable) 128
+				26 text (settable) 采样数
+				27 stepper (settable) 64
+				28 text (settable) 曝光（EV）
+				29 stepper (settable) 0
+				30 text (settable) 光追质量
+				31 text (settable) 这些参数用于光追；光栅预览保留设置。
+				32 text (settable) 最大反弹数（1–32）
+				33 stepper (settable) 1
+				34 text (settable) 漫反射反弹数（0–32）
+				35 stepper (settable) 1
+				36 text (settable) 光泽反弹数（0–32）
+				37 stepper (settable) 1
+				38 text (settable) 轮盘起始深度（0–32）
+				39 stepper (settable) 1
+				40 text (settable) 每批像素数（1–1048576）
+				41 stepper (settable) 4096
+				42 text (settable) 其他追踪参数与自定义展示内容会完整保留。
+				43 text (settable) 修改先保留为草稿；应用后可保存到项目。
+		44 tab group (settable) PROJECT
+			45 tab (settable, boolean) PROJECT, Value: on
+			46 tab (settable, boolean) 输出, Value: off
+			47 container Project Browser
+				48 container (settable) Breadcrumb, Value: CancelRetirementQA / import-01a158e494fd7960a42ad4a3cc8e1d35 / import-01a1590857cf7162a21356b414d3f861
+					49 button CancelRetirementQA
+					50 button import-01a158e494fd7960a42ad4a3cc8e1d35
+					51 button import-01a1590857cf7162a21356b414d3f861, Help: Current location
+				52 outline
+					53 row (selectable) CancelRetirementQA, Secondary Actions: Pick
+						54 row (selectable) Assets, Secondary Actions: Pick
+						55 row (selectable) Blueprints, Secondary Actions: Pick
+						56 row (selectable) Documents, Secondary Actions: Pick
+						57 row (selectable) import-01a158e494fd7960a42ad4a3cc8e1d35, Secondary Actions: Pick
+						58 row (selectable) Prefabs, Secondary Actions: Pick
+						59 row (selectable) Scenes, Secondary Actions: Pick
+						60 row (selectable) UI, Secondary Actions: Pick
+				61 list Asset View
+					62 container (selectable) Imported Prefab, Help: Prefab · Clean · Prefab, Secondary Actions: Pick
+					63 container (selectable) NarrowSpot Model, Help: Model · Clean · Model, Secondary Actions: Pick
+					64 container (selectable) NarrowSpot.glb source, Help: Custom("cell.import_record") · Clean · Custom, Secondary Actions: Pick
+					65 container (selectable) SoftEdgeReceiverMaterial, Help: Material · Clean · Material, Secondary Actions: Pick
+					66 container (selected) Spot Soft Edge.cellrenderrecipe, Help: Custom("cell.render_recipe") · Clean · Custom, Secondary Actions: Pick
+	67 close button
+	68 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	69 minimize button
+70 menu bar
+	71 Cell Pathtrace Review Final
+	72 文件
+	73 编辑
+	74 运行
+	75 视图
+	76 帮助
+
+The focused UI element is 8 button 光追 · 当前

@@ -433,18 +433,96 @@ fn shadow_blas(ray:Ray,instance_index:u32,maximum:f32)->bool {
     }
     return false;
 }
+fn rectangle_q_cross(a:ShadowQPoint,b:ShadowQPoint)->ShadowQPoint {
+    return ShadowQPoint(
+        solid_qsub(solid_qmul(a[1],b[2]),solid_qmul(a[2],b[1])),
+        solid_qsub(solid_qmul(a[2],b[0]),solid_qmul(a[0],b[2])),
+        solid_qsub(solid_qmul(a[0],b[1]),solid_qmul(a[1],b[0])));
+}
+fn rectangle_q_dot(a:ShadowQPoint,b:ShadowQPoint)->vec2<f32> {
+    return solid_qadd(solid_qadd(solid_qmul(a[0],b[0]),solid_qmul(a[1],b[1])),solid_qmul(a[2],b[2]));
+}
+fn rectangle_scale_exponent(scale:f32)->i32 {
+    // geometry_scale returns a positive, normal power of two.
+    return i32((bitcast<u32>(scale)>>23u)&255u)-127;
+}
+fn rectangle_power(exponent:i32)->f32 {
+    // Only normal powers are formed; larger combined exponents remain integers.
+    return bitcast<f32>(u32(exponent+127)<<23u);
+}
+fn rectangle_q_bounded_ratio(numerator:vec2<f32>,denominator:vec2<f32>,
+    exponent:i32,maximum:f32,open_upper:bool)->vec2<f32> {
+    if solid_qsign(numerator)==0 {return solid_q(0.0);}
+    // Normalize both q operands before division. Restoring independent column
+    // scales as L/U first could overflow even when the final coordinate is <=1.
+    let ns=geometry_scale(abs(numerator.x));let ds=geometry_scale(abs(denominator.x));
+    let n=numerator/ns;let d=denominator/ds;
+    let shift=exponent+rectangle_scale_exponent(ns)-rectangle_scale_exponent(ds);
+    let bound_scale=geometry_scale(maximum);
+    let relative=shift-rectangle_scale_exponent(bound_scale);
+    // Normalized operands lie in [1,2), up to their retained q tails. Beyond
+    // these separated exponent bands the ordering is strict without products.
+    if relative>=3 {return solid_q(-1.0);}
+    if relative>-3 {
+        let left=solid_qmul(n,solid_q(rectangle_power(relative)));
+        let right=solid_qmul(d,solid_q(maximum/bound_scale));
+        let order=solid_qsign(solid_qsub(left,right));
+        if order>0 || (open_upper && order==0) {return solid_q(-1.0);}
+    }
+    let quotient=solid_qdiv(n,d);
+    if !shadow_q_finite(quotient) {shadow_query_fault|=16u;return solid_q(-1.0);}
+    // The bound comparison is complete before the result is rounded to f32.
+    // Underflow of a face coordinate may round it to zero, never admit a point
+    // outside the closed face. A nonrepresentable positive t is diagnosed below.
+    if shift < -149 {return solid_q(0.0);}
+    var result:vec2<f32>;
+    if shift < -126 {
+        result=solid_qmul(solid_qmul(quotient,solid_q(rectangle_power(shift+126))),solid_q(rectangle_power(-126)));
+    } else {
+        result=solid_qmul(quotient,solid_q(rectangle_power(shift)));
+    }
+    if !shadow_q_finite(result) {shadow_query_fault|=16u;return solid_q(-1.0);}
+    return result;
+}
 fn rectangle_hit(ray:Ray,light:Light,maximum:f32)->vec3<f32> {
     if ray.shadow_endpoint_light!=NONE {return shadow_segment_rectangle_hit(ray,light,maximum);}
-    let u=light.p1.xyz;let v=light.p2.xyz;let n=cross(u,v);let denominator=dot(n,ray.direction);
-    if abs(denominator)<1e-12 {return vec3<f32>(-1.0);}
-    let distance=dot(light.p0.xyz-ray.origin,n)/denominator;
-    if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
-    let delta=ray.origin+distance*ray.direction-light.p0.xyz;
-    let uu=dot(u,u);let uv=dot(u,v);let vv=dot(v,v);let divisor=uu*vv-uv*uv;
-    let a=(dot(delta,u)*vv-dot(delta,v)*uv)/divisor;
-    let b=(dot(delta,v)*uu-dot(delta,u)*uv)/divisor;
-    if a>=0.0 && a<=1.0 && b>=0.0 && b<=1.0 {return vec3<f32>(distance,a,b);}
-    return vec3<f32>(-1.0);
+    // Solve the actual ray against corner + a*u + b*v. The Gram determinant
+    // squares a narrow parallelogram's area and can cancel to zero in f32.
+    // q triple products retain the edge signs without a geometric epsilon.
+    // Each column owns its scale: a distant unit light must not shrink u/v/d
+    // until their triple product underflows. No FAR endpoint is constructed.
+    let us=geometry_scale(max_abs3(light.p1.xyz));let vs=geometry_scale(max_abs3(light.p2.xyz));
+    let ds=geometry_scale(max_abs3(ray.direction));
+    let u=shadow_q_point(light.p1.xyz/us);let v=shadow_q_point(light.p2.xyz/vs);
+    let direction=shadow_q_point(ray.direction/ds);
+    // Subtract positions in a range-safe domain, then independently normalize
+    // the delta. Its net power may exceed f32; retain that power as an integer.
+    let ps=geometry_scale(max(max_abs3(ray.origin),max_abs3(light.p0.xyz)));
+    let offset=shadow_q_difference(shadow_q_point(ray.origin/ps),shadow_q_point(light.p0.xyz/ps));
+    let ls=geometry_scale(shadow_q_magnitude(offset));
+    let delta=shadow_q_scaled(offset,ls);
+    let delta_exponent=rectangle_scale_exponent(ps)+rectangle_scale_exponent(ls);
+    let q=rectangle_q_cross(direction,v);let r=rectangle_q_cross(delta,u);
+    var determinant=rectangle_q_dot(u,q);
+    var a=rectangle_q_dot(delta,q);var b=rectangle_q_dot(direction,r);
+    var numerator=rectangle_q_dot(v,r);
+    if !shadow_q_finite(determinant) || !shadow_q_finite(a) || !shadow_q_finite(b) || !shadow_q_finite(numerator) {
+        shadow_query_fault|=16u;return vec3<f32>(-1.0);
+    }
+    let sign=solid_qsign(determinant);
+    if sign==0 {return vec3<f32>(-1.0);}
+    // Geometry blocks from either side; the integrator separately applies the
+    // original cross(u,v) emission sidedness.
+    if sign<0 {determinant=-determinant;a=-a;b=-b;numerator=-numerator;}
+    if solid_qsign(a)<0 || solid_qsign(b)<0 || solid_qsign(numerator)<=0 || maximum<=0.0 {return vec3<f32>(-1.0);}
+    let face_a=rectangle_q_bounded_ratio(a,determinant,delta_exponent-rectangle_scale_exponent(us),1.0,false);
+    if face_a.x<0.0 {return vec3<f32>(-1.0);}
+    let face_b=rectangle_q_bounded_ratio(b,determinant,delta_exponent-rectangle_scale_exponent(vs),1.0,false);
+    if face_b.x<0.0 {return vec3<f32>(-1.0);}
+    let distance=rectangle_q_bounded_ratio(numerator,determinant,delta_exponent-rectangle_scale_exponent(ds),maximum,true);
+    if distance.x<0.0 {return vec3<f32>(-1.0);}
+    if distance.x==0.0 {shadow_query_fault|=16u;return vec3<f32>(-1.0);}
+    return vec3<f32>(distance.x,face_a.x,face_b.x);
 }
 fn trace_scene(ray:Ray,maximum:f32,include_lights:bool)->Hit {
     return trace_scene_interval(ray,maximum,include_lights,ray_interval_none());
@@ -605,7 +683,9 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
     if light.header.x==0u || light.header.x==2u {
         let delta=light.p0.xyz-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var attenuation=1.0/max(distance*distance,1e-20);
         if light.p0.w>0.0 {attenuation*=clamp(1.0-pow(distance/light.p0.w,4.0),0.0,1.0);}
-        if light.header.x==2u {let cos_theta=dot(-direction,safe_normalize(light.p1.xyz));let width=light.p1.w-light.p2.w;var cone=select(0.0,1.0,cos_theta>=light.p2.w);if width>1e-6 {cone=clamp((cos_theta-light.p2.w)/width,0.0,1.0);}attenuation*=cone*cone;}
+        // Preparation rejects lost nonzero penumbras; only an explicitly equal
+        // raw angle pair has width zero and retains the hard-cone branch.
+        if light.header.x==2u {let cos_theta=dot(-direction,safe_normalize(light.p1.xyz));let width=light.p1.w-light.p2.w;var cone=select(0.0,1.0,cos_theta>=light.p2.w);if width>0.0 {cone=clamp((cos_theta-light.p2.w)/width,0.0,1.0);}attenuation*=cone*cone;}
         return LightSample(direction,light.emission.xyz*attenuation,distance,choose_pdf,1u,light.p0.xyz,index);
     }
     var light_position:vec3<f32>;var emission=light.emission.xyz;var normal:vec3<f32>;var double_sided=false;

@@ -1,0 +1,220 @@
+{
+  "package": {
+    "head": "e415d00b6f048430aace714fbfe2b03dda8ff18f",
+    "app": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-final/Cell Pathtrace Review Final.app",
+    "binary_sha256": "a3efeeb01a75caef53ad6f664f43ef518e1b06acbc5271d17df93f7497dc41e9",
+    "production_files": {
+      "render/src/pathtrace/job.rs": "77e672a8e780ec097095983ec2963c34bb1c49d718f1be9cf43b35d8b37048e2",
+      "render/src/pathtrace/tracer.rs": "a332753e6de165fdc82c4108cc1a9411ad16f10d4d4deb081d775bcccb3e1492",
+      "render/src/pathtrace/prepare.rs": "6bb7bb866efb36e9e3976e1022e9b10532582498afc7e0e42a01e736f7afa9d4",
+      "render/src/pathtrace/prepare/environment.rs": "858188e6a34bf94dfe7cf7bd74c6037c23981984fa231abe7caca1b485e5c952",
+      "render/src/pathtrace/prepare/lights.rs": "f1a2f14f5d32453ded7a5e41aac6d4b9a4f324dff9503825dd1fd475901fb84f",
+      "render/src/pathtrace/model_bridge.rs": "c94eac3c5066671d8fa8f267e6aae6a3b0e0d856ce2822e8bd86294c7f003b97"
+    },
+    "shader_sources": [
+      {
+        "source": "render/src/pathtrace/shaders/trace.wgsl",
+        "sha256": "4dde1517dc464a586136d858aedf9fed7b99b5e36e15d56445d460c587514769",
+        "complete_literal_in_signed_binary": true
+      },
+      {
+        "source": "render/src/pathtrace/shaders/solid_integrate.wgsl",
+        "sha256": "35034780536dc2ca33000dd0debc1852e88d969b7587195e098d19ba86fced8e",
+        "complete_literal_in_signed_binary": true
+      },
+      {
+        "source": "render/src/pathtrace/shaders/clearcoat_integrate.wgsl",
+        "sha256": "5dd5cab96373a831c67c8e96cde1ff766cc73d3c28174fef2bb64e2548a2b989",
+        "complete_literal_in_signed_binary": true
+      },
+      {
+        "source": "render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl",
+        "sha256": "20630250303b483335f54af6da080e8a6e9d497b71aebdf44d1a188bfd9e0e6f",
+        "complete_literal_in_signed_binary": true
+      },
+      {
+        "source": "render/src/pathtrace/shaders/subsurface.wgsl",
+        "sha256": "49125c56e0371d3eded0302d5c6f786cf5ae4942eb9671a0630d9f9fc8f2db0a",
+        "complete_literal_in_signed_binary": true
+      }
+    ],
+    "scope": "All four fixes; final build frozen before S4 phase commit; Native after acceptance pending"
+  },
+  "before_report_sha256": "76fa8cbd34add85912e7018d5b952d4c3becb01992d11f513766eea2d98030b4",
+  "before_report": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/report.json",
+  "source": {
+    "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/NarrowSpot.glb",
+    "sha256": "006d0b87c8adb766307a00deb8d688d52d93f3ea85acc6622eaf77efa8b99978",
+    "spot": {
+      "name": "NarrowSoftSpot",
+      "type": "spot",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "intensity": 1,
+      "spot": {
+        "innerConeAngle": 0,
+        "outerConeAngle": 0.001
+      }
+    },
+    "receiver": [
+      [
+        -0.002,
+        -0.002,
+        0
+      ],
+      [
+        0.002,
+        -0.002,
+        0
+      ],
+      [
+        0.002,
+        0.002,
+        0
+      ],
+      [
+        -0.002,
+        0.002,
+        0
+      ]
+    ],
+    "proposed_frozen_recipe": {
+      "camera_position": [
+        0,
+        0,
+        0.5
+      ],
+      "camera_target": [
+        0,
+        0,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": "Perspective",
+      "fov_y_degrees": 0.5,
+      "near": 0.001,
+      "size": [
+        128,
+        128
+      ],
+      "spp": 64,
+      "depths": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "ev": 0,
+      "environment": "None",
+      "lights": "Source"
+    }
+  },
+  "project": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/CancelRetirementQA.cell",
+  "recipe": "Spot Soft Edge.cellrenderrecipe",
+  "frozen_configuration": {
+    "model": "NarrowSpot Model",
+    "camera_position": [
+      0,
+      0,
+      0.5
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "perspective_fov_degrees": 0.5,
+    "near": 0.001,
+    "size": [
+      128,
+      128
+    ],
+    "spp": 64,
+    "depths": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "ev": 0,
+    "environment": "None",
+    "lights": "Source",
+    "tile_pixels": 4096
+  },
+  "actions": "Only open saved project/recipes and view/Trace/Cancel; no author parameter/material/Apply/Save changes.",
+  "results": [
+    "Spot same source/parameters64/64 complete: compared to old broad nearly uniform disk, outer region now displays clear radial brightness tiers/attenuation. Existing concentric center dark rings remain; no perfect smooth/noiseless claim.",
+    "Final package S1 saved white HDR recipe: running1/64 cancel -> cancelled -> restart64/64 complete, nonblack blue receiver.",
+    "Final package saved HDR Support: same64²256SPP EV10 depths1 completed256/256, blue nonblack receiver with remaining noise.",
+    "Command-Q exited, exact final app process query exit1. Cold launch same final package reopened same project/Spot Clean; same binding and frozen parameters persisted; actual cold Trace64/64 completed.",
+    "Final app intentionally left open on completed Spot frame for user."
+  ],
+  "lifecycle_receipt": {
+    "process_exit_code": 1,
+    "stdout": "",
+    "changed_project_files": {
+      ".cell/session.lock": [
+        "728a6a50779e560dbae0a54d427ef65811c6e2272caedf2ce8a2f0ad9a0fb3f8",
+        null
+      ],
+      ".cell/journal/lease-heartbeats/01a1591d-8460-7903-9132-cb35d4cd0b3b.json": [
+        "f5f44424b98e2508b1a6c960c4f5891f0ca4062b33c4a5880370fb85478f7cbf",
+        null
+      ]
+    }
+  },
+  "author_changes_excluding_transient_lease_files": {},
+  "all_changed_files": {
+    ".cell/journal/lease-heartbeats/01a15921-1bc1-78e3-b639-1b677702c6bc.json": [
+      null,
+      "0da3b0ec64b863c54378b5aaf85a5f09e29750b4257b513c6fe07834cb86aa20"
+    ],
+    ".cell/session.lock": [
+      "728a6a50779e560dbae0a54d427ef65811c6e2272caedf2ce8a2f0ad9a0fb3f8",
+      "eb7f3d5a4fbee231f19ad8eca84424e3a7fc2ac4beb99d041e6745f5f7b73292"
+    ],
+    ".cell/journal/lease-heartbeats/01a1591d-8460-7903-9132-cb35d4cd0b3b.json": [
+      "f5f44424b98e2508b1a6c960c4f5891f0ca4062b33c4a5880370fb85478f7cbf",
+      null
+    ]
+  },
+  "final_open_process": {
+    "exit_code": 0,
+    "stdout": "39797 /Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-final/Cell Pathtrace Review Final.app/Contents/MacOS/cell_editor_desktop\n"
+  },
+  "limitations": [
+    "GUI comparison is qualitative; exact sample/PDF and mathematical gates are separate independent GPU tests.",
+    "Center rings existed before and remain after; no global perfect visual claim.",
+    "Other GPU correctness tests ran independently; no timing/performance conclusion.",
+    "CUA initial shader actions occasionally timed out, state reread showed actual progress; no task duplication/author retries."
+  ],
+  "evidence": {
+    "05-s1-final-recovered.png": "b8682544f946b6f5dd97229477a7bb0cc858a65ed04f7164875f391d58ab60d5",
+    "09-cold-parameters.txt": "347c069498b814edb063a4633baed7d9f44a02a7db257ced5cd995e620a52651",
+    "03-spot-after-complete.png": "539a9afe04eb15d838b15f4a8aebf9958c1ea38b61c17c5affff338bc6e84fe7",
+    "06-hdr-final-complete.png": "3e0ce19da9353a8a1540813fb7132a9a3751973bd09aaeabd95b3a96be1f6ef0",
+    "10-final-left-open.txt": "adb083d9836ee4ed9f5165ba38f78b977b18c973d59b1de5a0b412db019159b2",
+    "04-s1-final-cancelled.txt": "d78f278df76e417c7ce5f551fe1019c9958c881e9c89be6d8c815ecad8819688",
+    "08-cold-bindings.txt": "adcc74c630d0d16790e00770b625d1c125d084d582ec6abbc353f9ed164d2427",
+    "01-bindings.txt": "adcc74c630d0d16790e00770b625d1c125d084d582ec6abbc353f9ed164d2427",
+    "project-pre-run.json": "1fee2a8697fc236fb547a9c9b2f60ce2e52540b6858a5c03d412e2208e8c5c0a",
+    "03-spot-after-complete.txt": "662ade597b83deb9e9666210aa992475e83361d7ab090786aa3b3ea1f5e0c706",
+    "06-hdr-final-complete.txt": "a38f5ceb202460e8c4f542270c1e203a87981310fd87e24b8134aa4727a25c80",
+    "05-s1-final-recovered.txt": "59bffbdd9143402e2b0a413df09ebcd77ac4260e4e640b20a79780778478fa8a",
+    "10-final-left-open.png": "3f6b3d2e3fb0227817623ecf66026060a83c13d7ef440cc3a8750c63981d2cad",
+    "02-camera.txt": "afdcebb4d1dd41ebfd3946ccbfb8ad0934e70053f8bd4797afaceb94f5b16e9f",
+    "07-quit-purity.json": "f4c02e4fea66a89807449ba0057e94253820221a9f864e9b34245da25976a491"
+  }
+}

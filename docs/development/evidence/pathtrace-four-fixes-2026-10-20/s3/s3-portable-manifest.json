@@ -1,0 +1,9 @@
+{
+  "test_sha256": "968959cd2112cb6b707b9e9d78dc764834c1eff1ee1862b19f61ad0c8fae79aa",
+  "fixture_sha256": "f4f0c8cdc23bfd202d297e1662c41682bcc7ac62ce252fd1ddcc7d0166bdc240",
+  "function_sha256": "7849aa060346762e1695fc4b56f5f622925c234add1650ec48efcba310de7d19",
+  "fixture_exact_git_source": "b8bf3953561d343ec86cf1526b0799177e5bb60f:render/src/pathtrace/shaders/trace.wgsl",
+  "production_shader_sha256": "5bc878a31382ca61bfe165f60f2540a642a5fb589fd1f0fe6d5e214212a28627",
+  "old_source_env_present": false,
+  "original_76_job_unchanged": true
+}

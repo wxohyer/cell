@@ -1,0 +1,33 @@
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.19s
+     Running tests/pathtrace_shadow_endpoint.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_shadow_endpoint-dac46c2d9181eb72)
+
+running 7 tests
+test exact_endpoint_exclusion_retains_same_instance_near_triangles_two_abis ... ignored, actual GPU exact selected triangle exclusion and near-end blocker admission
+test independent_one_ulp_segment_fixture_distinguishes_real_front_and_behind_geometry ... ok
+test independent_wide_square_integral_converges ... ok
+test light_type_fixtures_prepare_without_gpu ... ok
+test light_types_respect_physical_front_and_behind_blockers_two_abis ... ignored, actual GPU finite/infinite light endpoint regression; serialize both ABIs
+test production_endpoint_probe_validates_both_abis ... ok
+test wide_square_and_real_near_endpoint_blockers_two_abis ... ignored, actual GPU shadow endpoint baseline; serialize both ABIs
+
+test result: ok. 4 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

@@ -903,6 +903,21 @@ struct PublicationReceipt {
     cancelled: bool,
     denoise_serial: Option<u64>,
 }
+impl PublicationReceipt {
+    /// Cancellation withdraws publication, not ownership of an in-flight copy.
+    /// Retire only its real completion/abandonment; never advance the front.
+    fn retire_cancelled(pending: &mut Option<Self>) -> bool {
+        if pending
+            .as_ref()
+            .is_some_and(|receipt| receipt.cancelled && receipt.state.load(Ordering::Acquire) != 0)
+        {
+            *pending = None;
+            true
+        } else {
+            false
+        }
+    }
+}
 struct DenoiseUpload {
     image: Arc<TraceImage>,
     serial: u64,
@@ -928,6 +943,63 @@ impl Drop for UploadGuard {
 fn upload_completion(guard: UploadGuard) -> impl FnOnce() + Send + 'static {
     move || {
         guard.0.store(1, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod cancelled_publication_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_copy_waits_for_real_callback_and_never_retires_live_publication() {
+        for cancelled in [false, true] {
+            for completed in [false, true] {
+                let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+                let mut pending = Some(PublicationReceipt {
+                    metadata: PresentationMetadata {
+                        width: 1,
+                        height: 1,
+                        epoch: 1,
+                        debug_mode: 0,
+                        background_mode: 0,
+                        camera: TraceCamera::default(),
+                        settings: TraceSettings::default(),
+                        host_view_tag: 0,
+                        validated_stamp: None,
+                    },
+                    state: state.clone(),
+                    cancelled,
+                    denoise_serial: None,
+                });
+                let callback = upload_completion(UploadGuard(state.clone()));
+                assert!(!PublicationReceipt::retire_cancelled(&mut pending));
+                assert!(
+                    pending.is_some(),
+                    "an in-flight copy must retain its receipt"
+                );
+                if completed {
+                    callback();
+                } else {
+                    drop(callback);
+                }
+                assert_eq!(state.load(Ordering::Acquire), if completed { 1 } else { 2 });
+                assert_eq!(
+                    PublicationReceipt::retire_cancelled(&mut pending),
+                    cancelled
+                );
+                if !cancelled {
+                    assert!(
+                        pending.is_some(),
+                        "normal publication must keep its own completion path"
+                    );
+                    pending.as_mut().unwrap().cancelled = true;
+                    assert!(PublicationReceipt::retire_cancelled(&mut pending));
+                }
+                assert!(pending.is_none());
+                assert_eq!(Arc::strong_count(&state), 1);
+                assert!(!PublicationReceipt::retire_cancelled(&mut pending));
+            }
+        }
     }
 }
 
@@ -1679,6 +1751,9 @@ impl PathTracer {
     }
     pub fn publication_pending(&self) -> bool {
         self.pending_publication.is_some()
+    }
+    pub(in crate::pathtrace) fn retire_cancelled_publication(&mut self) -> bool {
+        PublicationReceipt::retire_cancelled(&mut self.pending_publication)
     }
     /// Stops a queued publication from replacing the front image, while still draining its GPU
     /// completion. Working samples remain available for a requested readback or later resume.

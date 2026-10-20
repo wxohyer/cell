@@ -86,7 +86,7 @@ fn anisotropy_preparation_accounts_table_reuse_and_both_abi_slices() {
     );
     assert_eq!(
         prepared.input_profile(),
-        "cell-anisotropic-metal-directional-energy-v1"
+        "cell-anisotropic-metal-directional-energy-v1-env-u24-v1"
     );
 }
 

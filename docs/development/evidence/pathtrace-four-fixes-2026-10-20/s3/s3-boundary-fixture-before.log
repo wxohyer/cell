@@ -1,0 +1,43 @@
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.57s
+     Running tests/pathtrace_rectangle_stability.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_rectangle_stability-7a24529089c62e30)
+
+running 1 test
+test rectangle_boundary_fixture_and_production_probe_are_valid ... 
+thread 'rectangle_boundary_fixture_and_production_probe_are_valid' (293363) panicked at render/tests/pathtrace_rectangle_stability.rs:480:33:
+error: no definition in scope for identifier: `triangles`
+     ┌─ wgsl:1300:16
+     │
+1300 │   let triangle=triangles[source_index];let edge=select(select(2u,1u,s1==0),0u,s0==0);
+     │                ^^^^^^^^^ unknown identifier
+
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    rectangle_boundary_fixture_and_production_probe_are_valid
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p render --test pathtrace_rectangle_stability`

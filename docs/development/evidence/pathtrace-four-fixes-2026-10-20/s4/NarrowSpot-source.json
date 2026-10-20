@@ -1,0 +1,74 @@
+{
+  "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/NarrowSpot.glb",
+  "sha256": "006d0b87c8adb766307a00deb8d688d52d93f3ea85acc6622eaf77efa8b99978",
+  "spot": {
+    "name": "NarrowSoftSpot",
+    "type": "spot",
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "intensity": 1,
+    "spot": {
+      "innerConeAngle": 0,
+      "outerConeAngle": 0.001
+    }
+  },
+  "receiver": [
+    [
+      -0.002,
+      -0.002,
+      0
+    ],
+    [
+      0.002,
+      -0.002,
+      0
+    ],
+    [
+      0.002,
+      0.002,
+      0
+    ],
+    [
+      -0.002,
+      0.002,
+      0
+    ]
+  ],
+  "proposed_frozen_recipe": {
+    "camera_position": [
+      0,
+      0,
+      0.5
+    ],
+    "camera_target": [
+      0,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "projection": "Perspective",
+    "fov_y_degrees": 0.5,
+    "near": 0.001,
+    "size": [
+      128,
+      128
+    ],
+    "spp": 64,
+    "depths": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "ev": 0,
+    "environment": "None",
+    "lights": "Source"
+  }
+}

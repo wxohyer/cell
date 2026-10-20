@@ -1,0 +1,46 @@
+[
+  {
+    "name": "fmt",
+    "command": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-final-fmt.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "docs",
+    "command": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-final-docs.log",
+    "sha256": "3971884d9a7cb19fdaeae43a070d74da5c33bd4ed0bab6ac44b96a964ceb60e5"
+  },
+  {
+    "name": "deps",
+    "command": [
+      "python3",
+      "scripts/workspace_dependencies.py",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-final-deps.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "diff",
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-final-diff.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

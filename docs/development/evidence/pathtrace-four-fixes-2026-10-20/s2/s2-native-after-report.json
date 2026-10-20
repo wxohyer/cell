@@ -1,0 +1,100 @@
+{
+  "package": {
+    "head": "1741e932234aa00e2cfd98432f2354987bbc52d1",
+    "app": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-s2/Cell Pathtrace S2 QA.app",
+    "binary_sha256": "c6e4099a9b6c04767cc44aef7655260cfd2ff8aa8bf3edbb1c351f06ec43977a",
+    "files": {
+      "render/src/pathtrace/prepare.rs": "44965a53afe251cc6dfa02880ea54de618368e5b42bf1709ae972361e3a6fc63",
+      "render/src/pathtrace/prepare/environment.rs": "858188e6a34bf94dfe7cf7bd74c6037c23981984fa231abe7caca1b485e5c952",
+      "render/src/pathtrace/job.rs": "77e672a8e780ec097095983ec2963c34bb1c49d718f1be9cf43b35d8b37048e2",
+      "render/src/pathtrace/tracer.rs": "a332753e6de165fdc82c4108cc1a9411ad16f10d4d4deb081d775bcccb3e1492"
+    },
+    "state": "source frozen during successful S2 build; same saved HDR Support recipe to be reopened"
+  },
+  "before_report": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-native-before/report.json",
+  "before_report_sha256": "f01c43bebe318bb4feef3900b564a172e0bc07111b00c3723409c89caa746a05",
+  "hdr_source": {
+    "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/HighContrastPreview.hdr",
+    "actual_decoded_linear_rgb": [
+      [
+        32768.0,
+        32768.0,
+        32768.0
+      ],
+      [
+        0.00048828125,
+        0.00048828125,
+        0.00048828125
+      ]
+    ],
+    "sha256": "e6366e2b4d2108a9ca3c566834cc9d9c0ffb5e20b42ad6ed4e4871430dded8a9",
+    "old_packed_cdf": [
+      1.0,
+      1.0
+    ],
+    "qualification": "Both RGBE values exactly representable in half; bright below GUI preview maximum 60000. Earlier HighContrast.hdr was explicitly Unsupported and is preserved, not counted as a black-image reproduction.",
+    "fixed_recipe": {
+      "size": [
+        64,
+        64
+      ],
+      "spp": 256,
+      "depths": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "ev": 10
+    }
+  },
+  "project": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/CancelRetirementQA.cell",
+  "recipe": "HDR Support.cellrenderrecipe",
+  "frozen_configuration": {
+    "size": [
+      64,
+      64
+    ],
+    "spp": 256,
+    "exposure_ev": 10,
+    "depths": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "tile_pixels": 4096,
+    "model": "Imported Model",
+    "environment": "HighContrastPreview.hdr"
+  },
+  "actions": "Open saved project via Recent; open HDR Support; read bindings and fixed values; click Trace. No apply/save/material or parameter edits during after. Then Command-Q, cold launch same bundle, Recent same project, read Clean recipe and same256SPP/EV10/depth1, Command-Q again.",
+  "result": "Actual256/256SPP complete; same receiver black in old S1 package now visibly blue/nonblack in S2, with remaining sampling noise. Comparison is fixed author data/exposure, not screenshot-derived quantitative radiometry.",
+  "observations": [
+    "User switched Model and Recipe tabs during first run; tool explicitly reported user changed app; candidate4 then completed256SPP. No author file changes observed.",
+    "CUA scroll briefly returned noWindowsAvailable while read still showed existing window. Did not infer app closure; Command-Q later confirmed actual exit."
+  ],
+  "changed_project_files": {
+    ".cell/session.lock": [
+      "94b26559192d5c59cab43cfa6ca385cb53b3a4b0eba87f6bf2d050c54fc3f79c",
+      null
+    ],
+    ".cell/journal/lease-heartbeats/01a158f6-c65c-7863-be27-8e7b4f919502.json": [
+      "e3283bb875d18011b4a74a353a5dcd427c8bb1d3eadc1d5af2e0bba22623e998",
+      null
+    ]
+  },
+  "purity": "Only transient session lock/lease heartbeat disappeared on normal exit; all other project files bit identical to pre-after snapshot.",
+  "final_process": {
+    "exit_code": 1,
+    "stdout": ""
+  },
+  "evidence": {
+    "03-cold-reopen.png": "b00fa1b03652dacc2724334b3ceed9cd801707fcd7f9919d9b47ef082d5fed55",
+    "01-bindings.txt": "e4eee29317d084ba66bd9f411d71ce857aa53765a42b7000d5326781629ccde5",
+    "03-cold-reopen.txt": "12aecdebfc94d9912e0b961524360aafaf7d3a8c3c1b514aeb169eab10e8abc3",
+    "first-run-exit-purity.json": "f53b01a89d77983753d63e0c6efa645965fa27f52e306eddcba8ff5091c906a9",
+    "02-after-complete.txt": "0cc7af28e3f33dba787be88e4bc5eaad7c7cfb19150c36bdfac06de1acdda304",
+    "02-after-complete.png": "ae6e6ddffb5ea268343148cef3deb9715bb6fbdbcc983d71dda196ba4d3db4ef",
+    "project-before-run.json": "06154fe798ae177b57b7ee2ce9794e91117395c66fb6803bad893bc166954f9a"
+  }
+}

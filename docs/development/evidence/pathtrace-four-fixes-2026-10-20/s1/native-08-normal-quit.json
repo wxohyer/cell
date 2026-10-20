@@ -1,0 +1,8 @@
+{
+  "time": 1792493003.889846,
+  "command": "pgrep -fl exact QA app executable path",
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "",
+  "cua": "Command-Q; subsequent AX reports procNotFound -600"
+}

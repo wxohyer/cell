@@ -1,0 +1,22 @@
+    Checking eui v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui)
+    Checking wgpu v30.0.1 (/Volumes/App/worktrees/da29/Cell/vendor/wgpu)
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+    Checking render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.34s

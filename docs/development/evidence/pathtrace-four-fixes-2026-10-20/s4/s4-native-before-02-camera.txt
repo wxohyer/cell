@@ -1,0 +1,26 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 18-39
++				77 stepper (settable) 0.5
++				78 text (settable) 目标 X
++				79 stepper (settable) 0
++				80 text (settable) 目标 Y
++				81 stepper (settable) 0
++				82 text (settable) 目标 Z
++				83 stepper (settable) 0
++				84 text (settable) 向上 X
++				85 stepper (settable) 0
++				86 text (settable) 向上 Y
++				87 stepper (settable) 1
++				88 text (settable) 向上 Z
++				89 stepper (settable) 0
++				90 text (settable) 视角（度）
++				91 stepper (settable) 0.5
++				92 text (settable) 近裁面
++				93 stepper (settable) 0.0010000000474974513
++				94 text (settable) 远裁面
++				95 stepper (disabled, settable) 100
++				96 text (settable) 宽高比
++				97 stepper (disabled, settable) 1
++				98 text (settable) 正交半高
++				99 stepper (disabled, settable) 1
++				100 text (settable) 环境强度

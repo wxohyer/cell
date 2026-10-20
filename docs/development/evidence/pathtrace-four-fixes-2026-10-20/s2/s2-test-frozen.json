@@ -1,0 +1,5 @@
+{
+  "file": "/Volumes/App/worktrees/da29/Cell/render/src/pathtrace/prepare/environment_gpu_tests.rs",
+  "sha256": "6962d6a132febbf1e01d7a8172cd3d190b23845d34303036c7a83a66036f197f",
+  "change_after_before": "Only panic formatting capped to first eight failures; full failures list continues in output/failures.txt; no input/assertion threshold changes"
+}

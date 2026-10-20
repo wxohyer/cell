@@ -76,6 +76,10 @@ background；首档不接降噪。`validate_scene_settings` 读取实际 Prepare
 sweep，reset/取消使旧证明失效。它增加每 sweep 读回和独立发布批次的成本，未作性能承诺。
 正式预览和 CLI 使用同一检查；失败清除当前显示并退休原工作，不发布成功标记。
 
+普通动态作业取消/验证失败后，已取消的发布 copy 仍保留到真实完成或 encoder abandonment，
+随后只消费回执，不交换 front。静态作业继续由原 owner 清理已登记工作，不能因公开
+tracer/domain 被替换而对另一所有者执行清理；取消后的回执不会永久占用预览 retiring 槽。
+
 本轮 CPU/Naga 及 shared wasm 已通过。实际薄片 Job 的两ABI受控四场景与同快照发布
 已通过，含SPP1/暂停/SPP2/reset、coincident诊断及设置拒绝。正式项目Command保存／只读重开、
 双ABI CLI PNG/report及非法设置保真拒绝也已通过；当前源码Native完成参数Draft/Apply/Save、
@@ -371,6 +375,18 @@ HDR 与灯的功率在 f64 中共同归一化，只上传两个比例；运行�
 NEE、续射的环境和发光命中使用同一个类别概率。有效 HDR 乘积和旋转和溢出在上传前拒绝。
 Parameters 当前为16个vec4（256字节，包含固定采样档案），仍使用四个storage binding；没有增加纹理或整图数组。
 功率临时数组复用既有 `lights × f64` 布局预算；Prepared／Renderer 档案随算法更新。
+
+环境像素的选择 CDF 使用实际 `2^24` 个离散 selector：每个正辐射像素至少保留一个，
+剩余 selector 按95%辐射乘立体角、5%正像素立体角的混合提案分配。累计整数除以`2^24`
+可由 f32 精确存储；生产二分选择与相邻 CDF 差消费同一质量，避免正亮度区域被舍入为零。
+RGB、像素顺序、环境强度和物理积分不变。纯黑仍关闭有效强度并保留合法 fallback；
+1×1 CDF 仍精确为1。实现复用原 f64 权重数组，不增加按像素分配、PreparedScene 字段或
+GPU ABI，所有遍历保持取消检查。
+
+支持保证不等于方差保证：正像素接近800万时，逐像素保底会占接近一半 selector，
+可能降低重要性采样效率；很小的正 texel 仍可能只有一个 selector。Prepared input profiles
+与 Arena renderer profiles 增加`env-u24-v1`，旧快照须明确拒绝；多像素 HDR 的固定 seed
+图像允许因提案变化而改变，不改冻结参考假称逐位兼容。作者资产与 RenderRecipe 格式不变。
 
 ## 固定采样地址
 
@@ -818,3 +834,16 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 
 有限光源的可见性端点、精确primitive排除和有限线段参数判据见
 [宽角阴影端点修复](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md)。
+
+普通解析矩形查询以q三重积解真实ray和平行四边形，边与direction独立2幂归一，
+delta独立归一后以有界指数恢复参数；避免Gram相消和远距离灯的统一缩放下溢。
+面内边界保持包含，射线仍严格`0<t<maximum`，单面发光与双向遮挡不变；
+没有把NONE查询构造成FAR有限终点。q有限精度与实际回归范围以阶段证据为准。
+
+聚光灯每个可表示的正 cosine 宽度均使用平方柔边衰减，CPU 选光功率按同一曲线积分。
+显式相等的原始 TraceLight 角度保留硬锥；不同角度若在 f32 cosine 中坍缩，准备阶段
+返回 Unsupported，保留原作者值。Model 桥接还检查 f64 作者角度窄化为 f32 时的坍缩，
+不会将非零柔边静默转成硬锥。该保证不等同于任意窄角画面的连续平滑。
+
+取消退役、HDR 采样支持、偏斜面积灯和窄聚光灯的修复与当前验收范围见
+[四项审查缺陷修复](../../docs/development/path-tracing-four-fixes-2026-10-20.md)。

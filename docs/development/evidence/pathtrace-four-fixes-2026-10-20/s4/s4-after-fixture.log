@@ -1,0 +1,30 @@
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.00s
+     Running tests/pathtrace_spot_softedge.rs (/Volumes/App/codex/cell/build-cache/debug/deps/pathtrace_spot_softedge-b22403811f92fd89)
+
+running 4 tests
+test narrow_spot_fixture_has_representable_half_ramp ... ok
+test narrow_spot_real_job_preserves_nonzero_cosine_softedge ... ignored, actual two-ABI narrow Spot RenderJob ratios; explicit evidence directory required
+test production_spot_probe_validates_for_both_abis ... ok
+test production_spot_sample_light_keeps_representable_softedge ... ignored, actual GPU production sample_light probe; explicit evidence directory required
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

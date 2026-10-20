@@ -1,0 +1,8 @@
+probe tolerance2e-6; failures=[
+    "Compact4 x0.0005 [1.0, 0.9999999, 1.0, 1.0000001] expected0.5625",
+    "Compact4 x0.0007 [1.0, 0.99999976, 1.0, 1.0000002] expected0.25",
+    "Compact4 x0.001 [1.0, 0.9999995, 1.0, 1.0000005] expected0",
+    "Extended8 x0.0005 [1.0, 0.9999999, 1.0, 1.0000001] expected0.5625",
+    "Extended8 x0.0007 [1.0, 0.99999976, 1.0, 1.0000002] expected0.25",
+    "Extended8 x0.001 [1.0, 0.9999995, 1.0, 1.0000005] expected0",
+]

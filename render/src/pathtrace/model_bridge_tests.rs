@@ -522,6 +522,66 @@ fn light_conversion_uses_only_kind_parameters_and_source_none_is_explicit() {
     assert_eq!(plan.forecast().lights, 0);
 }
 #[test]
+fn spot_model_bridge_preserves_soft_edges_or_reports_precision_loss() {
+    for (inner, outer, accepted) in [
+        (0., 0.001, true),
+        (0.2, 0.6, true),
+        (0., 1e-5, false),
+        (0.2, 0.200000001, false),
+    ] {
+        let mut source = fixture(0.);
+        let definition = PunctualLight::Spot {
+            color_linear: [1.; 3],
+            intensity_candela: 2.,
+            range_meters: Some(4.),
+            inner_cone_angle_rad: inner,
+            outer_cone_angle_rad: outer,
+        };
+        definition.validate().unwrap();
+        Arc::make_mut(&mut source.model)
+            .lighting
+            .as_mut()
+            .unwrap()
+            .lights[0]
+            .light = definition.clone();
+        let result = plan_model_trace_input(
+            source.version,
+            &source,
+            ModelTraceBridgeOptions::default(),
+            &|| false,
+        );
+        if accepted {
+            let plan = result.unwrap();
+            let budget = plan.forecast().managed_copy_peak_bytes;
+            let input = plan.build(budget, &|| false).unwrap();
+            match &input.scene.lights[0] {
+                TraceLight::Spot {
+                    inner_angle,
+                    outer_angle,
+                    ..
+                } => {
+                    assert!(inner_angle < outer_angle);
+                    assert!(inner_angle.cos() > outer_angle.cos());
+                    assert_eq!(*inner_angle, inner as f32);
+                    assert_eq!(*outer_angle, outer as f32);
+                }
+                _ => panic!("spot light changed kind"),
+            }
+        } else {
+            let error = match result {
+                Ok(_) => panic!("nonzero author penumbra was silently narrowed away"),
+                Err(error) => error,
+            };
+            assert!(error.contains("Unsupported"), "{error}");
+        }
+        assert_eq!(
+            source.model.lighting.as_ref().unwrap().lights[0].light,
+            definition,
+            "bridge must never rewrite author light angles"
+        );
+    }
+}
+#[test]
 fn recipe_stage_studio_and_nonphysical_material_capabilities_are_explicit() {
     let mut settings = ProjectRecipeSettings::default();
     settings.stage = RecipeStage::None;

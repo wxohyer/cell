@@ -1,0 +1,14 @@
+{
+  "process_exit_code": 1,
+  "stdout": "",
+  "changed_project_files": {
+    ".cell/session.lock": [
+      "728a6a50779e560dbae0a54d427ef65811c6e2272caedf2ce8a2f0ad9a0fb3f8",
+      null
+    ],
+    ".cell/journal/lease-heartbeats/01a1591d-8460-7903-9132-cb35d4cd0b3b.json": [
+      "f5f44424b98e2508b1a6c960c4f5891f0ca4062b33c4a5880370fb85478f7cbf",
+      null
+    ]
+  }
+}

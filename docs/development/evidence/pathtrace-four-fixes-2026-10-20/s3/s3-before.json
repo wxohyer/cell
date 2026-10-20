@@ -1,0 +1,28 @@
+{
+  "label": "s3-before",
+  "command": [
+    "cargo",
+    "+1.99.0",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_rectangle_stability",
+    "skew_rectangle_is_seen_by_mirror_and_blocks_directional_shadow",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 101,
+  "seconds": 3.6503119468688965,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s3-before.log",
+  "sha256": "73ac0ab5a9de1164214fd081904287f0ef6f3f21accdfd805bb5e92af312725b"
+}

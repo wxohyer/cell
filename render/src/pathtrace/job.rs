@@ -823,8 +823,16 @@ impl RenderJob {
                 "Tracing device was lost; rebuild the job on the host replacement device".into(),
             );
         }
-        if self.static_draining() || self.diagnostic_failed {
+        if self.static_draining() {
             return self.retire_static_drain();
+        }
+        if self.diagnostic_failed {
+            // Dynamic cancellation must also retire the publication copy. The
+            // static branch above deliberately never accesses a replaceable tracer.
+            let publication_retired = self.tracer.retire_cancelled_publication();
+            return self
+                .retire_static_drain()
+                .map(|changed| changed || publication_retired);
         }
         if self
             .batch_outcome

@@ -874,11 +874,10 @@ fn cold_return_after_cancelled_full_read_creates_a_fresh_root_owner() {
 fn busy_fresh_authority_query_never_reuses_an_old_parameter_permission() {
     let (_dir, mut controller, port, material, _) =
         parameters_waiting_on_busy_full_read("MaterialBusyFreshAuthority");
-    assert!(
-        controller
-            .material_parameters_preview_input(material)
-            .is_some()
-    );
+    // The worker may own Core briefly after the fixture's first proof. Wait for
+    // a new real proof and keep its old view alive throughout the negative gates;
+    // retaining that view must never authorize a later getter.
+    let previous_permission = wait_parameter_permission(&controller, material);
     let queries = port.explorer_queries.load(Ordering::SeqCst);
     for _ in 0..8 {
         let _ = wait_parameter_permission(&controller, material);
@@ -926,6 +925,10 @@ fn busy_fresh_authority_query_never_reuses_an_old_parameter_permission() {
             .is_none(),
         "fresh authority must reject the changed published revision/policy"
     );
+    assert!(matches!(
+        &previous_permission.source,
+        MaterialPreviewSource::AuthorParameters(_)
+    ));
     controller.active_document = None;
     controller.clear_material_preview();
     port.busy_author.store(false, Ordering::SeqCst);

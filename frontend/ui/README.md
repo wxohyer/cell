@@ -77,8 +77,23 @@ Fullscreen. `canvas_size_mode` and `toolbar_state` expose the mode and display l
 `zoom_factor` reports actual logical canvas scale (1.0 is 100%, one-to-one).
 `set_zoom_factor` accepts finite 0.1–8.0 scale, anchors the canvas center, and cancels
 view/author interaction candidates without a Project Command. `fit_canvas` centers
-the host-sized root or fixed viewing frame; a small fit may be below 10%. Explicit
+the host-sized root or fixed viewing frame in the visible client area: Design excludes
+the 24-logical-pixel top/left rulers, while Preview uses the whole canvas. Fixed frames
+retain their additional viewing margin. A canvas fully occupied by rulers cannot fit;
+a small positive fit may be below 10%. Explicit
 zoom persists through subsequent layout and resize; only an explicit fit changes it.
+Initial Design placement reserves the rulers. Design/Preview transitions add/remove
+their fixed 24px offset exactly once, preserving zoom and pan relative to the visible
+client; repeated activation of the same mode does not accumulate offsets. A transition
+retires the previous author drag even if both mode changes occur before the next frame.
+Grid lines and ruler ticks use the exact content scale, including fits below 0.1%,
+with adaptive world-space steps that keep their screen spacing readable.
+Long or negative ruler values stay on one line, fitting the fixed gutter with a
+shared 9px glyph raster LOD instead of wrapping their digits.
+Relative Zoom Out below 10% retains the current fit as its lower bound instead of enlarging it.
+Design ruler overlays exclude author hit targets and pinch anchors; wheel navigation
+still pans the canvas. A captured author drag is retired if its canvas bounds move or
+resize, so release cannot commit a Draft expressed in an old screen coordinate frame.
 All these choices are per-document view state and do not enter author serialization,
 revision, save format or history.
 

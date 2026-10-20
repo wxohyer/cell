@@ -1,0 +1,59 @@
+{
+  "date": "2026-10-20",
+  "baseline": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "scope": "UI Canvas Fit considers 24 logical pixel Design rulers; view-only change",
+  "source_sha256": {
+    "frontend/ui/src/author_view.rs": "c95cb36f0710e100ede94f565ad6a615438b26a942b321ad891e057a20dd4c24",
+    "frontend/ui/README.md": "1f623b65886e2887690e41125b6c159260554c7127a01f06523717c9af402187"
+  },
+  "regression_before": "new same-input regression failed frame_min.x >= client_min.x, before.log",
+  "validation": {
+    "frontend": "170 passed; 0 failed; 1 existing ignored",
+    "wasm": "ui_editor_frontend wasm32-unknown-unknown --locked passed",
+    "native_build": "Debug package built, deep strict signature passed; metadata native-provenance.json",
+    "docs": "829 Markdown passed",
+    "format_diff": "rustfmt affected Rust source and git diff --check passed"
+  },
+  "native": {
+    "app": "/Volumes/App/codex/cell-fit-ruler-2026-10-20/apps/Cell Editor.app",
+    "profile": "debug",
+    "source_head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+    "engine_sha256": "9b46d119c1b90bd5c6278d7a47ee90d855d1e083a2b54e76eb96f3e80661349f",
+    "source_sha256": {
+      "frontend/ui/src/author_view.rs": "c95cb36f0710e100ede94f565ad6a615438b26a942b321ad891e057a20dd4c24",
+      "frontend/ui/README.md": "1f623b65886e2887690e41125b6c159260554c7127a01f06523717c9af402187"
+    },
+    "project": "/Volumes/App/codex/cell-fit-ruler-2026-10-20/FitQA.cell",
+    "access": "read-only",
+    "signature_deep_strict": true
+  },
+  "visual_acceptance": {
+    "status": "passed by human manual verification",
+    "user_confirmation": "显示正常，可以提交",
+    "scenario": "User opened the prepared package, opened Agent UI, clicked Fit, and confirmed first row/top-left content displayed correctly inside the top/left rulers.",
+    "tool_limit": "Computer Use continued to reject access; this is user-confirmed visual acceptance, not automated GUI inspection."
+  },
+  "raw_artifacts": "/Volumes/App/codex/cell-fit-ruler-2026-10-20",
+  "artifact_hashes": {
+    "before.log": {
+      "bytes": 14527,
+      "sha256": "5c16c9ec39a4ea83b1c0cbecdc7e4fbb96734bb689770f7eb939121ffa69d8a8"
+    },
+    "frontend-tests.log": {
+      "bytes": 28953,
+      "sha256": "497f37a1a4eb349cdf85a8b6e521306a0d01107dd129c2bddc27917310e5c05f"
+    },
+    "wasm-check.log": {
+      "bytes": 15124,
+      "sha256": "6bfdbafdfaa62550988d4d12d6aace66679f7ef156e191f3963314323afc617c"
+    },
+    "native-build.log": {
+      "bytes": 33148,
+      "sha256": "61094eac9ab62143afc4e44edc59100ce2e46f74573866e542e4d1ef93586c77"
+    },
+    "native-provenance.json": {
+      "bytes": 609,
+      "sha256": "12f2a3a0be5a95bf25e7e4b97712dabdf9ee15dfd9be6a3a242ecc68bdc52a2d"
+    }
+  }
+}

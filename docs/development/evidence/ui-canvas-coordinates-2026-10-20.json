@@ -1,0 +1,203 @@
+{
+  "updated_utc": "2026-10-20T11:09:07.875751+00:00",
+  "baseline": "f23475c4df1a2fd2532f5db603238d11dd6aa2ba",
+  "fixes": [
+    "Use exact content zoom for grid and rulers, adaptive step below 5%",
+    "Zoom Out after a sub-10% Fit cannot enlarge; neutral pinch remains neutral",
+    "Ruler overlays exclude Design author pointer starts and pinch anchors",
+    "Capture exact host bounds in author Drag lease; moving/resizing host invalidates old-coordinate Draft",
+    "Long/negative ruler values stay single-line with width-fitted geometry and a fixed 9px raster LOD; measurement/drawing use the same font chain"
+  ],
+  "confirmed_before": [
+    "Grid spacing, exact guide quad transform, small-fit zoom direction and hidden ruler hit: 4 failures in before.log",
+    "Host origin move during captured drag incorrectly submitted a Draft: origin-before.log failure",
+    "Real Native negative ruler labels wrapped digits; actual Renderer glyph regression failed in label-before.log"
+  ],
+  "final_tests": {
+    "ui_editor_frontend": "177 passed; 0 failed; 1 existing ignored, accepted-tests.log",
+    "wasm": "ui_editor_frontend wasm32-unknown-unknown --locked passed, accepted-wasm.log",
+    "native_build": "Debug package and deep strict signature passed",
+    "docs": "829 Markdown passed",
+    "format_diff": "affected Rust formatting and diff --check passed"
+  },
+  "unchanged_contract": [
+    "Absolute zoom anchors whole canvas center",
+    "Size presets and host resize preserve explicit zoom/pan; only Fit reframes",
+    "Pan deltas remain screen logical pixels; preview input uses inverse actual transform",
+    "Author document/revision/history remain authoritative; view operations do not dispatch author edits"
+  ],
+  "review": "Independent read-only coordinate audit reviewed production patch and reported no blocking defect; did not execute tests or GUI",
+  "fixture_corrections": [
+    "Existing Grid interaction test clicked behind ruler; placed content at pan(24,24) and preserved original move/resize assertions",
+    "First new combined matrix attempted a hit after zoom moved the control outside visible client; final test uses real wheel pan to bring it to (200,150) before exact inverse/hit checks; no production change for that test failure"
+  ],
+  "visual_acceptance": {
+    "status": "passed on actual Native Debug application",
+    "engine_sha256": "65bf9c9427aa1d61b01f3b8174dbff7d38274e2a5f56c7753bb3bf0da47cbd90",
+    "operations": [
+      "Opened read-only Agent UI via real Project Browser",
+      "Typed 50%, 100%, 200% through TitleBar; inspected screenshots",
+      "Actual wheel pan and negative coordinate label single-line check",
+      "Selected AgentWidget01; top/left ruler clicks preserve selection; actual content click selects AgentLabel",
+      "Actual four preset cycle retains displayed zoom; Fit then displays 76.5%, 59.8%, 54.4%, 95.5% for current viewport"
+    ],
+    "preset_matrix": [
+      {
+        "mode": "127 button 切换画布尺寸 · 800×600 ▾",
+        "zoom_preserved": "95.5%",
+        "fit_zoom": "128 text field (settable) 缩放倍率, Value: 76.5%"
+      },
+      {
+        "mode": "127 button 切换画布尺寸 · 1024×768 ▾",
+        "zoom_preserved": "76.5%",
+        "fit_zoom": "128 text field (settable) 缩放倍率, Value: 59.8%"
+      },
+      {
+        "mode": "127 button 切换画布尺寸 · 390×844 ▾",
+        "zoom_preserved": "59.8%",
+        "fit_zoom": "128 text field (settable) 缩放倍率, Value: 54.4%"
+      },
+      {
+        "mode": "127 button 切换画布尺寸 · 全屏 ▾",
+        "zoom_preserved": "54.4%",
+        "fit_zoom": "128 text field (settable) 缩放倍率, Value: 95.5%"
+      }
+    ],
+    "project_purity": "All 28 project files identical to source after the real interactions",
+    "earlier_blocker": "Mac was locked; human unlocked and computer-use connection recovered before actual acceptance",
+    "limits": [
+      "Sub-0.1% guide positions and stale author-Draft protection validated with real UiScene/Renderer regressions; Native QA uses read-only project",
+      "Native screenshots are visual checks, not numerical pixel-to-world measurement or GPU performance benchmarks",
+      "No actual Web browser interaction; shared wasm target compilation passed"
+    ]
+  },
+  "artifacts": {
+    "before.log": {
+      "sha256": "28361788668896a361aaf95791043220e7dc9fd5e38d01a9d42b332e21502fd6",
+      "bytes": 13760
+    },
+    "origin-before.log": {
+      "sha256": "3045d3d250ad062637962302377ef177ddf2108e1df03d71a872b3abdcb5ab8d",
+      "bytes": 11400
+    },
+    "label-before.log": {
+      "sha256": "99cad05bfacc3c0044230b65492a27fc69cc2a18d44f8a02c24a8b823dcf669b",
+      "bytes": 11410
+    },
+    "after.log": {
+      "sha256": "0d2ea00886d4d131a7c96599e60aff6960cee30f3687a031496f8e2bb89f88d2",
+      "bytes": 29935
+    },
+    "final-tests.log": {
+      "sha256": "b8e660af8c585b3c949773f34c19a638f816f46d4da569c8f742f3b205025e77",
+      "bytes": 30032
+    },
+    "final-tests-v2.log": {
+      "sha256": "37d09d99fa843c9837bfb9b15fb65cb1d037c63caf23fa23a7142699377a7134",
+      "bytes": 29465
+    },
+    "final-tests-v3.log": {
+      "sha256": "5325ffe3031279882187cae8b713eaa4adcb4041edf44c8fd1ed89d2bde7f1be",
+      "bytes": 29550
+    },
+    "accepted-tests.log": {
+      "sha256": "80ac8062f6a7a8750558e969ab33af9850fa915cb36eb310f1475cf494612261",
+      "bytes": 29550
+    },
+    "accepted-wasm.log": {
+      "sha256": "4f196d28af8e4e2110750317acb384fb55e7ae79709f7c115a4e46b6b666b4ae",
+      "bytes": 12434
+    },
+    "native-build-accepted.log": {
+      "sha256": "67c922a66603d5f5edf3651388851f185172ae222946a6ed09be3bd93256f1a5",
+      "bytes": 17203
+    },
+    "native-provenance.json": {
+      "sha256": "b28c5c33edb3d13c78b526e1be19f809a81bcdcbdfc8323f159a2a91f3f380cf",
+      "bytes": 630
+    },
+    "native-wrapped-ruler-before.png": {
+      "sha256": "e043e840f611457d222606660004b1fec1767e02ba646d45b3f2a2d9de81086a",
+      "bytes": 484194
+    },
+    "accepted-ruler-hit.ax.txt": {
+      "sha256": "2b2f5a6c58e86d4f31afade6633c46f30e97ecc0ea6c7e5c37e187fd00fc2113",
+      "bytes": 7020
+    },
+    "accepted-content-hit.ax.txt": {
+      "sha256": "44647e767e3c32d23a8a4ee513e02da737645bf1d2a31aa875df25b1d655ea87",
+      "bytes": 7017
+    },
+    "accepted-preset-matrix.json": {
+      "sha256": "88de8d6b120910ad8d3ede9b64c33eeaa95db5049aec971f99649a0e1099df5b",
+      "bytes": 689
+    },
+    "project-purity.json": {
+      "sha256": "aa06c941a1c34e693845439da052ec27f0b914d0bb9bd27a3a46146fcba29e5c",
+      "bytes": 8239
+    },
+    "accepted-zoom-200.png": {
+      "sha256": "777e664efbd82cb05591c261227ff6e11c28d64c420f6f4f57b544a6c4dad93d",
+      "bytes": 488567
+    },
+    "accepted-pan-50.png": {
+      "sha256": "cc1ed334cdf8443af6771e95795d53d7980f8143e123a6140e32fb324d6a7ce4",
+      "bytes": 470827
+    },
+    "accepted-zoom-50.png": {
+      "sha256": "a196ad87169424ce741469dc66a3fc85096d0183fe42f66718c17db655753a75",
+      "bytes": 499630
+    },
+    "accepted-preset-3.png": {
+      "sha256": "a67489fec4d0bc88a31b3029515dfd32b195bd15ed7a56c9a96c756980aa6b3a",
+      "bytes": 641041
+    },
+    "accepted-preset-2.png": {
+      "sha256": "43256b1877a2e57be8ed9516db30503cbe407da9b199029ed2fda861b09365be",
+      "bytes": 586755
+    },
+    "accepted-preset-0.png": {
+      "sha256": "c0649b0cc215318a64bd01a2a9a6ba8892d29dbfa4d0f333f06cc02b46c51ea2",
+      "bytes": 665998
+    },
+    "accepted-zoom-100.png": {
+      "sha256": "e2d024dd579ac2d389075a5738800a77890b81b438c6ada2f47bee601814fc50",
+      "bytes": 486458
+    },
+    "accepted-preset-1.png": {
+      "sha256": "4d4a8e8d550b6337a9ac51b6dd3055c6d0d4b9e8cf65426f1325cd936b799b81",
+      "bytes": 592208
+    },
+    "native-provenance-before-label.json": {
+      "sha256": "d1d8ceb8f8e15d78ac8156a64e2fc7e353c7bd30fde02d5d451ab3f2e672103f",
+      "bytes": 630
+    }
+  },
+  "native_provenance": {
+    "app": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/apps/Cell Editor.app",
+    "engine_sha256": "65bf9c9427aa1d61b01f3b8174dbff7d38274e2a5f56c7753bb3bf0da47cbd90",
+    "source_head": "f23475c4df1a2fd2532f5db603238d11dd6aa2ba",
+    "profile": "debug",
+    "source_sha256": {
+      "frontend/ui/src/author_view.rs": "07ae7a9d06c4a83ca5c8bc12dda7aa2021516ea32be0e5b2e21d34b277e679d9",
+      "frontend/ui/README.md": "0173e3b4313c07499d8a1a99c664e606cd627abefc96e96f7471e7a5d57380a5"
+    },
+    "project": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/CanvasQA.cell",
+    "access": "read-only",
+    "signature_deep_strict": true
+  },
+  "raw_artifact_root": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20",
+  "visual_before_candidate": {
+    "app": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/apps/Cell Editor.app",
+    "engine_sha256": "dcc5e8cea684cabe613fe05d76fbceec9e8146f07e4f0459edd6fa76ad6a47db",
+    "source_head": "f23475c4df1a2fd2532f5db603238d11dd6aa2ba",
+    "profile": "debug",
+    "source_sha256": {
+      "frontend/ui/src/author_view.rs": "ab3bca438529a490c9835100e5e337d1b923666cceb40d47f4406ab53268a3fb",
+      "frontend/ui/README.md": "b603cfa89d6e84c4caecc2d0e880aaf9e04a18e090b4afd0b8632458bdd07c5a"
+    },
+    "project": "/Volumes/App/codex/cell-canvas-coordinates-2026-10-20/CanvasQA.cell",
+    "access": "read-only",
+    "signature_deep_strict": true
+  }
+}

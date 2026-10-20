@@ -93,6 +93,66 @@ fn ordinary_normalization_preserves_existing_float_bits() {
     }
 }
 
+fn spot_input(inner_angle: f32, outer_angle: f32) -> TraceLight {
+    TraceLight::Spot {
+        position: [0., 0., 2.],
+        direction: [0., 0., -1.],
+        intensity: [2., 1., 0.5],
+        range: Some(4.),
+        inner_angle,
+        outer_angle,
+    }
+}
+
+#[test]
+fn spot_distinct_angles_require_distinct_packed_cosines_without_mutating_input() {
+    for (inner, outer) in [(0., 1e-5), (0.2, f32::from_bits(0.2f32.to_bits() + 1))] {
+        assert!(inner < outer);
+        assert_eq!(inner.cos(), outer.cos(), "fixture loses cosine width");
+        let mut input = scene();
+        input.lights.push(spot_input(inner, outer));
+        let error = match prepare(&input) {
+            Ok(_) => panic!("distinct author angles lost their nonzero cosine width"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("Unsupported") && error.contains("cosine"),
+            "{error}"
+        );
+        match &input.lights[0] {
+            TraceLight::Spot {
+                inner_angle,
+                outer_angle,
+                ..
+            } => {
+                assert_eq!(inner_angle.to_bits(), inner.to_bits());
+                assert_eq!(outer_angle.to_bits(), outer.to_bits());
+            }
+            _ => panic!("author light kind changed"),
+        }
+    }
+}
+
+#[test]
+fn spot_representable_soft_edges_and_explicit_raw_hard_edges_are_preserved() {
+    for (inner, outer) in [(0., 0.001), (0.2, 0.6), (0.2, 0.2), (1e-5, 1e-5)] {
+        let source = spot_input(inner, outer);
+        let packed = pack_light(&source, [0.; 3]).unwrap();
+        assert_eq!(packed.p1[3].to_bits(), inner.cos().to_bits());
+        assert_eq!(packed.p2[3].to_bits(), outer.cos().to_bits());
+        assert_eq!(packed.p0, [0., 0., 2., 4.]);
+        assert_eq!(packed.emission, [2., 1., 0.5, 0.]);
+        if inner < outer {
+            assert!(packed.p1[3] > packed.p2[3]);
+        } else {
+            assert_eq!(packed.p1[3], packed.p2[3]);
+        }
+        let mut input = scene();
+        input.lights.push(source);
+        assert_eq!(prepare(&input).unwrap().lights.len(), 1);
+    }
+}
+
 #[test]
 fn preparation_accepts_the_same_projection_domain_as_the_shared_camera() {
     let mut input = scene();

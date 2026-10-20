@@ -1,0 +1,28 @@
+{
+  "label": "s4-before",
+  "command": [
+    "cargo",
+    "+1.99.0",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "render",
+    "--features",
+    "pathtrace",
+    "--test",
+    "pathtrace_spot_softedge",
+    "narrow_spot_real_job_preserves_nonzero_cosine_softedge",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "cwd": "/Volumes/App/worktrees/da29/Cell",
+  "head": "30d04af02f848d815be9b1083d3bc7e2f56e6d97",
+  "exit_code": 101,
+  "seconds": 3.3865349292755127,
+  "log": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before.log",
+  "sha256": "1bff23d2355185aec2d77cd39ae9ed899d816c743716af18de66f5e2825ac765"
+}

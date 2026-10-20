@@ -1,0 +1,69 @@
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+warning: unused import: `input::*`
+ --> render/src/pathtrace/prepare/environment_gpu_tests.rs:7:27
+  |
+7 |     pathtrace::{TraceAbi, input::*, job::RenderJob, tracer::TraceSettings},
+  |                           ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `direction` is never read
+   --> render/src/pathtrace/prepare/environment_gpu_tests.rs:159:5
+    |
+154 | struct Probe {
+    |        ----- field in this struct
+...
+159 |     direction: [f32; 3],
+    |     ^^^^^^^^^
+    |
+    = note: `Probe` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (lib test) generated 2 warnings (run `cargo fix --lib -p render --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.67s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-362aeaad8c010fb5)
+
+running 4 tests
+test pathtrace::model_bridge::tests::spot_model_bridge_preserves_soft_edges_or_reports_precision_loss ... 
+thread 'pathtrace::model_bridge::tests::spot_model_bridge_preserves_soft_edges_or_reports_precision_loss' (432292) panicked at render/src/pathtrace/model_bridge_tests.rs:572:26:
+nonzero author penumbra was silently narrowed away
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test pathtrace::prepare::input_validation_tests::spot_distinct_angles_require_distinct_packed_cosines_without_mutating_input ... 
+thread 'pathtrace::prepare::input_validation_tests::spot_distinct_angles_require_distinct_packed_cosines_without_mutating_input' (432293) panicked at render/src/pathtrace/prepare/input_validation_tests.rs:115:22:
+distinct author angles lost their nonzero cosine width
+FAILED
+test pathtrace::prepare::input_validation_tests::spot_representable_soft_edges_and_explicit_raw_hard_edges_are_preserved ... ok
+test pathtrace::prepare::lights::tests::spot_proposal_matches_integrated_soft_edge_at_every_positive_cosine_width ... 
+thread 'pathtrace::prepare::lights::tests::spot_proposal_matches_integrated_soft_edge_at_every_positive_cosine_width' (432295) panicked at render/src/pathtrace/prepare/lights.rs:295:17:
+inner=0 outer=0.001 actual=0.000002996056226339143 integrated=0.0000009986854087797142
+FAILED
+
+failures:
+
+failures:
+    pathtrace::model_bridge::tests::spot_model_bridge_preserves_soft_edges_or_reports_precision_loss
+    pathtrace::prepare::input_validation_tests::spot_distinct_angles_require_distinct_packed_cosines_without_mutating_input
+    pathtrace::prepare::lights::tests::spot_proposal_matches_integrated_soft_edge_at_every_positive_cosine_width
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 531 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p render --lib`

@@ -1,0 +1,418 @@
+{
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/01-bindings.txt": {
+    "bytes": 3991,
+    "sha256": "22d4681d4bb34e75a531f1bfad658f642e66ce79b9b08f64ed5548246986d163"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/02-camera.png": {
+    "bytes": 366865,
+    "sha256": "06d1bb810b9ad5617b2742cbcb80c5ba01edf4ed32b8d28eec988c17130ea538"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/02-camera.txt": {
+    "bytes": 1045,
+    "sha256": "8ffa4e2a078942056e09e039a9c3f0f9578d767acd38201692284c6a5163cd91"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/03-before-complete.png": {
+    "bytes": 414549,
+    "sha256": "6f6c5baa40f2075258ef1cf0b2dbd8b218e73900977749d510ac5279af3cceb3"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/03-before-complete.txt": {
+    "bytes": 4043,
+    "sha256": "c023295b390ef40546553f9a32bd5863ffbb961665a47d3bcb29e606bd325a37"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/project-pre-trace.json": {
+    "bytes": 26366,
+    "sha256": "041cd6b30ecfabd754b4ff13f68d8ce591b76aaa52d92beffdd5a10e927cb4f8"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-before/report.json": {
+    "bytes": 4252,
+    "sha256": "76fa8cbd34add85912e7018d5b952d4c3becb01992d11f513766eea2d98030b4"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/01-bindings.txt": {
+    "bytes": 4044,
+    "sha256": "adcc74c630d0d16790e00770b625d1c125d084d582ec6abbc353f9ed164d2427"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/02-camera.txt": {
+    "bytes": 1206,
+    "sha256": "afdcebb4d1dd41ebfd3946ccbfb8ad0934e70053f8bd4797afaceb94f5b16e9f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/03-spot-after-complete.png": {
+    "bytes": 396627,
+    "sha256": "539a9afe04eb15d838b15f4a8aebf9958c1ea38b61c17c5affff338bc6e84fe7"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/03-spot-after-complete.txt": {
+    "bytes": 3881,
+    "sha256": "662ade597b83deb9e9666210aa992475e83361d7ab090786aa3b3ea1f5e0c706"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/04-s1-final-cancelled.txt": {
+    "bytes": 77,
+    "sha256": "d78f278df76e417c7ce5f551fe1019c9958c881e9c89be6d8c815ecad8819688"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/05-s1-final-recovered.png": {
+    "bytes": 422475,
+    "sha256": "b8682544f946b6f5dd97229477a7bb0cc858a65ed04f7164875f391d58ab60d5"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/05-s1-final-recovered.txt": {
+    "bytes": 131,
+    "sha256": "59bffbdd9143402e2b0a413df09ebcd77ac4260e4e640b20a79780778478fa8a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/06-hdr-final-complete.png": {
+    "bytes": 467673,
+    "sha256": "3e0ce19da9353a8a1540813fb7132a9a3751973bd09aaeabd95b3a96be1f6ef0"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/06-hdr-final-complete.txt": {
+    "bytes": 440,
+    "sha256": "a38f5ceb202460e8c4f542270c1e203a87981310fd87e24b8134aa4727a25c80"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/07-quit-purity.json": {
+    "bytes": 372,
+    "sha256": "f4c02e4fea66a89807449ba0057e94253820221a9f864e9b34245da25976a491"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/08-cold-bindings.txt": {
+    "bytes": 4044,
+    "sha256": "adcc74c630d0d16790e00770b625d1c125d084d582ec6abbc353f9ed164d2427"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/09-cold-parameters.txt": {
+    "bytes": 1543,
+    "sha256": "347c069498b814edb063a4633baed7d9f44a02a7db257ced5cd995e620a52651"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/10-final-left-open.png": {
+    "bytes": 396261,
+    "sha256": "3f6b3d2e3fb0227817623ecf66026060a83c13d7ef440cc3a8750c63981d2cad"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/10-final-left-open.txt": {
+    "bytes": 3933,
+    "sha256": "adb083d9836ee4ed9f5165ba38f78b977b18c973d59b1de5a0b412db019159b2"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/project-pre-run.json": {
+    "bytes": 26366,
+    "sha256": "1fee2a8697fc236fb547a9c9b2f60ce2e52540b6858a5c03d412e2208e8c5c0a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-native-after/report.json": {
+    "bytes": 8369,
+    "sha256": "7701eb22ff7ed1210887c616b30c1cf110ec7b67c8034a743759091ef296ae98"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/center-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/center-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/center-ratios.txt": {
+    "bytes": 3907,
+    "sha256": "96ff43d421008a9cae9c2323ab7d146c5ccb3a333eff266051f921b48aab258a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/center-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/center-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/mid-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/mid-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/mid-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "b088552d9e1067cb2eec5b4e6a2c34462c8596a510c921cd723d26a805aa5b7a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/mid-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/mid-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/outside-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "0cfef8d0b96a2a83ed38c3f1986d9a3aba1449e1bfaf7a702769e500befff180"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/outside-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/outside-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "3b58aadd5f82eae18468b874e70d1da459e77b925c5c3a1c91c6a54f4f85df1f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/outside-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "718ac3b3452de19698e211c7b4fcbe82b9bc8ddf1425396536fb096b95bb3d00"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/outside-spot.png": {
+    "bytes": 140,
+    "sha256": "02f754e0e1267317940b0703ea7bab4c421cc13467d385d72136b80109099a81"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Compact4/production.wgsl": {
+    "bytes": 291779,
+    "sha256": "f6242659940f54b734113bd1ea569b8ec3151b5f53f95192ef09dbbc695bb787"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/center-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/center-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/center-ratios.txt": {
+    "bytes": 3907,
+    "sha256": "96ff43d421008a9cae9c2323ab7d146c5ccb3a333eff266051f921b48aab258a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/center-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/center-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/mid-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/mid-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/mid-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "b088552d9e1067cb2eec5b4e6a2c34462c8596a510c921cd723d26a805aa5b7a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/mid-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/mid-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/outside-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "0cfef8d0b96a2a83ed38c3f1986d9a3aba1449e1bfaf7a702769e500befff180"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/outside-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/outside-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "3b58aadd5f82eae18468b874e70d1da459e77b925c5c3a1c91c6a54f4f85df1f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/outside-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "718ac3b3452de19698e211c7b4fcbe82b9bc8ddf1425396536fb096b95bb3d00"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/outside-spot.png": {
+    "bytes": 140,
+    "sha256": "02f754e0e1267317940b0703ea7bab4c421cc13467d385d72136b80109099a81"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/Extended8/production.wgsl": {
+    "bytes": 289484,
+    "sha256": "669dc020d1f809b9732b9ffc7694c37efc10bdc56663954f04539f956ff5c50a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-before-capture/result.txt": {
+    "bytes": 16361,
+    "sha256": "b593d6471d49314b31b0abd0ce5e0ee8d5af5c2f8709cee3ccaa8ef62f34ecd3"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Compact4-probe-rgba.bin": {
+    "bytes": 80,
+    "sha256": "df3d5d9961b0be3d5c4a7284f6e062d5987358d1f446ce84299e514d3f094995"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Compact4-probe.txt": {
+    "bytes": 375,
+    "sha256": "69814d793ee927a106558b8b3b44c016da37f6b134c44e8e4606a8e9964ed2d7"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Compact4-probe.wgsl": {
+    "bytes": 7192,
+    "sha256": "25339fd0de27a47e8b7d68f411b72fc4954f4b89691f3819ac3fca587e638c27"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Extended8-probe-rgba.bin": {
+    "bytes": 80,
+    "sha256": "df3d5d9961b0be3d5c4a7284f6e062d5987358d1f446ce84299e514d3f094995"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Extended8-probe.txt": {
+    "bytes": 375,
+    "sha256": "69814d793ee927a106558b8b3b44c016da37f6b134c44e8e4606a8e9964ed2d7"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/Extended8-probe.wgsl": {
+    "bytes": 7192,
+    "sha256": "25339fd0de27a47e8b7d68f411b72fc4954f4b89691f3819ac3fca587e638c27"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-probe-before-capture/result.txt": {
+    "bytes": 455,
+    "sha256": "512ffac121da9874caf9d1f9683eef8238322112f8e9356569ac7ee7e49fc1ef"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/center-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/center-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/center-ratios.txt": {
+    "bytes": 3907,
+    "sha256": "96ff43d421008a9cae9c2323ab7d146c5ccb3a333eff266051f921b48aab258a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/center-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/center-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/mid-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/mid-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/mid-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "0e1eeb5c59eeba3badbfefd43e4091f36e94fd9de3f10795d50448c6ad6b1527"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/mid-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "dbbb3d8d77abf9aeb0949aed4fb3739e09244ae7622939e17a5d89d6e384fcfb"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/mid-spot.png": {
+    "bytes": 143,
+    "sha256": "e525fdbcc323fac7f8e063ba2be939fcdc4fdf0d971ac8b017035c37769af49e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/outside-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "0cfef8d0b96a2a83ed38c3f1986d9a3aba1449e1bfaf7a702769e500befff180"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/outside-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/outside-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "3b58aadd5f82eae18468b874e70d1da459e77b925c5c3a1c91c6a54f4f85df1f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/outside-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "718ac3b3452de19698e211c7b4fcbe82b9bc8ddf1425396536fb096b95bb3d00"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/outside-spot.png": {
+    "bytes": 140,
+    "sha256": "02f754e0e1267317940b0703ea7bab4c421cc13467d385d72136b80109099a81"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Compact4/production.wgsl": {
+    "bytes": 296588,
+    "sha256": "2bb542d654a4c6c658cbfffd52953f5fb3a43d7d4e0a8f2a231fe8e98ddae70a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/center-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/center-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/center-ratios.txt": {
+    "bytes": 3907,
+    "sha256": "96ff43d421008a9cae9c2323ab7d146c5ccb3a333eff266051f921b48aab258a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/center-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "b80e1efa5fda81cf9e1968f3ceea940aaa76ff7494d3a63e47df1102cd7d041c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/center-spot.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/mid-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "bceb2296a45c8cc70d2e5f29f46d88ebc88b705f3820373fc6ff7db601d061c9"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/mid-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/mid-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "0e1eeb5c59eeba3badbfefd43e4091f36e94fd9de3f10795d50448c6ad6b1527"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/mid-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "dbbb3d8d77abf9aeb0949aed4fb3739e09244ae7622939e17a5d89d6e384fcfb"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/mid-spot.png": {
+    "bytes": 143,
+    "sha256": "e525fdbcc323fac7f8e063ba2be939fcdc4fdf0d971ac8b017035c37769af49e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/outside-point-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "0cfef8d0b96a2a83ed38c3f1986d9a3aba1449e1bfaf7a702769e500befff180"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/outside-point.png": {
+    "bytes": 143,
+    "sha256": "56ad0f6df631fef2abf310c56f6a5d3ef51880d995dbdc4de5b57a965dff696e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/outside-ratios.txt": {
+    "bytes": 3910,
+    "sha256": "3b58aadd5f82eae18468b874e70d1da459e77b925c5c3a1c91c6a54f4f85df1f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/outside-spot-rgba.bin": {
+    "bytes": 1024,
+    "sha256": "718ac3b3452de19698e211c7b4fcbe82b9bc8ddf1425396536fb096b95bb3d00"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/outside-spot.png": {
+    "bytes": 140,
+    "sha256": "02f754e0e1267317940b0703ea7bab4c421cc13467d385d72136b80109099a81"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/Extended8/production.wgsl": {
+    "bytes": 294293,
+    "sha256": "20d96b139d2d43b58f4dd3ce9fa9f1f2d3fb98d80b88739b7234f5b7b775a49e"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-job-capture/result.txt": {
+    "bytes": 40,
+    "sha256": "d9943675ef28920fb5dcdc581aeecfa94f5845cd8d0fc19b83080fc26e5c115f"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Compact4-probe-rgba.bin": {
+    "bytes": 80,
+    "sha256": "3fa7e9225da477f03f192f6a4e033bffc231d65ae7481bc87e6df9c137232ee2"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Compact4-probe.txt": {
+    "bytes": 379,
+    "sha256": "dacad9287f2cca049ad5a07dd7354ab583e4569aa381137e7cb6be663423c27a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Compact4-probe.wgsl": {
+    "bytes": 7346,
+    "sha256": "186a16be23378c0949ab8ccab69b3fa78743855c85daa1c393b243270691089c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Extended8-probe-rgba.bin": {
+    "bytes": 80,
+    "sha256": "3fa7e9225da477f03f192f6a4e033bffc231d65ae7481bc87e6df9c137232ee2"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Extended8-probe.txt": {
+    "bytes": 379,
+    "sha256": "dacad9287f2cca049ad5a07dd7354ab583e4569aa381137e7cb6be663423c27a"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/Extended8-probe.wgsl": {
+    "bytes": 7346,
+    "sha256": "186a16be23378c0949ab8ccab69b3fa78743855c85daa1c393b243270691089c"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s4-after-probe-capture/result.txt": {
+    "bytes": 33,
+    "sha256": "253e2232985024cefe5fcdb2b9600234c868b772f420f2aa0f7c0a121878d045"
+  },
+  "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/NarrowSpot.glb": {
+    "bytes": 1148,
+    "sha256": "006d0b87c8adb766307a00deb8d688d52d93f3ea85acc6622eaf77efa8b99978"
+  }
+}

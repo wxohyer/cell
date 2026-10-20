@@ -297,14 +297,26 @@ fn light(input: &ProjectedModelLight, origin: [f64; 3]) -> TraceResult<TraceLigh
             inner_cone_angle_rad,
             outer_cone_angle_rad,
             ..
-        } => Ok(TraceLight::Spot {
-            position: position()?,
-            direction: direction()?,
-            intensity: rgb,
-            range: range_meters.map(|v| narrow(v, "light range")).transpose()?,
-            inner_angle: narrow(inner_cone_angle_rad, "inner cone")?,
-            outer_angle: narrow(outer_cone_angle_rad, "outer cone")?,
-        }),
+        } => {
+            let inner_angle = narrow(inner_cone_angle_rad, "inner cone")?;
+            let outer_angle = narrow(outer_cone_angle_rad, "outer cone")?;
+            // The f64 author domain owns a nonzero penumbra. Do not let f32
+            // narrowing disguise it as an explicitly authored raw hard cone.
+            if inner_cone_angle_rad < outer_cone_angle_rad && inner_angle >= outer_angle {
+                return Err(
+                    "Unsupported Model spotlight soft edge: distinct author angles collapse in f32; author angles retained".into(),
+                );
+            }
+            super::prepare::spot_cosines(inner_angle, outer_angle)?;
+            Ok(TraceLight::Spot {
+                position: position()?,
+                direction: direction()?,
+                intensity: rgb,
+                range: range_meters.map(|v| narrow(v, "light range")).transpose()?,
+                inner_angle,
+                outer_angle,
+            })
+        }
     }
 }
 // A conservative bound for canonical descriptor validation/fingerprint temporaries. It

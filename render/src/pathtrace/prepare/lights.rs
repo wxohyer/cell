@@ -148,7 +148,7 @@ pub(super) fn proposal_weights(
             2 => {
                 let inner = light.p1[3] as f64;
                 let outer = light.p2[3] as f64;
-                let cone = if light.p1[3] - light.p2[3] <= 1e-6 {
+                let cone = if inner == outer {
                     1. - outer
                 } else {
                     1. - inner + (inner - outer) / 3.
@@ -256,6 +256,49 @@ mod tests {
             f32::from_bits(scene.lights[i - 1].meta[3])
         };
         (f32::from_bits(scene.lights[i].meta[3]) - before) as f64
+    }
+    #[test]
+    fn spot_proposal_matches_integrated_soft_edge_at_every_positive_cosine_width() {
+        let scene = prepare(&input()).unwrap();
+        for (inner, outer) in [(0., 0.001), (0.2, 0.6), (0.2, 0.2), (1e-5, 1e-5)] {
+            for intensity in [[1.; 3], [0.; 3]] {
+                let light = pack_light(
+                    &TraceLight::Spot {
+                        position: [0., 0., 2.],
+                        direction: [0., 0., -1.],
+                        intensity,
+                        range: Some(4.),
+                        inner_angle: inner,
+                        outer_angle: outer,
+                    },
+                    [0.; 3],
+                )
+                .unwrap();
+                let (weights, _) = proposal_weights(
+                    &scene,
+                    &[light],
+                    Bounds {
+                        min: scene.bounds_min,
+                        max: scene.bounds_max,
+                    },
+                    &|| Ok(()),
+                )
+                .unwrap();
+                let ci = f64::from(light.p1[3]);
+                let co = f64::from(light.p2[3]);
+                // Independently integrate the authored profile in cosine space.
+                // Simpson is exact for the quadratic penumbra; its endpoint
+                // samples are 0, 1/4, 1. No threshold copied from production.
+                let penumbra = (ci - co) * (0. + 4. * 0.25 + 1.) / 6.;
+                let solid_angle = std::f64::consts::TAU * ((1. - ci) + penumbra);
+                let expected = solid_angle * f64::from(intensity[0]);
+                assert!(
+                    (weights[0] - expected).abs() <= expected.abs() * 1e-12 + 1e-18,
+                    "inner={inner} outer={outer} actual={} integrated={expected}",
+                    weights[0]
+                );
+            }
+        }
     }
     fn binding(offset: f64) -> TraceTextureBinding {
         TraceTextureBinding {

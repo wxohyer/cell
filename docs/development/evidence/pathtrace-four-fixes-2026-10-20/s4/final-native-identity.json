@@ -1,0 +1,41 @@
+{
+  "head": "e415d00b6f048430aace714fbfe2b03dda8ff18f",
+  "app": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/native-final/Cell Pathtrace Review Final.app",
+  "binary_sha256": "a3efeeb01a75caef53ad6f664f43ef518e1b06acbc5271d17df93f7497dc41e9",
+  "production_files": {
+    "render/src/pathtrace/job.rs": "77e672a8e780ec097095983ec2963c34bb1c49d718f1be9cf43b35d8b37048e2",
+    "render/src/pathtrace/tracer.rs": "a332753e6de165fdc82c4108cc1a9411ad16f10d4d4deb081d775bcccb3e1492",
+    "render/src/pathtrace/prepare.rs": "6bb7bb866efb36e9e3976e1022e9b10532582498afc7e0e42a01e736f7afa9d4",
+    "render/src/pathtrace/prepare/environment.rs": "858188e6a34bf94dfe7cf7bd74c6037c23981984fa231abe7caca1b485e5c952",
+    "render/src/pathtrace/prepare/lights.rs": "f1a2f14f5d32453ded7a5e41aac6d4b9a4f324dff9503825dd1fd475901fb84f",
+    "render/src/pathtrace/model_bridge.rs": "c94eac3c5066671d8fa8f267e6aae6a3b0e0d856ce2822e8bd86294c7f003b97"
+  },
+  "shader_sources": [
+    {
+      "source": "render/src/pathtrace/shaders/trace.wgsl",
+      "sha256": "4dde1517dc464a586136d858aedf9fed7b99b5e36e15d56445d460c587514769",
+      "complete_literal_in_signed_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/solid_integrate.wgsl",
+      "sha256": "35034780536dc2ca33000dd0debc1852e88d969b7587195e098d19ba86fced8e",
+      "complete_literal_in_signed_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/clearcoat_integrate.wgsl",
+      "sha256": "5dd5cab96373a831c67c8e96cde1ff766cc73d3c28174fef2bb64e2548a2b989",
+      "complete_literal_in_signed_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl",
+      "sha256": "20630250303b483335f54af6da080e8a6e9d497b71aebdf44d1a188bfd9e0e6f",
+      "complete_literal_in_signed_binary": true
+    },
+    {
+      "source": "render/src/pathtrace/shaders/subsurface.wgsl",
+      "sha256": "49125c56e0371d3eded0302d5c6f786cf5ae4942eb9671a0630d9f9fc8f2db0a",
+      "complete_literal_in_signed_binary": true
+    }
+  ],
+  "scope": "All four fixes; final build frozen before S4 phase commit; Native after acceptance pending"
+}

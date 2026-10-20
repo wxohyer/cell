@@ -683,7 +683,9 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
     if light.header.x==0u || light.header.x==2u {
         let delta=light.p0.xyz-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var attenuation=1.0/max(distance*distance,1e-20);
         if light.p0.w>0.0 {attenuation*=clamp(1.0-pow(distance/light.p0.w,4.0),0.0,1.0);}
-        if light.header.x==2u {let cos_theta=dot(-direction,safe_normalize(light.p1.xyz));let width=light.p1.w-light.p2.w;var cone=select(0.0,1.0,cos_theta>=light.p2.w);if width>1e-6 {cone=clamp((cos_theta-light.p2.w)/width,0.0,1.0);}attenuation*=cone*cone;}
+        // Preparation rejects lost nonzero penumbras; only an explicitly equal
+        // raw angle pair has width zero and retains the hard-cone branch.
+        if light.header.x==2u {let cos_theta=dot(-direction,safe_normalize(light.p1.xyz));let width=light.p1.w-light.p2.w;var cone=select(0.0,1.0,cos_theta>=light.p2.w);if width>0.0 {cone=clamp((cos_theta-light.p2.w)/width,0.0,1.0);}attenuation*=cone*cone;}
         return LightSample(direction,light.emission.xyz*attenuation,distance,choose_pdf,1u,light.p0.xyz,index);
     }
     var light_position:vec3<f32>;var emission=light.emission.xyz;var normal:vec3<f32>;var double_sided=false;

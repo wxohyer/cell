@@ -1,0 +1,57 @@
+    Blocking waiting for file lock on build directory
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui)
+   Compiling wgpu v30.0.1 (/Volumes/App/worktrees/da29/Cell/vendor/wgpu)
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+warning: unused import: `input::*`
+ --> render/src/pathtrace/prepare/environment_gpu_tests.rs:7:27
+  |
+7 |     pathtrace::{TraceAbi, input::*, job::RenderJob, tracer::TraceSettings},
+  |                           ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0609]: no field `lights` on type `ModelTraceInput`
+   --> render/src/pathtrace/model_bridge_tests.rs:557:26
+    |
+557 |             match &input.lights[0] {
+    |                          ^^^^^^ unknown field
+    |
+help: one of the expressions' fields has a field of the same name
+    |
+557 |             match &input.scene.lights[0] {
+    |                          ++++++
+
+error[E0614]: type `f32` cannot be dereferenced
+   --> render/src/pathtrace/model_bridge_tests.rs:565:32
+    |
+565 |                     assert_eq!(*inner_angle, inner as f32);
+    |                                ^^^^^^^^^^^^ can't be dereferenced
+
+error[E0614]: type `f32` cannot be dereferenced
+   --> render/src/pathtrace/model_bridge_tests.rs:566:32
+    |
+566 |                     assert_eq!(*outer_angle, outer as f32);
+    |                                ^^^^^^^^^^^^ can't be dereferenced
+
+Some errors have detailed explanations: E0609, E0614.
+For more information about an error, try `rustc --explain E0609`.
+warning: `render` (lib test) generated 1 warning
+error: could not compile `render` (lib test) due to 3 previous errors; 1 warning emitted

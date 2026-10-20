@@ -1302,6 +1302,27 @@ fn pack_environment(
     environment::pack(env, out, check)
 }
 
+/// Preserve every representable soft edge. An explicitly equal raw angle pair
+/// keeps its hard cone; a nonzero author penumbra must not silently become one.
+pub(super) fn spot_cosines(inner: f32, outer: f32) -> TraceResult<[f32; 2]> {
+    if !inner.is_finite()
+        || !outer.is_finite()
+        || inner < 0.
+        || outer <= 0.
+        || inner > outer
+        || outer > std::f32::consts::FRAC_PI_2
+    {
+        return Err("invalid spotlight".into());
+    }
+    let cosines = [inner.cos(), outer.cos()];
+    if inner < outer && cosines[0] <= cosines[1] {
+        return Err(
+            "Unsupported spotlight soft edge: distinct angles require distinct ordered f32 cosines; author angles retained".into(),
+        );
+    }
+    Ok(cosines)
+}
+
 fn pack_light(light: &TraceLight, origin: [f64; 3]) -> TraceResult<GpuLight> {
     let position = |p: [f32; 3]| std::array::from_fn(|i| (p[i] as f64 - origin[i]) as f32);
     let range = |r: Option<f32>| -> TraceResult<f32> {
@@ -1341,20 +1362,14 @@ fn pack_light(light: &TraceLight, origin: [f64; 3]) -> TraceResult<GpuLight> {
             inner_angle,
             outer_angle,
         } => {
-            if len(*direction) < 1e-8
-                || !inner_angle.is_finite()
-                || !outer_angle.is_finite()
-                || *inner_angle < 0.
-                || *outer_angle <= 0.
-                || inner_angle > outer_angle
-                || *outer_angle > std::f32::consts::FRAC_PI_2
-            {
+            if len(*direction) < 1e-8 {
                 return Err("invalid spotlight".into());
             }
+            let [inner_cos, outer_cos] = spot_cosines(*inner_angle, *outer_angle)?;
             g.meta[0] = 2;
             g.p0 = v4(position(*p), range(*r)?);
-            g.p1 = v4(unit(*direction), inner_angle.cos());
-            g.p2[3] = outer_angle.cos();
+            g.p1 = v4(unit(*direction), inner_cos);
+            g.p2[3] = outer_cos;
             g.emission = v4(*intensity, 0.);
         }
         TraceLight::Rectangle {

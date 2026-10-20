@@ -5835,6 +5835,38 @@
       "count": 1,
       "review": "nested_original_read_budget; bounded complete authorized selector traversal retains original receipts without ACK/replay; incomplete/ambiguous scope never prepares.",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "after",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "original_typed_result; exact original SessionSave and official AuthorContext only, never nested user properties; exact prefix/publication edge and read continuity govern next original checked request.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "decorate",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "output_only; preserves original Agent facts independent of workflow policy stop code, strips duplicate result body while retaining original value once; no writer or durable progress authority.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "spec",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "strict_input; original complete AuthorContext anchors the same batch executor policy, not latest source or a replay credential.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/workflow.rs",
+      "function": "recover",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "bounded_original_observations; charges complete original operation records against shared 64MiB result capacity before any subsequent read; never trusts client progress to resume or ACK.",
+      "families": []
     }
   ]
 }

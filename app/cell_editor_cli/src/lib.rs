@@ -7,6 +7,7 @@ pub mod batch;
 pub mod local;
 pub mod output;
 pub mod recipe;
+pub mod workflow;
 
 use args::{CliArgs, Command, InputSource};
 use backend::{ReadRequest, Transport};
@@ -25,6 +26,15 @@ pub fn run_with_transport(
     stdin: &mut dyn Read,
     transport: &mut impl Transport,
 ) -> CliOutcome {
+    if matches!(
+        args.command,
+        Command::AgentWorkflowValidate
+            | Command::AgentWorkflowExplain
+            | Command::AgentWorkflowRun
+            | Command::AgentWorkflowRecover
+    ) {
+        return workflow::run(args, stdin, transport);
+    }
     if matches!(args.command, Command::Batch) {
         return batch::run(args, stdin, transport);
     }
@@ -59,7 +69,11 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         require_runtime_target(&args, args.command == Command::HeadlessGraphTrial)?;
     }
     match args.command {
-        Command::AgentContract => return Ok(cell_editor::automation::agent_protocol::contract()),
+        Command::AgentContract => {
+            let mut value = cell_editor::automation::agent_protocol::contract();
+            value["workflow_inputs"] = workflow::contract();
+            return Ok(value);
+        }
         Command::Help => return Ok(json!({"help": args::HELP})),
         Command::Version => return Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         Command::Instances => {
@@ -452,11 +466,13 @@ pub(crate) fn execute_request(
         let capability = transport
             .request(
                 instance,
-                ReadRequest::try_from(if args.command.is_agent() {
-                    Request::AgentCapabilities
-                } else {
-                    Request::Capabilities
-                })?,
+                ReadRequest::try_from(
+                    if args.command.is_agent() || args.command == Command::AgentWorkflowRun {
+                        Request::AgentCapabilities
+                    } else {
+                        Request::Capabilities
+                    },
+                )?,
             )
             .map_err(|error| retain_operation(error, error_operation))?;
         if capability
@@ -474,6 +490,25 @@ pub(crate) fn execute_request(
                 ),
                 error_operation,
             ));
+        }
+        if let Request::Checked { request, .. } = request.as_request() {
+            if let Request::Runtime {
+                intent:
+                    intent @ (cell_editor::automation::RuntimeIntent::Start { .. }
+                    | cell_editor::automation::RuntimeIntent::TestUi { .. }),
+            } = request.as_ref()
+            {
+                if !capability["optional_checked_runtime"]
+                    .as_array()
+                    .is_some_and(|items| {
+                        items.iter().any(|v| v.as_str() == Some(intent.operation()))
+                    })
+                {
+                    return Err(BridgeError::unsupported(
+                        "Host does not declare exact checked runtime source; no start request sent",
+                    ));
+                }
+            }
         }
     }
     if wait_only {
@@ -803,10 +838,16 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     } else {
         &value
     };
+    let optional_checked_start = inner["method"] == "runtime"
+        && matches!(
+            inner["intent"]["intent"].as_str(),
+            Some("start" | "test_ui")
+        );
     if matches!(
         inner["method"].as_str(),
         Some("runtime" | "function_package_execution")
     ) && (value["method"] == "checked" || value.get("expected_context").is_some())
+        && !optional_checked_start
     {
         return Err(BridgeError::new(
             "invalid_request",
@@ -824,6 +865,11 @@ fn decode_value(command: &Command, mut value: Value) -> Result<Request, BridgeEr
     }
     if let Request::Runtime { intent } = &request {
         intent.validate()?;
+    }
+    if let Request::Checked { request, .. } = &request {
+        if let Request::Runtime { intent } = request.as_ref() {
+            intent.validate()?;
+        }
     }
     if let Request::FunctionPackageExecution { intent } = &request {
         intent

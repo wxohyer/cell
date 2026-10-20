@@ -1,6 +1,6 @@
 //! Formal three-domain Agent QA fixture; no author JSON is written by this helper.
 //! agent_baseline <new.cell> <new-user-state-directory> [project-name]
-//! agent_baseline inspect <saved.cell> <new-user-state-directory>
+//! agent_baseline inspect <saved.cell> <new-user-state-directory> [asset:UUID]
 //! All filesystem arguments must stay under /Volumes/App/codex/Cell-editor-cli/agent.
 use cell_editor::session_api::configure_product_session;
 use cell_project::{
@@ -426,8 +426,11 @@ fn create(args: &[String]) -> QaResult<Value> {
 }
 
 fn inspect(args: &[String]) -> QaResult<Value> {
-    if args.len() != 2 {
-        return Err("usage: agent_baseline inspect <saved.cell> <new-user-state-directory>".into());
+    if !(2..=3).contains(&args.len()) {
+        return Err(
+            "usage: agent_baseline inspect <saved.cell> <new-user-state-directory> [asset:UUID]"
+                .into(),
+        );
     }
     let path = controlled_path(&args[0], false)?;
     let state = controlled_path(&args[1], true)?;
@@ -456,7 +459,11 @@ fn inspect(args: &[String]) -> QaResult<Value> {
             "inspection requires a fully published saved project after writer close".into(),
         );
     }
-    let assets = inventory(session.as_ref(), true)?;
+    let assets = if let Some(asset) = args.get(2) {
+        BTreeMap::from([("selected".to_owned(), asset.parse::<AssetId>()?)])
+    } else {
+        inventory(session.as_ref(), true)?
+    };
     let mut documents = Vec::new();
     for (role, asset) in &assets {
         let full_view = view(session.as_ref(), *asset, true)?;

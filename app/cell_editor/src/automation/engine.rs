@@ -165,6 +165,17 @@ fn headless_request_supported(request: &Request) -> bool {
         _ => false,
     }
 }
+// Runtime starts may bind the caller's original accepted/saved author source.
+// Legacy bare starts remain supported; controls deliberately do not join this set.
+fn accepts_checked_context(request: &Request) -> bool {
+    requires_author_context(request)
+        || matches!(
+            request,
+            Request::Runtime {
+                intent: RuntimeIntent::Start { .. } | RuntimeIntent::TestUi { .. }
+            }
+        )
+}
 fn requires_author_context(request: &Request) -> bool {
     matches!(
         request,
@@ -1390,7 +1401,7 @@ impl Automation {
             request,
         } = envelope.request
         {
-            if !requires_author_context(&request) {
+            if !accepts_checked_context(&request) {
                 return Err(BridgeError::new(
                     "invalid_request",
                     "checked accepts one declared context-bound operation only",
@@ -1500,12 +1511,18 @@ impl Automation {
             Request::Breakpoints { intent } => {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
             }
-            Request::HeadlessGraphTrial { selection } => self.start_runtime(
+            Request::HeadlessGraphTrial { selection } => self.start_runtime_with_source(
                 RuntimeIntent::HeadlessGraphTrial { selection },
                 request_id,
                 ctx,
+                checked_source,
             ),
-            Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
+            Request::Runtime { intent } => match checked_source {
+                Some(source) => {
+                    self.start_runtime_with_source(intent, request_id, ctx, Some(source))
+                }
+                None => self.start_runtime(intent, request_id, ctx),
+            },
             Request::FunctionPackagePrepare {
                 path,
                 destination,
@@ -2356,6 +2373,7 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
     }
     capabilities["strict_author_context"] = json!(true);
     capabilities["checked_request_method"] = json!("checked");
+    capabilities["optional_checked_runtime"] = json!(["run.start", "run.test_ui"]);
     capabilities["author_context_fields"] = json!([
         "host_startup",
         "session_generation",

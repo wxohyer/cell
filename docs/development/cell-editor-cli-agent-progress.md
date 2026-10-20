@@ -246,3 +246,66 @@ from/to.seq，以及最终三域完整 SemanticSnapshot（Blueprint17/Scene6/UI2
   两次错误文件名 filter 命中 0 项，未作为门禁通过计数。
 - 本轮 no-op 真实运行证明限于 UI text setter；不能泛化为三域所有操作的无变化证明。
   本轮未做 A3 workflow、A4 新运行 facade、A5 SDK/MCP、Web 浏览器、声音或像素渲染质量验收。
+
+## A3：顺序工作流与原操作对账
+
+用户继续批准 A3–A5，每阶段测试、实际运行、文档同步、独立提交。实现基线 `62301b85`。
+A3 复用原 batch parser/materialize/executor 与原 checked 请求，只新增显式严格 policy；
+raw batch v1 的同 Host author epoch 兼容性保留。
+
+- validate/explain 离线检查与有限前步引用，不宣称未来领域已验证；只有外部已审阅的
+  literal prepared handle 才能 apply，不允许内部 prepare→apply 免审阅。
+- 编辑后态沿原完整 AcceptedInSession，Save 沿精确 prefix 与原 publication edge；
+  context 连续性逐值验证，不能混入“最新”GUI 修改或自动保存。
+- Start/TestUi 可选原 Checked 包裹，传递同一个 SourceLease 贯穿原 preflight；裸 Runtime
+  与原 Run 停止控制兼容，不为新保存来源另开 loader/VM。
+- 每步原回执与 Agent 维度保留；workflow 停止码独立，不能把 known Applied/Accepted 或
+  ACK summary 的已知效果降成没发生。预算先预留，首错停，未 dispatch 明确列出。
+- 跨进程 recover 只观察原 operation，拒绝客户端伪造进度；缺受信 dispatch proof 返回
+  reconciliation_required，不提供 exactly-once、durable journal 或自动续写承诺。
+
+本轮实现、测试、真实 GUI/Headless、正常退出与正式冷开已完成；代码与本节同一阶段提交。
+
+### A3 最终验证
+
+| 门 | 本轮结果 |
+|---|---|
+| CLI 默认 | 完整 `--tests` 171 项通过 |
+| CLI runtime | 完整 `--features runtime --tests` 188 项通过（含 23 项新 workflow 回归；两配置重复项不加总为新增） |
+| Automation | `cell_editor --lib automation::` 206 项通过，其中 5 组新 Checked Start/TestUi/来源并发与旧控制兼容回归 |
+| wasm | `cell_editor --lib --target wasm32-unknown-unknown` 通过 |
+| 静态 | 文档、format registry、workspace dependencies、fmt、diff 检查通过；LFS 894 项实体化/0 failures |
+
+故障矩阵由原真实 executor 上的 Fake transport 验证：发送前拒绝、编辑接受后结果丢失、
+Save 断连、Save 外层正文省略、Start 断连/Pending/等待丢失/正文省略/Host diagnostics/VM fault、
+ACK summary、预算及陈旧来源都保完整已知前缀/原 operation，禁止后续 dispatch/重发/自动 ACK。
+workflow 停止码与原 Agent 维度分开，已知 accepted/published 不能因不能续接而被降成未发生。
+本轮未另外制造真实 socket 断连；不将 Fake 故障排列称为真实网络故障验收。
+
+所有新生成物在 `/Volumes/App/codex/Cell-editor-cli/agent/a3/`。固定 runtime CLI SHA：
+`3f8d17e21b85aa55b282fb4264531299d791559a1e01844d9d3a2d3f13ec2b2b`。
+
+- Native `20261020-native-01/`：外部完整 review 后 6 步 apply/save/status/checked Start/
+  同 Run Observe/Stop 全部成功，真实输出 `AGENT_A3_WORKFLOW_REAL_OUTPUT`。作者 seq0→1，
+  保存精确 seq1/PR3/fullpub；原 operation recover 返回 7/禁止续写且无作者变化。另一个
+  apply 已接受 seq2 后，故意旧 context Save 在 dispatch 前冲突，成功前缀1保留，再显式保存
+  已知前缀到 PR4。41 次 CLI、18 原 operation 在消费后显式 ACK，原 Popen communicate wait0。
+- GUI `20261020-gui-01/`：正式包 `dev.cell.agent.a3.qa`，App SHA
+  `9bd663529947a62d448c892dc94024c0a1ebe574f30f18664a18bb15292b4370`，同一原 Popen PID36875。
+  6 步原 workflow 完成，作者 seq0→1，PR3/fullpub；原 Run Start/Observe/Stop 身份相同。
+  只有指定文本改为 `AGENT_A3_GUI_WORKFLOW_REAL_TEXT`，完整连线与其它 attachment 保持。
+  recover 无新写/自动 ACK，原已知结果随后显式消费。正式 Bridge 激活/Fit 后原窗口截图
+  主代理实际复核，文字/BeginPlay→Print 连线可见；文字换行及 Key 标签重叠不称像素排版通过。
+- GUI normal AppleEvent Quit exit0、原 Popen wait0。旧 registry `.json/.sock` 文件残留，原
+  instance attach 已拒绝（6）；未删除路径、不声称目录全空。初始 QA 缺 calls 父目录在首请求前
+  失败，同一原 Popen 保留；后续 driver 继续，无重启/重放。过强目录断言的原失败也保留。
+- 两 Host 各自独立 Saved 冷读与所请求语义对照通过；正式只读 Session helper 增加可选
+  精确 asset 参数，分别读取自己的 saved revision、完整原文与 Blob 并核 clean author bytes。
+  Native body 4499 B、GUI body4503 B。两臂文本不同，不称跨 Host 正文字节相等；每臂完整
+  review/apply、保存 prefix、冷开均保持自己的精确身份。见各目录 `exact-saved-body.json`。
+- 原 GUI Observe 尚无 Headless output 数组或完整 frozen-closure 投影，原 Agent control
+  元数据仍可能 source=null/effect=unknown；本阶段证明 Checked Start 严格输入与原 Host 同 Run
+  行为，不称 A4 统一输出/游标/断言已实现。工作流明确 `runtime_assertions_evaluated=false`。
+- 初始 runtime probe 发现旧 CLI decoder 全面拒绝 Checked Runtime，已最窄允许 Start/TestUi，
+  其余控制仍拒绝；默认/runtime 完整回归通过。不同 Cargo feature 共用 target 覆写候选时，
+  feature-off 探针失败在 launch 前发现并保留；真正验收使用固定副本与 feature-on probe。

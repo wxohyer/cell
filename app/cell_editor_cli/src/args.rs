@@ -65,6 +65,9 @@ Commands:
   package import cancel [HANDLE] Cancel an original unconsumed package plan
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
+  agent workflow validate|explain  Offline bounded batch structure/source checks
+  agent workflow run         Strict sequential original requests (aggregate reply)
+  agent workflow recover     Observe original operations; never replay writes
   agent edit plan            Typed single-command intent; original prepare/review
   agent edit apply [HANDLE]   Original checked apply; explicit context required
   agent edit cancel HANDLE   Release only an unapplied ordinary candidate
@@ -134,9 +137,11 @@ Recipe facade project/out/OIDN paths require lossless UTF-8 for machine results.
 Runtime commands require the optional CLI runtime feature and an explicit existing
 --instance or --session connection. Feature-off named commands return Unsupported
 before input/Provider. --project never starts a run or opens a writable session.
-Original runtime/execution controls retain exact run/owner/object/grant/debug leases
-and reject expected_context/Checked wrappers; author edits cannot invalidate Stop
-merely by advancing the author cursor. Start retains explicit expected_revision.
+Original runtime/execution controls retain exact run/owner/object/grant/debug leases.
+Raw checked Start/TestUi may pin an exact author context when the Host declares it;
+other controls reject Checked wrappers. Named legacy run inputs remain unchanged.
+Author edits cannot invalidate Stop merely by advancing the author cursor.
+Start retains explicit expected_revision.
 run observe requires an explicit run value (null is permitted). Named run bodies
 omit intent/method. runtime ui accepts {intent} with an original UI/interface/revoke
 RuntimeIntent; runtime debug accepts {control} with an original DebugIntent.
@@ -290,6 +295,10 @@ pub enum Command {
     AgentEditApply { prepared: Option<String> },
     AgentEditCancel { prepared: String },
     AgentSave,
+    AgentWorkflowValidate,
+    AgentWorkflowExplain,
+    AgentWorkflowRun,
+    AgentWorkflowRecover,
     Version,
     Instances,
     SessionList,
@@ -377,6 +386,8 @@ impl Command {
                 | Self::AgentEditApply { .. }
                 | Self::AgentEditCancel { .. }
                 | Self::AgentSave
+                | Self::AgentWorkflowValidate
+                | Self::AgentWorkflowExplain
         )
     }
     pub fn requires_runtime(&self) -> bool {
@@ -402,6 +413,10 @@ impl Command {
                 | Self::AgentEditPlan
                 | Self::AgentEditApply { .. }
                 | Self::AgentSave
+                | Self::AgentWorkflowValidate
+                | Self::AgentWorkflowExplain
+                | Self::AgentWorkflowRun
+                | Self::AgentWorkflowRecover
                 | Self::ProjectSettings
                 | Self::Import3dPrepare
                 | Self::Import3dCancel { .. }
@@ -933,7 +948,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     if agent
         && (matches!(
             command,
-            Command::Batch | Command::SessionServe | Command::RecipeInspect | Command::RecipeRender
+            Command::AgentWorkflowRun
+                | Command::AgentWorkflowRecover
+                | Command::Batch
+                | Command::SessionServe
+                | Command::RecipeInspect
+                | Command::RecipeRender
         ) || (command == Command::ProjectOpen && project.is_some()))
     {
         return Err(ParseError::unavailable(
@@ -1018,6 +1038,10 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
             prepared: (*prepared).into(),
         },
         ["agent", "save"] => Command::AgentSave,
+        ["agent", "workflow", "validate"] => Command::AgentWorkflowValidate,
+        ["agent", "workflow", "explain"] => Command::AgentWorkflowExplain,
+        ["agent", "workflow", "run"] => Command::AgentWorkflowRun,
+        ["agent", "workflow", "recover"] => Command::AgentWorkflowRecover,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

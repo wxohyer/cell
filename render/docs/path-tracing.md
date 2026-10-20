@@ -376,6 +376,18 @@ NEE、续射的环境和发光命中使用同一个类别概率。有效 HDR 乘
 Parameters 当前为16个vec4（256字节，包含固定采样档案），仍使用四个storage binding；没有增加纹理或整图数组。
 功率临时数组复用既有 `lights × f64` 布局预算；Prepared／Renderer 档案随算法更新。
 
+环境像素的选择 CDF 使用实际 `2^24` 个离散 selector：每个正辐射像素至少保留一个，
+剩余 selector 按95%辐射乘立体角、5%正像素立体角的混合提案分配。累计整数除以`2^24`
+可由 f32 精确存储；生产二分选择与相邻 CDF 差消费同一质量，避免正亮度区域被舍入为零。
+RGB、像素顺序、环境强度和物理积分不变。纯黑仍关闭有效强度并保留合法 fallback；
+1×1 CDF 仍精确为1。实现复用原 f64 权重数组，不增加按像素分配、PreparedScene 字段或
+GPU ABI，所有遍历保持取消检查。
+
+支持保证不等于方差保证：正像素接近800万时，逐像素保底会占接近一半 selector，
+可能降低重要性采样效率；很小的正 texel 仍可能只有一个 selector。Prepared input profiles
+与 Arena renderer profiles 增加`env-u24-v1`，旧快照须明确拒绝；多像素 HDR 的固定 seed
+图像允许因提案变化而改变，不改冻结参考假称逐位兼容。作者资产与 RenderRecipe 格式不变。
+
 ## 固定采样地址
 
 采样键为 pixel XY、该像素当前 sample index、用户 seed；不包含目标 SPP、epoch、tile、

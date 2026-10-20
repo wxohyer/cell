@@ -33,26 +33,22 @@ pub const POSE_SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_pose_snapshot";
 pub mod instance_pose;
 pub mod pose_source;
 use instance_pose::{PoseDescription, PreparedInstancePose, SharedPreparedInstancePose};
-pub const RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8";
-pub const EXTENDED_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-extended8-v8";
-pub const THIN_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-compact4-v8";
-pub const THIN_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-extended8-v8";
+pub const RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8-env-u24-v1";
+pub const EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-extended8-v8-env-u24-v1";
+pub const THIN_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-compact4-v8-env-u24-v1";
+pub const THIN_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-extended8-v8-env-u24-v1";
 pub const COAT_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-smooth-coat-same-point-verified-compact4-v8";
+    "cell-pathtrace-material32-smooth-coat-same-point-verified-compact4-v8-env-u24-v1";
 pub const COAT_EXTENDED_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-smooth-coat-same-point-verified-extended8-v8";
-pub const ROUGH_LAMBERT_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-compact4-v2";
-pub const ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-extended8-v2";
-pub const ROUGH_PBR_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-compact4-v5";
-pub const ROUGH_PBR_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-extended8-v5";
+    "cell-pathtrace-material32-smooth-coat-same-point-verified-extended8-v8-env-u24-v1";
+pub const ROUGH_LAMBERT_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-compact4-v2-env-u24-v1";
+pub const ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-extended8-v2-env-u24-v1";
+pub const ROUGH_PBR_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-compact4-v5-env-u24-v1";
+pub const ROUGH_PBR_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-extended8-v5-env-u24-v1";
 pub const SOLID_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-compact4-v1";
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-compact4-v1-env-u24-v1";
 pub const SOLID_EXTENDED_RENDERER_PROFILE: &str =
-    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-extended8-v1";
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-extended8-v1-env-u24-v1";
 pub fn renderer_profile(
     abi: TraceAbi,
     transport: render::pathtrace::tracer::TraceTransportSpecialization,
@@ -1666,6 +1662,47 @@ mod tests {
         }
         for key in ["", "auto", "compact", "extended", "Compact4", "extended8 "] {
             assert!(buffer_abi_from_key(key).is_err(), "{key:?}");
+        }
+    }
+    #[test]
+    fn environment_u24_profiles_reject_all_previous_renderer_and_input_domains() {
+        let loaded = loaded();
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let snapshot = capture(&loaded, &budget).freeze(&budget).unwrap();
+        for profile in [
+            RENDERER_PROFILE,
+            EXTENDED_RENDERER_PROFILE,
+            THIN_RENDERER_PROFILE,
+            THIN_EXTENDED_RENDERER_PROFILE,
+            COAT_RENDERER_PROFILE,
+            COAT_EXTENDED_RENDERER_PROFILE,
+            ROUGH_LAMBERT_RENDERER_PROFILE,
+            ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE,
+            ROUGH_PBR_RENDERER_PROFILE,
+            ROUGH_PBR_EXTENDED_RENDERER_PROFILE,
+            SOLID_RENDERER_PROFILE,
+            SOLID_EXTENDED_RENDERER_PROFILE,
+        ] {
+            let mut old = (*snapshot).clone();
+            old.renderer_profile = profile.strip_suffix("-env-u24-v1").unwrap().into();
+            assert!(old.validate().is_err(), "{profile}");
+        }
+        for profile in [
+            prepare::PREPARED_INPUT_PROFILE,
+            prepare::THIN_PREPARED_INPUT_PROFILE,
+            prepare::COAT_PREPARED_INPUT_PROFILE,
+            prepare::ROUGH_LAMBERT_PREPARED_INPUT_PROFILE,
+            prepare::ROUGH_PBR_PREPARED_INPUT_PROFILE,
+            prepare::SOLID_PREPARED_INPUT_PROFILE,
+            prepare::SUBSURFACE_PREPARED_INPUT_PROFILE,
+            prepare::SHEEN_PREPARED_INPUT_PROFILE,
+            prepare::ANISOTROPY_PREPARED_INPUT_PROFILE,
+            prepare::COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE,
+            prepare::COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE,
+        ] {
+            let mut old = (*snapshot).clone();
+            old.prepared_profile = profile.strip_suffix("-env-u24-v1").unwrap().into();
+            assert!(old.validate().is_err(), "{profile}");
         }
     }
     #[test]

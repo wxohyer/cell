@@ -9,8 +9,8 @@
 
 | 阶段 | 范围 | 验收边界 | 状态 |
 | --- | --- | --- | --- |
-| S1 | 高级材质取消后的发布回执退役 | 真实 publication 已编码时取消/reset+cancel，正常完成与放弃均能清理且不发布；后续预览可继续；静态作业身份保护保留 | 实现、独立 GPU 与 Native 取消/重开通过 |
-| S2 | HDR 正辐射区域丢失采样支持 | 实际随机网格、CDF 与 PDF 一致；HDR 暗半球、黑环境与既有物理门；双 ABI 实际作业 | 修前四个真实 Job 全黑已复现，待实现 |
+| S1 | 高级材质取消后的发布回执退役 | 真实 publication 已编码时取消/reset+cancel，正常完成与放弃均能清理且不发布；后续预览可继续；静态作业身份保护保留 | 已提交 `1741e932`，独立 GPU 与 Native 取消/重开通过 |
+| S2 | HDR 正辐射区域丢失采样支持 | 实际随机网格、CDF 与 PDF 一致；HDR 暗半球、黑环境与既有物理门；双 ABI 实际作业 | 实现、独立概率/物理回归、身份拒绝与 Native 前后对照通过 |
 | S3 | 偏斜面积灯求交退化 | 合法平行四边形反射/无限阴影/有限阴影一致，保留真实遮挡及边界语义 | 双 ABI 反射漏交与 Directional 漏挡已复现，待实现 |
 | S4 | 窄聚光灯柔边误变硬边 | 可表示的非零过渡保持衰减，CPU 功率估计同步；中间/内外锥/普通角度实际 GPU 门 | 双 ABI 真实 Spot/Point 比值错误已复现，待实现 |
 
@@ -64,3 +64,44 @@ roughness=0、IOR=1.5，并应用/保存；创建绑定该模型的 64²/64SPP�
 该精确时序由前述真实 GPU 四组合回归承担；未新增 Web 实际运行或性能结论。
 
 [S1 独立报告、原始收据及 Native 截图](evidence/pathtrace-four-fixes-2026-10-20/s1/archive-manifest.json)。
+
+## S2 HDR 离散采样支持
+
+旧CDF把f64累计值直接窄化为f32；2×1 HDR亮/暗为`1e8/1`时两项都变成1，
+正能量暗半球没有任何实际selector。独立探针上传真实PreparedScene原始buffer，
+调用生产选光/PDF/环境查询；修前四个32²/1024SPP真实Job（两个seed×两ABI）
+均值严格0，但有效样本/诊断正常，未通过预冻结的`0.5 ± 0.025`门。
+
+实现将CDF限定在实际u24网格，每个正像素至少一个整数bin，再分配剩余概率，
+并加入5%的正像素立体角混合；PDF仍读取实际存储CDF之差。原权重Vec原位复用，
+不增加按像素数组；黑环境有效强度仍为0，1×1 CDF及RGB位保真，原预算与取消边界保留。
+支持域和方差代价见[模块合同](../../render/docs/path-tracing.md#光源选择估计)。
+所有Prepared材质域、受控R1与Arena renderer身份增加`env-u24-v1`，不修改作者参数。
+
+修后原GPU门通过：seed143均值`.49703608332492877`、seed83991均值
+`.4959029741148697`，双ABI完整raw逐位相同；每Job有1,048,576个有效样本，
+invalid/diagnostics为零。原环境纹理8项CPU及额外实际GPU配对、radiometry3项GPU、
+uniform Lambert双ABI六类条件均通过。8项新CPU包含全部`2^24` selector穷举、
+最大texel数的流式分配证明、极点、黑/均匀/单像素、取消及实际prepare预算/位保真。
+完整render默认库测试最终488通过/43忽略，忽略项不计GPU通过。
+
+全库首轮仅有当前Aniso profile字面量仍期待旧版本，已更新为新的精确值后全组通过，
+原失败收据保留，历史profile拒绝fixture未改。Arena首次`--locked`因旧锁文件漏记
+当前EUI对既有`log`与`ttf-parser 0.20.0`的两条边而失败；在Q隔离解析候选后确认
+没有包/版本增删，仅补齐这两条边再执行锁定验证。Arena实际身份拒绝测试1项通过，
+覆盖旧renderer与各Prepared域；共享wasm编译通过。
+
+Native对照沿用S1封存包作为修前版本，通过正式GUI新建并保存第二份`HDR Support`
+配方，保留旧S1配方。最先的亮65280 HDR被现有60000预览上限明确拒绝，不算黑图复现；
+随后预冻结合法`HighContrastPreview.hdr`：RGBE/half均精确表示的亮32768、暗`2^-11`，
+SHA为`e6366e2b4d2108a9ca3c566834cc9d9c0ffb5e20b42ad6ed4e4871430dded8a9`。
+固定64²/256SPP、EV10、M/D/G/RR=1，在旧包实际完成256SPP且receiver全黑。
+新包`Q/native-s2/Cell Pathtrace S2 QA.app`对同一已保存项目、来源和参数实际完成
+256SPP，receiver从全黑恢复为非黑蓝色受光面，仍有采样噪点。主代理直接查看前后图。
+正常退出后冷启动同包，配方Clean、Model/HDR绑定及全部参数保持，随后正常退出；
+全项目文件SHA仅因退出删除session锁与lease heartbeat，其余文件逐字相同。
+期间用户切换Model/Recipe页签及工具scroll瞬态错误均记录，没有据此声称作者修改；
+最终完成截图绑定真实候选。截图证明正式入口与效果，定量辐射由独立GPU物理门承担。
+固定EV0的raw前后PNG另存；不扩生产HDR支持上限，不声称消除噪声或Web已运行。
+
+[S2 原始收据、数值图与 Native 对照](evidence/pathtrace-four-fixes-2026-10-20/s2/archive-manifest.json)。

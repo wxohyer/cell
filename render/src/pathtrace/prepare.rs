@@ -3,32 +3,34 @@ use super::input::*;
 use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
-/// Digest domain for exact base GPU inputs, before transient material patches.
+/// Digest domains for exact base GPU inputs, before transient material patches.
+/// Every transport uses the environment proposal on the exact u24 selector grid.
 pub const SUBSURFACE_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-subsurface-homogeneous-random-walk-v1";
+    "cell-pathtrace-material32-subsurface-homogeneous-random-walk-v1-env-u24-v1";
 pub const SOLID_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-v1";
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-v1-env-u24-v1";
 pub const SHEEN_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-microfiber-ltc-volume32-directional-layer-v1";
-pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3";
+    "cell-pathtrace-material32-microfiber-ltc-volume32-directional-layer-v1-env-u24-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3-env-u24-v1";
 pub const THIN_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1";
-pub const ANISOTROPY_PREPARED_INPUT_PROFILE: &str = "cell-anisotropic-metal-directional-energy-v1";
+    "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1-env-u24-v1";
+pub const ANISOTROPY_PREPARED_INPUT_PROFILE: &str =
+    "cell-anisotropic-metal-directional-energy-v1-env-u24-v1";
 /// Multiple independent surface closure families in one immutable scene.
 pub const COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-composite-surface-anisotropy-sheen-v1";
+    "cell-pathtrace-material32-composite-surface-anisotropy-sheen-v1-env-u24-v1";
 /// Multiple closure families sharing the checked closed-medium transport.
 pub const COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-material32-composite-closed-anisotropy-sheen-subsurface-v1";
+    "cell-pathtrace-material32-composite-closed-anisotropy-sheen-subsurface-v1-env-u24-v1";
 const MODEL_ANISOTROPY: u8 = 1;
 const MODEL_SHEEN: u8 = 2;
 const MODEL_SUBSURFACE: u8 = 4;
 const MODEL_GLASS: u8 = 8;
 const MODEL_COAT: u8 = 16;
 /// Fixed rendering coefficients included in the texel binding and its budget.
-pub const COAT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-smooth-coat-same-point-reciprocal-u24-ms-horizon95-source-alpha-sah16-input-v4";
-pub const ROUGH_LAMBERT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-node-loss-eb-bounded-normal-r1-u24-input-v2";
-pub const ROUGH_PBR_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-u24-input-v5";
+pub const COAT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-smooth-coat-same-point-reciprocal-u24-ms-horizon95-source-alpha-sah16-input-v4-env-u24-v1";
+pub const ROUGH_LAMBERT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-node-loss-eb-bounded-normal-r1-u24-input-v2-env-u24-v1";
+pub const ROUGH_PBR_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-u24-input-v5-env-u24-v1";
 pub const LAYER_DIFFUSE_ENERGY_TEXELS: usize =
     super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE.len();
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
@@ -45,6 +47,9 @@ mod anisotropy_tests;
 mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
+mod environment;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod environment_gpu_tests;
 mod lights;
 pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
@@ -359,7 +364,7 @@ impl PreparedScene {
         } else if self.has_solid() {
             SOLID_PREPARED_INPUT_PROFILE
         } else if self.controlled_r1.is_some() {
-            "cell-controlled-normalview-r1-author-owner-v1"
+            "cell-controlled-normalview-r1-author-owner-v1-env-u24-v1"
         } else if self.has_rough_pbr() {
             ROUGH_PBR_PREPARED_INPUT_PROFILE
         } else if self.has_rough_lambert() {
@@ -1294,63 +1299,9 @@ fn pack_environment(
     out: &mut PreparedScene,
     check: &dyn Fn() -> TraceResult<()>,
 ) -> TraceResult<f64> {
-    let n = (env.width as usize)
-        .checked_mul(env.height as usize)
-        .ok_or("environment overflow")?;
-    if n == 0
-        || n > MAX_TEXELS
-        || env.pixels.len() != n
-        || n + out.texels.len() > MAX_TEXELS
-        || !env.intensity.is_finite()
-        || env.intensity < 0.
-        || env.intensity > 1e6
-        || !env.rotation.is_finite()
-    {
-        return Err("invalid environment dimensions/intensity or budget".into());
-    }
-    let mut total = 0.0f64;
-    let mut weights = memory::reserved(n)?;
-    for (i, p) in env.pixels.iter().enumerate() {
-        if i % 4096 == 0 {
-            check()?;
-        }
-        if p.iter().any(|v| !v.is_finite() || *v < 0. || *v > 1e12) {
-            return Err("invalid HDR radiance".into());
-        }
-        let row = i / env.width as usize;
-        let omega = ((std::f64::consts::PI * row as f64 / env.height as f64).cos()
-            - (std::f64::consts::PI * (row + 1) as f64 / env.height as f64).cos())
-            * std::f64::consts::TAU
-            / env.width as f64;
-        let w = (p[0] as f64 * 0.2126 + p[1] as f64 * 0.7152 + p[2] as f64 * 0.0722) * omega;
-        out.env_radiance_max = out.env_radiance_max.max(p[0]).max(p[1]).max(p[2]);
-        weights.push(w);
-        total += w;
-    }
-    let real_power = total;
-    if total == 0. {
-        // A valid black HDR has no light energy. Keep a well-formed fallback CDF, but
-        // disable its effective intensity so direct-light sampling does not waste
-        // half its samples on this empty environment when scene lights are present.
-        out.env_intensity = 0.;
-        for (i, w) in weights.iter_mut().enumerate() {
-            let y = i / env.width as usize;
-            *w = (std::f64::consts::PI * y as f64 / env.height as f64).cos()
-                - (std::f64::consts::PI * (y + 1) as f64 / env.height as f64).cos();
-        }
-        total = weights.iter().sum();
-    }
-    out.env_offset = out.texels.len() as u32;
-    out.env_width = env.width;
-    out.env_height = env.height;
-    let mut cdf = 0.;
-    for (i, p) in env.pixels.iter().enumerate() {
-        cdf += weights[i] / total;
-        out.texels
-            .push([p[0], p[1], p[2], if i + 1 == n { 1. } else { cdf as f32 }]);
-    }
-    Ok(real_power)
+    environment::pack(env, out, check)
 }
+
 fn pack_light(light: &TraceLight, origin: [f64; 3]) -> TraceResult<GpuLight> {
     let position = |p: [f32; 3]| std::array::from_fn(|i| (p[i] as f64 - origin[i]) as f32);
     let range = |r: Option<f32>| -> TraceResult<f32> {

@@ -1,0 +1,39 @@
+warning: variable does not need to be mutable
+  --> eui/src/font/cache.rs:86:13
+   |
+86 |         let mut result = lock(&self.result);
+   |             ----^^^^^^
+   |             |
+   |             help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 2 warnings (run `cargo fix --lib -p eui` to apply 1 suggestion)
+    Checking render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+warning: unused variable: `device`
+   --> render/src/pathtrace/pipelines.rs:119:9
+    |
+119 |         device: &wgpu::Device,
+    |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_device`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (lib) generated 1 warning (run `cargo fix --lib -p render` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.34s

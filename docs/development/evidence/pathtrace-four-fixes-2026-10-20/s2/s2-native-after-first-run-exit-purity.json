@@ -1,0 +1,14 @@
+{
+  "changed_project_files": {
+    ".cell/session.lock": [
+      "94b26559192d5c59cab43cfa6ca385cb53b3a4b0eba87f6bf2d050c54fc3f79c",
+      null
+    ],
+    ".cell/journal/lease-heartbeats/01a158f6-c65c-7863-be27-8e7b4f919502.json": [
+      "e3283bb875d18011b4a74a353a5dcd427c8bb1d3eadc1d5af2e0bba22623e998",
+      null
+    ]
+  },
+  "exact_app_process_exit": 1,
+  "stdout": ""
+}

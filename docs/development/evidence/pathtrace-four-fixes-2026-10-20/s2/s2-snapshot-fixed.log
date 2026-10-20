@@ -1,0 +1,261 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.5
+   Compiling cfg-if v1.0.4
+   Compiling libc v0.2.189
+   Compiling bitflags v2.13.1
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling version_check v0.9.5
+   Compiling num-traits v0.2.19
+   Compiling objc2-encode v4.1.0
+   Compiling serde v1.0.229
+   Compiling thiserror v2.0.20
+   Compiling thiserror-impl v2.0.20
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.0
+   Compiling syn v2.0.119
+   Compiling bytemuck v1.25.2
+   Compiling cfg_aliases v0.2.2
+   Compiling arrayvec v0.7.8
+   Compiling log v0.4.34
+   Compiling simd-adler32 v0.3.10
+   Compiling zerocopy v0.8.56
+   Compiling objc2 v0.6.4
+   Compiling zerocopy-derive v0.8.56
+   Compiling getrandom v0.4.3
+   Compiling smallvec v1.16.0
+   Compiling memchr v2.8.3
+   Compiling once_cell v1.21.4
+   Compiling adler2 v2.0.1
+   Compiling crc32fast v1.5.1
+   Compiling sha1_smol v1.0.1
+   Compiling uuid v1.26.0
+   Compiling miniz_oxide v0.9.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling flate2 v1.1.10
+   Compiling half v2.7.1
+   Compiling miniz_oxide v0.8.9
+   Compiling block2 v0.6.2
+   Compiling generic-array v0.14.7
+   Compiling foldhash v0.2.0
+   Compiling zmij v1.0.23
+   Compiling core-foundation-sys v0.8.7
+   Compiling hashbrown v0.17.1
+   Compiling objc2-foundation v0.3.2
+   Compiling fdeflate v0.3.7
+   Compiling serde_json v1.0.151
+   Compiling find-msvc-tools v0.1.12
+   Compiling objc-sys v0.3.5
+   Compiling bitflags v1.3.2
+   Compiling getrandom v0.3.4
+   Compiling raw-window-handle v0.6.2
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling cc v1.4.5
+   Compiling objc2-core-graphics v0.3.2
+   Compiling itoa v1.0.18
+   Compiling sha2-asm v0.6.4
+   Compiling cell_id v0.1.0 (/Volumes/App/worktrees/da29/Cell/id)
+   Compiling equivalent v1.0.2
+   Compiling paste v1.0.15
+   Compiling float-cmp v0.9.0
+   Compiling color-hex v0.2.0
+   Compiling math v0.1.0 (/Volumes/App/worktrees/da29/Cell/math)
+   Compiling strict-num v0.1.1
+   Compiling indexmap v2.14.2
+   Compiling objc2 v0.5.2
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling pulp v0.22.3
+   Compiling rustc-hash v1.1.0
+   Compiling scopeguard v1.2.0
+   Compiling arrayref v0.3.9
+   Compiling tiny-skia-path v0.11.4
+   Compiling lock_api v0.4.14
+   Compiling naga-types v30.0.1
+   Compiling block2 v0.5.1
+   Compiling digest v0.10.7
+   Compiling cell_permission v0.1.0 (/Volumes/App/worktrees/da29/Cell/permission)
+   Compiling kurbo v0.11.3
+   Compiling naga v30.0.1
+   Compiling num-complex v0.4.6
+   Compiling euclid v0.22.14
+   Compiling cpufeatures v0.2.17
+   Compiling data-url v0.3.2
+   Compiling siphasher v1.0.3
+   Compiling pulp-wasm-simd-flag v0.1.1
+   Compiling dispatch v0.2.0
+   Compiling unicode-width v0.2.2
+   Compiling bit-vec v0.9.1
+   Compiling parking_lot_core v0.9.12
+   Compiling reborrow v0.5.5
+   Compiling bit-set v0.10.0
+   Compiling codespan-reporting v0.13.1
+   Compiling objc2-foundation v0.2.2
+   Compiling svgtypes v0.15.3
+   Compiling sha2 v0.10.9
+   Compiling lyon_geom v1.0.17
+   Compiling objc2-metal v0.3.2
+   Compiling png v0.17.16
+   Compiling png v0.18.1
+   Compiling iana-time-zone v0.1.65
+   Compiling core-foundation v0.9.4
+   Compiling zune-inflate v0.2.54
+   Compiling simplecss v0.2.2
+   Compiling ahash v0.8.12
+   Compiling foreign-types-macros v0.2.4
+   Compiling zune-core v0.5.3
+   Compiling roxmltree v0.20.0
+   Compiling rustix v1.1.4
+   Compiling imagesize v0.13.0
+   Compiling static_assertions v1.1.0
+   Compiling pxfm v0.1.30
+   Compiling xmlwriter v0.1.0
+   Compiling lebe v0.5.3
+   Compiling foreign-types-shared v0.3.1
+   Compiling base64 v0.22.1
+   Compiling bit_field v0.10.3
+   Compiling pico-args v0.5.0
+   Compiling usvg v0.45.1
+   Compiling moxcms v0.8.1
+   Compiling exr v1.74.2
+   Compiling foreign-types v0.5.0
+   Compiling wgpu-types v30.0.1
+   Compiling zune-jpeg v0.5.15
+   Compiling core-graphics-types v0.1.3
+   Compiling chrono v0.4.45
+   Compiling objc2-quartz-core v0.3.2
+   Compiling tiny-skia v0.11.4
+   Compiling lyon_path v1.0.16
+   Compiling objc2-app-kit v0.2.2
+   Compiling kurbo v0.9.5
+   Compiling wgpu-hal v30.0.1
+   Compiling winit v0.30.13
+   Compiling rgb v0.8.53
+   Compiling dpi v0.1.2
+   Compiling slotmap v1.1.1
+   Compiling errno v0.3.14
+   Compiling pin-project-lite v0.2.17
+   Compiling byteorder-lite v0.1.0
+   Compiling siphasher v0.3.11
+   Compiling tracing-core v0.1.36
+   Compiling float_next_after v1.0.0
+   Compiling lyon_tessellation v1.0.16
+   Compiling tracing v0.1.44
+   Compiling svgtypes v0.13.0
+   Compiling image v0.25.10
+   Compiling resvg v0.45.1
+   Compiling parking_lot v0.12.5
+   Compiling raw-window-metal v1.1.0
+   Compiling core-graphics v0.23.2
+   Compiling wgpu-naga-bridge v30.0.1
+   Compiling quick-xml v0.41.0
+   Compiling smol_str v0.2.2
+   Compiling cursor-icon v1.2.0
+   Compiling libloading v0.8.9
+   Compiling base64 v0.21.7
+   Compiling unicode-segmentation v1.13.3
+   Compiling tinyvec_macros v0.1.1
+   Compiling web-time v1.1.0
+   Compiling allocator-api2 v0.2.21
+   Compiling fastrand v2.5.0
+   Compiling profiling v1.0.18
+   Compiling tempfile v3.27.0
+   Compiling hashbrown v0.14.5
+   Compiling cell_core v0.1.0 (/Volumes/App/worktrees/da29/Cell/core)
+   Compiling tinyvec v1.13.2
+   Compiling ron v0.8.1
+   Compiling cell_graphics v0.1.0 (/Volumes/App/worktrees/da29/Cell/graphics)
+   Compiling cell_storage v0.1.0 (/Volumes/App/worktrees/da29/Cell/storage)
+   Compiling aho-corasick v1.1.5
+   Compiling wgpu-core v30.0.1
+   Compiling memmap2 v0.9.11
+   Compiling ttf-parser v0.20.0
+   Compiling hex v0.4.3
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui)
+   Compiling crossbeam-utils v0.8.22
+   Compiling regex-syntax v0.8.11
+   Compiling litrs v1.0.0
+   Compiling document-features v0.2.12
+   Compiling regex-automata v0.4.18
+   Compiling db v0.1.0 (/Volumes/App/worktrees/da29/Cell/db)
+   Compiling fontdue v0.8.0
+   Compiling fontdb v0.24.0
+   Compiling input v0.1.0 (/Volumes/App/worktrees/da29/Cell/input)
+   Compiling cell_icons v0.1.0 (/Volumes/App/worktrees/da29/Cell/icons)
+   Compiling wgpu-core-deps-apple v30.0.1
+   Compiling animation v0.1.0 (/Volumes/App/worktrees/da29/Cell/animation)
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/da29/Cell/blueprint_definition)
+   Compiling objc2-app-kit v0.3.2
+   Compiling wgpu v30.0.1 (/Volumes/App/worktrees/da29/Cell/vendor/wgpu)
+   Compiling getrandom v0.2.17
+   Compiling anyhow v1.0.104
+   Compiling inflections v1.1.1
+   Compiling lru v0.18.4
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> /Volumes/App/worktrees/da29/Cell/eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> /Volumes/App/worktrees/da29/Cell/eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+   Compiling gltf-derive v1.4.1
+   Compiling nanorand v0.7.0
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/da29/Cell/three_d)
+warning: `eui` (lib) generated 1 warning
+   Compiling regex v1.13.1
+   Compiling spin v0.9.9
+   Compiling accesskit v0.25.0
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling futures-sink v0.3.34
+   Compiling futures-core v0.3.34
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling jiff-core v0.1.0
+   Compiling colorchoice v1.0.5
+   Compiling anstream v1.0.0
+   Compiling jiff v0.2.35
+   Compiling flume v0.11.1
+   Compiling accesskit_consumer v0.39.0
+   Compiling env_filter v2.0.0
+   Compiling crossbeam-channel v0.5.16
+   Compiling gltf-json v1.4.1
+   Compiling keyboard-types v0.7.0
+   Compiling rfd v0.17.2
+   Compiling lazy_static v1.5.0
+   Compiling byteorder v1.5.0
+   Compiling gltf v1.4.1
+   Compiling muda v0.19.3
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+   Compiling env_logger v0.11.11
+   Compiling accesskit_macos v0.27.0
+   Compiling arboard v3.6.1
+   Compiling dispatch2 v0.3.1
+   Compiling pollster v0.4.0
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui_winit)
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/worktrees/da29/Cell/three_d_tools)
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/da29/Cell/eui_components)
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/da29/Cell/arena/raytrace)
+    Finished `test` profile [optimized + debuginfo] target(s) in 7m 05s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-arena-target/debug/deps/raytrace-760dc3748a491b16)
+
+running 1 test
+test snapshot::tests::environment_u24_profiles_reject_all_previous_renderer_and_input_domains ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 0.02s
+

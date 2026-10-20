@@ -1,0 +1,895 @@
+{
+  "scope": "S2 real PreparedScene GPU probe and physical Job originals",
+  "files": [
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/probe-output.bin",
+      "bytes": 768,
+      "sha256": "cb11b6fc10d01d66cacbfc24eff4d9fa6510d3a8a7cf2fbb15bf5b8039da0f0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/samples.txt",
+      "bytes": 2371,
+      "sha256": "f98ab91ea7ac7313cab291b6f45152caf2b1e24b493529d06d10c53d3883f681"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/black/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "fc8344f0ae94c48f43bee88bdfd3735966729a2725adcc88ce8b3798fe4c1cb7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/probe-output.bin",
+      "bytes": 480,
+      "sha256": "88b37c6c9baf34b766cfdc43df875a78fc38d214a6cbf0d49c8c04859ef4ad9c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/samples.txt",
+      "bytes": 1603,
+      "sha256": "19103b12736be7329a3231c59eaa6352409df08e990c8b2913d8d6c6b64ac22f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-first/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "059a8d71dfcddf2a15bfbb7c56d14cea2fc4bc0882e206aa22fdaffc7ba2dd59"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/probe-output.bin",
+      "bytes": 480,
+      "sha256": "2b67165eaef898ef4a54024e3cd631e0affc8bd753636b68d9c316516a816c20"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/samples.txt",
+      "bytes": 1579,
+      "sha256": "11166f6b22646ff3db55024efa2ba7276876ce6e9145f9ae6d0c01ca3d1269b9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/bright-last/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "50314a968e1dd80e6dccd87c82d26c418c4f4b8cbee2ef78e2182b3e4f30fbc4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/physical-143/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "f6518072a1f752833ae532a6f6baea73026940420cf4fe07c529104c64b57a0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/physical-143/metrics.txt",
+      "bytes": 156,
+      "sha256": "6fbe50313995164ef90476c08069d6f210c91d4500d9435e19456890660da621"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/physical-83991/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "f6518072a1f752833ae532a6f6baea73026940420cf4fe07c529104c64b57a0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/physical-83991/metrics.txt",
+      "bytes": 158,
+      "sha256": "045eead0f8962ab3053013a7fd5cbc566cccbc4a26e17905646addbd397b7c7a"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/probe-output.bin",
+      "bytes": 2358720,
+      "sha256": "b3745e387261fedf900ad54213573c3c859190d7013dccde4c6b56b4a7ab74fd"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/samples.txt",
+      "bytes": 7486689,
+      "sha256": "cc9488b834d2254595c6ca54d3a95fa6e9895fa165367cc7b1c0438e358d82a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/poles/scene-slot-2.bin",
+      "bytes": 397328,
+      "sha256": "f8a214da03406db96b59e28fe690f03e9782846bffd62d34ca2a5799b285680c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/probe-output.bin",
+      "bytes": 2496,
+      "sha256": "5b540a757468449979ecc3f9a787f3ab14adb31bd1fc38ba3b23e62d9ae65266"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/samples.txt",
+      "bytes": 7750,
+      "sha256": "ff8a617defeb5ad01f4d7f0fb1296b21fb75505fadddfcc99051aac72f25db21"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Compact4/uniform/scene-slot-2.bin",
+      "bytes": 266384,
+      "sha256": "7f6f4d09687321d0ae3171ce8846c8dd30b11c24001c489aea979df04c9ef434"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/probe-output.bin",
+      "bytes": 768,
+      "sha256": "cb11b6fc10d01d66cacbfc24eff4d9fa6510d3a8a7cf2fbb15bf5b8039da0f0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/samples.txt",
+      "bytes": 2371,
+      "sha256": "f98ab91ea7ac7313cab291b6f45152caf2b1e24b493529d06d10c53d3883f681"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "83a936699d9a262e5367d5920aea1daebb50c95561fe3cad18bdadef940e5da2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/black/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/probe-output.bin",
+      "bytes": 480,
+      "sha256": "88b37c6c9baf34b766cfdc43df875a78fc38d214a6cbf0d49c8c04859ef4ad9c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/samples.txt",
+      "bytes": 1603,
+      "sha256": "19103b12736be7329a3231c59eaa6352409df08e990c8b2913d8d6c6b64ac22f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "a52fcc95b58e87214f86e3cacdecfdeb8c49ac3f581799ad2d077e1ce7fc6a97"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-first/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/probe-output.bin",
+      "bytes": 480,
+      "sha256": "2b67165eaef898ef4a54024e3cd631e0affc8bd753636b68d9c316516a816c20"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/samples.txt",
+      "bytes": 1579,
+      "sha256": "11166f6b22646ff3db55024efa2ba7276876ce6e9145f9ae6d0c01ca3d1269b9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "66646bab389b2fcaac4366cbc64db97fe31d1b3a4e062b9f4a803370e38753a2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/bright-last/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/physical-143/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "f6518072a1f752833ae532a6f6baea73026940420cf4fe07c529104c64b57a0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/physical-143/metrics.txt",
+      "bytes": 157,
+      "sha256": "9f3ee670b52016472a5415213557aa35ab72f754fd4ad04133a7b64d5f24ef6c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/physical-83991/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "f6518072a1f752833ae532a6f6baea73026940420cf4fe07c529104c64b57a0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/physical-83991/metrics.txt",
+      "bytes": 159,
+      "sha256": "7f9bb23c2c1cba18f31327189b7f112da701d1596892605a8e828138515c2b71"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/probe-output.bin",
+      "bytes": 2358720,
+      "sha256": "b3745e387261fedf900ad54213573c3c859190d7013dccde4c6b56b4a7ab74fd"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/samples.txt",
+      "bytes": 7486689,
+      "sha256": "cc9488b834d2254595c6ca54d3a95fa6e9895fa165367cc7b1c0438e358d82a7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-5.bin",
+      "bytes": 131072,
+      "sha256": "00da868ae3da800a6fef441a6a90ba5ffce49a5fec2837ce5170c61773c6858e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/poles/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/probe-output.bin",
+      "bytes": 2496,
+      "sha256": "5b540a757468449979ecc3f9a787f3ab14adb31bd1fc38ba3b23e62d9ae65266"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/samples.txt",
+      "bytes": 7750,
+      "sha256": "ff8a617defeb5ad01f4d7f0fb1296b21fb75505fadddfcc99051aac72f25db21"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-5.bin",
+      "bytes": 128,
+      "sha256": "97bda5fa905dbe847333e549a422ca585578e01a69883629b0e207292e95d4fb"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/Extended8/uniform/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-before-output/failures.txt",
+      "bytes": 167967,
+      "sha256": "fdb99dd477d0782eee23a4486b110a493fee43320d191416006062462e6d13f4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/probe-output.bin",
+      "bytes": 768,
+      "sha256": "cb11b6fc10d01d66cacbfc24eff4d9fa6510d3a8a7cf2fbb15bf5b8039da0f0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/samples.txt",
+      "bytes": 2371,
+      "sha256": "f98ab91ea7ac7313cab291b6f45152caf2b1e24b493529d06d10c53d3883f681"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/black/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "fc8344f0ae94c48f43bee88bdfd3735966729a2725adcc88ce8b3798fe4c1cb7"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/probe-output.bin",
+      "bytes": 768,
+      "sha256": "bd55ef557c4c9188771c1f67c29c49cd6944abc746279d2905e9f1b57306619f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/samples.txt",
+      "bytes": 2485,
+      "sha256": "afb5c1ce7adcdbd605fdae8c4fe0066d87c2aaca997e85c0d9f538027c333197"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-first/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "4f42713944d114cc80996d49a9e25c54ea425bb60a8ccf1cbc73d29f465eff2e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/probe-output.bin",
+      "bytes": 768,
+      "sha256": "bb8214be598525f2d9ee4618f2bb6336d27f7fcdb0b4336bc1cbaae9df2ccd3f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/samples.txt",
+      "bytes": 2471,
+      "sha256": "009c2307aa90ac76ae71b0c9b6759b3420d7264fdbfa3bfbc68a1be4b3d907aa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/bright-last/scene-slot-2.bin",
+      "bytes": 266288,
+      "sha256": "0381839289a6f86302aba0ed193934310b5fdf7d8d8a76802055c2558bc92928"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/physical-143/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "9b8640ca64abc1ed4a6ed3d10d25f2112a40f09da4a0cb26d7b1623d0dae6444"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/physical-143/metrics.txt",
+      "bytes": 202,
+      "sha256": "b77b3978688318ea19ea9afd661778b06e8f65ae82b80ce6ee5a7e0cd63b01eb"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/physical-83991/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "0bfa90d65a02ac1c16aa1a66605fc38cb1d2bbabd811a7c26a5a3b9e163e1fcc"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/physical-83991/metrics.txt",
+      "bytes": 202,
+      "sha256": "a13b906e93d0d0a2cbac0082d21c21a6b807da4f4da2a75a639ac48b005db6fc"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/probe-output.bin",
+      "bytes": 2359200,
+      "sha256": "eef25b5e6463cb9555056d1a2f2ce837e5d5352bf0f54705c9e0da2f7fd6f847"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/samples.txt",
+      "bytes": 7488325,
+      "sha256": "59f1e2cf4f19ebcf58841c00f613abae25207798369ee28e1e808df7f8a5c619"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/poles/scene-slot-2.bin",
+      "bytes": 397328,
+      "sha256": "09dc84fd92e97d0b7049a9c20dde78e7c89ef1cca1f4804e28384e6936d3b132"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/probe-output.bin",
+      "bytes": 2496,
+      "sha256": "7f735da424f9a1e67343a1d173e57535c2106b6ef882a7a4e9bd37b8589311db"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/probe.wgsl",
+      "bytes": 292297,
+      "sha256": "e106d4c1bceab8181a300ebd3c7f585eadf519326820f7d24b2fe18cc2e03a47"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/samples.txt",
+      "bytes": 7746,
+      "sha256": "c07f765354250140f4e8643f02e28eef49de0aea527b6ad3eb2a148b63f15254"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/scene-slot-1.bin",
+      "bytes": 768,
+      "sha256": "30763461d716e8e87cde3ce234a411d43ae5cec47c090672ce51e8cd379c6fb8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Compact4/uniform/scene-slot-2.bin",
+      "bytes": 266384,
+      "sha256": "b9283f29417fde872cce8e719a0fa646dadfcf55461a4934c15180b67a2256a4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/probe-output.bin",
+      "bytes": 768,
+      "sha256": "cb11b6fc10d01d66cacbfc24eff4d9fa6510d3a8a7cf2fbb15bf5b8039da0f0f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/samples.txt",
+      "bytes": 2371,
+      "sha256": "f98ab91ea7ac7313cab291b6f45152caf2b1e24b493529d06d10c53d3883f681"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "83a936699d9a262e5367d5920aea1daebb50c95561fe3cad18bdadef940e5da2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/black/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/probe-output.bin",
+      "bytes": 768,
+      "sha256": "bd55ef557c4c9188771c1f67c29c49cd6944abc746279d2905e9f1b57306619f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/samples.txt",
+      "bytes": 2485,
+      "sha256": "afb5c1ce7adcdbd605fdae8c4fe0066d87c2aaca997e85c0d9f538027c333197"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "1cd941cd9be66544cc29c0c3d9c2786bbb44fc50569fe5cbd4b75d817dedefe9"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-first/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/probe-output.bin",
+      "bytes": 768,
+      "sha256": "bb8214be598525f2d9ee4618f2bb6336d27f7fcdb0b4336bc1cbaae9df2ccd3f"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/samples.txt",
+      "bytes": 2471,
+      "sha256": "009c2307aa90ac76ae71b0c9b6759b3420d7264fdbfa3bfbc68a1be4b3d907aa"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-5.bin",
+      "bytes": 32,
+      "sha256": "ca9e35f0329061df665b0807e183dcdc6430a2ea5f889101e289c30c2d3beac4"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/bright-last/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/physical-143/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "9b8640ca64abc1ed4a6ed3d10d25f2112a40f09da4a0cb26d7b1623d0dae6444"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/physical-143/metrics.txt",
+      "bytes": 204,
+      "sha256": "6386ea6e76e720ea5a63c0c94d99c22e24057f930328e5f9baba781fbbd783de"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/physical-83991/image-raw.bin",
+      "bytes": 20480,
+      "sha256": "0bfa90d65a02ac1c16aa1a66605fc38cb1d2bbabd811a7c26a5a3b9e163e1fcc"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/physical-83991/metrics.txt",
+      "bytes": 203,
+      "sha256": "f7da55ff33d76f1d9874a3f7443c8e8af11e41a381b3a24b4097a28b013b38f6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/probe-output.bin",
+      "bytes": 2359200,
+      "sha256": "eef25b5e6463cb9555056d1a2f2ce837e5d5352bf0f54705c9e0da2f7fd6f847"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/samples.txt",
+      "bytes": 7488325,
+      "sha256": "59f1e2cf4f19ebcf58841c00f613abae25207798369ee28e1e808df7f8a5c619"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-5.bin",
+      "bytes": 131072,
+      "sha256": "651ba381ecf8373cc46bb181491f2f8730453009e1b6598e2b8c0561f288691e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/poles/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/probe-output.bin",
+      "bytes": 2496,
+      "sha256": "7f735da424f9a1e67343a1d173e57535c2106b6ef882a7a4e9bd37b8589311db"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/probe.wgsl",
+      "bytes": 290002,
+      "sha256": "7fcde23163edbe5787b24c14593567f2de7d3fa2336f9dba7b42ef9a791ca3da"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/samples.txt",
+      "bytes": 7746,
+      "sha256": "c07f765354250140f4e8643f02e28eef49de0aea527b6ad3eb2a148b63f15254"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-0.bin",
+      "bytes": 576,
+      "sha256": "877567c6e41212aeb643c9959aa820e1a4704e1c6d54e0131b9ade26d5f2c156"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-1.bin",
+      "bytes": 96,
+      "sha256": "c179c7b732292b1fd094df4aeb459348e2bf1bb8d2aed47da59116af7d6101d6"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-2.bin",
+      "bytes": 160,
+      "sha256": "98da05e436c09f0bb8dc19435c2717ea27a606cf464f2b63423e0c6639207731"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-3.bin",
+      "bytes": 512,
+      "sha256": "6899746eaa300fdf3538048098303201b003c9d5e4b04943f020182a0f8b6799"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-4.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-5.bin",
+      "bytes": 128,
+      "sha256": "14912bec0a099fbee3ed3aedeb2750d2fd04f6c1c85336db4133d3e2cd40b56b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/Extended8/uniform/scene-slot-6.bin",
+      "bytes": 266256,
+      "sha256": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-pathtrace-four-fixes-2026-10-20/s2-after-output/failures.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

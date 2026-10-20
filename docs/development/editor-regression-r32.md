@@ -16,7 +16,8 @@
 | R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 专项及实际运行通过，独立提交 |
 | R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 专项及实际运行通过，独立提交 |
 | R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；完整 Editor 门 | 原32全部通过，完整门另发现1项UI回显Busy，交R6 |
-| R6 | 0（新增1） | UI已完成读取在最终游标资格化时遇到恢复IO Busy；完整门收口 | 排查中 |
+| R6 | 0（新增1） | UI已完成读取在最终游标资格化时遇到恢复IO Busy | 11项专项、wasm及实际新包通过，独立提交；调用方另见R7 |
+| R7 | 0（原R5的1项再次失败） | 冷Scene导航的Blueprint读取在末次资格化耗尽有界重试；最终完整门 | 只读排查中 |
 
 每阶段独立测试、实际运行验证、文档与提交。新增失败按当前证据处理，不要求最终数量机械
 等于历史 32。构建使用锁定工具链/依赖；本机生成物全部在上述 Codex 目录，源码保持仓库位置。
@@ -143,6 +144,12 @@ CGSSessionScreenIsLocked=true，没有绕锁或伪造视觉通过。301份证据
 Rust/Cargo/toolchain输入零漂移，原签App/CLI/helper/SDK/Bridge字节保持，四项严格签名检查
 通过。退出后旧实例不可达，但端点json/sock仍在，未声称删除或重建产品artifact。
 
+用户随后要求解锁后补做画面检查，追加只读补证于`r32/r5/visual-supplement/`，不覆盖旧
+301份原件。原App同0c90、新Popen64510以只读方式重开Saved PR3，仅View Activate/Fit和
+完整query；作者/Saved语义保持，正常退出原wait0。原PID窗口2065截图实际成功，主代理已
+独立查看：Controls.eui、root/button/label层级、只读属性和Revision3已保存可见；画布顶部
+夹具有裁切，不能据此声称R5 SAVED UI文本完整可读。67份追加证据与旧索引分别保存。
+
 首次完整门 `r32/r5/full-serial/`：1520通过/1失败/42忽略，1310.40秒，原32名称逐一
 核对全部通过，新thumbnail边界用例也实际执行。额外失败为
 `ui::ui_behavior_tests::contract_tests::t07_getter_then_actual_vm_fault_keeps_output_and_cleans_temporary_host`，
@@ -158,6 +165,52 @@ Rust/Cargo/toolchain输入零漂移，原签App/CLI/helper/SDK/Bridge字节保�
 
 保留R5完整失败门和exact重现，先锁定返回Busy的原结果来源。不得把所有后台Busy笼统视作
 成功，不重放作者Command，不用放大超时或重读全文来掩盖末次身份资格化的竞争。
+
+确定性Port先真实读取/解码UI并保存，随后仅令原Loaded的末次author_cursor返回一次Busy。
+旧实现0通过/1失败（0.62秒）：pending已清、候选丢失且返回错误；原件在
+`r32/r6/red-qualification/`。加测试诊断后的旧生产binary，T07四次新fixture都通过且无
+UI错误stage tag（`red-t07/`）；不能把这个结果宣称为已抓到原T07失败的确切事件标签，
+也不抹去R5两次失败。确定性UI缺陷与调度敏感的完整门输入分开保存。
+
+生产修复仅`project_controller/ui_author.rs`：保留原Session、binding、UiRequestKey和
+同一Arc候选，沿原start_ui_refresh完成有界只读资格化。最多8次实际proof，包含首次；
+真实原task、来源IO、Save与退避未就绪不扣次数。每次核Published身份、实际资产view授权、
+原author cursor；非Busy终态不回退、不安装旧候选，来源/key变化退休原请求。成功仍沿原
+选择与保存交接尾部；终态只退休同key/source/binding的publication_read，原Save事实与
+作者历史不变。详见[UI读取租约](../../app/cell_editor/docs/ui-read-leases.md)。
+
+首轮专项7通过/1失败的原件保留在`green-qualification/`：退休测试把Recovery/activation
+合法raw cursor读取计入资格化次数。后续在实际proof调用点做仅cfg(test)的窄stage计量，
+不减固定常数、不修改生产门。独立审阅补充真实authorize_asset_views与保存终态清理；
+`qualified-02/`正式固定helper门11通过/0失败/0忽略（6.69秒），涵盖同Arc恢复、真实
+Native pending task、8次耗尽不续期、fresh授权Busy/Denied/Unsupported、来源和游标/PR冲突、
+保存交接与零正文重读/Command/Save。专项通过不替代实际新包及完整Editor门。
+
+受影响调用方同一binary双线程复测71通过/1失败/1忽略（90.74秒，`ui-callers/`），UI行为
+与资格化相关组通过；冷Scene导航再次在Blueprint末次资格化失败，保留完整错误和
+source_probe_pending/Recovery观察，交R7继续处理。该组不是全绿，不能重写成72通过。
+默认feature的wasm32 lib检查通过（9.15秒），现有warning未顺带修订。
+
+实际重新构建/签名新App，Main `f8e47242…5734`（不是旧0c90），helper签后固定d6ed、
+bundle `dev.cell.editor.r32.r6.qa`；2553份Rust/Cargo/toolchain输入构建及QA窗口内均零漂移。
+`r32/r6/native-product/`原first Popen65017确认三次唯一UI文本Command，cursor/undo每次
+仅增1，Logic/Layout正式View metadata与完整作者内容逐轮核实，明确Save至完整PR3；
+正常退出wait0并完整Saved冷读同义。新66430重开，零作者Command/Save，同Saved内容、
+再次View检查及原wait0。793份证据经主代理逐SHA复核，新App/helper与原CLI安装树保持，
+严格签名通过。精确末次Busy未在真实产品注入，确定性Port证明单列。
+
+视觉原件分臂：first窗口2102两张旧图仍Logic/未保存，正式状态已Layout/published；仅正常
+OS activate后，同窗口新图显示Layout和自动化保存，完整作者/status未变，无重复Command/
+Save。主代理已查看上述新图及reopen窗口2171，Layout层级可见，夹具顶部裁切，不能称
+修改文字完整像素可读。Host源码已有view_changed→request_redraw链；原事件日志不足，
+不把旧图原因写成已证Occluded/失焦或R7缺陷。前台PID辅助探针因QA缺少ctypes失败也保留。
+
+## R7：Blueprint末次资格化与最终门
+
+原32中的冷Scene导航在R5完整门及双线程33项专项都通过，但R6受影响调用方双线程再次
+失败。当前错误保留于`r32/r6/ui-callers/stderr.log`，pending已清且source_probe_pending
+存在，不能用仅扩大测试Busy容忍或删除该测试处理。先只读锁定Blueprint的原读取/末次
+proof与初始加3次frontier，R6运行验收期间保持源码冻结。
 
 ## 最终门
 

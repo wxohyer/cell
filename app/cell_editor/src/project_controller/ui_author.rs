@@ -20,6 +20,10 @@ mod clipboard_tests;
 #[path = "ui_publication_handoff_tests.rs"]
 mod publication_handoff_tests;
 
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "ui_snapshot_qualification_tests.rs"]
+mod snapshot_qualification_tests;
+
 #[derive(Clone, Debug)]
 pub struct UiAuthorSnapshot {
     pub project: ProjectId,
@@ -57,6 +61,7 @@ pub(super) struct UiControllerState {
     layout_projection_active: bool,
     layout_projection_deferred: bool,
     pending: Option<UiRequestKey>,
+    snapshot_qualification: Option<UiSnapshotQualification>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
     #[cfg(feature = "memory-authoring-test")]
@@ -86,6 +91,16 @@ pub(super) struct UiRequestKey {
     asset: AssetId,
     generation: u64,
 }
+/// Already decoded display candidate, never a second author/revision authority.
+struct UiSnapshotQualification {
+    key: UiRequestKey,
+    snapshot: Arc<UiAuthorSnapshot>,
+    session: ProjectSessionHandle,
+    binding_generation: u64,
+    attempts: u8,
+    due: web_time::Instant,
+}
+const MAX_UI_SNAPSHOT_QUALIFICATION_ATTEMPTS: u8 = 8;
 #[cfg(feature = "memory-authoring-test")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UiDeferredProjection {
@@ -1915,6 +1930,7 @@ impl ProjectController {
         // and their late definite outcomes must still be consumed normally.
     }
     pub(super) fn invalidate_ui_snapshot(&mut self) {
+        self.clear_ui_snapshot_qualification();
         #[cfg(feature = "memory-authoring-test")]
         {
             self.ui_author.publication_read = None;
@@ -1952,7 +1968,126 @@ impl ProjectController {
         self.start_ui_refresh()
             .unwrap_or_else(|| outcome(self.ui_status()))
     }
+    fn clear_ui_snapshot_qualification(&mut self) {
+        if let Some(retained) = self.ui_author.snapshot_qualification.take()
+            && self.ui_author.pending == Some(retained.key)
+        {
+            self.ui_author.pending = None;
+        }
+    }
+
+    fn retire_ui_qualification_publication(
+        &mut self,
+        key: UiRequestKey,
+        session: &ProjectSessionHandle,
+        binding_generation: u64,
+    ) {
+        #[cfg(feature = "memory-authoring-test")]
+        if self
+            .ui_author
+            .publication_read
+            .as_ref()
+            .is_some_and(|read| {
+                read.key == key
+                    && read.binding_generation == binding_generation
+                    && ProjectSessionHandle::ptr_eq(&read.session, session)
+            })
+        {
+            self.ui_author.publication_read = None;
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let _ = (key, session, binding_generation);
+    }
+
+    fn fail_ui_snapshot_qualification(
+        &mut self,
+        key: UiRequestKey,
+        session: &ProjectSessionHandle,
+        error: ProjectSessionPortError,
+    ) -> ProjectControllerOutcome {
+        self.retire_ui_qualification_publication(key, session, self.session_binding_generation);
+        self.clear_ui_snapshot_qualification();
+        self.ui_author.refresh_requested = false;
+        self.ui_author.error = Some(error.to_string());
+        scene_port_outcome(error)
+    }
+
+    fn defer_ui_snapshot_qualification(
+        &mut self,
+        key: UiRequestKey,
+        session: ProjectSessionHandle,
+        snapshot: Arc<UiAuthorSnapshot>,
+        attempts: u8,
+        error: Option<ProjectSessionPortError>,
+    ) -> ProjectControllerOutcome {
+        if attempts >= MAX_UI_SNAPSHOT_QUALIFICATION_ATTEMPTS {
+            let error = error.expect("only an actual Busy probe consumes an attempt");
+            return self.fail_ui_snapshot_qualification(key, &session, error);
+        }
+        self.ui_author.snapshot_qualification = Some(UiSnapshotQualification {
+            key,
+            snapshot,
+            session,
+            binding_generation: self.session_binding_generation,
+            attempts,
+            due: web_time::Instant::now()
+                + std::time::Duration::from_millis(10_u64 << attempts.min(3)),
+        });
+        self.ui_author.pending = Some(key);
+        self.ui_author.refresh_requested = true;
+        self.ui_author.error = Some("UI 快照等待原来源资格校验…".into());
+        outcome("UI 快照等待原来源资格校验…")
+    }
+
+    fn poll_ui_snapshot_qualification(&mut self) -> Option<ProjectControllerOutcome> {
+        let retained = self.ui_author.snapshot_qualification.as_ref()?;
+        if self.ui_request_key() != Some(retained.key)
+            || retained.binding_generation != self.session_binding_generation
+            || self
+                .session
+                .as_ref()
+                .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &retained.session))
+        {
+            // Only retire the request flags owned by this exact old key. A
+            // newer document generation may already own a different request.
+            let owns_request = self.ui_author.pending == Some(retained.key)
+                && self.ui_request_key() == Some(retained.key);
+            let (key, session, binding_generation) = (
+                retained.key,
+                retained.session.clone(),
+                retained.binding_generation,
+            );
+            self.retire_ui_qualification_publication(key, &session, binding_generation);
+            self.clear_ui_snapshot_qualification();
+            if owns_request {
+                self.ui_author.refresh_requested = false;
+                self.ui_author.error = Some("UI 快照来源已退休，请重新打开或刷新".into());
+            }
+            return Some(outcome("已忽略退役来源的 UI 资格校验候选"));
+        }
+        // Drain the actual original read/publication first. Waiting or rendering
+        // frames never spends an attempt at a still-busy source qualification.
+        if self.tasks.is_pending()
+            || self.session_save_pending()
+            || self.background_read_in_flight()
+            || web_time::Instant::now() < retained.due
+        {
+            return None;
+        }
+        let key = retained.key;
+        let session = retained.session.clone();
+        let snapshot = retained.snapshot.clone();
+        Some(self.apply_ui_event(UiTaskEvent::Loaded {
+            key,
+            session,
+            result: Ok(snapshot),
+        }))
+    }
+
     pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.ui_author.snapshot_qualification.is_some() {
+            return self.poll_ui_snapshot_qualification();
+        }
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
             return Some(scene_port_outcome(error));
@@ -2150,14 +2285,73 @@ impl ProjectController {
                 }
                 match result {
                     Ok(s) => {
-                        let current =
-                            match self.session.as_ref().unwrap().current_explorer_snapshot() {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    self.ui_author.error = Some(e.to_string());
-                                    return scene_port_outcome(e);
+                        let previous_attempts = self
+                            .ui_author
+                            .snapshot_qualification
+                            .as_ref()
+                            .filter(|retained| {
+                                retained.key == key
+                                    && retained.binding_generation
+                                        == self.session_binding_generation
+                                    && ProjectSessionHandle::ptr_eq(&retained.session, &session)
+                                    && Arc::ptr_eq(&retained.snapshot, &s)
+                            })
+                            .map_or(0, |retained| retained.attempts);
+                        self.ui_author.refresh_requested = false;
+                        if self.tasks.is_pending()
+                            || self.background_read_in_flight()
+                            || self.session_save_pending()
+                        {
+                            #[cfg(test)]
+                            eprintln!(
+                                "R6_UI_LOADED_QUALIFICATION stage=await_original_io attempts={previous_attempts} key={key:?}"
+                            );
+                            return self.defer_ui_snapshot_qualification(
+                                key,
+                                session,
+                                s,
+                                previous_attempts,
+                                None,
+                            );
+                        }
+                        let attempts = previous_attempts + 1;
+                        #[cfg(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        ))]
+                        let snapshot_proof = snapshot_qualification_tests::at_proof(
+                            snapshot_qualification_tests::ProofStage::Snapshot,
+                            || session.current_explorer_snapshot(),
+                        );
+                        #[cfg(not(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        )))]
+                        let snapshot_proof = session.current_explorer_snapshot();
+                        let current = match snapshot_proof {
+                            Ok(v) => v,
+                            Err(e) => {
+                                #[cfg(test)]
+                                eprintln!(
+                                    "R6_UI_LOADED_QUALIFICATION stage=snapshot code={:?} key={key:?} binding={} pending={:?}",
+                                    e.code(),
+                                    self.session_binding_generation,
+                                    self.ui_author.pending
+                                );
+                                if e.code() == ProjectSessionErrorCode::Busy {
+                                    return self.defer_ui_snapshot_qualification(
+                                        key,
+                                        session,
+                                        s,
+                                        attempts,
+                                        Some(e),
+                                    );
                                 }
-                            };
+                                return self.fail_ui_snapshot_qualification(key, &session, e);
+                            }
+                        };
                         if s.project != key.project
                             || s.asset != key.asset
                             || current.project_id != key.project
@@ -2166,20 +2360,89 @@ impl ProjectController {
                             self.invalidate_ui_snapshot();
                             return outcome("UI 版本已变化，正在重新读取…");
                         }
+                        // Recheck the actual asset permission on this exact original
+                        // source/PR before closing its author cursor. A catalog or
+                        // a previously decoded body is never a fresh view grant.
+                        #[cfg(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        ))]
+                        let authorization = snapshot_qualification_tests::at_proof(
+                            snapshot_qualification_tests::ProofStage::AssetView,
+                            || {
+                                session.authorize_asset_views(
+                                    s.project,
+                                    &[s.asset],
+                                    s.project_revision,
+                                )
+                            },
+                        );
+                        #[cfg(not(all(
+                            test,
+                            feature = "memory-authoring-test",
+                            not(target_arch = "wasm32")
+                        )))]
+                        let authorization = session.authorize_asset_views(
+                            s.project,
+                            &[s.asset],
+                            s.project_revision,
+                        );
+                        if let Err(error) = authorization {
+                            #[cfg(test)]
+                            eprintln!(
+                                "R6_UI_LOADED_QUALIFICATION stage=asset_view code={:?} key={key:?}",
+                                error.code()
+                            );
+                            if error.code() == ProjectSessionErrorCode::Busy {
+                                return self.defer_ui_snapshot_qualification(
+                                    key,
+                                    session,
+                                    s,
+                                    attempts,
+                                    Some(error),
+                                );
+                            }
+                            return self.fail_ui_snapshot_qualification(key, &session, error);
+                        }
                         #[cfg(feature = "memory-authoring-test")]
                         if let Some(cursor) = s.edit_cursor {
-                            match session.author_cursor() {
+                            #[cfg(all(test, not(target_arch = "wasm32")))]
+                            let cursor_proof = snapshot_qualification_tests::at_proof(
+                                snapshot_qualification_tests::ProofStage::Cursor,
+                                || session.author_cursor(),
+                            );
+                            #[cfg(not(all(test, not(target_arch = "wasm32"))))]
+                            let cursor_proof = session.author_cursor();
+                            match cursor_proof {
                                 Ok(Some(current)) if current == cursor => {}
                                 Ok(_) => {
                                     self.invalidate_ui_snapshot();
                                     return outcome("UI 作者游标已变化，正在重新读取…");
                                 }
                                 Err(error) => {
-                                    self.ui_author.error = Some(error.to_string());
-                                    return scene_port_outcome(error);
+                                    #[cfg(test)]
+                                    eprintln!(
+                                        "R6_UI_LOADED_QUALIFICATION stage=cursor code={:?} key={key:?} binding={} pending={:?}",
+                                        error.code(),
+                                        self.session_binding_generation,
+                                        self.ui_author.pending
+                                    );
+                                    if error.code() == ProjectSessionErrorCode::Busy {
+                                        return self.defer_ui_snapshot_qualification(
+                                            key,
+                                            session,
+                                            s,
+                                            attempts,
+                                            Some(error),
+                                        );
+                                    }
+                                    return self
+                                        .fail_ui_snapshot_qualification(key, &session, error);
                                 }
                             }
                         }
+                        self.clear_ui_snapshot_qualification();
                         if self.ui_author.selected.is_some_and(|id| {
                             !s.document
                                 .as_ref()
@@ -2236,6 +2499,8 @@ impl ProjectController {
                         outcome(self.ui_status())
                     }
                     Err(e) => {
+                        self.clear_ui_snapshot_qualification();
+                        self.ui_author.refresh_requested = false;
                         #[cfg(feature = "memory-authoring-test")]
                         if publication.is_some() {
                             self.ui_author.publication_read = None;

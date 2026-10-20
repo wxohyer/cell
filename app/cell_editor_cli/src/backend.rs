@@ -102,7 +102,15 @@ impl TryFrom<Request> for CheckedRequest {
                     | Request::ResourcePackageCancel { .. }
                     | Request::ResourcePackageExport { .. }
             ) || (cfg!(feature = "runtime")
-                && matches!(inner.as_ref(), Request::HeadlessGraphTrial { .. })) =>
+                && matches!(
+                    inner.as_ref(),
+                    Request::Runtime {
+                        intent: automation::RuntimeIntent::Start { .. }
+                            | automation::RuntimeIntent::TestUi { .. }
+                    }
+                ))
+                || (cfg!(feature = "runtime")
+                    && matches!(inner.as_ref(), Request::HeadlessGraphTrial { .. })) =>
             {
                 Ok(Self(request))
             }

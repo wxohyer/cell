@@ -116,6 +116,46 @@ unknown 不表示未修改；原 prepare 回执仍保留。取消不调用 Undo�
 不 ACK、不重试写请求。读取原结果后可显式 `operation ack`；ACK 不取消候选，cancel
 也不释放原 receipt。迟到结果与未知写结果仍按原 operation/session 恢复流程处理。
 
+## Agent 顺序工作流与对账（A3）
+
+`agent workflow validate` / `explain` 离线检查形状、类型、预算与前向结果引用，禁止指定
+Host；它们不宣称未来领域命令已经验证。`run` 连接明确 GUI/Headless，复用原 batch v1 的
+顺序执行器；`recover` 仅观察原 operation，不执行任何作者或 Run 控制。
+
+输入包含 `expected_context`（原完整 context，必须有 author_cursor）、`reviewed_prepared`
+（已独立审阅完整 Diff 的原 UUID handle 数组）、`batch`（原 `cell.automation_cli_batch` v1）
+和可选 `budget`。batch 的 step/request/bind 和 RFC6901 指针沿原合同，绑定只取先前 step
+原 `value`，不得覆盖 literal/null。workflow 不允许内部 prepare→自动 apply 跳过审阅；
+apply 的 prepared 必须是明确列出的 literal。原 batch 命令的行为保持兼容。
+
+标准流程在外部 plan/review 后，显式依次声明 checked apply、checked save_all、
+session_status、checked runtime Start/TestUi、原 exact Run Observe/Stop。编辑/保存的完整
+回执给出 `value.continuation_context` 供后续绑定；Save 的 expected_revision 来自该上下文。
+中途读到不同 PR/cursor/Session 或 Checked 来源已失效就停止，不取 latest 继续。
+已确认作者修改和发布始终是不同事实；Start 仍用 confirmed author，不能称为 Saved Run。
+
+原 Host 现可选接受 Checked Start/TestUi，并贯穿原 preflight 使用相同 SourceLease；需能力
+`optional_checked_runtime` 明确声明。旧裸 Runtime 和 named run 输入继续兼容。Stop 等原
+Run 控制不包作者 Checked，后续作者修改不会凭空剥夺原 Run 的停止能力。
+
+run/recover 返回既有紧凑 CLI envelope 内的 `workflow` 聚合，不套单次作者 effect。每步保留
+完整原 value、operation、原 Agent completion/effect/delivery/durability，以及独立 workflow
+退出码和 admission。已知生效但正文省略、摘要或无法证明后态都会停后续，但不丢已知效果。
+`not_dispatched` 明确列未调用原 transport 的步骤；dispatched 不证明 Host 已接受。
+不默认 Save、ACK、Undo、授权或停止 Run；只有输入中明确列出的动作才执行。
+
+最多 64 步、256 绑定，单请求 4 MiB、完整原回执按原 16 MiB 上限预留；总结果预算
+17–64 MiB（默认 64）。调度时间预算 1–300000 ms（默认 120000），只限制后续 dispatch，
+不强行中止已发送请求；每个在途请求继续受原传输/等待合同约束。结果容量不足时先停，
+保留已取得的完整前缀。运行的具体输出断言属于 A4；流程完成不代表像素/声音通过。
+
+recover 输入只接受 `operations`（1–64 个原 UUID），在 64 MiB 原结果预算内逐个观察，
+始终返回 7 / reconciliation_required、`continuation_allowed:false`。客户端 checkpoint、
+step→operation 映射、hash 或 not_started 标记不能证明下一步在崩溃前未发送。跨进程缺少
+Host 受信进度时不自动续写；需明确对账/正式 Session recovery 后重新审阅，而不是重发旧写。
+在同一进程内，原执行器等待同一个 Pending operation 成功后才继续尚未 dispatch 的步骤。
+完整输入提示见离线 `agent contract` 的 `workflow_inputs`。
+
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。

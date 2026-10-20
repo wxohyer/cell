@@ -22,8 +22,17 @@ fn main() -> std::process::ExitCode {
         Ok(args) => {
             agent_output = args.agent || args.command.is_agent();
             agent_intent = output::agent_intent(&args.command);
-            let json_output = args.json;
-            let compact_output = args.command == args::Command::Batch;
+            let json_output = args.json
+                || matches!(
+                    args.command,
+                    args::Command::AgentWorkflowRun | args::Command::AgentWorkflowRecover
+                );
+            let compact_output = matches!(
+                args.command,
+                args::Command::Batch
+                    | args::Command::AgentWorkflowRun
+                    | args::Command::AgentWorkflowRecover
+            );
             let outcome = if matches!(
                 args.command,
                 args::Command::RecipeInspect | args::Command::RecipeRender

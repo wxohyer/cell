@@ -523,6 +523,20 @@ impl FontManager {
         ids
     }
 
+    /// Checks actual cmap coverage without preparing outlines or accepting replacement glyphs.
+    pub(crate) fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
+        let mut remaining: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        for id in self.resolve_chain(request) {
+            let Some(data) = self.database.data(id) else { continue };
+            if let Ok(covered) = data.covered(&remaining) {
+                remaining = remaining.into_iter().zip(covered)
+                    .filter_map(|(c, present)| (!present).then_some(c)).collect();
+                if remaining.is_empty() { return true; }
+            }
+        }
+        remaining.is_empty()
+    }
+
     pub(crate) fn chain_with_primary(&self, primary: FontId) -> Vec<FontId> {
         let mut result = vec![primary];
         result.extend(self.resolve_chain(&FontRequest::default()));

@@ -33,6 +33,9 @@ pub mod declarative;
 pub mod export;
 /// 字体资源与字形缓存。
 pub mod font;
+/// Bounded LaTeX mathematics for native UI display.
+pub mod formula;
+pub use formula::{FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle};
 /// 框架元素（边距、阴影）与视觉容器。
 pub mod frame;
 pub mod icon_resources;

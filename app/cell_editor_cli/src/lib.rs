@@ -43,6 +43,7 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
         require_runtime_target(&args, args.command == Command::HeadlessGraphTrial)?;
     }
     match args.command {
+        Command::AgentContract => return Ok(cell_editor::automation::agent_protocol::contract()),
         Command::Help => return Ok(json!({"help": args::HELP})),
         Command::Version => return Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         Command::Instances => {

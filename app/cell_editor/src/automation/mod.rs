@@ -1,5 +1,6 @@
 //! Local automation is a transport into the running Host's sole project session.
 //! GUI composition calls `pump` at a safe point; socket threads never operate on Widgets.
+pub mod agent_protocol;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub(crate) mod authorization;
 pub mod breakpoint_protocol;

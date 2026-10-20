@@ -41,6 +41,7 @@ Commands:
   package import cancel [HANDLE] Cancel an original unconsumed package plan
   package export             Export resource exchange; requires --output ABS.cellpack
   capabilities               Discover the selected Host's capabilities
+  agent contract             Offline Agent result contract (no Host or project)
   validate                   Validate the saved main closure for a fixed profile
   publish                    Build/deliver saved main; requires --output ABS_PATH
   asset list                 Query authorized assets (JSON input)
@@ -73,6 +74,7 @@ Commands:
 
 Options (separate option and value with a space):
   --json                     Structured output; logs remain on stderr
+  --agent                    Versioned Agent reply; retains original result/exit code
   --instance ID              Select an exact GUI Editor startup ID
   --session ID               Select an exact live headless session startup ID
   --write                    Required explicit access for session serve
@@ -205,6 +207,7 @@ with a pending receipt returns the undetermined-result exit code (7).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CliArgs {
     pub json: bool,
+    pub agent: bool,
     pub instance: Option<String>,
     pub session: Option<String>,
     pub project: Option<PathBuf>,
@@ -248,6 +251,7 @@ pub enum InputSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
     Help,
+    AgentContract,
     Version,
     Instances,
     SessionList,
@@ -438,6 +442,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut write = false;
     let mut project = None;
     let mut source = None;
+    let mut agent = false;
     let mut input = None;
     let mut timeout_ms = None;
     let mut no_wait = false;
@@ -458,6 +463,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--json") => set_flag(&mut json, "--json")?,
+            Some("--agent") => set_flag(&mut agent, "--agent")?,
             Some("--instance") => {
                 if instance.is_some() {
                     return Err(ParseError::invalid("--instance may be specified only once"));
@@ -868,8 +874,26 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         ));
     }
 
+    if agent
+        && (matches!(
+            command,
+            Command::Batch | Command::SessionServe | Command::RecipeInspect | Command::RecipeRender
+        ) || (command == Command::ProjectOpen && project.is_some()))
+    {
+        return Err(ParseError::unavailable(
+            "--agent is a single-reply profile; batch, serving and Recipe retain their original result contracts",
+        ));
+    }
+    if command == Command::AgentContract
+        && (instance.is_some() || session.is_some() || project.is_some())
+    {
+        return Err(ParseError::invalid(
+            "agent contract is offline and accepts no target selector",
+        ));
+    }
     Ok(CliArgs {
         json,
+        agent,
         instance,
         session,
         project,
@@ -925,6 +949,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
     let command = match words.as_slice() {
         [] | ["help"] => Command::Help,
         ["version"] => Command::Version,
+        ["agent", "contract"] => Command::AgentContract,
         ["instances"] => Command::Instances,
         ["session", "list"] => Command::SessionList,
         ["session", "serve"] => Command::SessionServe,

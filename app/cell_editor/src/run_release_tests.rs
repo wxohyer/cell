@@ -502,6 +502,34 @@ impl ProjectSessionQueryPort for Port {
             .borrow()
             .resource_package_companions(&self.principal, assets, revision)
     }
+    fn capture_resource_package_source(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<ProjectEditCursor>,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ResourcePackageSourceHead> {
+        Box::pin(async move {
+            let authority = self.authority.checkout();
+            authority
+                .capture_resource_package_source(
+                    &self.principal,
+                    project,
+                    revision,
+                    cursor,
+                    &context,
+                )
+                .await
+        })
+    }
+    fn verify_resource_package_source(
+        &self,
+        source: &ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.authority
+            .borrow()
+            .verify_resource_package_source(&self.principal, source)
+    }
     fn query_entrypoint(
         &self,
         request: ProjectEntrypointQuery,

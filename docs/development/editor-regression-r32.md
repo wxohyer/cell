@@ -13,7 +13,7 @@
 | --- | ---: | --- | --- |
 | R1 | 10 | Native helper 构建、签后固定、真实测试二进制布局与外部函数执行；缺失/篡改负例继续拒绝 | 专项及实际运行通过，独立提交 |
 | R2 | 9 | 会话恢复 epoch 与能力激活探针分清；保持有界 Busy/Pending/错误门；项目路径错误与正式分类一致 | 专项及实际运行通过，独立提交 |
-| R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 待实施 |
+| R3 | 2 | Saved 发布测试 Port 委托真实来源捕获/复核；冷开与精确 Saved 资源证明 | 专项及实际运行通过，独立提交 |
 | R4 | 3 | 材质与 UI 资源权限新鲜性；合法 Busy 恢复、不复用旧资格、不吞终态错误 | 待实施 |
 | R5 | 8 | 剩余后台任务/缩略图/Scene 等待和同窗口同步预算；最后完整 Editor 门 | 待实施 |
 
@@ -70,6 +70,26 @@ Print属性事务(cursor0→1，未保存PR2)→明确Save完整PR3→原59373wa
 输入得到InvalidLocator/exit2及原command ID，零目标文件/零端点/无新Session。未注入或
 宣称观察了生产Busy，故障顺序由上述真实Port自动回归分开证明。源码/产物身份与三流见
 `r2/native-product/`，不称窗口视觉或声音验收。
+
+## R3：Saved 发布来源 Port
+
+基线 `07fd7956`。原不可变测试二进制重现发布族11通过/2失败/4忽略，两失败都是测试Port
+落入capture_resource_package_source默认Unsupported。只为run_release_tests::Port增加原
+capture/verify两个方法，委托同一真实authority与同一principal；没有伪造SourceHead、返回空
+成功、修改生产出版校验或物化author正文。
+
+正确pin的新发布族13通过/0失败/4忽略，包含精确Saved资源、缺main/旧PR/取消、编译冻结字节
+篡改以及Saved读取中实际接受metadata导致的来源失效。原author_reads/commands零计数断言
+继续通过。4个要求真实typed包环境的ignored未自动运行，不能记作通过。
+
+实际产品 `r32/r3/native-product/`：CurrentSaved原PR2包、已接受但未保存Print修改后的
+Checked validate/publish_saved包、另一CurrentSaved包，三者完整bytes/hash相等且Source/
+content ID仍PR2。发布不save/undo/discard，前后完整author/context/status/项目非租约文件
+不变；Saved冷读完整旧图保持。独立既有C5a Cell artifact明确记录来源，真实--verify和
+headless ticks2均成功，输出旧C6_LOGIC_STARTED而无未保存marker；没有扫描包文本冒充
+正式解码。随后才明确Save一次到PR3/close，并新Host重开已接受文本，原Popen返回0。
+本阶段复用产品artifact、无生产代码改动；不称新窗口、像素或音频验收。原包、源输入SHA
+与完整三流、delivery、publication纯度证明均在上述目录。
 
 ## 最终门
 

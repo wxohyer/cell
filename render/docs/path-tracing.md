@@ -835,5 +835,10 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 有限光源的可见性端点、精确primitive排除和有限线段参数判据见
 [宽角阴影端点修复](../../docs/development/path-tracing-shadow-endpoint-2026-10-18.md)。
 
+普通解析矩形查询以q三重积解真实ray和平行四边形，边与direction独立2幂归一，
+delta独立归一后以有界指数恢复参数；避免Gram相消和远距离灯的统一缩放下溢。
+面内边界保持包含，射线仍严格`0<t<maximum`，单面发光与双向遮挡不变；
+没有把NONE查询构造成FAR有限终点。q有限精度与实际回归范围以阶段证据为准。
+
 后续取消退役、HDR 采样支持、偏斜面积灯和窄聚光灯的修复进度见
 [四项审查缺陷修复](../../docs/development/path-tracing-four-fixes-2026-10-20.md)。

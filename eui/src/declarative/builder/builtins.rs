@@ -877,6 +877,53 @@ impl Builder<'_> {
         Ok(text)
     }
 
+    pub(super) fn build_math_formula(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::MathFormula, DeclarativeError> {
+        let source = element.attribute("text").unwrap_or(&element.text);
+        crate::formula::validate_formula_source(source, crate::formula::FormulaLimits::default())
+            .map_err(|error| build_error(element, format!("invalid formula: {error}")))?;
+        let mut formula = crate::MathFormula::new(source);
+        formula.set_math_style(match element.attribute("math-style").unwrap_or("display") {
+            "display" => crate::MathStyle::Display,
+            "text" => crate::MathStyle::Text,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("math-style must be display or text, got '{value}'"),
+                ));
+            }
+        });
+        if let Some(label) = element.attribute("semantics-label") {
+            if label.len() > crate::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "semantics-label exceeds {} bytes",
+                        crate::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES
+                    ),
+                ));
+            }
+            formula
+                .set_semantics_label(Some(label.to_owned()))
+                .map_err(|error| {
+                    build_error(element, format!("invalid semantics-label: {error}"))
+                })?;
+        }
+        if has_any_property(
+            element,
+            style,
+            &["color", "font-size", "font-family", "formula-align"],
+        ) {
+            let mut target = formula.style().clone();
+            styles::apply_math_formula_style(element, style, &mut target)?;
+            formula.set_declarative_style(target);
+        }
+        Ok(formula)
+    }
+
     pub(super) fn build_typography(
         &self,
         element: &UiElement,

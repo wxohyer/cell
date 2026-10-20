@@ -211,7 +211,7 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 56);
+    assert_eq!(descriptors.len(), 57);
     assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
     assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
     assert!(
@@ -229,6 +229,11 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
             .iter()
             .any(|property| property == "on-click")
     );
+    let formula = registry.descriptor("MathFormula").unwrap();
+    assert_eq!(formula.default_binding, Some(BindingProperty::Text));
+    assert_eq!(formula.binding_properties, vec![BindingProperty::Text]);
+    assert_eq!(formula.child_policy, WidgetChildPolicy::None);
+    assert!(formula.actions.is_empty());
     let typography = registry.descriptor("Typography").unwrap();
     assert_eq!(typography.default_binding, Some(BindingProperty::Text));
     assert!(

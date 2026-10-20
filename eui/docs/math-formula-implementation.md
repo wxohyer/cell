@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | F1 | 有界 LaTeX 解析、基线度量、数学布局 | 自动化门通过，独立阶段提交 |
 | F2 | MathFormula Widget、Slot、主题、错误和缓存 | 自动化门通过，最终视觉见 F4 |
-| F3 | 内置标签、Text 绑定、样式和纯作者校验 | 实施中，待验证 |
+| F3 | 内置标签、Text 绑定、样式和纯作者校验 | 自动化门通过，独立阶段提交 |
 | F4 | UI Editor、Showcase 二次函数案例和最终验收 | 实施中，待验证 |
 
 ## 生成物与验证口径
@@ -56,3 +56,16 @@
 - 原始日志：`logs/f2-f3-test.log`。
 
 接口示例及支持范围见 [组件文档](components.md#mathformula)。
+
+## F3：声明式与动态绑定
+
+内置 `MathFormula` 注册为 Slot leaf，源码复用 Text 绑定。静态 factory 通过共享 parser
+做无字体校验；绑定新值直接进入有效/错误状态，错误输入不会保留旧公式冒充新值。
+CSS/token、显式字段覆盖与主题切换复用正式样式适配器。
+
+- `cargo test --locked -p eui --test math_formula_declarative`：4 组通过。
+- 覆盖静态语法/字号/枚举/语义标签拒绝、XML实体、无字体作者校验、同值绑定、类型错误、
+  语法错误、超限清源和恢复、主题字段覆盖。
+- builtin 数量由56增为57；新增 descriptor 精确断言，旧标签能力保持。
+- `cargo fmt --all -- --check`、`python3 scripts/check_docs.py`、`git diff --check` 通过；
+  原始记录见 `logs/f2-f3-test.log`、`logs/fmt-check-final.log`、`logs/check-docs-final.log`。

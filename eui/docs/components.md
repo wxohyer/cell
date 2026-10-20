@@ -392,3 +392,15 @@ formula.set_style(style)?;
 
 MathStyle::Text 是紧凑数学样式，不表示已有行内富文本。公式内部不可编辑；
 UI Editor 的外部多行源码面板通过 Draft 和现有 Project Command 确认修改。
+
+声明式标签和单向文本绑定：
+
+```xml
+<MathFormula text="x=-\frac{b}{2a}" math-style="display" font-size="24"/>
+<MathFormula bind="lesson.formula" bind-property="text"/>
+```
+
+`math-style=text|display`、`semantics-label` 是属性；`color`、`font-size`、`font-family`
+和 `formula-align=start|center|end` 支持声明式样式。数学源码用已有 text 字段存储。
+静态非法源码会拒绝构建；运行绑定非法值显示错误，修正后恢复。
+XML中的小于号和与号应转义为 `&lt;`、`&amp;`；当前不接受CDATA作为源码传入方式。

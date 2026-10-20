@@ -1,0 +1,8 @@
+[build]
+# CI/local invocations override this with a task directory under /Volumes/App/codex.
+dist = "dist"
+locked = true
+cargo_profile = "web-dev"
+
+[watch]
+watch = [".", "../../player", "../../runtime", "../../resources", "../../release", "../../eui", "../../eui_winit", "../../render", "../../ui_eui", "../../audio", "../../Cargo.toml", "../../Cargo.lock"]

@@ -38,6 +38,10 @@ sourcefixture与真实helper/OSchild取消/reap证据分开；七项分层、旧
 所有生产 feature 均不依赖编辑器、ProjectSession、frontend、制作编译器、publish 或 app。
 Host 授权继续由实际宿主决定；库类型候选不等于授权。
 
+`AudioDevice` 是应用共享的唯一输出设备。Web 宿主在真实手势内同步调用 `unlock`，随后通过
+`activation_ready` 观察既有引擎是否已进入 Running；观察不创建后端、不另行解锁，尚无设备时
+返回 false。设备尚未激活或拒绝激活不能投影为有声运行成功，宿主可保留准备候选供再次点击。
+
 编辑器 `application_run` 仅保留作者检查访问器和薄适配器，所有入口委托本 crate，不保留第二份
 循环或状态。`hosts` 中的共享应用、UI、Scene 与函数执行 Host 消费中立 `PreparedPlayerInput`；
 App 薄适配保留作者证明验证、Project 授权、发行 helper 清单与输出显示。发布容器、

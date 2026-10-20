@@ -1,4 +1,4 @@
-//! Independent published-project application and native shell.
+//! Independent published-project application with one Native/Web player shell.
 pub mod bundled;
 #[cfg(not(target_arch = "wasm32"))]
 mod loading;
@@ -6,3 +6,6 @@ mod loading;
 pub mod native;
 pub mod package;
 pub mod prepare;
+pub mod shell;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

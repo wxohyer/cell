@@ -4,7 +4,8 @@ use cell_graphics::paint_image::ExternalImageId;
 use cell_player::ui::host::RuntimeUiRenderable;
 use eui::{FontAtlas, SharedUiMesh, TextureVersion, UiFrame, UiTextureAtlas};
 use math::{Color32, Rect, Vec2};
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+use web_time::Instant;
 
 pub(super) struct RegionPart {
     pub identity: Option<RuntimeUiRenderable>,
@@ -313,7 +314,7 @@ fn valid_bounds(bounds: Rect) -> bool {
         && bounds.min.y <= bounds.max.y
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

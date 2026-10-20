@@ -15,15 +15,16 @@
 ## 当前实现与验收状态
 
 已实现 `.cellapp` 范围读取、完整性核验、领域 DTO 解码、精确行为/实例/来源/构造覆盖交叉校验，
-以及共享 Player 的 Native 窗口壳。窗口提供打开、停止、暂停与继续；业务 Host、UI 输入、运行推进、
+以及共享 Player 的 Native／Web 薄应用壳。窗口提供打开、停止、暂停与继续；业务 Host、UI 输入、运行推进、
 Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的编译、测试与真实窗口证据由
 [实施记录](../../docs/development/cell-player-implementation-progress.md)逐项记录。
 
 P4 的 macOS 发布文件与 Native 运行闭环已完成：正式 Debug/Release 包均用
 EngineLesson.cellapp 完成实际窗口、相机、播放控制、正常退出和新进程重开验证；用户分别确认
 两个包的声音正常并与冲程对应。最终 Editor 包的工程打开、项目运行、返回和重开也已验证。
-本版仍为光栅运行器。P5 的 macOS 项目捆绑已完成本机双击、搬移、只读目录/离线与听声验收；Windows/Linux 实机、正式发行签名、
-Cell Web 嵌入及完整性能预算按后续阶段推进，具体证据与限制见实施记录。
+本版仍为光栅运行器。P5 的 macOS 项目捆绑已完成本机双击、搬移、只读目录/离线与听声验收；
+Cell Web 入口及内燃机 Chrome 验收见 [P6 记录](../../docs/development/cell-web-runtime-p6-evidence.md)。
+Windows/Linux 实机、正式发行签名、其它浏览器及完整性能预算仍按后续范围推进。
 
 ```bash
 cargo run --locked -p cell -- /path/to/project.cellapp
@@ -114,6 +115,66 @@ Stop分段与实际外部图像退休低频记录。默认关闭时不创建新�
   运行时只从自身固定位置找项目，不读取打包回执的 `source_path`，不搜索作者工程或工作目录。
   内嵌声明存在但项目缺失时明确失败；回执有 64 KiB/结构预算，仅作存在性声明，不替代签名、
   载荷核验或运行授权。正式发行签名、其他平台和 Web 验收按后续阶段推进。
+
+## Web 运行入口
+
+`shell::PlayerShell` 是 Native 与 Web 共用的唯一应用壳，负责运行安装、Input 路由、
+UI 区域合成、Scene 光栅呈现、声音与停止退休。`native` 保留文件／线程／窗口启动兼容入口；
+`web` 只适配浏览器传输、页面控制和生命周期，不复制 Player、VM、领域解码器或资源缓存。
+
+在 `app/cell` 中用 Trunk 构建／启动示例页。实际生成物和缓存应指定到任务目录：
+
+```bash
+CARGO_TARGET_DIR=/Volumes/App/codex/cell-player/p6/wasm-target \
+trunk serve --offline --dist /Volumes/App/codex/cell-player/p6/web-dist
+```
+
+先在 Editor 保存工程，再选择“文件 → 发布已保存项目（Web 目标）…”生成 `.cellapp`。
+示例页可打开浏览器 File，或输入 HTTP(S) 项目 URL；`?project=URL` 自动下载和准备，
+不会自动执行项目。下载完成后点击“开始运行”，在真实用户手势调用栈内解锁共享音频设备。
+Native 目标包不能通过改后缀或改清单冒充 Web 发布包。
+
+页面提供 `window.cellPlayer`，薄接口为 `load({url})`／`load({file})`、`start()`、
+`pause()`、`resume()`、`stop()`、`dispose()` 和只读 `state`。`load` Promise 只表示准备完成，
+运行成功由共享壳的实际状态回执报告；`dispose` 等待 VM／音频退休及浏览器 Host 退出。
+浏览器平台层复用 `eui_winit::run_web_app`，Canvas 是调用方所有，销毁不会删除 DOM 元素。
+嵌入者负责 Canvas 的 CSS 尺寸：winit 会写入初始内联宽高，自适应页面需为父容器提供明确尺寸，
+并用 `width: 100% !important; height: 100% !important` 覆盖该内联样式。示例页将 Canvas 绝对定位
+填满剩余空间容器，窗口缩放和顶部控件换行均由浏览器布局决定；固定尺寸 Canvas 仍可按嵌入者的设计设置，
+共享 Host 不强制覆盖应用样式。
+
+默认示例页存在 `#cell-canvas`，启动时自动创建一个 owner，并通过 `window.cellPlayer` 提供控制。
+纯嵌入页面不设置该默认 ID 时，仅安装 `window.CellPlayer` 工厂并发送 `cell-player-ready`，
+不抢先创建窗口或报告缺少默认画布。宿主在该事件后用自己的 Canvas 创建实例，例如：
+
+```javascript
+const player = await window.CellPlayer.create({
+  canvas: document.getElementById("lesson-canvas"),
+  onProgress: progress => console.log(progress),
+  onError: error => console.error(error),
+});
+await player.load({ url: "/projects/EngineLesson.cellapp" });
+startButton.onclick = () => player.start().catch(error => console.error(error));
+```
+
+`create` 返回后图形设备可能仍在初始化；运行成功以 `start()` 的实际共享壳回执为准。
+同页重建须先 `await player.dispose()`，再调用 `CellPlayer.create`；旧实例句柄不能控制新 owner。
+
+首版每页同时只允许一个 EUI Host；多个独立播放器用独立 iframe 隔离。URL／File 输入均限制
+64 MiB，真实流读取期间累计计数并支持取消；HTTP 206 核对范围、总长度与可用的强 ETag，
+200 仅作预算内整包回退。本版先取得有界完整文件，再沿同一 `ReleaseReader` 核验清单、
+载荷与领域 DTO，不宣称按启动集合进行网络懒读取。跨域服务器需允许 CORS 并暴露范围／身份头，
+WASM 应使用正确 MIME；项目文件不得使用改变范围语义的整体 Content-Encoding。
+
+浏览器真实画面、交互、声音、取消与重建的本轮结果见
+[P6 实施记录](../../docs/development/cell-player-implementation-progress.md#p6web-运行入口)。
+构建通过不代表上述运行验收通过。Web 不提供 pathtrace，也不启动 Native helper。
+
+浏览器传输回归不需要额外 npm 依赖，在仓库根目录运行：
+
+```bash
+node --test app/cell/web/bridge.test.mjs
+```
 
 ## macOS 项目独立应用
 

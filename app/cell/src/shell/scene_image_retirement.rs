@@ -24,7 +24,7 @@ impl SceneImageRetirement {
     pub(super) fn id(&self) -> ExternalImageId {
         self.current
     }
-    /// The Native encoder reports the actual registry lookup, including on errors.
+    /// The shared encoder reports the actual registry lookup, including on errors.
     pub(super) fn observe_registered(&mut self, registered: bool) {
         self.registered = registered;
     }
@@ -42,7 +42,7 @@ impl SceneImageRetirement {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     #[test]

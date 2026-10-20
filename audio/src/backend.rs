@@ -323,12 +323,13 @@ mod browser {
     impl Drop for AudioBackend {
         fn drop(&mut self) {
             self.enabled.store(false, Ordering::Release);
-            if let Some(context) = self.context() {
-                let _ = context.close();
-            }
             CONTEXTS.with(|contexts| {
                 contexts.borrow_mut().remove(&self.context_key);
             });
+            // CPAL's WebAudio Stream owns AudioContext.close() (or schedules
+            // it on the main thread with atomics). Closing it here as well
+            // makes Stream::drop reject a second close as an unhandled Promise.
+            drop(self.stream.take());
         }
     }
 }

@@ -134,6 +134,8 @@ enum HostUserEvent {
     #[cfg(target_os = "macos")]
     Accessibility(winit::window::WindowId),
     ApplicationWork(winit::window::WindowId),
+    #[cfg(target_arch = "wasm32")]
+    WebDispose,
 }
 
 /// Background producers only wake the owning Host; application work runs at its safe point.
@@ -1535,6 +1537,40 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     web::run_app::<U>(spec)
 }
 
+/// An owner-scoped browser host. Disposal is asynchronous; a replacement host
+/// can be created once `is_closed` confirms that winit retired the old loop.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+pub struct WebHostHandle {
+    requested: std::rc::Rc<std::cell::Cell<bool>>,
+    closed: std::rc::Rc<std::cell::Cell<bool>>,
+    initializing: std::rc::Rc<std::cell::Cell<bool>>,
+    proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl WebHostHandle {
+    pub fn dispose(&self) {
+        if !self.requested.replace(true) {
+            let _ = self.proxy.send_event(HostUserEvent::WebDispose);
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.get() && !self.initializing.get()
+    }
+}
+
+/// Mount the existing EUI Web host on a caller-owned canvas. The host never
+/// removes that element; it retires its window, surface and event listeners.
+#[cfg(target_arch = "wasm32")]
+pub fn run_web_app<U: EuiApplication>(
+    spec: WindowSpec,
+    canvas: web_sys::HtmlCanvasElement,
+) -> anyhow::Result<WebHostHandle> {
+    web::run_app_with_canvas::<U>(spec, Some(canvas))
+}
+
 /// Readiness is terminal after a GPU error, including a late asynchronous error.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1672,11 +1708,23 @@ mod web {
 
     thread_local! {
         static GPU_STARTUP: RefCell<WebGpuStartup> = RefCell::new(WebGpuStartup::default());
+        static CURRENT_HOST: RefCell<(u64, std::rc::Weak<Cell<bool>>)> = RefCell::new((0, std::rc::Weak::new()));
+        static HOST_RETIREMENT: RefCell<Option<(std::rc::Weak<Cell<bool>>, std::rc::Weak<Cell<bool>>)>> = const { RefCell::new(None) };
     }
 
     pub(super) fn install_gpu_error_handler(device: &wgpu::Device) {
-        device.on_uncaptured_error(Arc::new(|error| {
-            show_runtime_error(&format!("GPU error: {error}"));
+        let generation = CURRENT_HOST.with(|slot| slot.borrow().0);
+        device.on_uncaptured_error(Arc::new(move |error| {
+            // A late device callback must not overwrite a replacement host's
+            // startup state or report a retired application's failure.
+            let active = CURRENT_HOST.with(|slot| {
+                let current = slot.borrow();
+                current.0 == generation
+                    && current.1.upgrade().is_some_and(|disposed| !disposed.get())
+            });
+            if active {
+                show_runtime_error(&format!("GPU error: {error}"));
+            }
         }));
     }
 
@@ -1688,10 +1736,39 @@ mod web {
         pinch: Option<WebPinchInput>,
         proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
         application_work: PendingApplicationWork,
+        canvas: Option<web_sys::HtmlCanvasElement>,
+        disposed: Rc<Cell<bool>>,
+        close_requested: Rc<Cell<bool>>,
+        closed: Rc<Cell<bool>>,
+        init_pending: Rc<Cell<bool>>,
+    }
+
+    impl<U: EuiApplication> WebHost<U> {
+        fn try_exit(&mut self, event_loop: &ActiveEventLoop) -> bool {
+            if !self.close_requested.get() {
+                return false;
+            }
+            // An initializing candidate may own accepted application work.
+            // Its completion will notify this same loop before close is retried.
+            if self.init_pending.get() && self.state.borrow().is_none() {
+                return false;
+            }
+            if let Some(state) = self.state.borrow_mut().as_mut()
+                && !state.app.can_close_host_window()
+            {
+                return false;
+            }
+            self.disposed.set(true);
+            event_loop.exit();
+            true
+        }
     }
 
     impl<U: EuiApplication> ApplicationHandler<HostUserEvent> for WebHost<U> {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if self.try_exit(event_loop) {
+                return;
+            }
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 if request_redraw_on_resume(self.scheduler.set_suspended(false), || {
                     state.window.request_redraw()
@@ -1713,7 +1790,8 @@ mod web {
                     self.spec.initial_size.1,
                 ))
                 .with_min_inner_size(LogicalSize::new(self.spec.min_size.0, self.spec.min_size.1))
-                .with_append(true);
+                .with_append(self.canvas.is_none())
+                .with_canvas(self.canvas.clone());
             let window = Arc::new(
                 event_loop
                     .create_window(attributes)
@@ -1734,8 +1812,17 @@ mod web {
             let slot = Rc::clone(&self.state);
             let clear_color = self.spec.clear_color;
             let wake = application_waker(self.proxy.clone(), window.id());
+            let disposed = Rc::clone(&self.disposed);
+            let init_pending = Rc::clone(&self.init_pending);
+            let close_requested = Rc::clone(&self.close_requested);
+            let close_proxy = self.proxy.clone();
+            init_pending.set(true);
             set_startup_status("Initializing graphics · selecting browser GPU backend…");
             wasm_bindgen_futures::spawn_local(async move {
+                if disposed.get() {
+                    init_pending.set(false);
+                    return;
+                }
                 match HostState::<U>::new(
                     Arc::clone(&window),
                     clear_color,
@@ -1744,6 +1831,13 @@ mod web {
                 .await
                 {
                     Ok(mut state) => {
+                        if disposed.get() {
+                            state.app.can_close_host_window();
+                            drop(state);
+                            init_pending.set(false);
+                            return;
+                        }
+                        install_gpu_error_handler(state.bootstrap.context.device());
                         // Completion-only producers need the same owner-scoped
                         // Host notification as Native; queue retirement alone
                         // cannot advance a sleeping application batch.
@@ -1766,9 +1860,15 @@ mod web {
                         window.request_redraw();
                     }
                     Err(error) => {
-                        log::error!("failed to initialize EUI browser host: {error}");
-                        show_startup_error(&error);
+                        if !disposed.get() {
+                            log::error!("failed to initialize EUI browser host: {error}");
+                            show_startup_error(&error);
+                        }
                     }
+                }
+                init_pending.set(false);
+                if close_requested.get() {
+                    let _ = close_proxy.send_event(HostUserEvent::WebDispose);
                 }
             });
         }
@@ -1777,6 +1877,12 @@ mod web {
             self.application_work.begin_turn();
         }
         fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostUserEvent) {
+            if matches!(event, HostUserEvent::WebDispose) {
+                self.close_requested.set(true);
+            }
+            if self.try_exit(event_loop) {
+                return;
+            }
             let mut slot = self.state.borrow_mut();
             let Some(state) = slot.as_mut() else {
                 return;
@@ -1790,6 +1896,7 @@ mod web {
                         event_loop.set_control_flow(deferred_application_work_flow());
                     }
                 }
+                HostUserEvent::WebDispose => {}
             }
         }
 
@@ -1806,6 +1913,9 @@ mod web {
             window_id: WindowId,
             event: WindowEvent,
         ) {
+            if self.try_exit(event_loop) {
+                return;
+            }
             let mut slot = self.state.borrow_mut();
             let Some(state) = slot.as_mut() else {
                 return;
@@ -1835,7 +1945,7 @@ mod web {
                 state.window.request_redraw();
             }
             match event {
-                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::CloseRequested => self.close_requested.set(true),
                 WindowEvent::Resized(size) => {
                     // CSS geometry owns the Web logical viewport. A trailing
                     // device-pixel resize notification must not restore the
@@ -1881,8 +1991,13 @@ mod web {
                         if let Some(validation) = validation {
                             let result = validation.pop();
                             let submitted = rendered.is_ok();
+                            let disposed = Rc::clone(&self.disposed);
                             wasm_bindgen_futures::spawn_local(async move {
-                                if let Some(error) = result.await {
+                                let error = result.await;
+                                if disposed.get() {
+                                    return;
+                                }
+                                if let Some(error) = error {
                                     show_runtime_error(&format!(
                                         "First frame GPU validation failed: {error}"
                                     ));
@@ -1950,6 +2065,9 @@ mod web {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if self.try_exit(event_loop) {
+                return;
+            }
             let ready = self.application_work.take();
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 for notified in ready {
@@ -1965,6 +2083,9 @@ mod web {
                 state.retry_deferred_gpu_frame(self.scheduler.is_active());
                 self.scheduler.request_redraw_if_due(&state.window);
             }
+            if self.try_exit(event_loop) {
+                return;
+            }
             // Browser event loops do not reliably wake a suspended wasm task
             // for `WaitUntil` deadlines. Polling here is implemented by winit
             // through the browser animation-frame loop; the scheduler above
@@ -1975,6 +2096,19 @@ mod web {
                 ControlFlow::Poll | ControlFlow::WaitUntil(_) => ControlFlow::Poll,
             };
             event_loop.set_control_flow(control_flow);
+        }
+
+        fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+            self.disposed.set(true);
+            self.pinch = None;
+            if let Some(mut state) = self.state.borrow_mut().take() {
+                state.app.can_close_host_window();
+                state.app.gpu_surface_unavailable();
+                // Application-owned external images are retired by its stop
+                // path. Dropping the host releases the surface and listeners;
+                // submitted work retains its own wgpu references until done.
+            }
+            self.closed.set(true);
         }
     }
 
@@ -2184,9 +2318,45 @@ mod web {
     }
 
     pub(super) fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+        run_app_with_canvas::<U>(spec, None).map(|_| ())
+    }
+
+    pub(super) fn run_app_with_canvas<U: EuiApplication>(
+        spec: WindowSpec,
+        canvas: Option<web_sys::HtmlCanvasElement>,
+    ) -> anyhow::Result<WebHostHandle> {
+        let busy = HOST_RETIREMENT.with(|slot| {
+            slot.borrow().as_ref().is_some_and(|(closed, pending)| {
+                closed.upgrade().is_some_and(|closed| !closed.get())
+                    || pending.upgrade().is_some_and(|pending| pending.get())
+            })
+        });
+        anyhow::ensure!(!busy, "a browser EUI host is still active or retiring");
         console_log::init_with_level(log::Level::Info).ok();
         let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
+        let disposed = Rc::new(Cell::new(false));
+        let close_requested = Rc::new(Cell::new(false));
+        let closed = Rc::new(Cell::new(false));
+        let init_pending = Rc::new(Cell::new(false));
+        HOST_RETIREMENT.with(|slot| {
+            *slot.borrow_mut() = Some((Rc::downgrade(&closed), Rc::downgrade(&init_pending)));
+        });
+        CURRENT_HOST.with(|slot| {
+            let mut current = slot.borrow_mut();
+            current.0 = current
+                .0
+                .checked_add(1)
+                .expect("browser host generation exhausted");
+            current.1 = Rc::downgrade(&disposed);
+        });
+        GPU_STARTUP.with(|slot| *slot.borrow_mut() = WebGpuStartup::default());
+        let handle = WebHostHandle {
+            requested: Rc::clone(&close_requested),
+            closed: Rc::clone(&closed),
+            initializing: Rc::clone(&init_pending),
+            proxy: proxy.clone(),
+        };
         event_loop.spawn_app(WebHost::<U> {
             spec,
             state: Rc::new(RefCell::new(None)),
@@ -2195,8 +2365,13 @@ mod web {
             pinch: None,
             proxy,
             application_work: PendingApplicationWork::default(),
+            canvas,
+            disposed,
+            close_requested,
+            closed,
+            init_pending,
         });
-        Ok(())
+        Ok(handle)
     }
 }
 
@@ -2510,8 +2685,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             bootstrap.config.height as f32 / scale,
         );
         let physical_size = PhysicalSize::new(bootstrap.config.width, bootstrap.config.height);
-        #[cfg(target_arch = "wasm32")]
-        web::install_gpu_error_handler(bootstrap.context.device());
         #[cfg(target_arch = "wasm32")]
         let validation = bootstrap
             .context

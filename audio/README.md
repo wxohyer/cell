@@ -5,6 +5,9 @@ Native 使用 Kira 的 CPAL 设备适配；Web 使用 CPAL WebAudio 和可观察
 作者配置、项目读取、持久身份映射、蓝图事件派发和权限由调用方负责。该模块不依赖
 Project、Scene、Editor、Widget 或虚拟机，也不从路径或网络读取音频。
 
+Web 输出 Context 的关闭由 CPAL Stream 这个唯一所有者负责。适配器退休时先禁用回调并清除
+观察索引，再释放 Stream；不重复调用 `AudioContext.close()`，避免销毁或重建产生异步拒绝。
+
 ## 接入顺序
 
 1. 在非音频回调线程调用 `decode_clip(Arc<[u8]>)`，得到可共享的 `Arc<AudioClip>`。

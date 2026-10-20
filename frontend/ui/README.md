@@ -77,7 +77,10 @@ Fullscreen. `canvas_size_mode` and `toolbar_state` expose the mode and display l
 `zoom_factor` reports actual logical canvas scale (1.0 is 100%, one-to-one).
 `set_zoom_factor` accepts finite 0.1–8.0 scale, anchors the canvas center, and cancels
 view/author interaction candidates without a Project Command. `fit_canvas` centers
-the host-sized root or fixed viewing frame; a small fit may be below 10%. Explicit
+the host-sized root or fixed viewing frame in the visible client area: Design excludes
+the 24-logical-pixel top/left rulers, while Preview uses the whole canvas. Fixed frames
+retain their additional viewing margin. A canvas fully occupied by rulers cannot fit;
+a small positive fit may be below 10%. Explicit
 zoom persists through subsequent layout and resize; only an explicit fit changes it.
 All these choices are per-document view state and do not enter author serialization,
 revision, save format or history.

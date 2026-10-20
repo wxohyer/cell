@@ -560,7 +560,15 @@ impl UiAuthorViews {
     /// Fits the host-sized root or selected fixed viewing frame without author edits.
     pub fn fit_canvas(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        let available = Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height());
+        // Rulers cover the top and left of the design canvas. Fit and center
+        // inside the remaining client area, using the same local pan as render.
+        let inset = if state.mode == UiAuthorMode::Design {
+            Vec2::new(CANVAS_RULER_SIZE, CANVAS_RULER_SIZE)
+        } else {
+            Vec2::ZERO
+        };
+        let available =
+            Vec2::new(state.canvas_bounds.width(), state.canvas_bounds.height()) - inset;
         if available.x <= 0.
             || available.y <= 0.
             || state.viewport.x <= 0.
@@ -573,12 +581,13 @@ impl UiAuthorViews {
         } else {
             24.
         };
-        let zoom = ((available.x - margin * 2.).max(1.) / state.viewport.x)
-            .min((available.y - margin * 2.).max(1.) / state.viewport.y)
+        // Very small positive clients may not have room for the normal margin.
+        let zoom = ((available.x - margin * 2.).max(available.x.min(1.)) / state.viewport.x)
+            .min((available.y - margin * 2.).max(available.y.min(1.)) / state.viewport.y)
             .min(8.);
         state.zoom = zoom;
         state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
-        state.pan = (available - state.viewport * zoom) * 0.5;
+        state.pan = inset + (available - state.viewport * zoom) * 0.5;
         state.pan_inertia.cancel();
         AuthorView::clear_preview_interaction(&mut state);
         state.epoch = state.epoch.wrapping_add(1);
@@ -4425,6 +4434,93 @@ mod tests {
     }
 
     #[test]
+    fn fit_canvas_keeps_the_whole_frame_below_design_rulers() {
+        for mode in [UiAuthorMode::Design, UiAuthorMode::Preview] {
+            for fixed in [false, true] {
+                let views = UiAuthorViews::new();
+                let original = Arc::new(LayoutDocument::new(
+                    "Fit rulers",
+                    ui_editor::layout_document::UiLayoutNode::new("AnchorPanel"),
+                ));
+                views.set_document(Some(original.clone()), 31);
+                let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+                views.activate_titlebar_mode(mode);
+                scene.update(Vec2::new(600., 400.), Default::default());
+                if fixed {
+                    views.activate_titlebar_action(UiAuthorToolbarAction::CycleCanvasSize);
+                }
+                for size in [
+                    Vec2::new(600., 400.),
+                    Vec2::new(390., 844.),
+                    Vec2::new(60., 60.),
+                    Vec2::new(24.5, 24.5),
+                ] {
+                    scene.update(size, Default::default());
+                    let before = views.geometry_generation();
+                    assert!(views.fit_canvas());
+                    let state = views.state.borrow();
+                    let inset = if mode == UiAuthorMode::Design {
+                        24.
+                    } else {
+                        0.
+                    };
+                    let client_min = Vec2::new(inset, inset);
+                    let frame_min = state.pan;
+                    let frame_max = state.pan + state.viewport * state.zoom;
+                    assert!(frame_min.x >= client_min.x - 0.001);
+                    assert!(frame_min.y >= client_min.y - 0.001);
+                    assert!(frame_max.x <= size.x + 0.001);
+                    assert!(frame_max.y <= size.y + 0.001);
+                    assert!(
+                        ((frame_min + frame_max) * 0.5 - (client_min + size) * 0.5).length()
+                            < 0.001
+                    );
+                    assert_eq!(views.geometry_generation(), before);
+                    assert_eq!(state.revision, 31);
+                    assert!(Arc::ptr_eq(&original, state.document.as_ref().unwrap()));
+                    drop(state);
+                    assert!(views.drain_actions().is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fit_canvas_rejects_clients_covered_by_rulers_without_changing_the_view() {
+        let (views, _, _) = canvas_fixture();
+        let mut canvas = views.canvas_widget();
+        for size in [Vec2::ZERO, Vec2::new(24., 400.), Vec2::new(400., 24.)] {
+            canvas.layout(Vec2::new(91., 57.), size);
+            let before = {
+                let state = views.state.borrow();
+                (
+                    state.pan,
+                    state.zoom,
+                    state.epoch,
+                    state.canvas_interaction_generation,
+                )
+            };
+            assert!(!views.fit_canvas());
+            let state = views.state.borrow();
+            assert_eq!(
+                (
+                    state.pan,
+                    state.zoom,
+                    state.epoch,
+                    state.canvas_interaction_generation
+                ),
+                before
+            );
+        }
+        canvas.layout(Vec2::new(91., 57.), Vec2::new(600., 400.));
+        assert!(views.fit_canvas());
+        let state = views.state.borrow();
+        assert_eq!(state.canvas_origin, Vec2::new(91., 57.));
+        assert!(state.canvas_origin.x + state.pan.x >= 115.);
+        assert!(state.canvas_origin.y + state.pan.y >= 81.);
+    }
+
+    #[test]
     fn fullscreen_host_resize_fills_root_without_author_change_or_automatic_zoom_reset() {
         let views = UiAuthorViews::new();
         let original = Arc::new(LayoutDocument::new(
@@ -4450,8 +4546,14 @@ mod tests {
         scene.update(Vec2::new(750., 550.), Default::default());
         assert_eq!(views.zoom_factor(), 2.);
         assert!(views.fit_canvas());
-        assert_eq!(views.zoom_factor(), 1.);
-        assert_eq!(views.state.borrow().pan, Vec2::ZERO);
+        let fitted_zoom = (750.0_f32 - 24.) / 750.;
+        let fitted_zoom = fitted_zoom.min((550. - 24.) / 550.);
+        assert_eq!(views.zoom_factor(), fitted_zoom);
+        assert_eq!(
+            views.state.borrow().pan,
+            Vec2::new(24., 24.)
+                + (Vec2::new(726., 526.) - Vec2::new(750., 550.) * fitted_zoom) * 0.5
+        );
         assert_eq!(views.state.borrow().revision, 31);
         assert!(Arc::ptr_eq(
             &original,
@@ -4484,7 +4586,7 @@ mod tests {
             assert_eq!(views.state.borrow().viewport, expected);
             assert!(views.fit_canvas());
             let state = views.state.borrow();
-            assert!(state.pan.x >= 23.999 && state.pan.y >= 23.999);
+            assert!(state.pan.x >= 47.999 && state.pan.y >= 47.999);
             assert!(state.pan.x + state.viewport.x * state.zoom <= 676.001);
             assert!(state.pan.y + state.viewport.y * state.zoom <= 476.001);
         }

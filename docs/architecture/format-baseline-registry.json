@@ -1447,6 +1447,22 @@
         "scripts/package_cell_editor_cli.py"
       ],
       "decode_policy": "fixed_filename_cell-editor-cli-deployment.json_managed_by_cell.package_cell_editor_cli_exact_int1_top_and_helper_policy; bounded128KiB_actual_UTF8_JSON_object_duplicate_all_depth_nonfinite_malformed_rejected; descriptive_unknown_top_fields_not_globally_closed; finite_fixed_root_bin_Helper_or_libexec_tree_exact_two_code_files_sha256_bytes_mode_nonsetid_no_symlink; compiled_helper_pin_is_authority_not_manifest; OS_platform_signature_and_build_provenance_subset_validated_before_managed_update"
+    },
+    {
+      "schema_id": "cell.agent_reply",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/agent_protocol.rs",
+      "type": "AgentReply",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_constant": "AGENT_REPLY_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/automation/agent_protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/agent_protocol.rs",
+        "app/cell_editor_cli/src/output.rs"
+      ],
+      "decode_policy": "output_only; Agent presentation preserves exact original result and exit code; no author/execution or replay authority"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2063,6 +2079,11 @@
       ],
       "python_writer": "publish_install",
       "version_source_check": "explicit_top_level_producer_AST_exact_single_schema_version_int1_literal_only_no_dataflow_or_automatic_Python_format_discovery"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/agent_protocol.rs",
+      "format": "cell.agent_reply",
+      "policy": "output_only"
     }
   ],
   "serialization_boundary_audit": [
@@ -5683,6 +5704,16 @@
       "review": "nested_typed_input_roundtrip; encodes the just-decoded selection solely to reject unknown nested keys against the original ProjectEntryRef representation before opening a Provider; no author body, export or output writer.",
       "families": [
         "cell.automation_request"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/output.rs",
+      "function": "write_agent",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "output_only; explicit parsed Agent profile serializes shared AgentReply including exact original bounded result; never selected by author payload",
+      "families": [
+        "cell.agent_reply"
       ]
     }
   ]

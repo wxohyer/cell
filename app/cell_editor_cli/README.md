@@ -6,6 +6,32 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 实现、测试与实际运行状态见
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
+面向 Agent 的下一轮增强见[接入设计草案](../../docs/architecture/cell-editor-cli-agent.md)与
+[实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
+与显式 `--agent` 结果 profile；A1/A2 的发现、投影和编辑入口按阶段推进，不能由提案例子推导已实现。
+
+## Agent 结果协议（A0）
+
+```bash
+cell_editor_cli agent contract
+cell_editor_cli --agent --session HOST session status
+cell_editor_cli --agent --session HOST operation get ORIGINAL_OPERATION
+```
+
+`agent contract` 离线返回 `cell.agent_reply` v1 的 JSON Schema、枚举和结果保留规则，不打开
+项目或发现 Host。`--agent` 对单次命令输出同一 profile：completion、effect、delivery、
+durability、原 operation、next_actions、exit_code；`result` 完整保留原值、Diff、诊断与错误。
+未选择 profile 时保留原输出。批处理、serve 和 Recipe 仍使用各自合同，不能套此单结果 profile。
+
+`accepted_in_session` 不证明已保存；项目全部保存需要同一来源的 `fully_published`。
+传输失败可以保留原退出码 6 而 completion/effect 为 unknown；没有 operation 不能证明未发送。
+ACK 回应的 `release_acknowledgement` 与随后查询得到的 `acknowledged_summary` 分开，
+不会默认 ACK、重试写入或补完整回执。A0 验收见[阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。
+
+计量工具 `scripts/agent_cli_benchmark.py record|summarize` 要求显式 Codex 输出目录，使用
+不可覆盖的 invocation ID 和原始三流/hash，分别统计 CLI、ACK、poll、显式 Agent 决策。
+Host RPC 与 token 未测时明确标为 unknown，不根据 stdout 推算。
+
 两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
 C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。

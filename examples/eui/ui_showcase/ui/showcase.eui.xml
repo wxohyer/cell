@@ -134,7 +134,8 @@
       </Frame>
     </Right>
     <Center>
-      <Panel id="showcase-content-host" class="content-host">
+      <AnchorPanel id="showcase-content-host" padding="0">
+        <SizeBox padding="0" slot-width="100%" slot-height="100%">
         <TabView id="page-tabs" class="page-tabs" selected="0" tab-bar="hidden">
           <Tab title="Overview"><Panel class="page-scroll"><VBox class="page">
             <Frame class="hero"><VBox class="hero-content">
@@ -355,7 +356,7 @@
                 <Button class="formula-button" text="错误示例" on-click="formula-error"/>
                 <Button class="formula-button" text="恢复求根公式" on-click="formula-recover"/>
               </WrapBox>
-              <ScrollView class="formula-preview-scroll" horizontal-scroll="true" vertical-scroll="true" slot-width="100%" slot-height="160px">
+              <ScrollView id="formula-preview-scroll" class="formula-preview-scroll" horizontal-scroll="true" vertical-scroll="true" slot-width="100%" slot-height="160px">
                 <MathFormula id="formula-live-preview" font-size="24" bind="formula.source" semantics-label="实时编辑的二次函数公式"/>
               </ScrollView>
               <Typography id="formula-live-status" variant="paragraph" class="formula-status" bind="formula.status"/>
@@ -417,8 +418,9 @@
             </UniformGridPanel>
           </VBox></ScrollView></Tab>
         </TabView>
+        </SizeBox>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
-      </Panel>
+      </AnchorPanel>
     </Center>
   </DockPanel>
 </SizeBox>

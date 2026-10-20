@@ -269,3 +269,168 @@ fn script_reference_prepares_all_samples_inside_its_visible_slot() {
         })
         .unwrap();
 }
+
+#[test]
+fn long_live_formula_scrolls_without_widening_page_or_moving_controls() {
+    fn find_preview(widget: &dyn Widget, formula: eui::WidgetId) -> Option<eui::WidgetId> {
+        if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>()
+            && scroll.content().is_some_and(|child| child.id() == formula)
+        {
+            return Some(widget.id());
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = find_preview(child, formula);
+            }
+        });
+        found
+    }
+    fn controls(widget: &dyn Widget, out: &mut Vec<(eui::WidgetId, math::Rect)>) {
+        if widget.as_any().is::<eui::widgets::Button>()
+            || widget.as_any().is::<eui::widgets::Label>()
+            || widget.as_any().is::<eui::widgets::TextInput>()
+        {
+            out.push((widget.id(), widget.bounds()));
+        }
+        widget.visit_all_children(&mut |child| controls(child, out));
+    }
+    let mut showcase = UiShowcase::build();
+    showcase.execute("nav-formulas");
+    for (width, height) in [(1600.0, 1000.0), (1180.0, 720.0)] {
+        for command in ["formula-small", "formula-medium", "formula-large"] {
+            let size = Vec2::new(width, height);
+            showcase.execute("formula-recover");
+            showcase.execute(command);
+            showcase.declarative.apply_bindings();
+            showcase.declarative.runtime_mut().render(size);
+            let formula = showcase
+                .declarative
+                .output()
+                .id("formula-live-preview")
+                .unwrap();
+            let outer = showcase
+                .declarative
+                .output()
+                .id("formula-page-scroll")
+                .unwrap();
+            let preview =
+                find_preview(showcase.declarative.runtime().scene().root(), formula).unwrap();
+            let snapshot = |showcase: &UiShowcase| {
+                let scene = showcase.declarative.runtime().scene();
+                let mut fixed = Vec::new();
+                scene
+                    .with_widget(outer, |widget| controls(widget, &mut fixed))
+                    .unwrap();
+                let geometry = scene.with_widget(preview, Widget::bounds).unwrap();
+                let page = scene
+                    .with_widget(outer, |widget| {
+                        let scroll = widget
+                            .as_any()
+                            .downcast_ref::<eui::widgets::ScrollView>()
+                            .unwrap();
+                        (
+                            widget.bounds(),
+                            scroll.viewport_rect(),
+                            scroll.scroll_offset(),
+                            scroll.vertical_scroll_range(),
+                        )
+                    })
+                    .unwrap();
+                (fixed, geometry, page)
+            };
+            let baseline = snapshot(&showcase);
+            let host = showcase
+                .declarative
+                .output()
+                .id("showcase-content-host")
+                .unwrap();
+            let host_bounds = showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(host, Widget::bounds)
+                .unwrap();
+            assert!(
+                baseline.2.0.width() <= host_bounds.width() + 0.01
+                    && baseline.2.0.height() <= host_bounds.height() + 0.01,
+                "page viewport must stay inside the content host: {:?} vs {host_bounds:?}",
+                baseline.2.0
+            );
+            assert!(baseline.2.3 > 0.0, "gallery must retain vertical scrolling");
+            showcase.declarative.view_model_mut().insert(
+                "formula.source".into(),
+                eui::UiValue::Text(format!("y={}1", "x^2+".repeat(60))),
+            );
+            showcase.declarative.apply_bindings();
+            showcase.declarative.runtime_mut().render(size);
+            assert_eq!(status(&showcase), MathFormulaStatus::Ready);
+            let long = snapshot(&showcase);
+            assert_eq!(
+                baseline, long,
+                "{width}/{command}: formula must not widen page, preview viewport or move labels, buttons and source input"
+            );
+            let offset = showcase
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(preview, |widget| {
+                    let scroll = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::widgets::ScrollView>()
+                        .unwrap();
+                    scroll.set_scroll_offset(Vec2::new(f32::MAX, 0.0));
+                    scroll.scroll_offset().x
+                })
+                .unwrap();
+            assert!(
+                offset > 0.0,
+                "{width}/{command}: long formula must overflow its viewport"
+            );
+            showcase.declarative.runtime_mut().render(size);
+            assert_eq!(
+                long,
+                snapshot(&showcase),
+                "inner scrolling must leave outer geometry and controls unchanged"
+            );
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(preview, |widget| {
+                    let scroll = widget
+                        .as_any()
+                        .downcast_ref::<eui::widgets::ScrollView>()
+                        .unwrap();
+                    let right = scroll.content().unwrap().bounds().max.x - offset;
+                    let viewport = scroll.viewport_rect();
+                    assert!(
+                        right <= viewport.max.x + 0.01 && right > viewport.min.x,
+                        "{width}/{command}: formula tail {right} must be visible in {viewport:?}"
+                    );
+                })
+                .unwrap();
+            showcase.execute("formula-recover");
+            showcase.declarative.apply_bindings();
+            showcase.declarative.runtime_mut().render(size);
+            showcase
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(preview, |widget| {
+                    let scroll = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::widgets::ScrollView>()
+                        .unwrap();
+                    assert_eq!(scroll.scroll_offset().x, 0.0);
+                    scroll.set_scroll_offset(Vec2::new(f32::MAX, 0.0));
+                    assert_eq!(
+                        scroll.scroll_offset().x,
+                        0.0,
+                        "short formula must reset horizontal range"
+                    );
+                })
+                .unwrap();
+        }
+    }
+}

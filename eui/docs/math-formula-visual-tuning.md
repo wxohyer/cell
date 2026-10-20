@@ -84,6 +84,42 @@ Native/Web注册相同字节，不依赖系统数学字体。
 `logs/final-size-comparison.json`、`logs/candidate-artifacts.json`。
 截图由CUA捕获，从本任务精确执行记录归档，原始参考也原样保留在`references/`。
 
-极长单行式子在40px下仍可能撑宽整个数学内容pane，需使用外层横向滚动查看；
-本轮没有将它扩称为预览框独立横向滚动。正常10案例、脚标基准与三行推导不受此限制。
-这是当前展示容器的边界，不改变公式自身无滚动状态的职责。
+视觉版验收时仍发现：极长单行式子在40px下可能撑宽整个数学内容pane，需要使用
+外层横向滚动查看。当时未宣称预览框独立横向滚动；后续修复见下节。
+
+## 极长公式的视口约束修复
+
+以 `9a1e55a8` 为基线，修复 Showcase 内容区把公式自然宽度升级为整页宽度的问题。
+原 `showcase-content-host` 是自动双向滚动 Panel，其子节点宽度取 TabView 自然宽度与
+视口宽度的较大值。预览 ScrollView 的百分比宽度尚未解析时，长公式宽度沿父级传递，
+使整页变宽，标题、输入框和按钮跟随外层横向滚动。
+
+内容宿主改用已有的 AnchorPanel，内部 SizeBox 以宽高100%承接 Dock 分配的视口，
+再将确定尺寸交给 TabView。原 Message 仍留在宿主中，独立采用 overlay 布局。
+预览 ScrollView 增加稳定 ID `formula-preview-scroll`，继续保持160px高度与内部双向滚动；
+外层 `formula-page-scroll` 仅纵向滚动。没有改变通用 ScrollView 的自然尺寸语义，
+也没有缩小、截断 MathFormula 或新增依赖。
+
+回归输入为 `y=`、60个 `x^2+` 与末尾 `1`，覆盖1600×1000、1180×720和14/24/40px。
+比较长短公式前后全部 Label/Button/TextInput、预览视口和外层滚动状态；验证内部滚至
+最右端后末项可见、恢复短公式后偏移归零，以及大字号推导仍能纵向滚至末行。
+本轮自动化、运行日志与截图存放在 `/Volumes/App/codex/cell-math-formula/scroll-fix/`。
+
+验证由 GPT-6.1 sol / low 执行，结果如下：
+
+- 同一新增回归在基线上失败，修复后六组尺寸/字号组合全部通过。
+- `cargo test --locked -p ui_showcase`：42通过、0失败、1忽略；保留原显式性能走查的忽略状态。
+  Slot缩放、主题往返、反馈Overlay、错误恢复和40px推导滚动均通过。
+- eui/ui_showcase的wasm检查、Native/Web Release构建、Native签名校验、fmt、
+  834份Markdown文档检查与diff检查通过。
+- Native和Chrome实际拖动预览横条至末项`+123`可见，标题、源码、按钮与案例卡位置固定，
+  外层不出现横条。Chrome另外确认了预览内横向滚轮；Native横向以拖动验收。
+- Chrome1180×720下按钮正常换为两行，短式恢复后横条消失；两端的预览推导滚动、
+  外页纵向滚动及Feedback成功提示继续可用。
+- 全库环境脚本仍因无关LFS资源未实体化而失败；本次必需7项字体/fixture的大小与SHA-256均匹配，
+  本轮没有将环境检查报告为全库通过。
+
+验收应用为 `scroll-fix/Cell Math Formula Scroll Fix.app`，bundle id
+`dev.cell.ui-showcase.scroll-fix`；Web预览为 `http://127.0.0.1:8769/`。
+生成物根目录下的 `logs/candidate-artifacts.json` 记录候选文件指纹，
+`screenshots/manifest.json` 记录本任务CUA截图及捕获动作。

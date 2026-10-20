@@ -5,6 +5,7 @@ pub mod backend;
 pub mod batch;
 pub mod local;
 pub mod output;
+pub mod recipe;
 
 use args::{CliArgs, Command, InputSource};
 use backend::{ReadRequest, Transport};
@@ -45,6 +46,11 @@ fn run(args: CliArgs, stdin: &mut dyn Read, transport: &mut impl Transport) -> R
             return transport
                 .sessions()
                 .map(|sessions| json!({"sessions": sessions}));
+        }
+        Command::RecipeInspect | Command::RecipeRender => {
+            return Err(BridgeError::unsupported(
+                "Recipe jobs require recipe::execute so the caller retains the original RenderFailure through output/drain",
+            ));
         }
         Command::SessionServe => {
             return Err(BridgeError::unsupported(

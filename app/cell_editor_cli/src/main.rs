@@ -1,6 +1,6 @@
 mod serve;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 
 use cell_editor::automation::BridgeError;
 use cell_editor_cli::{
@@ -12,37 +12,54 @@ fn main() -> std::process::ExitCode {
     // Keep parse failures machine-readable when JSON output was requested, even
     // if another argument is invalid. This scan does not execute any command.
     let json_requested = arguments.iter().any(|arg| arg == "--json");
+    // This owner must outlive stdout/stderr, including output failure paths.
+    // LocalTransport cannot own it: that match arm ends before output below.
+    let mut recipe_execution: Option<cell_editor_cli::recipe::RecipeExecution> = None;
     let (outcome, json_output, compact_output) = match args::parse(arguments) {
         Ok(args) => {
             let json_output = args.json;
             let compact_output = args.command == args::Command::Batch;
-            let outcome = match args.project.clone() {
-                Some(_)
-                    if matches!(
-                        args.command,
-                        args::Command::SessionServe | args::Command::ProjectOpen
-                    ) =>
-                {
-                    serve::run(&args)
-                }
-                Some(path) => {
-                    let mut local = LocalTransport::new(path, args.source);
-                    if matches!(
-                        args.command,
-                        args::Command::Validate
-                            | args::Command::Publish
-                            | args::Command::ProjectCreate
-                    ) && std::io::stdin().is_terminal()
+            let outcome = if matches!(
+                args.command,
+                args::Command::RecipeInspect | args::Command::RecipeRender
+            ) {
+                let execution = if std::io::stdin().is_terminal() {
+                    cell_editor_cli::recipe::execute(&args, &mut std::io::empty())
+                } else {
+                    cell_editor_cli::recipe::execute(&args, &mut std::io::stdin().lock())
+                };
+                let outcome = execution.outcome.clone();
+                recipe_execution = Some(execution);
+                outcome
+            } else {
+                match args.project.clone() {
+                    Some(_)
+                        if matches!(
+                            args.command,
+                            args::Command::SessionServe | args::Command::ProjectOpen
+                        ) =>
                     {
-                        // CurrentSaved has no input body. A terminal is empty
-                        // input; a selected pipe is checked and must be empty.
-                        run_with_transport(args, &mut std::io::empty(), &mut local)
-                    } else {
-                        run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
+                        serve::run(&args)
                     }
-                }
-                None => {
-                    run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)
+                    Some(path) => {
+                        let mut local = LocalTransport::new(path, args.source);
+                        if matches!(
+                            args.command,
+                            args::Command::Validate
+                                | args::Command::Publish
+                                | args::Command::ProjectCreate
+                        ) && std::io::stdin().is_terminal()
+                        {
+                            // CurrentSaved has no input body. A terminal is empty
+                            // input; a selected pipe is checked and must be empty.
+                            run_with_transport(args, &mut std::io::empty(), &mut local)
+                        } else {
+                            run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
+                        }
+                    }
+                    None => {
+                        run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)
+                    }
                 }
             };
             (outcome, json_output, compact_output)
@@ -63,17 +80,28 @@ fn main() -> std::process::ExitCode {
     };
     if let Some(error) = outcome.value.get("error") {
         if let (Some(code), Some(message)) = (error["code"].as_str(), error["message"].as_str()) {
-            eprintln!("{code}: {message}");
+            let _ = writeln!(std::io::stderr().lock(), "{code}: {message}");
         }
     }
+    let mut exit_code = outcome.exit_code;
     if let Err(error) = output::write_formatted(
         &outcome,
         json_output,
         compact_output,
         &mut std::io::stdout().lock(),
     ) {
-        eprintln!("output_failed: {error}");
-        return std::process::ExitCode::from(output::FAILURE);
+        let _ = writeln!(std::io::stderr().lock(), "output_failed: {error}");
+        exit_code = output::FAILURE;
     }
-    std::process::ExitCode::from(outcome.exit_code)
+    if recipe_execution
+        .as_ref()
+        .is_some_and(|execution| execution.has_unsettled_work())
+    {
+        // As in the original binary, process termination keeps the original
+        // failure/job/domain alive; dropping it here is not a drain proof.
+        let _ = std::io::stdout().lock().flush();
+        let _ = std::io::stderr().lock().flush();
+        std::process::exit(i32::from(exit_code));
+    }
+    std::process::ExitCode::from(exit_code)
 }

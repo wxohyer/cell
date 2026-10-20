@@ -30,7 +30,12 @@ C5b本轮macOS项目生命周期、Settings与资源交换验收已完成：九�
 14 canaries、三类GUI导入保存冷开，以及Busy修后Author/Saved各一次完整交付、原GUI
 正常退出与82项目文件/正式冷开后态补证均已核。旧FailedBusy与未取得live-after状态的限制
 保留，见[C5b记录](docs/development/cell-editor-cli-c5b-evidence.md)；代码与本轮验收记录纳入同一个独立提交。
-C5c/C6/C7的实现与验收不在本次正式树整合范围内，不由C5b结果推导通过。
+C5b实际提交为 `f45a2ad9a709f039796dfc470c0fb77eda9075ac`。
+C5c自身CLI Recipe接入的测试、运行与效果门已完成，见
+[C5c记录](docs/development/cell-editor-cli-c5c-evidence.md)。旧候选完成双ABI Metal PNG/EXR矩阵；
+最新2507/82/f9d父修候选完成inspect、Compact4 PNG与不覆盖复验。gui=false/未执行GUI，
+本新增范围未改GUI作者、输入或renderer，不追加GUI renderer门；OIDN SDK与完整RSS未验。
+代码与本轮验收记录按同一C5c独立阶段提交交付；C6/C7仍按各自实际门禁推进。
 
 运行 EUI 验证程序：
 

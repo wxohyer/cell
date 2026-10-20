@@ -58,6 +58,8 @@ Commands:
   document save              Save one document through the session (JSON input)
   history undo               Undo through the selected session (JSON input)
   history redo               Redo through the selected session (JSON input)
+  recipe inspect             Original saved Recipe CPU report (optional pathtrace)
+  recipe render              Original shared RenderJob PNG/EXR (optional pathtrace)
   batch                      Run bounded steps from explicit --file PATH (or -)
   request                    Read one typed read/checked-author Request
   help, --help, -h           Show help without connecting
@@ -74,6 +76,12 @@ Options (separate option and value with a space):
   --output PATH              Absolute UTF-8 output; publish .cellapp or package export .cellpack
   --overwrite                Explicitly allow replacement; publish/package export only
   --name NAME                Standalone project create only
+  --recipe-asset ID          Saved Recipe selector; original Options codec
+  --out NEW_DIRECTORY        Recipe-only new output directory (no overwrite mode)
+  --job-timeout-secs N        Recipe job deadline seconds, 1..3600 (default 900)
+  --abi compact4|extended8    Original Recipe ABI request; Recipe only
+  --format png|exr           Original image container; exr requires recipe render
+  --oidn-library ABS_PATH     Original explicit native dependency selector
   --file PATH                JSON input file; '-' means stdin (default)
   --timeout-ms N             Wait budget, 0..30000 ms (default: 30000)
   --no-wait                  Return the original operation receipt without waiting
@@ -82,6 +90,20 @@ Options (separate option and value with a space):
 --no-wait are available only for JSON-input commands. --timeout-ms is available
 for those commands or operation wait, and cannot be combined with --no-wait.
 Project and input paths retain the operating system's native path encoding.
+Recipe facade project/out/OIDN paths require lossless UTF-8 for machine results.
+
+Recipe modes are independent Saved --project operations only, before any local
+transport/Provider. Enable CLI pathtrace; oidn forwards the original optional OIDN
+feature and still requires its explicit library. Default features return Unsupported
+before opening the project or reading a body. Recipe accepts no connected/session,
+author source, JSON/file input, --no-wait or transport --timeout-ms. Its separate
+--job-timeout-secs is passed as seconds to the original Options parser/job deadline.
+No size/SPP/batch/exposure/material/denoise overrides or Player profile are exposed.
+Inspect/render return the original report_path and warnings, never parsed stdout.
+The original new-directory/no-clobber/report completion marker contract is preserved.
+Known <=512MiB subset admission is not a full loader/RSS/driver/lifetime budget proof.
+Library callers use recipe::execute[_with_cancellation] and retain the returned
+original RenderFailure until drain/exit; a CLI Pending is never fabricated.
 Publication output paths must be UTF-8; invalid native bytes are rejected, not replaced.
 
 Connected validate/publish require JSON expected_context and expected_revision,
@@ -169,6 +191,19 @@ pub struct CliArgs {
     pub output: Option<PathBuf>,
     pub overwrite: bool,
     pub name: Option<String>,
+    pub recipe: Option<RecipeArgs>,
+}
+
+/// Raw selectors are forwarded to the original Recipe Options parser. This
+/// frontend owns no Recipe sampling, size, exposure or denoise parameters.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecipeArgs {
+    pub asset: OsString,
+    pub out: PathBuf,
+    pub job_timeout_secs: Option<OsString>,
+    pub abi: Option<OsString>,
+    pub format: Option<OsString>,
+    pub oidn_library: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -229,6 +264,8 @@ pub enum Command {
     OperationAck { operation: String },
     Request,
     Batch,
+    RecipeInspect,
+    RecipeRender,
 }
 
 impl Command {
@@ -338,6 +375,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut output = None;
     let mut overwrite = false;
     let mut name = None;
+    let mut recipe_asset = None;
+    let mut recipe_out = None;
+    let mut recipe_timeout = None;
+    let mut recipe_abi = None;
+    let mut recipe_format = None;
+    let mut recipe_oidn = None;
     let mut help = false;
     let mut version = false;
     let mut words = Vec::new();
@@ -366,6 +409,52 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                     "saved" => ProjectSource::Saved,
                     _ => return Err(ParseError::invalid("--source requires author or saved")),
                 });
+            }
+            Some("--recipe-asset") => {
+                if recipe_asset.is_some() {
+                    return Err(ParseError::invalid(
+                        "--recipe-asset may be specified only once",
+                    ));
+                }
+                recipe_asset = Some(option_value(&mut args, "--recipe-asset", false)?);
+            }
+            Some("--out") => {
+                if recipe_out.is_some() {
+                    return Err(ParseError::invalid("--out may be specified only once"));
+                }
+                recipe_out = Some(PathBuf::from(option_value(&mut args, "--out", false)?));
+            }
+            Some("--job-timeout-secs") => {
+                if recipe_timeout.is_some() {
+                    return Err(ParseError::invalid(
+                        "--job-timeout-secs may be specified only once",
+                    ));
+                }
+                recipe_timeout = Some(option_value(&mut args, "--job-timeout-secs", false)?);
+            }
+            Some("--abi") => {
+                if recipe_abi.is_some() {
+                    return Err(ParseError::invalid("--abi may be specified only once"));
+                }
+                recipe_abi = Some(option_value(&mut args, "--abi", false)?);
+            }
+            Some("--format") => {
+                if recipe_format.is_some() {
+                    return Err(ParseError::invalid("--format may be specified only once"));
+                }
+                recipe_format = Some(option_value(&mut args, "--format", false)?);
+            }
+            Some("--oidn-library") => {
+                if recipe_oidn.is_some() {
+                    return Err(ParseError::invalid(
+                        "--oidn-library may be specified only once",
+                    ));
+                }
+                recipe_oidn = Some(PathBuf::from(option_value(
+                    &mut args,
+                    "--oidn-library",
+                    false,
+                )?));
             }
             Some("--name") => {
                 if name.is_some() {
@@ -478,6 +567,48 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         command = Command::Help;
     }
 
+    let is_recipe = matches!(command, Command::RecipeInspect | Command::RecipeRender);
+    let has_recipe_options = recipe_asset.is_some()
+        || recipe_out.is_some()
+        || recipe_timeout.is_some()
+        || recipe_abi.is_some()
+        || recipe_format.is_some()
+        || recipe_oidn.is_some();
+    if has_recipe_options && !is_recipe && !matches!(command, Command::Help) {
+        return Err(ParseError::invalid(
+            "Recipe selectors are only available for recipe inspect/render",
+        ));
+    }
+    let recipe = if is_recipe {
+        if project.is_none() || instance.is_some() || session.is_some() {
+            return Err(ParseError::invalid(
+                "recipe inspect/render requires one independent --project Saved reader; connected/session mode is unavailable",
+            ));
+        }
+        if source == Some(ProjectSource::Author) {
+            return Err(ParseError::unavailable(
+                "recipe inspect/render supports saved Recipe sources only",
+            ));
+        }
+        if input.is_some() || no_wait || timeout_ms.is_some() {
+            return Err(ParseError::invalid(
+                "recipe accepts no JSON/body/response-wait controls; --job-timeout-secs is the original seconds deadline",
+            ));
+        }
+        source = Some(ProjectSource::Saved);
+        Some(RecipeArgs {
+            asset: recipe_asset
+                .ok_or_else(|| ParseError::invalid("recipe requires --recipe-asset ID"))?,
+            out: recipe_out
+                .ok_or_else(|| ParseError::invalid("recipe requires --out NEW_DIRECTORY"))?,
+            job_timeout_secs: recipe_timeout,
+            abi: recipe_abi,
+            format: recipe_format,
+            oidn_library: recipe_oidn,
+        })
+    } else {
+        None
+    };
     let publication = matches!(command, Command::Validate | Command::Publish);
     if profile.is_some() && !publication && !matches!(command, Command::Help) {
         return Err(ParseError::invalid(
@@ -664,6 +795,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         output,
         overwrite,
         name,
+        recipe,
     })
 }
 
@@ -759,6 +891,8 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         },
         ["request"] => Command::Request,
         ["batch"] => Command::Batch,
+        ["recipe", "inspect"] => Command::RecipeInspect,
+        ["recipe", "render"] => Command::RecipeRender,
         ["command", "prepare"] => Command::CommandPrepare,
         ["command", "apply"] => Command::CommandApply { prepared: None },
         ["command", "apply", prepared] => Command::CommandApply {
@@ -1360,6 +1494,66 @@ mod tests {
                 "{words:?}"
             );
         }
+    }
+
+    #[test]
+    fn recipe_only_selects_an_independent_saved_reader_and_separates_job_deadline() {
+        let base = [
+            "recipe",
+            "inspect",
+            "--project",
+            "/Volumes/App/codex/Cell-editor-cli/c5c/Input.cell",
+            "--recipe-asset",
+            "asset:01a13a2a-0917-75e0-9d36-729bae92ca15",
+            "--out",
+            "/Volumes/App/codex/Cell-editor-cli/c5c/NewOutput",
+        ];
+        let parsed = arguments(&base).unwrap();
+        assert_eq!(parsed.command, Command::RecipeInspect);
+        assert_eq!(parsed.source, ProjectSource::Saved);
+        assert!(parsed.recipe.is_some());
+        for extra in [
+            vec!["--file", "-"],
+            vec!["--no-wait"],
+            vec!["--timeout-ms", "900"],
+            vec!["--overwrite"],
+            vec!["--size", "16"],
+            vec!["--spp", "2"],
+            vec!["--exposure", "0"],
+            vec!["--denoise", "off"],
+            vec!["--profile", "native.raster"],
+        ] {
+            let mut words = base.to_vec();
+            words.extend(extra);
+            assert_eq!(
+                arguments(&words).unwrap_err().kind,
+                ParseErrorKind::InvalidArguments,
+                "{words:?}"
+            );
+        }
+        let mut author = base.to_vec();
+        author.extend(["--source", "author"]);
+        assert_eq!(
+            arguments(&author).unwrap_err().kind,
+            ParseErrorKind::Unavailable
+        );
+        let mut connected = base.to_vec();
+        connected.extend(["--session", "id"]);
+        assert_eq!(
+            arguments(&connected).unwrap_err().kind,
+            ParseErrorKind::InvalidArguments
+        );
+        let mut seconds = base.to_vec();
+        seconds.extend(["--job-timeout-secs", "7"]);
+        assert_eq!(
+            arguments(&seconds)
+                .unwrap()
+                .recipe
+                .unwrap()
+                .job_timeout_secs
+                .as_deref(),
+            Some(std::ffi::OsStr::new("7"))
+        );
     }
 
     #[test]

@@ -225,6 +225,24 @@ Settings 读取经正式 query_project_settings 返回原 whole context/manifest
 App 重构项目设置或作者历史。以上是本轮已实现的边界，编译、自动/实际、GUI与commit
 均以本阶段证据单列。C5b九组Native/全版本与GUI导入保存冷开、Busy修后两来源whole-export、原GUI Quit0和82项目文件/正式cold后态已核；原export/status FailedBusy保留，未取得live-after full status不被改写；前序C4c/C5a以独立提交完成，不由C5b源码替代验收。
 
+## C5c 保存配方检查与渲染（本轮CLI自身范围完成，2026-10-20）
+
+Native独立 `recipe inspect|render` 在 main 构造 LocalTransport 之前调原 Recipe Options/
+inspect_recipe/render_recipe API，原 helper 管唯一只读 Provider、来源资格、预算、GPU/
+OIDN与输出，不增加NativeRPC或作者写路径。仅Saved/明确项目与新output目录；job秒
+参数独立于transport毫秒，原ABI/容器/依赖selector不变，不接作者参数覆盖。
+
+RecipeExecution 将原 RenderFailure 保到 main 输出/退出；库调用者取得同取消token和原
+owner，取消后继续await，不丢future/重启job/造Pending。机器结果只投影原report_path/
+warnings/失败getter，正式report codec与partial/report完成标记仍原helper拥有。新
+optional CLI→Storage 边只取typedCancellationToken，CLIdefault[]没有消除既有Editor
+默认feature。已知≤512MiB子集与Missing限制保持；当前源码与验收门禁见
+[C5c记录](../development/cell-editor-cli-c5c-evidence.md)。C5c自身CLI adapter测试/运行/效果门已核：
+最终同源Metal双ABI/PNG/EXR与Root实际看图。Shared GUI作者/输入/preview/renderer未改，
+gui=false如实保留，不追加未改GUI renderer门。最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖，
+旧双ABI/EXR矩阵保留原窗口；父C5b已提交f45a2ad9，C5c代码与验收记录按同一独立阶段提交交付；
+OIDN SDK与完整RSS未证，C6运行对照/C7安装GUI链路门保持。
+
 ## 1. 结论与范围
 
 `cell_editor_cli` 是同一个编辑器产品的命令行前端，支持：

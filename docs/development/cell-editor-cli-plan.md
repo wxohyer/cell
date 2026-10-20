@@ -200,6 +200,13 @@ C5b生命周期/Settings与glTF、函数包、资源包接入已有九组Native�
 GUI导入保存冷开证据；Busy修后两来源交付、原GUI正常退出及82项目文件/正式冷开后态已验，原export/status FailedBusy保留，代码与本轮验收记录纳入同一个独立提交，见[C5b记录](cell-editor-cli-c5b-evidence.md)。
 原Provider/Command/opaque plan仍是唯一作品权威，私有snapshot不是验收提交。
 
+C5c 也在专用隔离源码接入原 Saved Recipe inspect/render API，当前参数/feature/owner
+与本轮已完成CLI自身测试/运行/效果门见[C5c记录](cell-editor-cli-c5c-evidence.md)。gui=false；
+Root按本delta仅CLI adapter、未改GUI作者/输入/renderer的实际范围复核，不追加GUI renderer门。
+OIDN SDK/完整RSS限制保留，最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖，旧双ABI/EXR矩阵保留原窗口。
+父C5b已提交f45a2ad9，C5c代码与本轮验收记录按同一独立阶段提交交付；C6/C7明确GUI门保持。旧 C5b snapshot 只作隔离
+起点，最终仅合入 C5c 新 delta，不覆盖最新 C5b codec/证据，不冒充任一阶段验收提交。
+
 只接已有产品能力，分三个子阶段，无需互相等待：
 
 | 子阶段 | CLI 的工作 | 复用与验收 |
@@ -316,6 +323,6 @@ QA 项目、日志和截图。C1 使用其 `c1/` 子目录。正式文档/需要
 | C6 先抽纯编译、Player 与 UI/Scene Host | 已共享；只接现有工厂/drive_frame、授权、生命周期与机器结果 |
 | 新 CLI 承担发布包运行器开发 | 直接使用既有 cell 工作流，不另写 loader 或执行循环 |
 
-C1/C2/C3/C4a/C4b/C4c与C5a已完成各自记录范围；C5b/C5c/C6/C7仍按独立实际门禁推进；
+C1/C2/C3/C4a/C4b/C4c/C5a/C5b与C5c已完成各自记录范围；C6/C7仍按独立实际门禁推进；
 “已有共享基础”只减少待做工作，不替代 CLI 接线、运行与验收。
 完成状态按[实施记录](cell-editor-cli-progress.md)逐项更新。

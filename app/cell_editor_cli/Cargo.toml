@@ -4,8 +4,14 @@ version = "0.1.0"
 edition = "2024"
 description = "Context-checked Editor client and independent project session CLI"
 
+[features]
+default = []
+pathtrace = ["cell_editor/pathtrace", "dep:cell_storage"]
+oidn = ["pathtrace", "cell_editor/pathtrace-denoise-oidn"]
+
 [dependencies]
 cell_editor = { workspace = true }
+cell_storage = { workspace = true, optional = true }
 serde_json = { workspace = true }
 cell_project = { workspace = true }
 db = { workspace = true }

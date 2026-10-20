@@ -384,11 +384,11 @@ async fn open(root: &std::path::Path) -> Arc<DesktopProjectSession> {
     session
 }
 async fn fixture(origin: [f64; 3]) -> Fixture {
-    let artifacts = "/Volumes/App/codex/Cell-raytrace-qa/rt8/formal-cli/projects";
-    std::fs::create_dir_all(artifacts).unwrap();
+    let artifacts = std::env::temp_dir();
+    std::fs::create_dir_all(&artifacts).unwrap();
     let dir = tempfile::Builder::new()
         .prefix("recipe-cli-")
-        .tempdir_in(artifacts)
+        .tempdir_in(&artifacts)
         .unwrap();
     let root = dir.path().join("Input.cell");
     let project = SequenceIdGenerator::new(775013).generate();
@@ -572,7 +572,7 @@ fn cli_settled_cache_is_counted_before_trace_preparation_at_actual_source_bounda
 fn cli_published_cleanup_warning_does_not_report_failure_or_overwrite() {
     let dir = tempfile::Builder::new()
         .prefix("publish-")
-        .tempdir_in("/Volumes/App/codex/Cell-raytrace-qa/rt8/formal-cli")
+        .tempdir_in(std::env::temp_dir())
         .unwrap();
     let temp = dir.path().join("report.partial.json");
     let target = dir.path().join("report.json");
@@ -601,7 +601,7 @@ fn cli_deadline_cancels_original_token_and_output_alias_change_is_rejected() {
     drop(guard);
     let dir = tempfile::Builder::new()
         .prefix("paths-")
-        .tempdir_in("/Volumes/App/codex/Cell-raytrace-qa/rt8/formal-cli")
+        .tempdir_in(std::env::temp_dir())
         .unwrap();
     let project = dir.path().join("P.cell");
     std::fs::create_dir(&project).unwrap();

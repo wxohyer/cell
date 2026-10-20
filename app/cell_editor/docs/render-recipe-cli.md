@@ -5,6 +5,16 @@
 tone-map/PNG 或线性 HDR EXR 输出；GPU 功能验收单独记录，不把 CPU 编译和测试当出图证明。
 作者指定 OIDN 时需可选 feature 和显式 Native 库，不能自动改为 Off。
 
+独立 `cell_editor_cli recipe inspect|render` 的 C5c facade 已接入本页同一
+Options/inspect_recipe/render_recipe API，采用 `--job-timeout-secs` 区别 transport毫秒，
+保原取消/RenderFailure/输出与报告；没有第二renderer/Provider或NativeRPC。实际新增
+feature/命名入口与本阶段已核结果和未验收项见 [CLI C5c](../../cell_editor_cli/README.md#保存配方检查与渲染c5c)
+及 [C5c记录](../../../docs/development/cell-editor-cli-c5c-evidence.md)；该轮已取得新facade的
+双ABI Metal PNG/EXR、独立解码及Root实际看图，完成C5c自身CLI运行/效果门，不借本页历史GPU结果。
+gui=false/未执行GUI；本delta未改GUI作者/输入/preview/renderer，不追加GUI renderer退出门。
+最新2507/82/f9d父修候选已完成inspect、Compact4 PNG与不覆盖复验；旧双ABI/EXR矩阵仍属原窗口。
+父C5b已提交f45a2ad9，C5c代码与本轮验收记录按同一独立阶段提交交付；OIDN SDK未验收，C6/C7明确GUI门保持。
+
 ## 使用
 
 ```sh

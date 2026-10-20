@@ -27,7 +27,12 @@ C5b本轮macOS项目/资源交换接入已验收：九组Native、1065检查/14 
 保存冷开与Busy修后Author/Saved完整交付均已核；原GUI正常Quit0、82项目文件镜像与
 正式cold PR5/seq0/fullpub补后态。旧两个export与两个status FailedBusy保留，不能写成
 live-after full status查询成功；代码与本轮验收记录纳入同一个独立提交，见[C5b记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
-本次正式树不带入C5c/C6/C7尚未整合的CLI功能或验收结论。
+C5b实际提交为f45a2ad9。
+C5c Native Saved Recipe facade复用原专用inspect/render API，本轮自身CLI测试、运行与
+效果门已完成，见[C5c记录](../../docs/development/cell-editor-cli-c5c-evidence.md)。旧候选完成
+双ABI Metal PNG/EXR矩阵，最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖复验。
+gui=false/未执行GUI，本新增范围未改GUI输入或renderer，不追加GUI renderer门；OIDN SDK
+与完整RSS限制保留。代码与本轮验收记录按同一C5c独立阶段提交交付，C6/C7门禁独立。
 连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
 经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
 C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
@@ -343,6 +348,41 @@ settings 给完整 name/author/description/version/icon/main 六字段对象。m
 autosave 策略独立，CLI 不为这条命令隐式 Save。该字段 decoder
 只约束原 Command，既有 DB/Manifest 默认值及 Serialize 顺序/值保持。
 
+## 保存配方检查与渲染（C5c）
+
+Native `recipe inspect|render` 只从明确 `--project` 的 Saved Recipe 调原专用 API，
+在 LocalTransport/Provider 创建前单独分派；没有 GUI/headless RPC、batch recipe 或作者
+写入。本新增CLI范围的Native实际、独立解码与效果门已核；gui=false/未执行GUI，
+不追加未改GUI renderer门，OIDN SDK未验。最新父修候选inspect/Compact4 PNG/不覆盖已核，
+代码与验收记录按同一独立阶段提交交付，见
+[C5c记录](../../docs/development/cell-editor-cli-c5c-evidence.md)。
+
+```bash
+cargo build --locked -p cell_editor_cli --features pathtrace --target-dir /Volumes/App/codex/cell-runtime/native-target
+cell_editor_cli --json recipe inspect --project /Volumes/App/codex/Cell-editor-cli/c5c/qa/Recipe.cell --recipe-asset ASSET_ID --out /Volumes/App/codex/Cell-editor-cli/c5c/outputs/new-inspection
+cell_editor_cli --json recipe render --project /Volumes/App/codex/Cell-editor-cli/c5c/qa/Recipe.cell --recipe-asset ASSET_ID --out /Volumes/App/codex/Cell-editor-cli/c5c/outputs/new-render --job-timeout-secs 900 --abi compact4 --format png
+```
+
+原 Options parser 仍唯一决定 ABI compact4/extended8、1..3600秒deadline（默认900）、
+png/exr（默认png，exr仅render）及显式 `--oidn-library ABS_PATH`；`--job-timeout-secs`
+不是 transport `--timeout-ms`。不提供尺寸/SPP/batch/曝光/材质/降噪参数覆盖或 Player
+profile。OIDN 需 CLI `oidn` feature（转原 Editor feature）和原显式库/配方条件，缺失
+明确失败，不自动 Off。完整颜色/预算/取消/报告合同见[原专用入口](../cell_editor/docs/render-recipe-cli.md)。
+
+CLI `default=[]` 时，合法命名调用 Unsupported5，在 execute 读取 stdin/访问 Provider
+之前返回；pathtrace 开启后只接受 Saved，显式 author Unsupported5。连接/session、
+file/JSON body、no-wait、transport timeout、output/overwrite 明确拒绝。终端按空 reader，
+pipe 检一个字节确认无 body；项目/out/OIDN 路径须无损 UTF-8。输出是项目外新目录，
+保原 partial image/report、no-clobber 和 report.json 最后完成标记，不能套单文件覆盖。
+
+机器结果用原 report_path/warnings 与既有 CLI envelope；正式 inspect/render report
+schema1 由原 helper 写，不从 human stdout 或报告反解析造回执。原 RenderFailure 由
+RecipeExecution 持有，main 在输出/失败/退出前保活；unsettled 仍按原 owner 退出，
+库调用者可用同 token 取消并 await 原 future/retain retry_drain，不能丢 future 假装取消。
+error 的 gpu_unsettled/denoise_unsettled/retained_denoise_known_peak_bytes 来自原 getter，
+不是新 Pending 或重放许可。≤512MiB 已知 layout 子集不等于完整 loader/RSS/driver/
+lifetime 预算，原 Missing 继续保留。CLI 的新 default 空 feature 也没有关闭既有 Editor
+默认作者/GUI 传递依赖，不代表后续发布 profile 已收口。
 
 ## 批处理（C4c）
 

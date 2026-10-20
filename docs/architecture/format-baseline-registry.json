@@ -922,7 +922,8 @@
         "app/cell_editor/src/project_lifecycle_service.rs",
         "app/cell_editor/src/resource_exchange_service.rs",
         "app/cell_editor/src/resource_exchange_delivery.rs",
-        "app/cell_editor/src/native_file_delivery.rs"
+        "app/cell_editor/src/native_file_delivery.rs",
+        "app/cell_editor_cli/src/recipe.rs"
       ],
       "version_literal": 1,
       "decode_policy": "output_only"
@@ -2003,6 +2004,11 @@
       "owner": "project/src/command.rs",
       "format": "cell.remote",
       "policy": "nested_existing_ProjectCommand_field_codec; only ProjectCommand::UpdateProjectSettings.settings uses deserialize_whole_project_settings -> Deserializer::deserialize_map(WholeSettings) -> visit_map. Requires exactly name/author/description/version/icon/main; main is required but nullable via Option<Option<AssetId>>, so omission cannot clear it. Rejects duplicate/unknown/missing keys and sequence input without Value intermediate. Original db::ProjectSettings Serialize field order/values and persisted DB/Manifest defaults remain unchanged. expected_manifest remains required BlobId; no new header/family/free serde_json call, no automatic hash/context refresh or save. Shared nested command deserialization is audited here too; remote support/authorization remains its original explicit gate and this does not expose a new remote capability."
+    },
+    {
+      "owner": "app/cell_editor_cli/src/recipe.rs",
+      "format": "cell.automation_cli_reply",
+      "policy": "output_only_nested_recipe_projection; success and execute_with_cancellation construct json! values only from original typed report_path/warnings and RenderFailure getters (gpu_unsettled/denoise_unsettled/retained_denoise_known_peak_bytes). Original cell.render_recipe_inspection/render_report artifacts are encoded/published solely by existing helpers, never parsed from stdout or reserialized into a new report. RecipeExecution retains exact Native report path and original RenderFailure through main output/error/termination; no Native RPC, new family/header, author bytes, synthetic Pending or execution grant. json! is audited as a producer, not invented free serde_json calls."
     }
   ],
   "serialization_boundary_audit": [

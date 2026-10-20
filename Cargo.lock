@@ -876,6 +876,7 @@ version = "0.1.0"
 dependencies = [
  "cell_editor",
  "cell_project",
+ "cell_storage",
  "db",
  "libc",
  "pollster",

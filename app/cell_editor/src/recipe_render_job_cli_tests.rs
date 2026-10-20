@@ -1277,11 +1277,11 @@ struct EmissiveCallerFixture {
 async fn saved_emissive_caller_fixture(case: EmissiveStrengthCase) -> EmissiveCallerFixture {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_project::*;
-    let artifacts = "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu";
-    std::fs::create_dir_all(artifacts).unwrap();
+    let artifacts = std::env::temp_dir();
+    std::fs::create_dir_all(&artifacts).unwrap();
     let dir = tempfile::Builder::new()
         .prefix(case.label)
-        .tempdir_in(artifacts)
+        .tempdir_in(&artifacts)
         .unwrap();
     let project_path = dir.path().join("Input.cell");
     let provider = DesktopProjectStoreProvider::with_user_state_root(dir.path().join("user-state"));

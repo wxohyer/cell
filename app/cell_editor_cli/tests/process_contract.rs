@@ -131,7 +131,7 @@ fn raw_requests_cannot_escape_readonly_capabilities() {
 
 #[test]
 fn file_input_obeys_same_strict_codec_and_budget_as_stdin() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5c/test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("invalid-{}.json", std::process::id()));
     for bytes in [
@@ -376,7 +376,7 @@ fn batch_never_opens_an_independent_writer_and_requires_explicit_file() {
 
 #[test]
 fn batch_file_input_keeps_the_same_four_mib_limit() {
-    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/batch-test-inputs");
+    let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5c/batch-test-inputs");
     std::fs::create_dir_all(root).unwrap();
     let path = root.join(format!("oversized-batch-{}.json", std::process::id()));
     std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
@@ -663,5 +663,34 @@ fn c5b_input_shape_and_original_checked_import_contract_are_not_weakened() {
             run(&["--json", "request"], &serde_json::to_vec(&bad).unwrap()).0,
             2
         );
+    }
+}
+
+#[cfg(not(feature = "pathtrace"))]
+#[test]
+fn recipe_feature_off_is_machine_readable_without_opening_source_or_output() {
+    let out = format!(
+        "/Volumes/App/codex/Cell-editor-cli/c5c/feature-off-never-created-{}",
+        std::process::id()
+    );
+    assert!(!std::path::Path::new(&out).exists());
+    for mode in ["inspect", "render"] {
+        let (exit, value, _) = run(
+            &[
+                "--json",
+                "recipe",
+                mode,
+                "--project",
+                "/Volumes/App/codex/Cell-editor-cli/c5c/no-project/Project.cell",
+                "--recipe-asset",
+                "asset:01a13a2a-0917-75e0-9d36-729bae92ca15",
+                "--out",
+                &out,
+            ],
+            br#"{"size":[16,16]}"#,
+        );
+        assert_eq!(exit, 5);
+        assert_eq!(value["error"]["code"], "unsupported");
+        assert!(!std::path::Path::new(&out).exists());
     }
 }

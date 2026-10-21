@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 160 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 171 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -60,7 +60,8 @@ UI 与 Blueprint 的事件共用 `cell/editor/event`，不创建重复语义身�
 | UI 控件 | `cell/widgets/canvas`、`panel`、`vbox`、`hbox`、`label`、`button`、`text-input`、`slider` | `builtin::widgets` |
 | 布局收起/展开 | `cell/navigation/sidebar-left-closed`、`sidebar-right-closed`、`panel-bottom-closed`、`chevron-down` | `builtin::navigation` |
 
-所有新源遵循 Cell-owned 许可与 Symbolic 着色；设计导入不代表对应交互功能已实现。
+上述编辑器设计源采用 Cell-owned 许可与 Symbolic 着色；后续外部导入以各条 manifest 的许可字段及原 SVG 声明为准。
+设计导入不代表对应交互功能已实现。
 运行时仍只从正式内置包加载，不读取设计交付目录。
 
 UI 编辑器设计模式使用 `cell/editor/design`（画布与铅笔），提供独立16px源，随主题统一着色。
@@ -224,3 +225,15 @@ Project Browser 活动栏入口和面板标签使用 `cell/editor/project-browse
 正式 SVG 由[已确认的 Figma 设计](https://www.figma.com/design/FCdadbjAoWd3dtdoyUXgUf?node-id=3-31)
 直接导出，仅清理运行时 SVG 校验不支持的根元素 `display:block` 样式及无引用的图层 ID（几何不变），默认 20px，附带 16/24px 源；16px 版本有描边补偿。使用 Symbolic 主题着色。
 项目资源本身继续使用独立的项目身份缩略图。
+
+菜单图标使用 `cell/menu/` 前缀：`grid-2x2`、`folder-plus`、`sparkles`、`library`、
+`plug`、`bolt`、`magnifying-glass-chart`、`rocket`、`diagram-project`。
+Rust 常量位于 `builtin::menu`，默认 24px，提供 16/20/32px 等比尺寸源；均按 Symbolic 主题着色。
+原始素材、来源及许可说明保存在[设计来源清单](../design/components/cell-icon-system/menu-candidates-v1/sources.json)。
+Showcase 的 Icons 页面点击“菜单图标”可集中查看这 9 项，并切换尺寸、查看来源和复制引用。
+
+函数图标采用已确认的 B 方案：`cell/editor/function`、`function-pure`（菱形内 ƒ）、
+`function-async`、`instance-variable`；默认 24px，另有 16/20px 源。`function-impure` 保留旧引用，
+使用普通同步函数的新造型；通用 `variable` 仍用于局部变量，避免与实例成员混淆。
+来源和规范化记录见[函数图标 B 方案](packs/cell/function-icons-b.json)。
+Showcase 的 Icons 页面点击“函数与变量”集中展示四项，可切换尺寸并复制引用。

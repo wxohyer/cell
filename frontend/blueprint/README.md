@@ -446,3 +446,9 @@ LibraryCall 的业务错误 Inspector 选择器沿同一 `SetLibraryErrorMode` �
 已声明错误的 Compute Task 和精确 `cell.sync-number-errors.v1` Function。
 选择只修改本地 Draft，取消产生零命令；确认提交一次原 Project Command，待原回执推进投影。
 同步捕获新增的执行分支和错误口来自 Definition 签名，不由前端创建端口或修改作品正文。
+
+Declaration icons follow the actual interface kind and purity: Function, Pure Function, and Task
+use the corresponding B-family function icons. Instance declarations use `instance-variable`;
+locals retain `variable`. The retained member-tree comparison includes icon references so a
+purity-only change refreshes its icon without changing author semantics. Delay/WaitEvent keep
+their delay icon; HostTask/CallTask use the async-function icon.

@@ -1,0 +1,155 @@
+[
+  {
+    "order": 1,
+    "name": "grid-2x2",
+    "label": "四格网格",
+    "original": "sources/grid-2x2.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "1e8296e8c0686b7e73ad7007e38c1f05711450798c94585cc6b64676ca21cbee",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 2,
+    "name": "folder-plus",
+    "label": "新建文件夹",
+    "original": "sources/folder-plus.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "4d56b7c37dadbca6fb0ce5a4410f3f008b5244245526c47dfdbebc5fa8e6f604",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 3,
+    "name": "sparkles",
+    "label": "星光",
+    "original": "sources/sparkles.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "0149334a3a563170cc6d356414bb66f772581786b432b2f1a751794599e53314",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 4,
+    "name": "library",
+    "label": "书籍／类库",
+    "original": "sources/library.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "38795055ed68c8ad8fb51e90f61586648a9f31997d90a4b5af1d849f645fbac2",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 5,
+    "name": "plug",
+    "label": "插件／连接",
+    "original": "sources/plug.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "1cfac611da3957ee2acc12b382bb3cab2d602bd6d98319e4c6fcf263310ca182",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 6,
+    "name": "bolt",
+    "label": "闪电／执行",
+    "original": "sources/bolt.svg",
+    "source_kind": "user-pasted-svg",
+    "source_url": null,
+    "original_view_box": [
+      0.0,
+      0.0,
+      24.0,
+      24.0
+    ],
+    "source_sha256": "a8f79db7eeadcec0f52707ee8af467a18b92787c9720afd7e26082a09bf731e2",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 7,
+    "name": "magnifying-glass-chart",
+    "label": "图表搜索",
+    "original": "sources/magnifying-glass-chart.svg",
+    "source_kind": "user-linked-svg",
+    "source_url": "https://d3gk2c5xim1je2.cloudfront.net/fontawesome/v7.2.0/regular/magnifying-glass-chart.svg",
+    "original_view_box": [
+      0.0,
+      0.0,
+      512.0,
+      512.05
+    ],
+    "source_sha256": "d3fdd9b67447b2f15449e5be87b677474009dde5abad0c26031e557da351560a",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas; uniformly fit source viewBox inside centered 20px box",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 8,
+    "name": "rocket",
+    "label": "火箭",
+    "original": "sources/rocket.svg",
+    "source_kind": "user-linked-svg",
+    "source_url": "https://d3gk2c5xim1je2.cloudfront.net/fontawesome/v7.2.0/regular/rocket.svg",
+    "original_view_box": [
+      -7.520593153600547,
+      7.506748317108986,
+      512.0,
+      512.0
+    ],
+    "source_sha256": "38663f662f306d4f75b10fb134eed2f22bb76bc4b15257ce02317d2984bd332d",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas; uniformly fit source viewBox inside centered 20px box",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  },
+  {
+    "order": 9,
+    "name": "diagram-project",
+    "label": "节点关系图",
+    "original": "sources/diagram-project.svg",
+    "source_kind": "user-linked-svg",
+    "source_url": "https://d3gk2c5xim1je2.cloudfront.net/fontawesome/v7.2.0/regular/diagram-project.svg",
+    "original_view_box": [
+      0.0,
+      0.0,
+      512.0,
+      512.0
+    ],
+    "source_sha256": "d5f187da1811aa2599ab8863a3e361b8c898c2477699c7e518205a09b9b951a2",
+    "normalization": "Preserve path geometry; monochrome currentColor; 24px canvas; uniformly fit source viewBox inside centered 20px box",
+    "sizing": "Proportional size variants; not individually optically corrected"
+  }
+]

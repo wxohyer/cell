@@ -4515,10 +4515,17 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
         blueprint_editor::NodeTemplate::Branch
         | blueprint_editor::NodeTemplate::Compare
         | blueprint_editor::NodeTemplate::Not => icons::BRANCH,
-        blueprint_editor::NodeTemplate::Delay
-        | blueprint_editor::NodeTemplate::WaitEvent
-        | blueprint_editor::NodeTemplate::HostTask
-        | blueprint_editor::NodeTemplate::CallTask => icons::DELAY,
+        blueprint_editor::NodeTemplate::HostTask | blueprint_editor::NodeTemplate::CallTask => {
+            icons::FUNCTION_ASYNC
+        }
+        blueprint_editor::NodeTemplate::Delay | blueprint_editor::NodeTemplate::WaitEvent => {
+            icons::DELAY
+        }
+        blueprint_editor::NodeTemplate::GetVariable
+        | blueprint_editor::NodeTemplate::SetVariable => icons::INSTANCE_VARIABLE,
+        blueprint_editor::NodeTemplate::GetLocal | blueprint_editor::NodeTemplate::SetLocal => {
+            icons::VARIABLE
+        }
         blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
         _ => icons::FUNCTION,
     }

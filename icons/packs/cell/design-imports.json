@@ -143,11 +143,11 @@
       "source_sha256": "a56b8aa459ac67e133678593fc715d3a9e437fea2a825cd5df29c3af389b3033"
     },
     {
-      "design_bundle": "cell-blueprint-icons",
+      "design_bundle": "cell-function-icons-b",
       "design_name": "function",
       "icon_ref": "cell/editor/function",
       "imported_source": "assets/editor/function.svg",
-      "source_sha256": "2a5237709f41ed647b94a5753c87c524ace873d20b6158f0b9dbebee1a98b1a8"
+      "source_sha256": "bd893d118e7b8fe50131f414788d1bceb86cd416ca142e362fee42afb7b9bf6b"
     },
     {
       "design_bundle": "cell-blueprint-icons",
@@ -540,6 +540,27 @@
       "design_name": "stop",
       "icon_ref": "cell/actions/stop",
       "reuse": true
+    },
+    {
+      "design_bundle": "cell-function-icons-b",
+      "design_name": "function-pure",
+      "icon_ref": "cell/editor/function-pure",
+      "imported_source": "assets/editor/function-pure.svg",
+      "source_sha256": "658d6d3b324039e4a8eb7c959f362525b49860778daac6c09dc1bcd4cbdee82f"
+    },
+    {
+      "design_bundle": "cell-function-icons-b",
+      "design_name": "function-async",
+      "icon_ref": "cell/editor/function-async",
+      "imported_source": "assets/editor/function-async.svg",
+      "source_sha256": "3280c7ea2fb534a50cbb740c762180ab6678f553d1c978122bbd84add9b17676"
+    },
+    {
+      "design_bundle": "cell-function-icons-b",
+      "design_name": "instance-variable",
+      "icon_ref": "cell/editor/instance-variable",
+      "imported_source": "assets/editor/instance-variable.svg",
+      "source_sha256": "6d78c82335c25d767f924b444ec72c0a3567036be9028adbd3487b91efeedfb6"
     }
   ]
 }

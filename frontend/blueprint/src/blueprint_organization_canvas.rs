@@ -1014,7 +1014,8 @@ impl View {
                 "折叠为命名区块" => icons::COLLAPSE_NODES,
                 "进入区块" | "展开区块" => icons::EXPAND_NODES,
                 "抽取纯函数" => icons::FUNCTION_PURE,
-                "抽取函数" | "抽取异步任务" => icons::EXTRACT_FUNCTION,
+                "抽取函数" => icons::FUNCTION,
+                "抽取异步任务" => icons::FUNCTION_ASYNC,
                 "恢复普通连线" => icons::REROUTE,
                 _ => icons::FUNCTION,
             };

@@ -304,18 +304,21 @@ fn icon(template: NodeTemplate) -> (IconRef, Color32) {
         NodeTemplate::Boolean => (i::BOOLEAN, Color32::from_rgb(206, 102, 118)),
         NodeTemplate::FormatText => (i::FUNCTION, Color32::from_rgb(216, 154, 205)),
         NodeTemplate::Branch => (i::BRANCH, muted()),
-        NodeTemplate::Delay
-        | NodeTemplate::WaitEvent
-        | NodeTemplate::HostTask
-        | NodeTemplate::CallTask => (i::DELAY, muted()),
+        NodeTemplate::HostTask | NodeTemplate::CallTask => (i::FUNCTION_ASYNC, muted()),
+        NodeTemplate::Delay | NodeTemplate::WaitEvent => (i::DELAY, muted()),
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
+            (i::INSTANCE_VARIABLE, Color32::from_rgb(74, 174, 42))
+        }
+        NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
+            (i::VARIABLE, Color32::from_rgb(74, 174, 42))
+        }
         NodeTemplate::EventParameter
         | NodeTemplate::EmitEvent
         | NodeTemplate::SubscribePublicSignal => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::Compare | NodeTemplate::Not => (i::BRANCH, muted()),
-        NodeTemplate::GetVariable
-        | NodeTemplate::SetVariable
-        | NodeTemplate::GetPublicProperty
-        | NodeTemplate::SetPublicProperty => (i::FUNCTION, Color32::from_rgb(74, 174, 42)),
+        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
+            (i::FUNCTION, Color32::from_rgb(74, 174, 42))
+        }
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
             (i::FUNCTION, Color32::from_rgb(166, 120, 226))
         }

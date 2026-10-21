@@ -1,5 +1,9 @@
 # Cell EUI Showcase
 
+`Icons` 页面点击尺寸按钮右侧的“菜单图标”，可集中浏览 `cell/menu/` 的 9 个正式图标：
+四格网格、新建文件夹、星光、类库、插件、闪电、图表搜索、火箭和节点关系图。
+可切换 16/20/24/32px，选择图标查看实际来源、许可、DPI 与尺寸，并复制 key、Rust 或 XML 引用。
+
 `ui_showcase` 是覆盖 [`eui`](../../../eui/README.md) 与
 [`eui_components`](../../../eui_components/README.md) 的独立组件实验室。产品结构来自
 [`design/products/cell-eui-showcase/`](../../../design/products/cell-eui-showcase/README.md)。
@@ -217,3 +221,6 @@ MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同
 “函数绘图”的“刻度在坐标轴/刻度在边框”按钮演示Plot的`tick-placement`显示属性；
 切换不改变函数或视口，也不重新求值。连续导航保留上次完整曲线直到新结果替换，
 更新中有明确标注；函数采样默认弦法向误差0.3逻辑像素并沿用连续AA绘制。
+
+Icons 页面另有“函数与变量”入口，展示已确认的 B 方案四项：函数、纯函数（菱形内 ƒ）、
+异步函数、实例变量。默认 24px，可切换尺寸并复制正式 `cell/editor/` 引用。

@@ -168,12 +168,28 @@ struct SubmittedDraft {
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
 }
+fn tree_icon_equal(a: &Option<eui::TreeNodeIcon>, b: &Option<eui::TreeNodeIcon>) -> bool {
+    use eui::TreeNodeIcon;
+    match (a, b) {
+        (None, None) => true,
+        (Some(TreeNodeIcon::Ref(a)), Some(TreeNodeIcon::Ref(b))) => a == b,
+        (Some(TreeNodeIcon::Glyph(a)), Some(TreeNodeIcon::Glyph(b))) => a == b,
+        (Some(TreeNodeIcon::Svg(a)), Some(TreeNodeIcon::Svg(b))) => Arc::ptr_eq(a, b),
+        (
+            Some(TreeNodeIcon::SvgStroke { icon: a, width: aw }),
+            Some(TreeNodeIcon::SvgStroke { icon: b, width: bw }),
+        ) => Arc::ptr_eq(a, b) && aw == bw,
+        _ => false,
+    }
+}
 fn tree_rows_equal(a: &[TreeNode], b: &[TreeNode]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
             a.key == b.key
                 && a.label == b.label
                 && a.secondary == b.secondary
+                && tree_icon_equal(&a.icon, &b.icon)
+                && tree_icon_equal(&a.expanded_icon, &b.expanded_icon)
                 && tree_rows_equal(&a.children, &b.children)
         })
 }
@@ -3094,6 +3110,95 @@ mod tests {
         form.category = MemberCategory::Array;
         form.draft.capacity = "4097".into();
         assert!(form.request(false).is_err());
+    }
+    #[test]
+    fn purity_only_author_delivery_refreshes_mounted_tree_icons_without_replacing_controls() {
+        let (adapter, bytes, mut creator, mut ids) = fixture();
+        creator.draft.name = "same identity and label".into();
+        let intent = creator.request(false).unwrap();
+        let applied = adapter
+            .apply_action(
+                creator.context.asset,
+                &bytes,
+                0,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let definition = decode_program(&applied.bytes)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone();
+        assert_eq!(definition.interfaces[0].purity, FunctionPurity::Impure);
+        let context = DeclarationContext {
+            document_revision: 1,
+            ..creator.context()
+        };
+        let (root, mut form) = BlueprintAuthorForm::new_functions_shared(
+            context,
+            Arc::new(definition.clone()),
+            &Theme::default(),
+        );
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<OverlayPanel id="host"/>"#,
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let host = ui.output().id("host").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(host, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+            })
+            .unwrap();
+        form.install_rows(&mut ui);
+        form.sync(&mut ui, true, "ready");
+        let tree_id = form.template.id("member-tree").unwrap();
+        let name_id = form.template.id("member-name").unwrap();
+        let before = ui.runtime().scene().with_widget(tree_id, |widget| { let tree = widget.as_any().downcast_ref::<TreeView>().unwrap();let row = &tree.roots()[0].children[1];assert!(matches!(&row.icon, Some(eui::TreeNodeIcon::Ref(icon)) if *icon == cell_icons::builtin::editor::FUNCTION));(row.key.clone(),row.label.clone(),row.secondary.clone()) }).unwrap();
+        let mut pure = definition;
+        pure.interfaces[0].purity = FunctionPurity::Pure;
+        let next = DeclarationContext {
+            document_revision: 2,
+            ..context
+        };
+        assert!(form.refresh_author(next, Arc::new(pure)).unwrap());
+        form.sync(&mut ui, true, "ready");
+        ui.runtime_mut()
+            .scene_mut()
+            .update(math::Vec2::new(640., 720.), Default::default());
+        assert_eq!(form.template.id("member-tree"), Some(tree_id));
+        assert_eq!(form.template.id("member-name"), Some(name_id));
+        ui.runtime().scene().with_widget(tree_id, |widget| {let tree=widget.as_any().downcast_ref::<TreeView>().unwrap();let row=&tree.roots()[0].children[1];assert_eq!((row.key.clone(),row.label.clone(),row.secondary.clone()),before);assert!(matches!(&row.icon,Some(eui::TreeNodeIcon::Ref(icon)) if *icon==cell_icons::builtin::editor::FUNCTION_PURE),"purity-only change must reach the mounted row, not merely the next DTO");}).unwrap();
+        form.member_tree[0].expanded_icon = Some(eui::TreeNodeIcon::reference(
+            cell_icons::builtin::editor::FUNCTION_ASYNC,
+        ));
+        form.sync(&mut ui, true, "ready");
+        ui.runtime().scene().with_widget(tree_id, |widget| {let tree=widget.as_any().downcast_ref::<TreeView>().unwrap();assert!(matches!(&tree.roots()[0].expanded_icon,Some(eui::TreeNodeIcon::Ref(icon)) if *icon==cell_icons::builtin::editor::FUNCTION_ASYNC),"expanded-icon-only change must not be skipped by row equality");}).unwrap();
     }
 }
 

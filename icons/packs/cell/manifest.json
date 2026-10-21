@@ -912,10 +912,12 @@
       "name": "editor/function",
       "category": "editor",
       "tags": [
+        "blueprint",
         "function",
-        "blueprint"
+        "function-icons-b",
+        "函数图标组"
       ],
-      "description": "Function",
+      "description": "Function with execution ports",
       "source": {
         "kind": "svg",
         "path": "assets/editor/function.svg"
@@ -923,10 +925,10 @@
       "color_mode": "symbolic",
       "default_size": 24,
       "expected_view_box": [
-        0.0,
-        0.0,
-        24.0,
-        24.0
+        0,
+        0,
+        24,
+        24
       ],
       "variants": [
         {
@@ -4930,10 +4932,11 @@
       "category": "editor",
       "tags": [
         "blueprint",
-        "refactor",
-        "function-pure"
+        "function-pure",
+        "function-icons-b",
+        "函数图标组"
       ],
-      "description": "Pure function: value transformation without execution effects",
+      "description": "Pure function: diamond with function glyph",
       "source": {
         "kind": "svg",
         "path": "assets/editor/function-pure.svg"
@@ -4952,6 +4955,13 @@
           "source": {
             "kind": "svg",
             "path": "assets/editor/variants/16/function-pure.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/function-pure.svg"
           }
         }
       ],
@@ -4984,6 +4994,13 @@
           "source": {
             "kind": "svg",
             "path": "assets/editor/variants/16/function-impure.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/function-impure.svg"
           }
         }
       ],
@@ -5519,6 +5536,86 @@
           "source": {
             "kind": "svg",
             "path": "assets/menu/variants/32/diagram-project.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "editor/function-async",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "function-async",
+        "function-icons-b",
+        "函数图标组"
+      ],
+      "description": "Async function or task: node with waiting clock",
+      "license": "Cell-owned",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/function-async.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/function-async.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/function-async.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "editor/instance-variable",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "instance-variable",
+        "function-icons-b",
+        "函数图标组"
+      ],
+      "description": "Instance variable: member of an object",
+      "license": "Cell-owned",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/instance-variable.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/instance-variable.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/instance-variable.svg"
           }
         }
       ]

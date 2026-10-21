@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 169 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 171 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -231,3 +231,9 @@ Project Browser 活动栏入口和面板标签使用 `cell/editor/project-browse
 Rust 常量位于 `builtin::menu`，默认 24px，提供 16/20/32px 等比尺寸源；均按 Symbolic 主题着色。
 原始素材、来源及许可说明保存在[设计来源清单](../design/components/cell-icon-system/menu-candidates-v1/sources.json)。
 Showcase 的 Icons 页面点击“菜单图标”可集中查看这 9 项，并切换尺寸、查看来源和复制引用。
+
+函数图标采用已确认的 B 方案：`cell/editor/function`、`function-pure`（菱形内 ƒ）、
+`function-async`、`instance-variable`；默认 24px，另有 16/20px 源。`function-impure` 保留旧引用，
+使用普通同步函数的新造型；通用 `variable` 仍用于局部变量，避免与实例成员混淆。
+来源和规范化记录见[函数图标 B 方案](packs/cell/function-icons-b.json)。
+Showcase 的 Icons 页面点击“函数与变量”集中展示四项，可切换尺寸并复制引用。

@@ -1,6 +1,6 @@
 //! Blueprint author node projection for the shared hierarchy Widget.
 use crate::author_members::{AuthorMemberSelection, DeclarationContext, MemberCategory};
-use blueprint_editor::{BlueprintDefinition, GraphTarget, InterfaceKind};
+use blueprint_editor::{BlueprintDefinition, FunctionPurity, GraphTarget, InterfaceKind};
 use blueprint_editor::{BlueprintEditor, NodeTemplate};
 use eui::{TreeNode, TreeNodeIcon};
 
@@ -26,9 +26,11 @@ pub fn member_roots(
     ] {
         let mut root = TreeNode::new(label)
             .with_key(member_key(context, category, "root"))
-            .with_icon(TreeNodeIcon::reference(
-                cell_icons::builtin::editor::FUNCTION,
-            ));
+            .with_icon(TreeNodeIcon::reference(if kind == InterfaceKind::Task {
+                cell_icons::builtin::editor::FUNCTION_ASYNC
+            } else {
+                cell_icons::builtin::editor::FUNCTION
+            }));
         root.add_child(
             TreeNode::new(format!("新建{label}")).with_key(member_key(context, category, "new")),
         );
@@ -46,7 +48,13 @@ pub fn member_roots(
                     item.outputs.len()
                 ))
                 .with_icon(TreeNodeIcon::reference(
-                    cell_icons::builtin::editor::FUNCTION,
+                    if item.kind == InterfaceKind::Task {
+                        cell_icons::builtin::editor::FUNCTION_ASYNC
+                    } else if item.purity == FunctionPurity::Pure {
+                        cell_icons::builtin::editor::FUNCTION_PURE
+                    } else {
+                        cell_icons::builtin::editor::FUNCTION
+                    },
                 ));
             for (side, ports) in [("输入", &item.inputs), ("输出", &item.outputs)] {
                 for port in ports {
@@ -64,7 +72,7 @@ pub fn member_roots(
     let mut variables = TreeNode::new("实例变量")
         .with_key(member_key(context, "variable", "root"))
         .with_icon(TreeNodeIcon::reference(
-            cell_icons::builtin::editor::VARIABLE,
+            cell_icons::builtin::editor::INSTANCE_VARIABLE,
         ));
     variables
         .add_child(TreeNode::new("新建实例变量").with_key(member_key(context, "variable", "new")));
@@ -74,7 +82,7 @@ pub fn member_roots(
                 .with_key(member_key(context, "variable", item.id))
                 .with_secondary(format!("{:?}", item.data_type))
                 .with_icon(TreeNodeIcon::reference(
-                    cell_icons::builtin::editor::VARIABLE,
+                    cell_icons::builtin::editor::INSTANCE_VARIABLE,
                 )),
         );
     }
@@ -222,10 +230,18 @@ pub fn roots(document: &BlueprintEditor) -> Vec<TreeNode> {
                     NodeTemplate::Branch | NodeTemplate::Compare | NodeTemplate::Not => {
                         cell_icons::builtin::editor::BRANCH
                     }
-                    NodeTemplate::Delay
-                    | NodeTemplate::WaitEvent
-                    | NodeTemplate::HostTask
-                    | NodeTemplate::CallTask => cell_icons::builtin::editor::DELAY,
+                    NodeTemplate::HostTask | NodeTemplate::CallTask => {
+                        cell_icons::builtin::editor::FUNCTION_ASYNC
+                    }
+                    NodeTemplate::Delay | NodeTemplate::WaitEvent => {
+                        cell_icons::builtin::editor::DELAY
+                    }
+                    NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
+                        cell_icons::builtin::editor::INSTANCE_VARIABLE
+                    }
+                    NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
+                        cell_icons::builtin::editor::VARIABLE
+                    }
                     NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
                     _ => cell_icons::builtin::editor::FUNCTION,
                 }))
@@ -252,5 +268,96 @@ mod tests {
         );
         assert_eq!(nodes[0].label, document.nodes[0].title);
         assert_eq!(nodes[1].label, document.nodes[1].title);
+    }
+    #[test]
+    fn hierarchy_distinguishes_sync_pure_async_instance_and_local_without_changing_delay() {
+        use blueprint_editor::{
+            AuthorValue, GraphDefinition, InterfaceDeclaration, InterfaceVisibility,
+            LocalVariableDeclaration, PinType, VariableDeclaration,
+        };
+        use cell_icons::builtin::editor as icons;
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(9910080);
+        let mut definition = BlueprintDefinition::new(ids.generate());
+        let graph = ids.generate();
+        definition.graphs.push(GraphDefinition {
+            id: graph,
+            name: "Main".into(),
+            data: BlueprintEditor::new().to_graph_data().unwrap(),
+            locals: vec![LocalVariableDeclaration {
+                id: ids.generate(),
+                name: "local".into(),
+                data_type: PinType::Number,
+                default: AuthorValue::Number(0.),
+            }],
+        });
+        for (name, kind, purity) in [
+            ("sync", InterfaceKind::Function, FunctionPurity::Impure),
+            ("pure", InterfaceKind::Function, FunctionPurity::Pure),
+            ("async", InterfaceKind::Task, FunctionPurity::Impure),
+        ] {
+            definition.interfaces.push(InterfaceDeclaration {
+                id: ids.generate(),
+                name: name.into(),
+                kind,
+                purity,
+                visibility: InterfaceVisibility::Private,
+                inputs: vec![],
+                outputs: vec![],
+                graph: None,
+                variable: None,
+                event: None,
+            });
+        }
+        definition.variables.push(VariableDeclaration {
+            id: ids.generate(),
+            name: "instance".into(),
+            data_type: PinType::Number,
+            default: AuthorValue::Number(0.),
+        });
+        let context = DeclarationContext {
+            project: ids.generate(),
+            asset: ids.generate(),
+            definition: definition.id,
+            graph: Some(graph),
+            project_revision: cell_project::ProjectRevision::new(0),
+            document_revision: 0,
+        };
+        let rows = member_roots(context, &definition);
+        let icon = |row: &TreeNode| match &row.icon {
+            Some(TreeNodeIcon::Ref(icon)) => icon.clone(),
+            _ => panic!("expected stable icon ref for {}", row.label),
+        };
+        for (label, expected) in [
+            ("sync", icons::FUNCTION),
+            ("pure", icons::FUNCTION_PURE),
+            ("async", icons::FUNCTION_ASYNC),
+            ("instance", icons::INSTANCE_VARIABLE),
+            ("local", icons::VARIABLE),
+        ] {
+            let row = rows
+                .iter()
+                .flat_map(|root| &root.children)
+                .find(|row| row.label == label)
+                .unwrap();
+            assert_eq!(icon(row), expected, "declaration {label}");
+        }
+        let cases = [
+            (NodeTemplate::HostTask, icons::FUNCTION_ASYNC),
+            (NodeTemplate::CallTask, icons::FUNCTION_ASYNC),
+            (NodeTemplate::GetVariable, icons::INSTANCE_VARIABLE),
+            (NodeTemplate::SetVariable, icons::INSTANCE_VARIABLE),
+            (NodeTemplate::GetLocal, icons::VARIABLE),
+            (NodeTemplate::SetLocal, icons::VARIABLE),
+            (NodeTemplate::Delay, icons::DELAY),
+            (NodeTemplate::WaitEvent, icons::DELAY),
+        ];
+        let mut document = BlueprintEditor::new();
+        for (index, (template, _)) in cases.iter().enumerate() {
+            document.add_node(*template, math::Vec2::new(index as f32 * 100., 0.));
+        }
+        for (row, (_, expected)) in roots(&document).iter().zip(cases) {
+            assert_eq!(icon(row), expected);
+        }
     }
 }

@@ -237,6 +237,20 @@ fingerprint 均为 `blob:1565a090391eea3a2f3f0df0dd40c477049f8e66e6574a5fa5fef7e
 及独立 Cell Debug 打包通过。Saved fingerprint 保持 `blob:51d6e25b4d5af69b08656594177a970f1d377b7c6c81751a03fe589c0f2d3307`。
 保留旧包和失败日志，没有绕过 DTO 校验或修改发行包。这是发行完整性证据，不是播放/音频/FPS 验收。
 
+## 补修三：菜单显示资格避免重建 Explorer
+
+原生菜单的“设为主入口”显示资格原来调用正式选择解析，导致每次菜单刷新读取 Session
+并重建完整 Explorer。现在显示判断复用现有 Ready 类型化投影，校验单选、项目来源、
+合法 AssetId、确切 key 和领域允许类型；缺项、非 Ready、跨来源或只读继续关闭。
+投影只是可失效的显示提示，执行仍走原 Session 身份/Revision 校验及 Project Command。
+
+原生定向测试 5 项通过，1 项需要外部原生作者夹具的既有测试保持忽略。
+回归实际连续查询 100 次，Session Explorer、Catalog、metadata 读取计数均为零；
+另覆盖类型/状态/权限负例，并在显示投影仍显示旧项时真实删除作者目标，验证命令拒绝
+旧身份且不新增历史。测试修正遵守既有 `Session(InvalidTarget)` 返回合同，没有为测试
+改变生产错误语义。原件 `freeze-frontier-fix/tests/result.json` 的 entrypoints 组。
+这证明该显示查询消除重复 Session 读取，不代表全 UI 已无重建或前台交互已验收。
+
 ## 后续验收
 
 优先处理已定位的体积效果零贡献计算、完成记录预算重复扫描和菜单显示资格查询，

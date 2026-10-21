@@ -895,6 +895,10 @@ VS Code 的“运行和调试”可选择 `Web: Serve Cell Editor` 启动同一 
 访问 `http://127.0.0.1:8080`。服务持续监听源码变化；在启动终端按 `Ctrl+C` 停止。
 该配置沿用 `Trunk.toml` 的 `web-dev` profile，并将 dist 和编译缓存放在
 `/Volumes/App/codex/cell-editor-web/`。需要本机已安装 Trunk 和锁定工具链的 wasm32 target。
+启动配置显式设置 `NO_COLOR=true`，避免继承某些终端的 `NO_COLOR=1` 导致 Trunk
+在参数解析阶段报 `invalid value '1' for '--no-color'` 并退出。
+监听配置不再额外忽略相对 `dist` 路径，避免使用外部 `--dist` 且本地 `dist` 不存在时
+路径解析失败；构建输出由 Trunk 按实际 dist 路径排除。
 
 上述 Native 库测试入口固定实际外部函数 helper 并使用全新独立运行目录。完整回归与
 原 32 项问题的分阶段修复见 [R32 记录](../../docs/development/editor-regression-r32.md)；

@@ -11,6 +11,7 @@
             "command": "trunk serve --locked --address 127.0.0.1 --port 8080 --dist /Volumes/App/codex/cell-editor-web/dist",
             "cwd": "${workspaceFolder}/app/cell_editor",
             "env": {
+                "NO_COLOR": "true",
                 "CARGO_TARGET_DIR": "/Volumes/App/codex/cell-editor-web/target"
             }
         },

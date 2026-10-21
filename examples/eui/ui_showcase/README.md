@@ -1,5 +1,9 @@
 # Cell EUI Showcase
 
+`Icons` 页面点击尺寸按钮右侧的“菜单图标”，可集中浏览 `cell/menu/` 的 9 个正式图标：
+四格网格、新建文件夹、星光、类库、插件、闪电、图表搜索、火箭和节点关系图。
+可切换 16/20/24/32px，选择图标查看实际来源、许可、DPI 与尺寸，并复制 key、Rust 或 XML 引用。
+
 `ui_showcase` 是覆盖 [`eui`](../../../eui/README.md) 与
 [`eui_components`](../../../eui_components/README.md) 的独立组件实验室。产品结构来自
 [`design/products/cell-eui-showcase/`](../../../design/products/cell-eui-showcase/README.md)。

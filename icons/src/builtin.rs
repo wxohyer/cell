@@ -81,6 +81,19 @@ pub mod editor {
     pub const VARIABLE: IconRef = IconRef::from_static("cell/editor/variable");
     pub const WIREFRAME: IconRef = IconRef::from_static("cell/editor/wireframe");
 }
+pub mod menu {
+    use super::IconRef;
+    pub const BOLT: IconRef = IconRef::from_static("cell/menu/bolt");
+    pub const DIAGRAM_PROJECT: IconRef = IconRef::from_static("cell/menu/diagram-project");
+    pub const FOLDER_PLUS: IconRef = IconRef::from_static("cell/menu/folder-plus");
+    pub const GRID_2X2: IconRef = IconRef::from_static("cell/menu/grid-2x2");
+    pub const LIBRARY: IconRef = IconRef::from_static("cell/menu/library");
+    pub const MAGNIFYING_GLASS_CHART: IconRef =
+        IconRef::from_static("cell/menu/magnifying-glass-chart");
+    pub const PLUG: IconRef = IconRef::from_static("cell/menu/plug");
+    pub const ROCKET: IconRef = IconRef::from_static("cell/menu/rocket");
+    pub const SPARKLES: IconRef = IconRef::from_static("cell/menu/sparkles");
+}
 pub mod navigation {
     use super::IconRef;
     pub const BACK: IconRef = IconRef::from_static("cell/navigation/back");
@@ -726,6 +739,138 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726
             "assets/editor/wireframe.svg" => {
                 include_bytes!("../packs/cell/assets/editor/wireframe.svg")
+            }
+            // sha256: b31112455a38b528b071485fcd0560ce07412642da042dee04350fb845664acc
+            "assets/menu/bolt.svg" => include_bytes!("../packs/cell/assets/menu/bolt.svg"),
+            // sha256: 1cd1b9a94a5a672b411aa70730c5f0a2302c20f50bbcdfd9f35ad838f06af31e
+            "assets/menu/diagram-project.svg" => {
+                include_bytes!("../packs/cell/assets/menu/diagram-project.svg")
+            }
+            // sha256: 77de828e88ae2eb7e13cb69ffc3222fcab12a7b556d71c870f8bf4eecea2acfb
+            "assets/menu/folder-plus.svg" => {
+                include_bytes!("../packs/cell/assets/menu/folder-plus.svg")
+            }
+            // sha256: fe673aa773a659dd8550cb359ffd61ff2726805ca37131ea61c198b9233adb69
+            "assets/menu/grid-2x2.svg" => include_bytes!("../packs/cell/assets/menu/grid-2x2.svg"),
+            // sha256: c980c907ef50731035033ad2883f9c6d47f142e6fa9c60638e47b18cb8722571
+            "assets/menu/library.svg" => include_bytes!("../packs/cell/assets/menu/library.svg"),
+            // sha256: 782d34779075706ec9ff03bcc398b8c8a1d21331f75914e7b1d66f96f6667b43
+            "assets/menu/magnifying-glass-chart.svg" => {
+                include_bytes!("../packs/cell/assets/menu/magnifying-glass-chart.svg")
+            }
+            // sha256: 51566acd7bfc50b186bf6a5540c2f40e10ff5601f566657b3376666225e3aeb2
+            "assets/menu/plug.svg" => include_bytes!("../packs/cell/assets/menu/plug.svg"),
+            // sha256: 14fcdee0564c2ee806a1c30da16fd30a0696ea2188e10406872ce40f18948271
+            "assets/menu/rocket.svg" => include_bytes!("../packs/cell/assets/menu/rocket.svg"),
+            // sha256: 0b0d7e9cfff062d1680092e84ef5697aa6e6225dde03843014052e0e7014c26e
+            "assets/menu/sparkles.svg" => include_bytes!("../packs/cell/assets/menu/sparkles.svg"),
+            // sha256: c8b0c31f6acc4dd22bb734d14e0ff52a61a34879b4ac1b0b0ee616cf917bc218
+            "assets/menu/variants/16/bolt.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/bolt.svg")
+            }
+            // sha256: 17232dd5f5ef1c5f44854ac01ad0045e7a0d42e058e052e205052efbdecbef75
+            "assets/menu/variants/16/diagram-project.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/diagram-project.svg")
+            }
+            // sha256: aa6ae05836325e7640fd0331092dde654da6757d3829bd5a3a0aa52ee048a081
+            "assets/menu/variants/16/folder-plus.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/folder-plus.svg")
+            }
+            // sha256: 81da8d84065b256ac0dea4a8149e36767a9d1922db5b3dbdddd294c6cefed39f
+            "assets/menu/variants/16/grid-2x2.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/grid-2x2.svg")
+            }
+            // sha256: 9ad2051e7c9c4af21452fff15b7071b6bcefef82229e3176b427d34763ca35cc
+            "assets/menu/variants/16/library.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/library.svg")
+            }
+            // sha256: 01d95fa7eeec5ac3c0154965289868f4532aac5f66e85ef574383e0b7af7b7f6
+            "assets/menu/variants/16/magnifying-glass-chart.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/magnifying-glass-chart.svg")
+            }
+            // sha256: 6599ca6dec5219fd5519839d9566f716be589b3274ba08130d0b844b3567f147
+            "assets/menu/variants/16/plug.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/plug.svg")
+            }
+            // sha256: 87ba30fdf1f0b68d7fb236677f5d68b6edafed85966c1765d9515489bf47d596
+            "assets/menu/variants/16/rocket.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/rocket.svg")
+            }
+            // sha256: a548ca344e06562f8aac3919732c7eeda20c96213ae63403b3036e15f6bd7866
+            "assets/menu/variants/16/sparkles.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/16/sparkles.svg")
+            }
+            // sha256: f70828d3ccea4de8121e22e4aa77f8201bd06c6cf97c0c06575a7b0b3a44cb7c
+            "assets/menu/variants/20/bolt.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/bolt.svg")
+            }
+            // sha256: ec70610c482414366f942a146962b58044b21717862fd020cd66f7e53f5967b0
+            "assets/menu/variants/20/diagram-project.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/diagram-project.svg")
+            }
+            // sha256: 2a02548bf0b6f6a44a5046a06e77b172680c010780294abb74ee6bcc790a9fb0
+            "assets/menu/variants/20/folder-plus.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/folder-plus.svg")
+            }
+            // sha256: 743704ec0b420f0ae419a5a6bd3be9f5058ad4b4139bfdee78407c221e5207f2
+            "assets/menu/variants/20/grid-2x2.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/grid-2x2.svg")
+            }
+            // sha256: c9e55f303d5cbf05b4c5f5d2cac165c02ccc9922f3276096112bd78e21c35b18
+            "assets/menu/variants/20/library.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/library.svg")
+            }
+            // sha256: 258d622d60927ff6ef033b12afecd58b13ae98b7a2c3b4982a0f7cb1c95b22c8
+            "assets/menu/variants/20/magnifying-glass-chart.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/magnifying-glass-chart.svg")
+            }
+            // sha256: c79af48cc8f839a86de8754546b2c6d57ee1021eaed33f43ddcb989d47fdca2d
+            "assets/menu/variants/20/plug.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/plug.svg")
+            }
+            // sha256: c4c324da205cad11a5286a42a74bea5e4c2c40bff8ec886154c9a0e363ae2291
+            "assets/menu/variants/20/rocket.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/rocket.svg")
+            }
+            // sha256: 3002e5c33f8f6885b7197b9fdf8841aec7dfb3fd32bfc44e3817f28a963ade86
+            "assets/menu/variants/20/sparkles.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/20/sparkles.svg")
+            }
+            // sha256: 521d89fbef7c8e09ef490abf13da194848f7f88a82eaa03b2bcce237cbea8fff
+            "assets/menu/variants/32/bolt.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/bolt.svg")
+            }
+            // sha256: 763f1d1adb7a16682d336f79283137e46fbb795b9ae6eb2441d27af50143860f
+            "assets/menu/variants/32/diagram-project.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/diagram-project.svg")
+            }
+            // sha256: d1b3e6a171cf25675f214c40677467bd49809ee8587d756b2e23729ea874b0f5
+            "assets/menu/variants/32/folder-plus.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/folder-plus.svg")
+            }
+            // sha256: 9174cfe65f63a4f9941dc4b1fd422c820a1362dd94aaa96af757775f805a4665
+            "assets/menu/variants/32/grid-2x2.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/grid-2x2.svg")
+            }
+            // sha256: 7e3d872c2018024e9d6073a65b6007b4c7d663c7b8c23a915bf6c7443889a123
+            "assets/menu/variants/32/library.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/library.svg")
+            }
+            // sha256: 0a0a64debd3e670cc7b1e434ee311177bce450c87ad0cea887e2d7414d008fe4
+            "assets/menu/variants/32/magnifying-glass-chart.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/magnifying-glass-chart.svg")
+            }
+            // sha256: 7664372cc496750d76246726ca98b354536b69f6fd30e8e3a1eb4df249dc0126
+            "assets/menu/variants/32/plug.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/plug.svg")
+            }
+            // sha256: b7db165d8b513670476100501e0dd27316c8b24d3acb7cdde2148c911b94e55b
+            "assets/menu/variants/32/rocket.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/rocket.svg")
+            }
+            // sha256: 2ee787ff6dfdadeb02aebdd50095d6b480efbc334ef2ef7f2084c446296b8e41
+            "assets/menu/variants/32/sparkles.svg" => {
+                include_bytes!("../packs/cell/assets/menu/variants/32/sparkles.svg")
             }
             // sha256: 0ae7e25c6dd950fb903ab6b7b48a43274ce5fd42f8f134bcf18a86ce84b3b307
             "assets/navigation/back.svg" => {

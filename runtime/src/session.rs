@@ -57,6 +57,8 @@ pub(crate) struct ObjectRecord {
 }
 
 pub struct RunSession {
+    pub(crate) numeric_batches: crate::numeric_batch::NumericBatches,
+    pub(crate) numeric_inflight_reservation: usize,
     pub(crate) library_animator_tasks: crate::library_animator_tasks::AnimatorTasks,
     pub(crate) library_observations: crate::library_observations::LibraryObservations,
     pub(crate) debug: crate::debug::RuntimeDebug,
@@ -142,6 +144,8 @@ impl RunSession {
             ));
         }
         Ok(Self {
+            numeric_batches: Default::default(),
+            numeric_inflight_reservation: 0,
             library_observations: Default::default(),
             library_animator_tasks: Default::default(),
             bytes,
@@ -727,6 +731,8 @@ impl RunSession {
 
         self.events
             .bytes
+            .saturating_add(self.numeric_batches.bytes())
+            .saturating_add(self.numeric_inflight_reservation)
             .saturating_add(self.library_types.bytes)
             .saturating_add(self.library_observations.bytes())
             .saturating_add(bytes.resident_bytes)

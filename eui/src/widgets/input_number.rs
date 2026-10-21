@@ -148,12 +148,16 @@ impl InputNumber {
 
     /// Normalize a host value using the same constraints as set_value, without mutation.
     pub fn normalize_value(&self, value: f64) -> f64 {
-        self.clamp_value(value)
+        if value.is_finite() {
+            self.clamp_value(value)
+        } else {
+            self.value
+        }
     }
 
     pub fn set_value(&mut self, value: f64) {
         let clamped = self.normalize_value(value);
-        if (self.value - clamped).abs() > f64::EPSILON {
+        if self.value != clamped {
             self.value = clamped;
             // A changed authoritative value supersedes the current draft, including while focused.
             // Reapplying the unchanged value leaves an in-progress draft intact.
@@ -175,7 +179,7 @@ impl InputNumber {
                 self.dragging = false;
             }
             let clamped = self.clamp_value(self.value);
-            if (self.value - clamped).abs() > f64::EPSILON {
+            if self.value != clamped {
                 self.value = clamped;
                 if !self.focused {
                     self.sync_buffer_with_value();
@@ -206,6 +210,8 @@ impl InputNumber {
     /// Sets the display format. Supported formats are decimal patterns such as
     /// `0.00`, `#.##`, `%.2f` and `{:.2}`. An absent format shows integers
     /// without a fractional part and other values with one decimal place.
+    /// `roundtrip` retains the finite value in shortest form, using scientific
+    /// notation for very small/large magnitudes.
     pub fn set_format(&mut self, format: impl Into<String>) {
         let format = format.into();
         let format = format.trim();
@@ -480,6 +486,13 @@ impl InputNumber {
     }
 
     fn format_value(&self) -> String {
+        if self.format.as_deref() == Some("roundtrip") {
+            return if self.value != 0. && (self.value.abs() < 1e-6 || self.value.abs() >= 1e12) {
+                format!("{:e}", self.value)
+            } else {
+                self.value.to_string()
+            };
+        }
         let decimals = self
             .format
             .as_deref()
@@ -559,7 +572,7 @@ impl InputNumber {
         }
         let delta = self.step * direction;
         let next = self.clamp_value(self.value + delta);
-        if (next - self.value).abs() > f64::EPSILON {
+        if next != self.value {
             self.value = next;
             self.sync_buffer_with_value();
             self.dirty = true;
@@ -586,7 +599,7 @@ impl InputNumber {
             increments
         };
         let target = self.clamp_value(self.drag_start_value + increments * step);
-        if (target - self.value).abs() > f64::EPSILON {
+        if target != self.value {
             self.value = target;
             self.drag_delta = target - self.drag_start_value;
             self.sync_buffer_with_value();
@@ -604,9 +617,11 @@ impl InputNumber {
             self.sync_buffer_with_value();
             return None;
         }
-        if let Ok(parsed) = trimmed.parse::<f64>() {
+        if let Ok(parsed) = trimmed.parse::<f64>()
+            && parsed.is_finite()
+        {
             let clamped = self.clamp_value(parsed);
-            if (clamped - self.value).abs() > f64::EPSILON {
+            if clamped != self.value {
                 self.value = clamped;
                 self.sync_buffer_with_value();
                 self.dirty = true;
@@ -1523,27 +1538,53 @@ fn draw_spinner_button(
     renderer.draw_polygon_aa(&points, Some(style.spinner_icon_color), None);
 }
 
+// Validate the entire replacement as a numeric draft. Filtering individual
+// characters can silently turn e.g. "1e999" or "12oops" into another number.
 fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
-    let mut result = String::new();
-    let mut has_dot = buffer.contains('.');
-    let mut has_minus = buffer.starts_with('-');
-    for ch in insert.chars() {
-        match ch {
-            '0'..='9' => result.push(ch),
-            '.' => {
-                if !has_dot && !result.contains('.') {
-                    result.push(ch);
-                    has_dot = true;
-                }
-            }
-            '-' if cursor == 0 && !has_minus && result.is_empty() => {
-                result.push(ch);
-                has_minus = true;
-            }
-            _ => {}
+    let insert = insert.trim();
+    if buffer.len().saturating_add(insert.len()) > 1024 || !buffer.is_char_boundary(cursor) {
+        return String::new();
+    }
+    let mut candidate = buffer.to_owned();
+    candidate.insert_str(cursor, insert);
+    if numeric_draft(&candidate) {
+        insert.to_owned()
+    } else {
+        String::new()
+    }
+}
+fn numeric_draft(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    if bytes.first().is_some_and(|c| matches!(c, b'+' | b'-')) {
+        i += 1;
+    }
+    let start = i;
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    let mut digits = i - start;
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        digits += i - start;
+    }
+    if bytes.get(i).is_some_and(|c| matches!(c, b'e' | b'E')) {
+        if digits == 0 {
+            return false;
+        }
+        i += 1;
+        if bytes.get(i).is_some_and(|c| matches!(c, b'+' | b'-')) {
+            i += 1;
+        }
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
         }
     }
-    result
+    i == bytes.len()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2348,5 +2389,123 @@ mod drag_snap_tests {
             assert!(confirmed < cancelled);
         }
         assert_eq!(value(&runtime, id), 17.5);
+    }
+}
+
+#[cfg(test)]
+mod precision_acceptance_tests {
+    use super::*;
+    #[test]
+    fn malformed_replacement_never_silently_changes_the_authored_number() {
+        let mut input = InputNumber::new();
+        input.set_format("roundtrip");
+        input.set_value(1.25);
+        for text in ["2oops18", "2e--18", "2e18e2", "1.2.3", "１２", "2e", "2e-"] {
+            assert_eq!(confirm(&mut input, text), InputNumberEvent::None, "{text}");
+            assert_eq!(input.value(), 1.25, "{text}");
+            input.update_interaction(EventState::default());
+            assert_eq!(input.edit_buffer, "1.25", "{text}");
+        }
+        assert_eq!(
+            confirm(&mut input, "+2E-18"),
+            InputNumberEvent::Changed(2e-18)
+        );
+    }
+    #[test]
+    fn scientific_drafts_allow_incremental_exponents_and_bound_paste_size() {
+        assert_eq!(sanitize_insert("2", 1, "e"), "e");
+        assert_eq!(sanitize_insert("2e", 2, "-"), "-");
+        assert_eq!(sanitize_insert("2e-", 3, "18"), "18");
+        assert_eq!(sanitize_insert("2e-18", 2, "e"), "");
+        assert_eq!(sanitize_insert("", 0, &"1".repeat(1024)).len(), 1024);
+        assert_eq!(sanitize_insert("", 0, &"1".repeat(1025)), "");
+    }
+    fn confirm(input: &mut InputNumber, text: &str) -> InputNumberEvent {
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                insert: Some(text.into()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+    #[test]
+    fn tiny_finite_confirmations_and_setters_are_not_lost_to_an_absolute_epsilon() {
+        let mut input = InputNumber::new();
+        input.set_format("roundtrip");
+        for value in [1e-18, -1e-18, 1e-30, 0.] {
+            assert_eq!(
+                confirm(&mut input, &value.to_string()),
+                InputNumberEvent::Changed(value)
+            );
+            assert_eq!(input.value().to_bits(), value.to_bits());
+            input.update_interaction(EventState::default());
+            assert_eq!(
+                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                value.to_bits()
+            );
+        }
+        input.set_value(1e-18);
+        assert_eq!(input.value(), 1e-18);
+        assert_ne!(input.edit_buffer, "0");
+        input.set_value(2e-18);
+        assert_eq!(input.value(), 2e-18);
+        assert_eq!(confirm(&mut input, "2e-18"), InputNumberEvent::None);
+    }
+    #[test]
+    fn nonfinite_actual_text_confirmation_is_rejected_before_a_changed_event_or_model_write() {
+        let mut input = InputNumber::new();
+        input.set_format("roundtrip");
+        input.set_value(1.25);
+        for text in ["NaN", "inf", "-inf", "1e999", "-1e999"] {
+            assert_eq!(confirm(&mut input, text), InputNumberEvent::None);
+            assert_eq!(input.value(), 1.25);
+            input.update_interaction(EventState::default());
+            assert_eq!(input.edit_buffer, "1.25");
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            input.set_value(value);
+            assert_eq!(input.value(), 1.25);
+        }
+        assert_eq!(
+            confirm(&mut input, "1e-18"),
+            InputNumberEvent::Changed(1e-18)
+        );
+    }
+    #[test]
+    fn optional_roundtrip_display_preserves_finite_bits_after_real_focus_enter_and_blur() {
+        let mut input = InputNumber::new();
+        input.set_format("roundtrip");
+        for value in [1e-18, 1.2345678901234567, -1e100] {
+            input.set_value(value);
+            assert_eq!(
+                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                value.to_bits()
+            );
+            input.update_interaction(EventState {
+                focus: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                input.update_interaction(EventState {
+                    focus: true,
+                    text_edit: Some(TextEditState {
+                        submit: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                InputNumberEvent::None
+            );
+            input.update_interaction(EventState::default());
+            assert_eq!(input.value().to_bits(), value.to_bits());
+            assert_eq!(
+                input.edit_buffer.parse::<f64>().unwrap().to_bits(),
+                value.to_bits()
+            );
+        }
     }
 }

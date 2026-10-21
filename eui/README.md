@@ -178,6 +178,9 @@ Collapse 的展开箭头采用居中的 90° 折线。`CollapseItem` 保留单�
 `suffix`（例如度数符号）；数字编辑、复制与解析不含前后缀。`spinner-width: 0`
 隐藏步进按钮，键盘及拖动步进保持可用。可选 `drag-snap-to-step="true"` 仅把拖动增量
 吸附到整倍 step；默认连续拖动，文本、程序赋值和归一化保留完整精度。
+`format="roundtrip"`可显示可回读的完整有限值，极小/极大值使用科学计数法；默认和显式小数
+格式保持原语义。数值变更不用固定epsilon吞掉微小非零值；非有限文本不会提交到运行值。
+
 
 Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
 Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、

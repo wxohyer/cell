@@ -187,9 +187,7 @@ async fn prepare(
         context.clone(),
     )
     .map_err(error)?;
-    let mut registry = eui::WidgetFactoryRegistry::new();
-    eui_components::register_declarative_factories(&mut registry)
-        .map_err(|e| error(e.to_string()))?;
+    let registry = cell_ui_eui::widget_registry().map_err(|e| error(e.to_string()))?;
     let input = package
         .prepare_player_with_context(
             &registry,

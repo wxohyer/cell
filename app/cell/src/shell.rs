@@ -258,8 +258,7 @@ impl PlayerShell {
         let (content_id, resource_count) = candidate.summary();
         let context = candidate.context().clone();
         context.check(0).map_err(|e| e.to_string())?;
-        let mut registry = eui::WidgetFactoryRegistry::new();
-        eui_components::register_declarative_factories(&mut registry).map_err(|e| e.to_string())?;
+        let registry = cell_ui_eui::widget_registry().map_err(|e| e.to_string())?;
         // This explicit launch action is local policy, never a package approval flag.
         let input_result = pollster::block_on(candidate.finish(
             &registry,

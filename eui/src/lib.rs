@@ -35,7 +35,9 @@ pub mod export;
 pub mod font;
 /// Bounded LaTeX mathematics for native UI display.
 pub mod formula;
-pub use formula::{FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle};
+pub use formula::{
+    FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle, validate_formula_source,
+};
 /// 框架元素（边距、阴影）与视觉容器。
 pub mod frame;
 pub mod icon_resources;

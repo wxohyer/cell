@@ -31,6 +31,7 @@ impl PreparedUiDocument {
             &document.nodes,
             &document.stylesheet,
             &document.public_slots,
+            &document.plot_curves,
             revision,
             document.attachment.as_ref().map(|a| a.slot_id.into_raw()),
             parts,

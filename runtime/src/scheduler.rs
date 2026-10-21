@@ -699,6 +699,13 @@ impl RunSession {
         if self.state == RunState::Paused {
             return Ok(report);
         }
+        let (numeric_steps, numeric_bytes) = self.advance_numeric_slice(
+            host,
+            self.limits.owner_slice_steps.min(self.limits.frame_steps),
+            self.limits.allocation_bytes_per_tick,
+        );
+        report.steps += numeric_steps;
+        tick_allocated = tick_allocated.saturating_add(numeric_bytes);
         self.active_time = self
             .active_time
             .checked_add(elapsed)
@@ -772,7 +779,9 @@ impl RunSession {
         }
         self.flush_public_replies();
         self.flush_service_replies();
-        while report.steps < (self.limits.frame_steps as u64) {
+        while report.steps < (self.limits.frame_steps as u64)
+            && tick_allocated < self.limits.allocation_bytes_per_tick
+        {
             let Some(owner) = self.scheduler.fair.pop_front() else {
                 break;
             };
@@ -1041,6 +1050,26 @@ impl RunSession {
                 break;
             }
         }
+        while report.steps < self.limits.frame_steps as u64
+            && tick_allocated < self.limits.allocation_bytes_per_tick
+            && self.numeric_batches.active() > 0
+            && !host.safe_point_required()
+        {
+            let (used, bytes) = self.advance_numeric_slice(
+                host,
+                self.limits
+                    .frame_steps
+                    .saturating_sub(report.steps as usize),
+                self.limits
+                    .allocation_bytes_per_tick
+                    .saturating_sub(tick_allocated),
+            );
+            if used == 0 {
+                break;
+            }
+            report.steps = report.steps.saturating_add(used);
+            tick_allocated = tick_allocated.saturating_add(bytes);
+        }
         self.prune_prepared_programs();
         self.update_completion();
         Ok(report)
@@ -1134,6 +1163,7 @@ impl RunSession {
             .filter(|(_, task)| task.scope.instance == instance)
             .map(|(id, _)| *id)
             .collect::<BTreeSet<_>>();
+        self.numeric_batches.retire_instance(instance);
         // Cancellation uses the still-live scope before invalidating the instance.
         for id in &tasks {
             self.library_observations.retire_task(*id);
@@ -1174,6 +1204,7 @@ impl RunSession {
         if self.sources_sealed
             && !live_sources
             && self.scheduler.tasks.is_empty()
+            && self.numeric_batches.active() == 0
             && self.service_count() == 0
             && self.events.events.is_empty()
         {
@@ -1195,13 +1226,20 @@ impl RunSession {
                 .values()
                 .filter(|instance| instance.faulted)
                 .count(),
-            tasks: self.scheduler.tasks.len(),
+            tasks: self
+                .scheduler
+                .tasks
+                .len()
+                .saturating_add(self.numeric_batches.active()),
             service_waits: self.service_count(),
             waiting: self.scheduler.waiters.len()
                 + self.scheduler.timers.len()
                 + self.scheduler.host_tickets.len(),
             queued_events: self.events.events.len(),
-            ready_items: self.scheduler.ready_count(),
+            ready_items: self
+                .scheduler
+                .ready_count()
+                .saturating_add(self.numeric_batches.active()),
             source_stale: self.source_stale,
             diagnostics_total: self.diagnostics_total,
             diagnostics: self.diagnostics.iter().cloned().collect(),
@@ -1265,6 +1303,7 @@ impl RunSession {
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
+        self.numeric_batches.retire_owners(ids);
         for owner in self
             .owners
             .records
@@ -1375,6 +1414,7 @@ impl RunSession {
         for owner in roots {
             let _ = self.close_owner(owner, host);
         }
+        self.numeric_batches = Default::default();
         self.library_observations = Default::default();
         self.library_animator_tasks = Default::default();
         self.library_types.clear();

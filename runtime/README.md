@@ -6,6 +6,9 @@ Widget、编辑器或 GPU。派生程序和执行协议来自 blueprint，作者
 
 ## 内置标量函数库接入
 
+数值Function通过`numeric_function`资格化，`begin_numeric_batch`冻结参数并在正常tick预算中求值。
+可靠批结果、取消/Owner退休与累计预算见[数值函数合同](../blueprint/docs/numeric-functions.md)。
+
 RuntimeHost 将 `library_function` / `begin_library_task` 绑定到当前实例的冻结程序，检查 scope、
 调用身份和库参数，再委托正式 HostDispatcher。`authorize_library_call` 对非空 capability 默认拒绝；
 可信适配器按当前 scope 和确切发布实现授权，并使用 SDK 的同源签名与调用 wrapper。

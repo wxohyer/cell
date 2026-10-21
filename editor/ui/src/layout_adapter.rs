@@ -122,6 +122,12 @@ impl LabelFontPatch {
 }
 
 impl UiProjectAdapter {
+    pub fn plot_curve_value(
+        curve: &cell_ui::plot::PlotCurveBinding,
+    ) -> Result<SemanticValue, ProjectCommandError> {
+        curve.validate_values().map_err(invalid)?;
+        typed_semantic(serde_json::to_value(curve).map_err(adapter_error)?)
+    }
     pub fn widget_reference(asset: AssetId, node: crate::UiNodeId) -> SemanticRef {
         widget_ref(asset, node)
     }
@@ -158,14 +164,14 @@ impl UiProjectAdapter {
         self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
-        let registry = WidgetFactoryRegistry::default();
+        let registry = cell_ui_eui::author_registry();
         let document = LayoutDocument::decode(bytes, &registry, LayoutBudget::default())
             .map_err(adapter_error)?;
         validate_build(&document, &registry)?;
         Ok(document)
     }
     pub fn encode_layout(&self, document: &LayoutDocument) -> Result<Vec<u8>, ProjectCommandError> {
-        let registry = WidgetFactoryRegistry::default();
+        let registry = cell_ui_eui::author_registry();
         validate_build(document, &registry)?;
         document
             .encode(&registry, LayoutBudget::default())
@@ -232,7 +238,7 @@ pub(super) fn snapshot(
     revision: u64,
     document: &LayoutDocument,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
-    let registry = WidgetFactoryRegistry::default();
+    let registry = cell_ui_eui::author_registry();
     let index = document.build_index().map_err(adapter_error)?;
     let mut snapshot = SemanticSnapshot::new(name("cell.ui"), revision);
     for node in document.nodes.values() {
@@ -285,6 +291,12 @@ pub(super) fn snapshot(
         }
         if node.id == document.root {
             properties.extend([
+                property(
+                    "ui.plot_curves",
+                    json_semantic(
+                        serde_json::to_value(&document.plot_curves).map_err(adapter_error)?,
+                    )?,
+                ),
                 property(
                     "ui.public_slots",
                     json_semantic(
@@ -446,6 +458,19 @@ pub(super) fn snapshot(
         );
         snapshot.nodes.push(SemanticNode {reference:reference.clone(),kind:name("ui.public_slot"),label:slot.name.clone(),description:Some("Declared local builtin container; runtime caller content retains its own author source".into()),state:Default::default(),properties:BTreeMap::from([readonly_property("ui.slot_declaration",json_semantic(serde_json::to_value(slot).map_err(adapter_error)?)?),readonly_property("ui.slot_target",SemanticValue::Reference(Box::new(widget_ref(asset,slot.target))))]),relations:vec![SemanticRelation {kind:name("semantic.contained_by"),source:reference,target:widget_ref(asset,document.root),label:None}],affordances:Vec::new(),origin:None});
     }
+    if let Some(attachment) = &document.attachment
+        && let Some(definition) = attachment.source.inline_definition()
+    {
+        crate::plot_authoring::enrich_catalog(
+            &mut snapshot,
+            asset,
+            document,
+            definition,
+            None,
+            None,
+            None,
+        )?;
+    }
     snapshot.canonicalize();
     Ok(snapshot)
 }
@@ -544,10 +569,48 @@ pub(super) fn apply_with_sources(
         }
     }
     let before = snapshot(asset, revision, &document)?;
-    let registry = WidgetFactoryRegistry::default();
+    let registry = cell_ui_eui::author_registry();
     let budget = LayoutBudget::default();
     let target = target_widget(request)?;
     match request.operation.as_str() {
+        "ui.plot_curve_set" => {
+            let curve: cell_ui::plot::PlotCurveBinding =
+                serde_json::from_value(semantic_json(argument(request, "ui.curve")?)?)
+                    .map_err(adapter_error)?;
+            if curve.target != target {
+                return Err(invalid(
+                    "Plot curve target differs from the complete request target",
+                ));
+            }
+            if document
+                .plot_curves
+                .iter()
+                .any(|old| old.id == curve.id && old.target != target)
+            {
+                return Err(invalid("series identity already belongs to another Plot"));
+            }
+            if let Some(old) = document
+                .plot_curves
+                .iter_mut()
+                .find(|old| old.id == curve.id)
+            {
+                *old = curve;
+            } else {
+                document.plot_curves.push(curve);
+            }
+        }
+        "ui.plot_curve_remove" => {
+            let SemanticValue::Text(id) = argument(request, "ui.series")? else {
+                return Err(invalid("ui.series requires a typed series ID"));
+            };
+            let id: cell_ui::plot::PlotSeriesId = id.parse().map_err(adapter_error)?;
+            let index = document
+                .plot_curves
+                .iter()
+                .position(|curve| curve.id == id && curve.target == target)
+                .ok_or_else(|| invalid("Plot series does not belong to the target"))?;
+            document.plot_curves.remove(index);
+        }
         "ui.resource_instance_create"
         | "ui.resource_instance_rebind"
         | "ui.constructor_property_set"
@@ -1070,6 +1133,13 @@ pub(super) fn duplicate_with_sources(
         .collect();
     if let Some(attachment) = document.attachment.take() {
         use blueprint_definition::BehaviorSource;
+        let curve_namespace = match &attachment.source {
+            BehaviorSource::Inline { .. } => Some(destination.into_raw()),
+            BehaviorSource::Shared { resource, .. } => identities
+                .assets
+                .get(&resource.asset)
+                .map(|asset| asset.into_raw()),
+        };
         let slot_id = blueprint_definition::copied_behavior_identity(
             destination.into_raw(),
             "slot",
@@ -1149,6 +1219,31 @@ pub(super) fn duplicate_with_sources(
             source,
             slot,
         });
+        for curve in &mut document.plot_curves {
+            curve.id = ids.derive(format!("ui/copy/plot-series/{}", curve.id));
+            curve.target = *mapping
+                .get(&curve.target)
+                .ok_or_else(|| invalid("Plot target outside copied owner"))?;
+            curve.behavior_slot = slot_id;
+            if let Some(namespace) = curve_namespace {
+                use blueprint_definition::copied_behavior_identity as remap;
+                curve.definition = remap(namespace, "definition", curve.definition);
+                curve.function = remap(namespace, "export", curve.function);
+                curve.x = remap(namespace, "port", curve.x);
+                curve.y = remap(namespace, "port", curve.y);
+                curve.valid = curve.valid.map(|id| remap(namespace, "port", id));
+                curve.parameters = curve
+                    .parameters
+                    .iter()
+                    .map(|(port, variable)| {
+                        (
+                            remap(namespace, "port", *port),
+                            remap(namespace, "variable", *variable),
+                        )
+                    })
+                    .collect();
+            }
+        }
     }
     let slot_mapping: BTreeMap<_, _> = document
         .public_slots
@@ -1448,7 +1543,7 @@ mod tests {
             0,
             node,
             eui::OverlaySlot::default().into_stored(),
-            &WidgetFactoryRegistry::default(),
+            &cell_ui_eui::author_registry(),
             LayoutBudget::default(),
         )
         .unwrap();
@@ -1465,7 +1560,7 @@ mod tests {
         assert_eq!(document.nodes[&document.root].tag, "OverlayPanel");
         assert!(document.nodes[&document.root].children.is_empty());
         assert!(matches!(
-            document.default_slot(document.root, &WidgetFactoryRegistry::default()),
+            document.default_slot(document.root, &cell_ui_eui::author_registry()),
             Ok(StoredSlot::Overlay { .. })
         ));
     }
@@ -1680,7 +1775,7 @@ mod tests {
     fn every_palette_tag_is_discoverable_and_creates_a_valid_document() {
         let (adapter, asset, doc, _) = fixture();
         let bytes = adapter.encode_layout(&doc).unwrap();
-        let registry = WidgetFactoryRegistry::default();
+        let registry = cell_ui_eui::author_registry();
         let tags = crate::layout_document::author_widget_tags(&registry);
         assert!(!tags.iter().any(|tag| tag == "ApplicationLayerHost"));
         for expected in [
@@ -1783,7 +1878,7 @@ mod tests {
             1,
             second_node,
             eui::OverlaySlot::default().into_stored(),
-            &WidgetFactoryRegistry::default(),
+            &cell_ui_eui::author_registry(),
             LayoutBudget::default(),
         )
         .unwrap();
@@ -1851,7 +1946,7 @@ mod tests {
         assert!(
             doc.set_layouts(
                 vec![(first, first_slot), (second, invalid)],
-                &WidgetFactoryRegistry::default(),
+                &cell_ui_eui::author_registry(),
                 LayoutBudget::default()
             )
             .is_err()

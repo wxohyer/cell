@@ -15,6 +15,7 @@ pub use library_projection::{LibraryProjectionCost, LibraryProjectionLimits};
 pub mod execution;
 pub mod graph;
 pub mod invocation;
+pub mod plot_protocol;
 pub mod program;
 pub use invocation::ProgramInvocation;
 pub mod binding_plan;
@@ -45,3 +46,8 @@ mod type_source_tests;
 
 #[cfg(test)]
 mod library_compound_tests;
+
+pub mod numeric_function;
+pub use numeric_function::{
+    CheckedNumericFunction, NumericFunctionError, NumericFunctionSelector, checked_numeric_function,
+};

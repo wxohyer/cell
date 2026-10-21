@@ -2,7 +2,10 @@
 
 `cell_ui` 拥有平台无关的 UI 持久身份、节点/有序父边、布局 Slot 值、资源组合值和运行树数据。
 不依赖 Project、编辑器、EUI、Widget、渲染或窗口；当前依赖只有 `cell_id`、
-`blueprint_definition`、serde 与 serde_json。运行树使用独立 `cell.ui_runtime` v1 发布 codec，不携带作者 Blueprint 附件。
+`blueprint_definition`、serde 与 serde_json。运行树使用独立 `cell.ui_runtime` v2 发布 codec，不携带作者 Blueprint 附件。
+
+`plot`持有版本化曲线绑定与只读函数签名目录；目标、函数端口、系数变量均用稳定身份。
+作者命令、可信注册表及名义标记协议见[Plot绑定](docs/plot-bindings.md)，数值执行仍由Runtime/Player负责。
 
 资源引用是类型参数：作者适配使用 `ProjectDomainAssetReference`，发布/运行适配可使用
 经过验证的只读发行引用。实例 ID、精确引用及构造 ABI 都保持完整，不通过名称猜测身份。

@@ -55,6 +55,9 @@ P3 的接口协作与逐文件迁移边界见 [Host 运行上下文迁移](docs/
 
 ## 共享函数运行准备
 
+内置`org.cell.math`提供严格标量数学和显式有效性的try系列，Native/Web共用正式SDK
+catalog、版本与LibraryCall派发，约定见[数值函数合同](../blueprint/docs/numeric-functions.md)。
+
 可选 `functions` 提供唯一的真实内置函数注册、精确外部模块容器、同步证书/代码准备、
 可撤销本地执行 grant、任务诊断和同一 advance 的工作预算。编辑器经兼容重导出使用它们，
 授权表与项目函数包发现/读取仍属于制作端。执行 grant 不序列化，撤销影响全部克隆；
@@ -128,3 +131,10 @@ IME 批次在同一入口结束；剪贴板回执先进入有界队列，在已�
 相机的窄输入适配器由 [`scene::camera_input::CameraInputAdapter`](src/scene/camera_input.rs)
 唯一实现：只把 canonical UI 语义转换为 `NavigationIntent`，不读取作品或改变作者历史。
 Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、来源和模式的生命周期。
+
+通用函数绘图通过[Plot运行适配](docs/plot-runtime.md)复用现有RunSession及typed Host。
+独立采样协调器只提交有界波次，控件与运行变量/时钟分离，实际阶段验收见
+[Plot实施记录](../docs/development/plot-implementation-progress.md)。
+
+`org.cell.polynomial`为普通Blueprint提供显式系数转换、数值稳定实根/顶点与有界公式/性质文本；
+没有UI、Plot或教案状态。课堂模式、默认值、输入确认、轨迹家族和教学流程保留在普通作者图。

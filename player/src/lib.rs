@@ -15,6 +15,8 @@ pub mod functions;
 #[cfg(feature = "hosts")]
 mod host_bridge;
 pub mod platform;
+#[cfg(feature = "ui")]
+pub mod plot_sampling;
 #[cfg(feature = "hosts")]
 pub mod prepared;
 #[cfg(feature = "hosts")]

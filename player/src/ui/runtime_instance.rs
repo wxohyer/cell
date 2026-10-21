@@ -47,6 +47,7 @@ pub enum RuntimeUiEventKind {
     Activated,
     ValueChanged,
     Submitted,
+    PlotViewRequested,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeUiEvent {
@@ -54,6 +55,7 @@ pub struct RuntimeUiEvent {
     pub kind: RuntimeUiEventKind,
     pub value: Option<UiValue>,
     pub sensitive: bool,
+    pub plot_view: Option<cell_ui_eui::plot::View>,
 }
 pub struct RuntimeUiFrame {
     pub frame: UiFrame,
@@ -302,6 +304,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     };
                     if let Some(widget) = widget.as_any().downcast_ref::<eui::Label>() {
                         state.text = Some(widget.text().into());
+                    } else if let Some(widget) = widget.as_any().downcast_ref::<eui::MathFormula>()
+                    {
+                        state.text = Some(widget.text().unwrap_or_default().into());
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::Button>() {
                         state.text = Some(widget.label().into());
                         state.enabled = widget.is_enabled();
@@ -625,6 +630,10 @@ impl<R: Clone> RuntimeUiInstance<R> {
     fn set_text_active(&mut self, node: UiNodeId, text: &str) -> Result<(), LayoutError> {
         self.live()?;
         let original = self.state.node(node)?.clone();
+        if original.tag == "MathFormula" {
+            eui::validate_formula_source(text, eui::FormulaLimits::default())
+                .map_err(|e| error("runtime.formula", e.to_string()))?;
+        }
         let mut candidate = original.clone();
         let value = UiValue::Text(text.into());
         if matches!(candidate.value, Some(UiValue::Text(_))) {
@@ -647,6 +656,10 @@ impl<R: Clone> RuntimeUiInstance<R> {
             .scene
             .with_widget_mut_preserving_structure(id, |widget| {
                 if let Some(widget) = widget.as_any_mut().downcast_mut::<eui::Label>() {
+                    widget.set_text(text);
+                    true
+                } else if let Some(widget) = widget.as_any_mut().downcast_mut::<eui::MathFormula>()
+                {
                     widget.set_text(text);
                     true
                 } else if let Some(widget) = widget.as_any_mut().downcast_mut::<eui::Button>() {
@@ -1155,6 +1168,26 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 let Some(state) = candidate.nodes.get_mut(&node) else {
                     continue;
                 };
+                if action.kind == UiActionKind::ViewChanged && state.tag == "Plot" {
+                    if let Some(view) = self
+                        .built
+                        .scene
+                        .with_widget_mut_preserving_structure(
+                            action.source,
+                            cell_ui_eui::plot::take_view_intent,
+                        )
+                        .flatten()
+                    {
+                        events.push(RuntimeUiEvent {
+                            source: node,
+                            kind: RuntimeUiEventKind::PlotViewRequested,
+                            value: None,
+                            sensitive: false,
+                            plot_view: Some(view),
+                        });
+                    }
+                    continue;
+                }
                 let kind = match action.kind {
                     UiActionKind::Activated => RuntimeUiEventKind::Activated,
                     UiActionKind::ValueChanged => RuntimeUiEventKind::ValueChanged,
@@ -1180,6 +1213,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     kind,
                     value: if sensitive { None } else { value },
                     sensitive,
+                    plot_view: None,
                 });
             }
         }
@@ -1304,6 +1338,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
     }
 }
 
+mod plot;
 mod resource_views;
 
 #[path = "runtime_instance/automation.rs"]

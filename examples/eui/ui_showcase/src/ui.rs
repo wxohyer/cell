@@ -212,6 +212,7 @@ impl UiShowcase {
                     .unwrap_or_else(|| "Unresolved".into()),
             ),
         );
+        crate::plot_lab::execute(&mut declarative, "plot-sin");
         let ids = ShowcaseIds::from_output(declarative.output())
             .expect("showcase document is missing required ids");
         let console_ids = declarative
@@ -766,6 +767,7 @@ impl UiShowcase {
             "nav-vectors" => self.navigate(11, "二维图形"),
             "nav-slot-layout" => self.navigate(12, "Slot · 自适应布局"),
             "nav-formulas" => self.navigate(13, "数学公式"),
+            "nav-plots" => self.navigate(14, "函数绘图"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -910,7 +912,10 @@ impl UiShowcase {
                 self.set_status("Window::Opened · 可拖动、缩放、折叠和关闭");
                 changed
             }
-            _ => crate::formula_lab::execute(&mut self.declarative, command),
+            _ => {
+                crate::plot_lab::execute(&mut self.declarative, command)
+                    || crate::formula_lab::execute(&mut self.declarative, command)
+            }
         }
     }
 
@@ -1019,6 +1024,7 @@ impl EuiApplication for UiShowcase {
                 "vectors" => Some((11, "二维图形")),
                 "slot-layout" => Some((12, "Slot · 自适应布局")),
                 "formulas" => Some((13, "数学公式")),
+                "plots" => Some((14, "函数绘图")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1351,6 +1357,11 @@ impl EuiApplication for UiShowcase {
 
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
+        (
+            14,
+            "函数绘图",
+            &["plot", "plots", "绘图", "曲线", "sin", "指数"],
+        ),
         (
             13,
             "数学公式",
@@ -1690,7 +1701,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 14);
+        assert_eq!(page_count, 15);
         let inspector_id = showcase
             .declarative
             .output()
@@ -2337,3 +2348,7 @@ mod tests {
 #[cfg(test)]
 #[path = "formula_tests.rs"]
 mod formula_tests;
+
+#[cfg(test)]
+#[path = "plot_tests.rs"]
+mod plot_tests;

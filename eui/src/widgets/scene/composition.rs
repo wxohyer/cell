@@ -253,6 +253,12 @@ impl UiScene {
         }
         self.dirty |= tree.invalidation.needs_paint();
         self.prepare_icons_after_layout();
+        // Public commands can start asynchronous widget work and immediately
+        // render its pending state. Painting cleans invalidation, so the next
+        // idle update must already know which widgets still need advancement.
+        self.active_widgets.clear();
+        collect_active_widgets(self.root.as_ref(), &mut self.active_widgets);
+        self.animations_active = !self.active_widgets.is_empty();
         self.render_after_layout(None)
     }
 

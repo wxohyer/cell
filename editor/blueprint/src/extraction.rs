@@ -390,7 +390,7 @@ pub fn extract_selection(
             "selection must contain distinct existing nodes in one graph",
         ));
     }
-    let host = crate::program_compiler::host_signatures(specs)
+    let host = crate::program_compiler::host_signatures_for_definition(definition, specs)
         .map_err(|e| fail(ExtractionErrorCode::Signature, e.to_string()))?;
     for n in data.nodes.iter().filter(|n| selected.contains(&n.id)) {
         if !n.enabled {

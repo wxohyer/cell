@@ -10,6 +10,7 @@
 
 当前产品：
 
+- [二次函数互动教案与通用 Plot（实施中）](cell-parabola-lesson/README.md)
 - [Cell 渲染工作台交互设计](raytrace-workbench/README.md)
 - [Cell 场景参数化 Mesh 与 Curve（待评审）](cell-scene-parametric-modeling/README.md)
 - [Cell 场景灯光与相机编辑](cell-scene-lights-camera/README.md)

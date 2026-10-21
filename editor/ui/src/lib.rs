@@ -4,6 +4,7 @@ pub mod blueprint_incremental;
 mod discovery;
 pub mod layout_delta;
 pub mod layout_document;
+pub mod plot_authoring;
 mod project_adapter;
 pub mod property_discovery;
 pub mod resource_instance;

@@ -79,6 +79,11 @@ pub struct UiCommandEvent {
 pub enum UiEventKind {
     Pointer(PointerEvent),
     Wheel(UiWheelEvent),
+    /// Semantic zoom anchored at a logical-pixel position; factor must be finite and positive.
+    Zoom {
+        position: Vec2,
+        factor: f64,
+    },
     /// Device-independent keyboard-focus traversal, delegated before the outer ring.
     FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),

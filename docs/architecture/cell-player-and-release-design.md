@@ -90,7 +90,7 @@ flowchart TD
 | `cell_player` / `player/` | 应用生命周期、UI/Scene/Blueprint Host、函数与音频接入、运行表面 | runtime、blueprint、cell_ui、cell_3d、resources；可选 EUI/render/audio/函数后端 | compiler、ProjectSession、editor、frontend、app |
 | `cell_release` / `release/` | 容器头、清单/索引、分块读取、完整性与结构预算 | ID、storage；资源键用既有 ID，不新增身份系统 | 领域编译、VM、Widget、Project、GPU、运行授权 |
 | `cell_publish` / `publish/` | 保存基线冻结、闭包、领域转换、目标检查、组装运行包与报告 | Project、现有领域 Adapter、compiler、领域数据、release、资源处理工具 | app、GUI、Player 运行设备、另一套 Project 写入 |
-| `cell_ui_eui` / `ui_eui/` | 中立 UI 到 EUI 的唯一 Slot/布局转换与通用校验适配 | cell_ui、EUI、math | Project、editor、Player、作者命令 |
+| `cell_ui_eui` / `ui_eui/` | 中立 UI 到 EUI 的唯一 Slot/布局转换、可信组件注册与通用校验适配 | cell_ui、EUI、eui_components、math | Project、editor、Player、作者命令 |
 | `blueprint_program_codec` / `blueprint_codec/` | 显式程序与实例计划 DTO、严格校验后重建同一 CompiledProgram | blueprint、blueprint_definition、函数 SDK、ID | 作者编译器（仅测试 oracle）、Project、Player、另一套 VM |
 
 `cell_publish` 首期可依赖现有 editor 领域 Adapter 进行作者校验，这是制作侧依赖；

@@ -6,6 +6,7 @@
 mod formula_lab;
 mod icon_lab;
 mod native;
+mod plot_lab;
 mod ui;
 mod vector_lab;
 

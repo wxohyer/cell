@@ -1571,6 +1571,48 @@ impl ProjectController {
         ))
     }
 
+    pub fn ui_set_plot_curve(
+        &mut self,
+        curve: ui_editor::plot_authoring::PlotCurveBinding,
+    ) -> ProjectControllerOutcome {
+        let Some(asset) = self.active_ui_asset() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "未打开 UI 资源",
+            );
+        };
+        self.ui_apply_plan(UiAuthorCommandPlan::plot_curve_set(asset, curve))
+    }
+    pub(crate) fn ui_set_plot_curve_from_context(
+        &mut self,
+        context: UiResourceAuthorContext,
+        curve: ui_editor::plot_authoring::PlotCurveBinding,
+    ) -> ProjectControllerOutcome {
+        if self.ui_resource_author_context() != Some(context) || context.node != curve.target {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "函数目录的作者来源已变化，请重新读取",
+            );
+        }
+        self.ui_set_plot_curve(curve)
+    }
+
+    pub fn ui_remove_plot_curve(
+        &mut self,
+        node: UiNodeId,
+        series: ui_editor::plot_authoring::PlotSeriesId,
+    ) -> ProjectControllerOutcome {
+        let Some(asset) = self.active_ui_asset() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "未打开 UI 资源",
+            );
+        };
+        self.ui_apply_plan(Ok(UiAuthorCommandPlan::plot_curve_remove(
+            asset, node, series,
+        )))
+    }
+
     pub fn ui_set_property(
         &mut self,
         property: &str,

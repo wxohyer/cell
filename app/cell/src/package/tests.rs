@@ -1184,6 +1184,7 @@ pub(crate) fn native_camera_with_ui_fixture() -> Vec<u8> {
         nodes: BTreeMap::from([(panel.id, panel), (input.id, input)]),
         stylesheet: String::new(),
         public_slots: BTreeMap::new(),
+        plot_curves: Vec::new(),
     };
     let codec = DomainCodec {
         id: cell_ui::runtime_codec::UI_RUNTIME_SCHEMA_ID.into(),
@@ -1246,6 +1247,7 @@ pub(crate) fn native_text_input_fixture() -> Vec<u8> {
         nodes: BTreeMap::from([(input.id, input)]),
         stylesheet: String::new(),
         public_slots: BTreeMap::new(),
+        plot_curves: Vec::new(),
     };
     manifest.chunks.clear();
     manifest.runtime_contract.required_domain_codecs = vec![DomainCodec {

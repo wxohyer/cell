@@ -11,6 +11,7 @@
 - `execution.rs`：保留真实调用方使用的旧图求值、可恢复控制流与调试适配；
 - `run_support.rs` / `value_compute.rs`：共享预算、取消、值计算与消息生成，不拥有执行控制器；
 - `prepared_program.rs`：不可变且构建过程有预算的执行目录；
+- `numeric_function.rs`：完整调用闭包的[数值函数资格](docs/numeric-functions.md)，不持有Plot或Widget；
 - `invocation.rs` / `invocation/`：正式可恢复 VM、私有 Frame、调试检查与受控集合。
 
 ## 当前能力

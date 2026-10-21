@@ -376,6 +376,12 @@ pub(crate) fn open(
     references: Vec<ProjectDomainAssetReference>,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_cold();
+    // Numeric source signatures/variable types are part of the UI binding contract.
+    // The scalar embedded fast path does not revalidate that cross-domain contract.
+    // Use the existing complete Project reducer until a guarded delta is supported.
+    if !document.plot_curves.is_empty() {
+        return Ok(None);
+    }
     let Some(definition) = document
         .attachment
         .as_ref()

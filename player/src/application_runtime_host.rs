@@ -627,6 +627,9 @@ impl ApplicationRuntimeHost {
                 .close_owner(plan.target, self)
                 .map_err(|e| e.to_string())?;
         }
+        if identity.is_none() {
+            self.ui.pump_plots(session).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
     pub fn complete_scene_task(

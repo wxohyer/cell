@@ -152,9 +152,11 @@ pub mod resources {
 }
 pub mod status {
     use super::IconRef;
+    pub const ABOUT: IconRef = IconRef::from_static("cell/status/about");
     pub const BREAKPOINT: IconRef = IconRef::from_static("cell/status/breakpoint");
     pub const BUG: IconRef = IconRef::from_static("cell/status/bug");
     pub const CHECK: IconRef = IconRef::from_static("cell/status/check");
+    pub const DOCUMENTATION: IconRef = IconRef::from_static("cell/status/documentation");
     pub const ERROR: IconRef = IconRef::from_static("cell/status/error");
     pub const INFO: IconRef = IconRef::from_static("cell/status/info");
     pub const SUCCESS: IconRef = IconRef::from_static("cell/status/success");
@@ -1227,6 +1229,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/20/texture.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/texture.svg")
             }
+            // sha256: e1c0b17c81bd1218f3d565ede0bf39fdb55aa4e5fdad3d9cabf7eaea4764ee5b
+            "assets/status/about.svg" => include_bytes!("../packs/cell/assets/status/about.svg"),
             // sha256: 321ae0ff8d453f4d006a83d52ae39c91667e26e06f469cdea3450dec973726d2
             "assets/status/breakpoint.svg" => {
                 include_bytes!("../packs/cell/assets/status/breakpoint.svg")
@@ -1235,6 +1239,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/status/bug.svg" => include_bytes!("../packs/cell/assets/status/bug.svg"),
             // sha256: 7ed3c34600b1316b41840266faefb74f6d4c4bf93a72b765323d1f6b2642d371
             "assets/status/check.svg" => include_bytes!("../packs/cell/assets/status/check.svg"),
+            // sha256: faf58f147d5dba36d2ee57c9a16018807d5bac39aec18a9be0a70dce650fabe1
+            "assets/status/documentation.svg" => {
+                include_bytes!("../packs/cell/assets/status/documentation.svg")
+            }
             // sha256: c9ac005ea266b65c732bc4ee96bcf29a5769e5a17cdfd12b090bffef917d6300
             "assets/status/error.svg" => include_bytes!("../packs/cell/assets/status/error.svg"),
             // sha256: f3bd292a6cdaabfa329b5fe96546e63df78c5b30d13aeed5f5eab2846b21f91a

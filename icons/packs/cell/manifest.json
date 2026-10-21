@@ -5011,6 +5011,50 @@
         24.0
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "status/about",
+      "category": "status",
+      "tags": [
+        "help",
+        "about"
+      ],
+      "description": "About Cell Editor, user supplied helper.svg",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/about.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "license": "User-provided"
+    },
+    {
+      "name": "status/documentation",
+      "category": "status",
+      "tags": [
+        "help",
+        "documentation"
+      ],
+      "description": "Cell documentation, user supplied documentation.svg",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/documentation.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "license": "User-provided"
     }
   ],
   "aliases": {

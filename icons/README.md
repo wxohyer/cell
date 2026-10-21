@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 156 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 158 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -212,3 +212,7 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 Blueprint 重构图标的消费方遵循[已批准使用规范](../docs/product/ui/blueprint-refactor-icons.md)，
 其中定义 16/24 px、字体角色与字号、状态着色及标签要求。
 [独立视觉检查](../design/products/cell-blueprint-refactor/visual-verification-v1.md)是离线设计证据，不代表 GUI 验收。
+
+帮助菜单使用用户提供的 SVG：`cell/status/documentation` 对应 Cell 文档，
+`cell/status/about` 对应关于 Cell Editor（来源 `helper.svg`）。保留 20px 几何与 1px 描边，
+移除浏览器导出的冗余样式并使用 Symbolic 主题着色。

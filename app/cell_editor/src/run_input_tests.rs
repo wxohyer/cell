@@ -10,7 +10,10 @@ use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
 use cell_storage::{MemoryStorage, Storage, StorageScheme, VirtualPath};
 use db::{AssetRecord, AssetRevision, ProjectManifest, ResourceCatalog};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 
@@ -116,6 +119,23 @@ fn run_read_backoff_bound_cancellation_and_non_busy_errors_never_replay_reads() 
     assert_eq!(cause.code(), ProjectSessionErrorCode::Cancelled);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MetadataBatchReply {
+    #[default]
+    Unsupported,
+    Valid,
+    Duplicate,
+    Missing,
+    Unexpected,
+    WrongKind,
+    WrongPath,
+    WrongSavedRevision,
+    AdvanceRevision,
+    Denied,
+    Busy,
+    BudgetExceeded,
+}
+
 /// Only transports calls and injects a real concurrent command at a read boundary.
 /// Author bytes, authorization, revisions and history are owned by ProjectResourceSession.
 struct Port {
@@ -125,6 +145,13 @@ struct Port {
     after_author: RefCell<Option<ProjectCommand>>,
     late_busy: RefCell<Option<(AssetId, u8)>>,
     author_reads: RefCell<Vec<AssetId>>,
+    metadata_reads: RefCell<Vec<AssetId>>,
+    metadata_batches: RefCell<Vec<(ProjectId, ProjectRevision, Vec<AssetId>)>>,
+    metadata_batch_reply: Cell<MetadataBatchReply>,
+    advance_revision_on_batch: Cell<usize>,
+    cancel_after_metadata: RefCell<Option<cell_storage::CancellationToken>>,
+    explorer_reads: Cell<usize>,
+    reject_explorer: Cell<bool>,
     #[cfg(feature = "memory-authoring-test")]
     memory_after_author: RefCell<Option<ProjectCommand>>,
 }
@@ -204,6 +231,13 @@ impl ProjectSessionQueryPort for Port {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.explorer_reads.set(self.explorer_reads.get() + 1);
+        if self.reject_explorer.get() {
+            return Err(error(
+                ProjectSessionErrorCode::Internal,
+                "freeze must not project Explorer",
+            ));
+        }
         let a = self.authority.borrow();
         Ok(project_explorer_snapshot_from_resource_state(
             &self.manifest,
@@ -211,6 +245,9 @@ impl ProjectSessionQueryPort for Port {
             a.revision(),
             false,
         ))
+    }
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        Ok(self.revision())
     }
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
         Ok(self.authority.borrow().state().catalog.clone())
@@ -237,6 +274,7 @@ impl ProjectSessionQueryPort for Port {
         revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
         Box::pin(async move {
+            self.metadata_reads.borrow_mut().push(asset);
             if let Some((blocked, remaining)) = self.late_busy.borrow_mut().as_mut()
                 && *blocked == asset
                 && *remaining > 0
@@ -252,6 +290,64 @@ impl ProjectSessionQueryPort for Port {
                 .read_asset_metadata(&self.principal, project, asset, revision)
                 .await
                 .map_err(command_error)
+        })
+    }
+    fn read_asset_metadata_batch(
+        &self,
+        project: ProjectId,
+        assets: Vec<AssetId>,
+        revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, Vec<AuthorizedAssetEntry>> {
+        Box::pin(async move {
+            self.metadata_batches
+                .borrow_mut()
+                .push((project, revision, assets.clone()));
+            let mode = self.metadata_batch_reply.get();
+            let rejected = match mode {
+                MetadataBatchReply::Unsupported => Some(ProjectSessionErrorCode::Unsupported),
+                MetadataBatchReply::Denied => Some(ProjectSessionErrorCode::PermissionDenied),
+                MetadataBatchReply::Busy => Some(ProjectSessionErrorCode::Busy),
+                MetadataBatchReply::BudgetExceeded => Some(ProjectSessionErrorCode::BudgetExceeded),
+                _ => None,
+            };
+            if let Some(code) = rejected {
+                return Err(error(code, "controlled metadata batch reply"));
+            }
+            let mut response = {
+                let authority = self.authority.checkout();
+                authority
+                    .read_asset_metadata_batch(&self.principal, project, &assets, revision)
+                    .await
+                    .map_err(command_error)?
+            };
+            match mode {
+                MetadataBatchReply::Duplicate => response.push(response[0].clone()),
+                MetadataBatchReply::Missing => {
+                    response.pop();
+                }
+                MetadataBatchReply::Unexpected => {
+                    response[0].asset = cell_id::SystemIdGenerator.generate()
+                }
+                MetadataBatchReply::WrongKind => response[0].kind = AssetKind::Material,
+                MetadataBatchReply::WrongPath => {
+                    response[0].relative_path = db::AssetPath::new("Other.scene").unwrap()
+                }
+                MetadataBatchReply::WrongSavedRevision => response[0].saved_revision = None,
+                MetadataBatchReply::AdvanceRevision
+                    if self.metadata_batches.borrow().len()
+                        == self.advance_revision_on_batch.get() =>
+                {
+                    self.command(ProjectCommand::CreateCheckpoint {
+                        message: "metadata boundary race".into(),
+                    })
+                    .await
+                }
+                _ => {}
+            }
+            if let Some(token) = self.cancel_after_metadata.borrow_mut().take() {
+                token.cancel();
+            }
+            Ok(response)
         })
     }
     fn read_author_document(
@@ -441,6 +537,9 @@ impl Fixture {
         }
     }
     async fn new() -> Self {
+        Self::with_frontier(0, 0, 0).await
+    }
+    async fn with_frontier(extra_assets: usize, display_bytes: usize, extra_rules: usize) -> Self {
         let mut ids = SequenceIdGenerator::new(98_000_000);
         let project = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
@@ -466,6 +565,25 @@ impl Fixture {
                 SceneBehaviorResource {
                     asset: dependency,
                     revision: pin,
+                    kind: AssetKind::Scene,
+                },
+            );
+        }
+        let extras: Vec<(AssetId, AssetRevisionId)> = (0..extra_assets)
+            .map(|_| (ids.generate(), ids.generate()))
+            .collect();
+        for (index, (asset, _)) in extras.iter().enumerate() {
+            let binding = ids.generate();
+            definition.bindings.push(BindingDeclaration {
+                id: binding,
+                name: format!("Extra {index}"),
+                kind: BindingKind::Resource,
+            });
+            slot.resources.insert(
+                binding,
+                SceneBehaviorResource {
+                    asset: *asset,
+                    revision: None,
                     kind: AssetKind::Scene,
                 },
             );
@@ -507,6 +625,18 @@ impl Fixture {
                 ))
                 .unwrap();
         }
+        for _ in 0..extra_rules {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    "asset.view".parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
         catalog.assets.insert(
             root,
             record(
@@ -534,6 +664,23 @@ impl Fixture {
                 Some(current),
             ),
         );
+        for (index, (asset, saved_revision)) in extras.iter().enumerate() {
+            let mut asset_record = record(
+                *asset,
+                AssetKind::Scene,
+                &format!("Scenes/Extra{index}.scene"),
+                Some(*saved_revision),
+            );
+            if display_bytes != 0 {
+                asset_record.display_name = "n".repeat(display_bytes);
+            }
+            catalog.assets.insert(*asset, asset_record);
+            let bytes = dep("Extra frontier dependency");
+            catalog.revisions.insert(
+                *saved_revision,
+                revision(&storage, *saved_revision, *asset, None, &principal, &bytes),
+            );
+        }
         for (id, asset, parent, bytes) in [
             (saved_root, root, None, &saved),
             (old, dependency, None, &dep_old),
@@ -595,6 +742,13 @@ impl Fixture {
                 after_author: RefCell::new(None),
                 late_busy: RefCell::new(None),
                 author_reads: RefCell::new(Vec::new()),
+                metadata_reads: RefCell::new(Vec::new()),
+                metadata_batches: RefCell::new(Vec::new()),
+                metadata_batch_reply: Cell::new(MetadataBatchReply::Unsupported),
+                advance_revision_on_batch: Cell::new(1),
+                cancel_after_metadata: RefCell::new(None),
+                explorer_reads: Cell::new(0),
+                reject_explorer: Cell::new(false),
                 #[cfg(feature = "memory-authoring-test")]
                 memory_after_author: RefCell::new(None),
             },
@@ -1227,5 +1381,524 @@ fn desktop_public_ports_freeze_save_reopen_and_readonly_without_changing_authori
             bytes
         );
         assert_eq!(std::fs::read(&head_path).unwrap(), before.4);
+    });
+}
+
+/// Deliberately does not implement the optional metadata batch method. Its default
+/// Unsupported contract must keep working through the original authorized singles.
+struct LegacyMetadataPort<'a>(&'a Port);
+impl ProjectSessionQueryPort for LegacyMetadataPort<'_> {
+    fn manifest(&self) -> &ProjectManifest {
+        self.0.manifest()
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.0.current_explorer_snapshot()
+    }
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        self.0.current_project_revision()
+    }
+    fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
+        self.0.current_catalog()
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        self.0.history_state()
+    }
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        self.0.author_cursor()
+    }
+    fn query_entrypoint(
+        &self,
+        query: ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, ProjectEntrypointView> {
+        self.0.query_entrypoint(query)
+    }
+    fn read_asset_metadata(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
+        self.0.read_asset_metadata(project, asset, revision)
+    }
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        self.0.read_author_document(request, context)
+    }
+    fn saved_publication_snapshot(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectSavedPublicationSnapshot> {
+        self.0.saved_publication_snapshot(project, revision)
+    }
+    fn read_saved_publication_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        self.0.read_saved_publication_blob(request, context)
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        self.0.read_resource_blob(request, context)
+    }
+}
+impl ProjectSessionAdapterPort for LegacyMetadataPort<'_> {
+    fn register_domain_adapter(
+        &self,
+        adapter: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.0.register_domain_adapter(adapter)
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        self.0.registered_domain_adapter_count()
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.0.registered_domain_names()
+    }
+}
+impl ProjectSessionCommandPort for LegacyMetadataPort<'_> {
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        self.0.execute_command(command, label)
+    }
+}
+impl ProjectSessionExternalPort for LegacyMetadataPort<'_> {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        self.0.reload_external_changes()
+    }
+}
+fn assert_same_frozen_input(a: &FrozenRunInput, b: &FrozenRunInput) {
+    assert_eq!(
+        (
+            a.project,
+            a.project_revision,
+            a.root,
+            a.policy,
+            a.author_cursor
+        ),
+        (
+            b.project,
+            b.project_revision,
+            b.root,
+            b.policy,
+            b.author_cursor
+        )
+    );
+    assert_eq!(a.assets, b.assets);
+    assert_eq!(a.floating, b.floating);
+    assert_eq!(a.fingerprint, b.fingerprint);
+    assert_eq!(a.payload_bytes_limit, b.payload_bytes_limit);
+}
+
+#[test]
+fn run_frontier_batch_matches_default_unsupported_provider_without_explorer_or_unrelated_reads() {
+    pollster::block_on(async {
+        for policy in [
+            RunReadPolicy::ConfirmedAuthor,
+            RunReadPolicy::SavedPublished,
+        ] {
+            let f = Fixture::new().await;
+            let baseline = f.port.baseline();
+            f.port.reject_explorer.set(true);
+            let legacy = resolve_main(
+                &LegacyMetadataPort(&f.port),
+                f.port.revision(),
+                policy,
+                Default::default(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(f.port.explorer_reads.get(), 0);
+            assert!(
+                f.port.metadata_batches.borrow().is_empty(),
+                "the legacy port uses the actual trait default"
+            );
+            if policy == RunReadPolicy::ConfirmedAuthor {
+                assert_eq!(&*f.port.metadata_reads.borrow(), &[f.root, f.dependency]);
+            }
+            f.port.metadata_reads.borrow_mut().clear();
+            f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+            let batched = f.resolve(policy, Default::default()).await.unwrap();
+            assert_same_frozen_input(&legacy, &batched);
+            assert_eq!(
+                batched.assets.len(),
+                3,
+                "pinned/floating remain separate logical records"
+            );
+            assert!(batched.assets.contains_key(&FrozenAssetKey {
+                asset: f.dependency,
+                pinned: Some(f.old)
+            }));
+            assert_eq!(f.port.explorer_reads.get(), 0);
+            assert!(f.port.metadata_reads.borrow().is_empty());
+            if policy == RunReadPolicy::ConfirmedAuthor {
+                let batches = f.port.metadata_batches.borrow();
+                assert_eq!(batches.len(), 2);
+                assert_eq!(
+                    batches[0],
+                    (f.port.manifest.project_id, baseline.0, vec![f.root])
+                );
+                assert_eq!(
+                    batches[1],
+                    (f.port.manifest.project_id, baseline.0, vec![f.dependency])
+                );
+                assert!(
+                    batches
+                        .iter()
+                        .all(|(_, _, ids)| !ids.contains(&f.unsupported))
+                );
+            } else {
+                assert!(
+                    f.port.metadata_batches.borrow().is_empty(),
+                    "Saved metadata stays on its captured published Catalog"
+                );
+            }
+            assert_eq!(f.port.baseline(), baseline);
+        }
+    });
+}
+
+#[test]
+fn run_frontier_metadata_rejects_missing_duplicate_foreign_or_changed_records_without_fallback() {
+    pollster::block_on(async {
+        for mode in [
+            MetadataBatchReply::Duplicate,
+            MetadataBatchReply::Missing,
+            MetadataBatchReply::Unexpected,
+            MetadataBatchReply::WrongKind,
+            MetadataBatchReply::WrongPath,
+            MetadataBatchReply::WrongSavedRevision,
+        ] {
+            let f = Fixture::new().await;
+            let baseline = f.port.baseline();
+            f.port.metadata_batch_reply.set(mode);
+            let rejected = f
+                .resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    rejected.code(),
+                    ProjectSessionErrorCode::InvalidTarget
+                        | ProjectSessionErrorCode::RevisionConflict
+                ),
+                "{mode:?}: {rejected:?}"
+            );
+            assert_eq!(f.port.metadata_batches.borrow().len(), 1);
+            assert!(
+                f.port.metadata_reads.borrow().is_empty(),
+                "malformed replies never fall back"
+            );
+            assert!(f.port.author_reads.borrow().is_empty());
+            assert_eq!(f.port.baseline(), baseline);
+        }
+    });
+}
+
+#[test]
+fn run_frontier_metadata_keeps_permission_busy_cancellation_and_budget_boundaries() {
+    pollster::block_on(async {
+        for (mode, code, attempts) in [
+            (
+                MetadataBatchReply::Denied,
+                ProjectSessionErrorCode::PermissionDenied,
+                1,
+            ),
+            (MetadataBatchReply::Busy, ProjectSessionErrorCode::Busy, 9),
+        ] {
+            let f = Fixture::new().await;
+            let baseline = f.port.baseline();
+            f.port.metadata_batch_reply.set(mode);
+            assert_eq!(
+                f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                    .await
+                    .unwrap_err()
+                    .code(),
+                code
+            );
+            assert_eq!(f.port.metadata_batches.borrow().len(), attempts);
+            assert!(f.port.metadata_reads.borrow().is_empty());
+            assert_eq!(f.port.baseline(), baseline);
+        }
+        let f = Fixture::new().await;
+        f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+        f.deny(Some(f.dependency)).await;
+        let denied = f.port.baseline();
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::PermissionDenied
+        );
+        assert_eq!(f.port.baseline(), denied);
+        let f = Fixture::new().await;
+        f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+        let baseline = f.port.baseline();
+        let context = OperationContext::default();
+        *f.port.cancel_after_metadata.borrow_mut() = Some(context.cancellation.clone());
+        assert_eq!(
+            resolve_main(
+                &f.port,
+                f.port.revision(),
+                RunReadPolicy::ConfirmedAuthor,
+                Default::default(),
+                context
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            ProjectSessionErrorCode::Cancelled
+        );
+        assert!(f.port.author_reads.borrow().is_empty());
+        assert_eq!(f.port.baseline(), baseline);
+        for limits in [
+            RunInputLimits {
+                assets: 2,
+                ..Default::default()
+            },
+            RunInputLimits {
+                references: 1,
+                ..Default::default()
+            },
+            RunInputLimits {
+                document_bytes: 1,
+                ..Default::default()
+            },
+            RunInputLimits {
+                total_bytes: 1,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(
+                f.resolve(RunReadPolicy::ConfirmedAuthor, limits)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::BudgetExceeded
+            );
+            assert_eq!(f.port.baseline(), baseline);
+        }
+    });
+}
+
+#[test]
+fn run_frontier_metadata_and_final_author_guards_reject_real_concurrent_changes() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let before = f.port.baseline();
+        f.port
+            .metadata_batch_reply
+            .set(MetadataBatchReply::AdvanceRevision);
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        let after = f.port.baseline();
+        assert_ne!(before.0, after.0);
+        assert_eq!(
+            before.1.working_copies, after.1.working_copies,
+            "only the injected checkpoint changes authority"
+        );
+        assert!(f.port.author_reads.borrow().is_empty());
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let f = Fixture::new().await;
+            let before = f.port.revision();
+            f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+            *f.port.memory_after_author.borrow_mut() = Some(f.memory_command());
+            assert_eq!(
+                f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::RevisionConflict
+            );
+            assert_eq!(
+                f.port.revision(),
+                before,
+                "accepted author changes need the existing cursor guard even without a Published revision change"
+            );
+        }
+    });
+}
+
+#[test]
+fn run_frontier_metadata_splits_large_actual_frontiers_and_keeps_each_key_budgeted() {
+    pollster::block_on(async {
+        let f = Fixture::with_frontier(130, 0, 0).await;
+        let before = f.port.baseline();
+        f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+        f.port.reject_explorer.set(true);
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            frozen.assets.len(),
+            133,
+            "historical and floating dependency remain separate"
+        );
+        let batches = f.port.metadata_batches.borrow();
+        assert_eq!(
+            batches.len(),
+            3,
+            "root, first 128 frontier IDs, remaining actual IDs"
+        );
+        assert_eq!(batches[0].2, vec![f.root]);
+        assert_eq!(batches[1].2.len(), 128);
+        assert_eq!(batches[2].2.len(), 3);
+        assert!(batches.iter().all(|(project, revision, ids)| *project
+            == f.port.manifest.project_id
+            && *revision == before.0
+            && ids.len() <= 128
+            && !ids.contains(&f.unsupported)));
+        let ids: std::collections::BTreeSet<_> = batches
+            .iter()
+            .flat_map(|(_, _, ids)| ids.iter().copied())
+            .collect();
+        assert_eq!(
+            ids.len(),
+            132,
+            "only exact actual assets; duplicated pin shares metadata only"
+        );
+        assert!(f.port.metadata_reads.borrow().is_empty());
+        assert_eq!(f.port.explorer_reads.get(), 0);
+        assert_eq!(f.port.baseline(), before);
+    });
+}
+
+#[test]
+fn run_frontier_metadata_splits_large_names_and_uses_original_singles_for_large_policy() {
+    pollster::block_on(async {
+        let f = Fixture::with_frontier(20, 100_000, 0).await;
+        let before = f.port.baseline();
+        f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(frozen.assets.len(), 23);
+        let batches = f.port.metadata_batches.borrow();
+        assert!(
+            batches.len() >= 3,
+            "metadata byte grouping splits well before the item-count cap"
+        );
+        assert!(batches.iter().all(|(_, _, ids)| ids.len() <= 128));
+        assert!(f.port.metadata_reads.borrow().is_empty());
+        assert_eq!(f.port.baseline(), before);
+        drop(batches);
+        let f = Fixture::with_frontier(1, 1_100_000, 0).await;
+        let before = f.port.baseline();
+        f.port.metadata_batch_reply.set(MetadataBatchReply::Valid);
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(frozen.assets.len(), 4);
+        assert_eq!(
+            f.port.metadata_reads.borrow().len(),
+            1,
+            "one oversized sender record uses its original single read before dispatch"
+        );
+        assert_eq!(
+            f.port.metadata_batches.borrow().len(),
+            2,
+            "root and normal dependency still use batches"
+        );
+        assert_eq!(f.port.baseline(), before);
+        let f = Fixture::with_frontier(0, 0, 6_000).await;
+        assert!(
+            serde_json::to_vec(&f.port.authority.borrow().state().catalog.policies)
+                .unwrap()
+                .len()
+                > 1024 * 1024
+        );
+        let before = f.port.baseline();
+        f.port
+            .metadata_batch_reply
+            .set(MetadataBatchReply::BudgetExceeded);
+        let frozen = f
+            .resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(frozen.assets.len(), 3);
+        assert!(
+            f.port.metadata_batches.borrow().is_empty(),
+            "sender selects singles BEFORE any aggregate request, never after BudgetExceeded"
+        );
+        assert_eq!(&*f.port.metadata_reads.borrow(), &[f.root, f.dependency]);
+        assert_eq!(f.port.baseline(), before);
+    });
+}
+
+#[test]
+fn run_frontier_metadata_preserves_cross_group_revision_checks_and_terminal_batch_budget() {
+    pollster::block_on(async {
+        let f = Fixture::with_frontier(130, 0, 0).await;
+        let before = f.port.baseline();
+        f.port
+            .metadata_batch_reply
+            .set(MetadataBatchReply::AdvanceRevision);
+        f.port.advance_revision_on_batch.set(3);
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            f.port.metadata_batches.borrow().len(),
+            3,
+            "two frontier groups were attempted on the original revision"
+        );
+        assert_eq!(
+            &*f.port.author_reads.borrow(),
+            &[f.root],
+            "no child bodies installed from a partial metadata frontier"
+        );
+        assert!(f.port.metadata_reads.borrow().is_empty());
+        let after = f.port.baseline();
+        assert_ne!(before.0, after.0);
+        assert_eq!(
+            before.1.working_copies, after.1.working_copies,
+            "only injected checkpoint changed authority"
+        );
+        let f = Fixture::new().await;
+        let before = f.port.baseline();
+        f.port
+            .metadata_batch_reply
+            .set(MetadataBatchReply::BudgetExceeded);
+        assert_eq!(
+            f.resolve(RunReadPolicy::ConfirmedAuthor, Default::default())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::BudgetExceeded
+        );
+        assert_eq!(f.port.metadata_batches.borrow().len(), 1);
+        assert!(
+            f.port.metadata_reads.borrow().is_empty(),
+            "aggregate BudgetExceeded never retries smaller groups or falls back"
+        );
+        assert!(f.port.author_reads.borrow().is_empty());
+        assert_eq!(f.port.baseline(), before);
     });
 }

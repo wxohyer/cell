@@ -200,6 +200,43 @@ take/Stop 与饱和删除恢复。原始首轮测试因 PortId 类型推导失�
 原生 Debug 课件候选已构建；实际窗口交互与前台帧率仍因 Mac 锁屏待验。
 本补修的独立源码提交是已完成定向验证的检查点，不表示整课件已达到 60 FPS。
 
+## 补修二：初始作者闭包冻结的重复元数据校验
+
+正确版本 52 含 63 个确切版本 key、57 个 AssetId。原 ConfirmedAuthor 路径重复执行
+单项 metadata 读取及完整 Catalog 权威校验，单就 metadata 与入口分支合计 132 次权威校验；
+这个数不包括其它作者正文、Blob 与租约工作，不能当作整个冻结的 I/O 次数。
+补修按真实 BFS frontier 使用原 Provider 的有界 batch，元数据按 AssetId 去重；
+确切 pinned/current key、正文授权、摘要、闭包预算、当前 Revision 与最终 author cursor
+继续逐项核验。只在 Unsupported 时回退原 single；已派发的权限、版本、预算、取消错误
+继续终止。大项或大策略在派发前选择原 single，没有收到预算拒绝后绕过 Provider 限额。
+两处只需 Revision 的护栏复用既有窄查询，避免构建整个 Explorer。
+
+同机普通 Debug bin、相同版本 52、交替顺序的三对独立进程实测：
+
+| 阶段 | 修前中位 ms | 修后中位 ms | 变化 |
+| --- | ---: | ---: | ---: |
+| 初始作者输入冻结 | 2950.606 | 592.525 | -79.92% |
+| 后续 Scene 准备 | 1208.243 | 1201.674 | 基本不变 |
+
+六次都得到相同完整 key/path/kind 清单、63 key、57 AssetId、199 draw。修后三次
+fingerprint 均为 `blob:1565a090391eea3a2f3f0df0dd40c477049f8e66e6574a5fa5fef7e810eae2bf`，
+与此前正确课件的实机 ConfirmedAuthor 来源一致。旧 before 二进制没有输出 fingerprint，
+不声称它已提供同样的摘要证据。三对原件在 `freeze-frontier-fix/paired-correct52/`。
+上述 Scene 时间是每个独立进程使用显式空资源缓存的准备时间，不能当作 GUI 热缓存命中率
+或正常重跑不可避免的成本；编辑器/运行共用的全局解码缓存没有作者/冻结 Realm 分裂。
+
+原生 `run_input` 20 项、冻结 Scene reader 18 项通过；独立验证者另行实际重跑 38 项通过，
+补修源码 SHA 不变，并再次核对 QA 的 1270 个 provenance 文件无差异。新增回归覆盖
+错身份/错集合、权限、Revision、取消、预算、Unsupported 与大 frontier/名称/策略分组。
+`cell_publish` 与 `cell_editor` wasm 检查通过。证据在 `freeze-frontier-fix/tests/` 与
+`independent-validation/`。锁竞争仍可能返回 Busy，本补修减少工作量，没有证明消除竞争，
+没有提高盲重试次数。窗口点击至模型首屏与前台实机交互仍待解锁后验收。
+
+四端构建中发现旧 CLI 发行的 UI DTO 缺少 `plot_curves`，新 Cell 严格校验拒绝加载；
+改用当前源码正式 CLI 从同一 SavedPublished 来源重新发布后，正式 `Cell --verify`
+及独立 Cell Debug 打包通过。Saved fingerprint 保持 `blob:51d6e25b4d5af69b08656594177a970f1d377b7c6c81751a03fe589c0f2d3307`。
+保留旧包和失败日志，没有绕过 DTO 校验或修改发行包。这是发行完整性证据，不是播放/音频/FPS 验收。
+
 ## 后续验收
 
 优先处理已定位的体积效果零贡献计算、完成记录预算重复扫描和菜单显示资格查询，

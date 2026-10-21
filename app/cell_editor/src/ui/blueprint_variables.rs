@@ -7,43 +7,7 @@ use blueprint_editor_frontend::author_members::{
 
 impl CellEditor {
     pub(super) fn blueprint_declaration_visible(&self, key: &str) -> bool {
-        let Some((region, host_id, container)) = self.tool_view_owner(key) else {
-            return false;
-        };
-        let scene = self.declarative.runtime().scene();
-        let region_visible = scene
-            .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget
-                    .as_any()
-                    .downcast_ref::<eui_components::Workbench>()
-                    .unwrap();
-                if workbench.has_exclusive_body() {
-                    return workbench.exclusive_auxiliary_region() == Some(region);
-                }
-                let state = workbench.layout_state();
-                if state.panel_maximized {
-                    return region == WorkbenchRegion::Panel;
-                }
-                match region {
-                    WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
-                    WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
-                    WorkbenchRegion::Panel => state.panel_visible,
-                    _ => false,
-                }
-            })
-            .unwrap_or(false);
-        region_visible
-            && scene
-                .with_widget(host_id, |widget| {
-                    let host = widget
-                        .as_any()
-                        .downcast_ref::<eui_components::SideBarHost>()
-                        .unwrap();
-                    host.active_key() == Some(container.as_str())
-                        && (host.view_count(&container) == Some(1)
-                            || host.view_expanded(&container, key) == Some(true))
-                })
-                .unwrap_or(false)
+        self.tool_view_visible(key)
     }
 
     pub(super) fn poll_blueprint_declarations(&mut self) {

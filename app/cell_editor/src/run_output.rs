@@ -40,6 +40,7 @@ pub(crate) struct RunOutputPanel {
     dirty: bool,
     rows_dirty: bool,
     follow_requested: bool,
+    projection_visible: bool,
     selected_original: Option<String>,
     clipboard_text: Option<String>,
     last_tail_sequence: u64,
@@ -94,6 +95,7 @@ impl RunOutputPanel {
                 dirty: true,
                 rows_dirty: true,
                 follow_requested: false,
+                projection_visible: false,
                 selected_original: None,
                 clipboard_text: None,
                 last_tail_sequence: 0,
@@ -154,17 +156,24 @@ impl RunOutputPanel {
     pub(crate) fn set_waker(&self, wake: eui_winit::HostWaker) {
         self.service.set_waker(Some(wake));
     }
+    #[cfg(test)]
     pub(crate) fn needs_frame(&self) -> bool {
+        self.needs_frame_for_visibility(true)
+    }
+    /// Collection and clipboard delivery remain live independently of the retained view.
+    /// Deferred display controls must not turn a hidden Console into a redraw loop.
+    pub(crate) fn needs_frame_for_visibility(&self, visible: bool) -> bool {
         self.service.has_pending()
             || self.service.generation() != self.seen_generation
             || self.clipboard_text.is_some()
-            || self.follow_requested
-            || self.library_progress.needs_frame()
-            || self.ui_access.needs_frame()
-            || self.animator_read_access.needs_frame()
-            || self.animator_seek_access.needs_frame()
-            || self.public_read_access.needs_frame()
-            || self.public_write_access.needs_frame()
+            || (visible
+                && (self.follow_requested
+                    || self.library_progress.needs_frame()
+                    || self.ui_access.needs_frame()
+                    || self.animator_read_access.needs_frame()
+                    || self.animator_seek_access.needs_frame()
+                    || self.public_read_access.needs_frame()
+                    || self.public_write_access.needs_frame()))
     }
     pub(crate) fn log_source(&self) -> WidgetId {
         self.template.id("run-output-log").unwrap()
@@ -477,21 +486,46 @@ impl RunOutputPanel {
         }
         false
     }
+    /// Visible component convenience entry; application owners must supply actual tool visibility.
+    #[cfg(test)]
     pub(crate) fn sync(&mut self, ui: &mut DeclarativeUi) {
+        self.sync_for_visibility(ui, true);
+    }
+    pub(crate) fn sync_for_visibility(&mut self, ui: &mut DeclarativeUi, visible: bool) -> bool {
         self.collect();
+        if !visible {
+            self.projection_visible = false;
+            return false;
+        }
         if ui
             .runtime()
             .scene()
             .with_widget(self.root, |_| ())
             .is_none()
         {
-            return;
+            self.projection_visible = false;
+            return false;
         }
-        if self.library_progress.project(web_time::Instant::now()) {
+        let reveal = !std::mem::replace(&mut self.projection_visible, true);
+        let now = web_time::Instant::now();
+        let progress_changed = if reveal {
+            self.library_progress.project_on_reveal(now)
+        } else {
+            self.library_progress.project(now)
+        };
+        let mut changed = false;
+        if progress_changed {
             self.sync_library_progress(ui);
+            changed = true;
         } else if self.library_progress.take_controls_changed() {
             self.sync_library_diagnostics_control(ui);
+            changed = true;
         }
+        changed |= self.ui_access.needs_frame()
+            || self.animator_read_access.needs_frame()
+            || self.animator_seek_access.needs_frame()
+            || self.public_read_access.needs_frame()
+            || self.public_write_access.needs_frame();
         let access_slot = self.template.id("run-output-ui-access-slot").unwrap();
         let style_source = self.clear_source();
         self.ui_access.sync(ui, access_slot, style_source);
@@ -518,7 +552,7 @@ impl RunOutputPanel {
         let log_id = self.log_source();
         let scene = ui.runtime_mut().scene_mut();
         if scene.with_widget(self.root, |_| ()).is_none() {
-            return;
+            return changed;
         }
         let rows_changed = self.rows_dirty;
         let entries = &self.entries;
@@ -526,6 +560,7 @@ impl RunOutputPanel {
         // Observation must stay read-only: even a no-op mutable Scene access
         // invalidates the window mesh on every scheduled application frame.
         if rows_changed || follow {
+            changed = true;
             scene.with_widget_mut_preserving_structure(log_id, |widget| {
                 let log = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
                 if rows_changed {
@@ -577,7 +612,7 @@ impl RunOutputPanel {
         self.selected_original = observation.1;
         let new_records = !observation.0 && tail_sequence > self.last_tail_sequence;
         if !self.dirty && !copy_changed && !tail_changed {
-            return;
+            return changed;
         }
         let stats = self.stats;
         let pressure = if stats.dropped_errors > 0 {
@@ -627,6 +662,7 @@ impl RunOutputPanel {
         self.dirty = false;
         self.rows_dirty = false;
         self.follow_requested = false;
+        true
     }
     fn sync_library_progress(&mut self, ui: &mut DeclarativeUi) {
         self.library_progress.take_controls_changed();
@@ -1526,5 +1562,124 @@ mod tests {
                 .any(|action| action.source == current && action.kind == UiActionKind::Activated)
         );
         assert_eq!(panel.take_library_diagnostics_revoke(), Some((run, 11)));
+    }
+    #[test]
+    fn hidden_projection_collects_bounded_output_without_mutating_widgets_or_requesting_view_frames()
+     {
+        let (mut ui, mut panel) = mounted();
+        panel.sync(&mut ui);
+        ui.runtime_mut().update(math::Vec2::new(800., 500.));
+        let count_id = panel.template.id("run-output-count").unwrap();
+        let original_count = ui
+            .runtime()
+            .scene()
+            .with_widget(count_id, |w| {
+                w.as_any()
+                    .downcast_ref::<Label>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .unwrap();
+        let run = cell_id::SystemIdGenerator.generate();
+        panel.begin(run, "Hidden task");
+        panel.set_library_progress(Some(progress_snapshot(run)));
+        panel.set_library_ui_access(Some(
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run,
+                generation: 1,
+                enabled: true,
+            },
+        ));
+        for index in 0..10_000 {
+            panel.publish_console(
+                OutputSource::default(),
+                Some(run),
+                None,
+                None,
+                &format!("hidden {index}"),
+            );
+        }
+        let mut passes = 0;
+        while panel.needs_frame_for_visibility(false) {
+            let before = panel.entries.len();
+            assert!(!panel.sync_for_visibility(&mut ui, false));
+            assert!(panel.entries.len() - before <= 256);
+            passes += 1;
+            assert!(passes <= 40);
+        }
+        assert_eq!(passes, 40);
+        assert_eq!(panel.entries.len(), 10_001);
+        assert!(panel.dirty && panel.rows_dirty);
+        assert!(panel.needs_frame_for_visibility(true));
+        assert!(!panel.needs_frame_for_visibility(false));
+        assert_eq!(
+            ui.runtime().scene().with_widget(panel.log_source(), |w| {
+                w.as_any().downcast_ref::<LogView>().unwrap().rows().len()
+            }),
+            Some(0)
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(count_id, |w| {
+                w.as_any()
+                    .downcast_ref::<Label>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            }),
+            Some(original_count)
+        );
+        assert!(panel.diagnostics_button.is_none());
+        assert!(panel.ui_access.button_id().is_none());
+        assert!(panel.sync_for_visibility(&mut ui, true));
+        assert_eq!(
+            ui.runtime().scene().with_widget(panel.log_source(), |w| {
+                w.as_any().downcast_ref::<LogView>().unwrap().rows().len()
+            }),
+            Some(10_001)
+        );
+        assert!(panel.diagnostics_button.is_some());
+        assert!(panel.ui_access.button_id().is_some());
+        assert!(!panel.needs_frame_for_visibility(true));
+    }
+
+    #[test]
+    fn hidden_withdrawal_run_switch_and_stop_keep_exact_button_identities_until_reveal() {
+        let (mut ui, mut panel) = mounted();
+        let a = cell_id::SystemIdGenerator.generate();
+        let b = cell_id::SystemIdGenerator.generate();
+        panel.begin(a, "A");
+        panel.set_library_progress(Some(progress_snapshot(a)));
+        panel.sync(&mut ui);
+        let old_button = panel.diagnostics_button.unwrap().0;
+        assert!(!panel.sync_for_visibility(&mut ui, false));
+        let mut withdrawn = progress_snapshot(a);
+        withdrawn.enabled = false;
+        panel.set_library_progress(Some(withdrawn));
+        assert!(!panel.library_progress.shown().unwrap().enabled);
+        assert!(!panel.sync_for_visibility(&mut ui, false));
+        assert!(!panel.needs_frame_for_visibility(false));
+        assert!(panel.handle_action(&UiAction::new(old_button, UiActionKind::Activated)));
+        panel.begin(b, "B");
+        let mut next = progress_snapshot(b);
+        next.grant_generation = 9;
+        panel.set_library_progress(Some(next));
+        assert!(!panel.sync_for_visibility(&mut ui, false));
+        assert_eq!(panel.diagnostics_button.unwrap().0, old_button);
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((a, 1)));
+        assert!(panel.sync_for_visibility(&mut ui, true));
+        let current = panel.diagnostics_button.unwrap().0;
+        assert_ne!(current, old_button);
+        assert!(panel.handle_action(&UiAction::new(old_button, UiActionKind::Activated)));
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((a, 1)));
+        assert!(!panel.sync_for_visibility(&mut ui, false));
+        panel.stop();
+        assert!(panel.library_progress.shown().is_none());
+        assert!(!panel.sync_for_visibility(&mut ui, false));
+        assert!(!panel.needs_frame_for_visibility(false));
+        assert!(panel.sync_for_visibility(&mut ui, true));
+        assert!(panel.diagnostics_button.is_none());
+        assert!(panel.handle_action(&UiAction::new(current, UiActionKind::Activated)));
+        assert_eq!(panel.take_library_diagnostics_revoke(), Some((b, 9)));
     }
 }

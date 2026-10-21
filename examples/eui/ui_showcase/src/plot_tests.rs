@@ -237,3 +237,94 @@ fn plot_source_switch_after_idle_advances_through_the_actual_host_frame_loop() {
         );
     }
 }
+
+#[test]
+fn quadratic_presets_publish_independent_expected_geometry_and_valid_formula_in_host_frames() {
+    let mut showcase = UiShowcase::build();
+    assert!(showcase.execute("nav-plots"));
+    let plot_id = showcase.declarative.output().id("plot-preview").unwrap();
+    let formula_id = showcase.declarative.output().id("plot-formula").unwrap();
+    for size in [Vec2::new(1600., 1000.), Vec2::new(1180., 720.)] {
+        let tick = |showcase: &mut UiShowcase| {
+            let input = input::UiInputCollector::default().next_frame_with_delta(None, 1. / 60.);
+            let frame = eui_winit::EuiApplication::update(showcase, &input, size);
+            eui_winit::EuiApplication::process_frame(showcase, frame, size);
+            showcase.declarative.runtime_mut().render(size);
+        };
+        tick(&mut showcase);
+        let baseline = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(plot_id, Widget::bounds)
+            .unwrap();
+        assert!(baseline.width() > 200. && baseline.height() > 100.);
+        for (case, expected, roots) in [
+            ("three", [1., -2., -3.], vec![-1., 3.]),
+            ("two", [1., -2., -3.], vec![-1., 3.]),
+            ("double", [1., -2., 1.], vec![1.]),
+            ("none", [1., 0., 1.], vec![]),
+            ("down", [-2., 4., 6.], vec![-1., 3.]),
+            ("line", [0., 2., 1.], vec![-0.5]),
+        ] {
+            assert!(showcase.execute(&format!("plot-quadratic-{case}")));
+            for _ in 0..80 {
+                tick(&mut showcase);
+                if !showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(plot_id, Widget::needs_frame)
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            showcase.declarative.runtime().scene().with_widget(plot_id, |widget| {
+                let plot = widget.as_any().downcast_ref::<Plot>().unwrap();
+                assert!(!plot.needs_frame(), "{case}: Host must finish sampling");
+                assert_eq!(plot.bounds(), baseline, "{case}: formula and samples must not widen the slot");
+                assert!(plot.bounds().min.x >= 0. && plot.bounds().max.x <= size.x + 0.01);
+                for key in if case == "three" { vec!["demo", "vertex", "factored"] } else { vec!["demo"] } {
+                    assert!(!matches!(plot.series_status(key), Some(PlotStatus::Error(_))));
+                    let geometry = plot.sampled_curve(key).expect("actual Plot geometry");
+                    let points: Vec<_> = geometry.segments.iter().flatten().collect();
+                    assert!(points.len() >= 3, "{case}/{key}: prepared geometry required");
+                    assert!(points.iter().any(|point| point.x < 0.));
+                    assert!(points.iter().any(|point| point.x > 2.));
+                    for point in points {
+                        assert!(point.x.is_finite() && point.y.is_finite());
+                        let y = expected[0] * point.x * point.x + expected[1] * point.x + expected[2];
+                        assert!((point.y-y).abs() <= 1e-11 * y.abs().max(1.), "{case}/{key}: {point:?} differs from independent expanded coefficients");
+                    }
+                }
+                // Root vectors are independent, hand-computed acceptance values.
+                for x in roots {
+                    assert!((expected[0]*x*x+expected[1]*x+expected[2]).abs()<1e-12);
+                }
+            }).unwrap();
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(formula_id, |widget| {
+                    let formula = widget.as_any().downcast_ref::<eui::MathFormula>().unwrap();
+                    assert_eq!(
+                        formula.status(),
+                        eui::MathFormulaStatus::Ready,
+                        "{case}: {:?}",
+                        formula.diagnostic()
+                    );
+                    let (metrics, baseline) = formula.formula_metrics().unwrap();
+                    assert!(
+                        metrics.x.is_finite()
+                            && metrics.y.is_finite()
+                            && metrics.x > 0.
+                            && metrics.y > 0.
+                            && baseline.is_finite()
+                    );
+                })
+                .unwrap();
+        }
+    }
+}

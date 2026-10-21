@@ -7,7 +7,7 @@
 ## Plot 实施设计
 
 - [通用 Plot Widget、函数采样与 Blueprint 接入](../docs/architecture/blueprint-plot-design.md)：
-  独立点列/函数绘图、缩放平移与可选蓝图适配；已批准，分阶段实施中；当前状态见[实施记录](../docs/development/plot-implementation-progress.md)。
+  独立点列/函数绘图、缩放平移与可选蓝图适配已实现；教案及本轮验收见[实施记录](../docs/development/plot-implementation-progress.md)。
   首个产品案例为[二次函数互动教案](../design/products/cell-parabola-lesson/README.md)。
 
 ## 当前组件

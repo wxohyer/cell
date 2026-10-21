@@ -52,7 +52,9 @@ Plot尺寸始终来自Slot，不随自然函数范围撑宽父布局；世界f64
 拖动结束使用释放时最终坐标，Escape/失焦恢复手势开始视图。Page Up/Down等键盘导航
 提供无需鼠标的入口；Home复位。
 
-蓝图、作者UI及教案的后续接入边界见 [批准设计](../../docs/architecture/blueprint-plot-design.md)。
+正式作者绑定见[Plot绑定](../../ui/docs/plot-bindings.md)，蓝图运行桥接见
+[Player适配](../../player/docs/plot-runtime.md)；职责边界见
+[批准设计](../../docs/architecture/blueprint-plot-design.md)。
 
 ## 外部受控提供者
 
@@ -61,3 +63,6 @@ Plot尺寸始终来自Slot，不随自然函数范围撑宽父布局；世界f64
 `set_trace`/`remove_trace`/`clear_traces`提供最多4层、每层2048点的分段轨迹；
 宿主负责时间、淘汰和数学含义，单点段也可见。轨迹不占四条函数系列额度。
 正式运行适配位于cell_ui_eui/Player，基础组件依然不依赖Blueprint、Runtime或Project。
+
+`sampled_curve`、`trace_curve`和`annotations`提供只读展示数据，便于检查/导出；
+业务状态仍由提供者持有，运行Host不从这些getter推导参数或权威视图。

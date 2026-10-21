@@ -135,3 +135,6 @@ Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、
 通用函数绘图通过[Plot运行适配](docs/plot-runtime.md)复用现有RunSession及typed Host。
 独立采样协调器只提交有界波次，控件与运行变量/时钟分离，实际阶段验收见
 [Plot实施记录](../docs/development/plot-implementation-progress.md)。
+
+`org.cell.polynomial`为普通Blueprint提供显式系数转换、数值稳定实根/顶点与有界公式/性质文本；
+没有UI、Plot或教案状态。课堂模式、默认值、输入确认、轨迹家族和教学流程保留在普通作者图。

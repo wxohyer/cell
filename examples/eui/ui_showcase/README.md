@@ -207,3 +207,8 @@ sin、exp、倒数、对数、平方根、分段和静态点列共用 `eui_compo
 页面按钮切换数据源、轴策略、等比例、复位及当前数据适配。绘图区支持拖动平移、
 滚轮/捏合缩放、方向键与Page Up/Down。通用组件与[独立示例](../plot/README.md)
 不依赖蓝图或项目；正式蓝图和教案接入按[五阶段记录](../../../docs/development/plot-implementation-progress.md)推进。
+
+绘图页另有六个二次函数案例：三式同图、两实根、重根、无实根、开口向下和退化直线，
+MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同图的三个普通Rust函数独立
+求值；同一数学关系通过实际采样数据核对。长公式仅在自己的横向ScrollView中滚动。
+正式可编辑Blueprint教案与课堂操作见[两课时教案](../../../design/products/cell-parabola-lesson/teaching-guide.md)。

@@ -22,6 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+cell_player = { workspace = true, features = ["functions"] }
 cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }

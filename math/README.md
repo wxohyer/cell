@@ -50,3 +50,9 @@ cargo clippy -p math --all-targets -- -D warnings
 输入为 Move/Look/Orbit/Pan/Zoom/Cancel 等设备无关意图；对角移动保持速度，单次控制积分
 最多使用 0.1 秒，暂停/失焦由调用方 Cancel 清输入与惯性。初始 roll 和越界 pitch 保留，
 转向只限制继续向外的增量。父级下姿态回写用严格 `decompose_trs` 拒绝剪切或退化。
+
+`plot`提供无函数所有权的有界采样规划与f64裁剪；`polynomial`提供有限二次多项式、
+缩放/补偿判别式、稳定实根分类及三种表示的数值核验。a=0在数学模型中允许退化，
+“严格二次函数不接受0”是教案输入策略。没有固定epsilon把极小非零a当作0，也不把
+近相切的两个根伪装为精确重根。超出有限数值或表示精度时明确返回失败。
+这两个模块都不依赖Widget、Blueprint、Runtime或应用。

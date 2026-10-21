@@ -471,6 +471,13 @@
       "kind": "dev",
       "target": null,
       "reason": "Plot Host integration tests inspect the real retained widget projection; no component dependency is added to Player production."
+    },
+    {
+      "source": "ui_editor",
+      "destination": "cell_player",
+      "kind": "dev",
+      "target": null,
+      "reason": "The editable lesson author recipe imports the actual frozen builtin function catalog; production UI authoring does not depend on Player or execute functions."
     }
   ],
   "edge_reasons": {

@@ -5309,6 +5309,7 @@ dependencies = [
  "blueprint_editor",
  "cell_id",
  "cell_permission",
+ "cell_player",
  "cell_project",
  "cell_semantics",
  "cell_storage",

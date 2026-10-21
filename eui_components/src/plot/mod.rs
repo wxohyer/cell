@@ -619,6 +619,16 @@ impl Plot {
         self.traces.clear();
         self.dirty = true;
     }
+    /// Read-only geometry for inspection or export; time and meaning remain external.
+    pub fn trace_curve(&self, key: &str) -> Option<&SampledCurve> {
+        self.traces
+            .iter()
+            .find(|trace| trace.key == key)
+            .map(|trace| trace.curve.as_ref())
+    }
+    pub fn annotations(&self) -> &[PlotAnnotation] {
+        &self.annotations
+    }
     pub fn sampled_curve(&self, key: &str) -> Option<&SampledCurve> {
         self.series
             .iter()

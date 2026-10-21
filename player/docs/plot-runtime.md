@@ -7,7 +7,7 @@ Plot仍是独立eui_components控件。Player从已冻结UI绑定读取稳定系
 
 ApplicationRuntimeHost在原调度tick后的安全点调用pump_plots；独立RuntimeUiHost.pump也复用
 同一入口。协调器只消费可靠批结果/提交下一波，不嵌套tick。一个波次最多256点，曲线默认
-1024次采样、100000步、12MiB累计VM保留计费；所有波次共享整曲线预算，Run自身8任务/内存
+128次采样、1.5逻辑像素误差目标、100000步、12MiB累计VM保留计费；所有波次共享整曲线预算，Run自身8任务/内存
 与帧步数门禁继续生效。这里的retained_bytes是VM计费，不能解读为进程RSS或GPU占用。
 
 普通UI事件处理器可能在系数写入之间yield。Host等待该实例普通任务与事件队列静止，才冻结
@@ -43,3 +43,8 @@ VM/轨迹时钟。重建或主题变化按展示epoch重新投影Host缓存，ep
 
 plot.viewport_changed是独立多字段事件：x_min/x_max/y_min/y_max:Number，revision/interaction:Integer，
 reason:Name（interaction或resize）。作者必须选择真实Plot目标；它不是原value事件的对象载荷。
+
+正式教案的复杂普通函数在高分辨率下曾触发整曲线VM累计保留预算，已根据真实包测试
+收紧Host默认点数/误差目标，保留12MiB和Run全局门禁。质量耗尽由Sampler发布Limited，
+不会把VM错误变成数学缺口或只截断后伪报Ready。独立可信Rust Plot仍保留4096默认采样，
+BlueprintCurveJob的显式SamplingConfig也不被改写；此处是Player消费层的交互质量策略。

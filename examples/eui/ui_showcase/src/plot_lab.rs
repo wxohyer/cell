@@ -1,6 +1,6 @@
 //! Demo presets over the public, independent Plot API; no Blueprint or project service.
 use eui::DeclarativeUi;
-use eui_components::plot::{PlotPoint, Sample};
+use eui_components::plot::{PlotAnnotation, PlotPoint, Sample};
 use eui_components::{Plot, PlotAspect, PlotAxes, PlotView};
 use math::Color32;
 pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
@@ -15,6 +15,12 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
         "sqrt",
         "piecewise",
         "points",
+        "quadratic-three",
+        "quadratic-two",
+        "quadratic-double",
+        "quadratic-none",
+        "quadratic-down",
+        "quadratic-line",
         "reset",
         "fit",
         "x",
@@ -26,6 +32,34 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
     .contains(&preset)
     {
         return false;
+    }
+    let formula = match preset {
+        "quadratic-three" => Some(r"x^2-2x-3=(x-1)^2-4=(x+1)(x-3)"),
+        "quadratic-two" => Some(r"y=x^2-2x-3"),
+        "quadratic-double" => Some(r"y=(x-1)^2"),
+        "quadratic-none" => Some(r"y=x^2+1"),
+        "quadratic-down" => Some(r"y=-2(x-1)^2+8"),
+        "quadratic-line" => Some(r"a=0,\quad y=2x+1"),
+        "sin" => Some(r"y=\mathrm{sin}(x)"),
+        "exp" => Some(r"y=e^x"),
+        "reciprocal" => Some(r"y=\frac{1}{x}"),
+        "ln" => Some(r"y=\mathrm{ln}(x)"),
+        "sqrt" => Some(r"y=\sqrt{x}"),
+        "piecewise" => Some(r"y=\begin{cases}-2&x<0\\2&x\ge0\end{cases}"),
+        "points" => Some(r"\text{Static points}"),
+        _ => None,
+    };
+    if let Some(formula) = formula
+        && let Some(id) = ui.output().id("plot-formula")
+    {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::MathFormula>()
+                    .unwrap()
+                    .set_text(formula)
+            });
     }
     let Some(id) = ui.output().id("plot-preview") else {
         return false;
@@ -57,6 +91,8 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
                 }
                 _ => {
                     p.clear_series();
+                    p.set_annotations(Vec::new()).unwrap();
+                    p.clear_traces();
                     let _ = p.set_aspect(PlotAspect::Independent);
                     let _ = p.set_navigation(PlotAxes::Both, PlotAxes::Both);
                     let view = if preset == "exp" {
@@ -67,7 +103,65 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
                     .unwrap();
                     p.set_initial_view(view).unwrap();
                     let color = Color32::from_rgb(243, 151, 58);
-                    if preset == "points" {
+                    if preset.starts_with("quadratic-") {
+                        p.set_initial_view(PlotView::new([-6., 6.], [-9., 9.]).unwrap())
+                            .unwrap();
+                        let (a, b, c) = match preset {
+                            "quadratic-double" => (1., -2., 1.),
+                            "quadratic-none" => (1., 0., 1.),
+                            "quadratic-down" => (-2., 4., 6.),
+                            "quadratic-line" => (0., 2., 1.),
+                            _ => (1., -2., -3.),
+                        };
+                        p.set_function("demo", "一般式", color, move |x| {
+                            Sample::from_finite(a * x * x + b * x + c)
+                        })
+                        .unwrap();
+                        if preset == "quadratic-three" {
+                            p.set_function(
+                                "vertex",
+                                "顶点式",
+                                Color32::from_rgb(85, 185, 240),
+                                |x| Sample::valid((x - 1.).powi(2) - 4.),
+                            )
+                            .unwrap();
+                            p.set_function(
+                                "factored",
+                                "交点式",
+                                Color32::from_rgb(194, 129, 230),
+                                |x| Sample::valid((x + 1.) * (x - 3.)),
+                            )
+                            .unwrap();
+                        }
+                        let polynomial = math::polynomial::Polynomial2::new(a, b, c).unwrap();
+                        let mut annotations = Vec::new();
+                        if let Some((x, y)) = polynomial.vertex() {
+                            annotations.push(PlotAnnotation::Point {
+                                position: PlotPoint::new(x, y),
+                                label: "V".into(),
+                                color,
+                            });
+                            annotations.push(PlotAnnotation::Vertical {
+                                x,
+                                label: "axis".into(),
+                                color,
+                            });
+                        }
+                        use math::polynomial::RealRoots;
+                        let roots = match polynomial.roots().unwrap() {
+                            RealRoots::One(x) => vec![x],
+                            RealRoots::Two(x, y) => vec![x, y],
+                            _ => Vec::new(),
+                        };
+                        for (i, x) in roots.into_iter().enumerate() {
+                            annotations.push(PlotAnnotation::Point {
+                                position: PlotPoint::new(x, 0.),
+                                label: format!("x{}", i + 1),
+                                color,
+                            });
+                        }
+                        p.set_annotations(annotations).unwrap();
+                    } else if preset == "points" {
                         p.set_points(
                             "demo",
                             "静态点列",

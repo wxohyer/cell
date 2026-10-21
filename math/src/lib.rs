@@ -24,3 +24,5 @@ pub use geometry::{Line2, Line3, Loop, Polygon2d, Polygon3d};
 pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};
 pub use stroke::{LineCap, Stroke};
+
+pub mod polynomial;

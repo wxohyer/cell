@@ -163,3 +163,8 @@ Kira/CPAL/Symphonia 版本集中在 workspace.dependencies，Native/Web 设备�
 `cell_editor → cell_audio` 负责授权快照到设备的绑定、独立试听、运行 Owner 退休及结束事件；
 `cell_3d`/Scene Adapter 只拥有作者配置和作品 Command，Project、Storage、Blueprint VM
 不依赖音频设备。运行器消费已冻结来源，不读取 Inspector 状态。
+
+
+教案作者配方仅通过ui_editor的dev依赖读取Player已注册builtin目录，避免复制数学函数合同；
+生产ui_editor不反向依赖Player。多项式纯计算留在math，Player的functions feature显式启用math
+用于org.cell.polynomial包装；不引入Widget/Project依赖或新的第三方库。

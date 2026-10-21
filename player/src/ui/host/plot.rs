@@ -764,7 +764,8 @@ impl RuntimeUiHost {
                             x,
                             y: p.config.view.y,
                             pixels: [pixels[0] as f64, pixels[1] as f64],
-                            max_evaluations: 1024,
+                            max_evaluations: 128,
+                            tolerance: 1.5,
                             ..Default::default()
                         };
                         let tag = CurveGeneration {

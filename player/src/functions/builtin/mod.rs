@@ -1,6 +1,7 @@
 //! Shared immutable Rust function registration. No author document writes.
 pub mod mathematics;
 pub mod plot_types;
+pub mod polynomials;
 use blueprint::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind, NamedValues};
 use cell_blueprint_function::*;
 use std::{
@@ -177,6 +178,7 @@ pub fn catalog() -> &'static [cell_blueprint_function::LibraryCatalogEntry] {
             registered(),
             numeric::registered(),
             mathematics::registered(),
+            polynomials::registered(),
             plot_types::registered(),
             diagnostic::registered(),
             ui_value::registered(),
@@ -215,6 +217,7 @@ fn registered_for(
         registered(),
         numeric::registered(),
         mathematics::registered(),
+        polynomials::registered(),
         plot_types::registered(),
         diagnostic::registered(),
         ui_value::registered(),
@@ -508,6 +511,7 @@ mod tests {
             catalog().len(),
             6 + numeric::registered().spec().functions.len()
                 + mathematics::registered().spec().functions.len()
+                + polynomials::registered().spec().functions.len()
                 + plot_types::registered().spec().functions.len()
                 + diagnostic::registered().spec().functions.len()
                 + ui_value::registered().spec().functions.len()

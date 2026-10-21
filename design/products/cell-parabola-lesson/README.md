@@ -1,6 +1,7 @@
 # 二次函数互动教案与通用 Plot 课件设计
 
-**状态：用户已批准，分阶段实施中。** 2026-10-21。
+**状态：五阶段实施与本轮Native/Web、教师保存冷开验收完成。** 2026-10-21。
+性能建议目标和小型Editor测试弹窗的限制见实施记录，不表示完整设备矩阵已全部验收。
 当前交付与验证见[实施记录](../../../docs/development/plot-implementation-progress.md)。
 
 本文件是产品与教学入口；完整组件职责、函数采样、蓝图接口、作者合同和阶段门禁见
@@ -229,7 +230,7 @@ MathFormula只接教案生成的LaTeX展示文本。通用Blueprint函数可以�
 
 ## 教案数学验收向量
 
-以下均为待开发阶段的预期结果，本轮没有执行实现测试：
+以下是数学验收基准；独立数值测试已实际通过，正式发布包与视觉门禁的准确状态见[实施记录](../../../docs/development/plot-implementation-progress.md)：
 
 | 输入 | 预期 |
 | --- | --- |
@@ -264,3 +265,21 @@ MathFormula只接教案生成的LaTeX展示文本。通用Blueprint函数可以�
 - 完成标准包含正式UI作者编辑、保存冷开和Native/Web发布运行。
 
 按批准的五阶段实施；本文件描述目标教案，实际能力与发布状态以实施记录为准。
+
+## 实施入口
+
+完整授课活动、记录单及答案见[两课时教案](teaching-guide.md)。
+可编辑UI/普通蓝图的正式配方在[parabola_lesson](../../../editor/ui/examples/parabola_lesson.rs)，
+运行时通用多项式计算位于math::polynomial与org.cell.polynomial，不进入Plot组件。
+作者配方只通过Project Command写入作品并保存，再用官方Desktop Session重开核对。
+
+```bash
+cargo run --locked -p ui_editor --example parabola_lesson -- /Volumes/App/codex/cell-plot/p5/lesson/Parabola.cell
+```
+
+目标目录必须是新的；不要覆盖已有教师修改。具体已验证项目、发布物、Native/Web与Showcase
+入口见[实施记录](../../../docs/development/plot-implementation-progress.md)。学生调参属于Run状态，
+修改默认值或函数图才是作者编辑，保存/Undo/重开继续走统一Project Session。
+
+当前交互版滑条用于a的[-3,3]、次参数的[-8,8]探究；数字框保留完整有限值而不按滑条范围
+夹紧函数。视口按用户操作单独维护。超出浮点表示或安全转换的请求明确失败，保留已有函数。

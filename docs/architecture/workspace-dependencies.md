@@ -261,7 +261,7 @@ flowchart LR
     p31 -->|"dev"| p47
     p31 -->|"normal optional: scene"| p50
     p31 -->|"normal optional: hosts"| p53
-    p31 -->|"normal optional: ui"| p55
+    p31 -->|"normal optional: functions, ui"| p55
     p31 -->|"normal optional: scene"| p57
     p32 -->|"normal"| p28
     p32 -->|"normal"| p30
@@ -434,6 +434,7 @@ flowchart LR
     p63 -->|"normal"| p8
     p63 -->|"normal"| p28
     p63 -->|"dev"| p30
+    p63 -->|"dev"| p31
     p63 -->|"normal"| p32
     p63 -->|"normal"| p37
     p63 -->|"dev"| p38

@@ -33,6 +33,70 @@ pub struct TaskCompletion {
     pub scope: InvocationScope,
     pub values: NamedValues,
 }
+/// Bounded observation history with immutable, already-measured payloads.
+/// Keep mutations here so budget queries never revisit every old result.
+#[derive(Default)]
+pub(crate) struct CompletedTaskQueue {
+    entries: VecDeque<(TaskCompletion, usize)>,
+    payload_bytes: usize,
+}
+impl CompletedTaskQueue {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub(crate) fn payload_bytes(&self) -> usize {
+        self.payload_bytes
+    }
+    pub(crate) fn push_back(&mut self, completion: TaskCompletion, payload_bytes: usize) {
+        self.payload_bytes = self.payload_bytes.saturating_add(payload_bytes);
+        self.entries.push_back((completion, payload_bytes));
+    }
+    pub(crate) fn pop_front(&mut self) -> Option<TaskCompletion> {
+        let (completion, bytes) = self.entries.pop_front()?;
+        if self.payload_bytes == usize::MAX {
+            // Saturating addition loses overflow information. Subtracting from
+            // MAX could undercharge the remaining entries; recover from their
+            // stored costs only on this exceptional mutation, never on a read.
+            self.refresh_payload_bytes();
+        } else {
+            self.payload_bytes -= bytes;
+        }
+        Some(completion)
+    }
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&TaskCompletion) -> bool) {
+        self.entries.retain(|(completion, _)| keep(completion));
+        self.refresh_payload_bytes();
+    }
+    fn refresh_payload_bytes(&mut self) {
+        self.payload_bytes = self
+            .entries
+            .iter()
+            .map(|(_, bytes)| *bytes)
+            .fold(0usize, usize::saturating_add);
+    }
+    pub(crate) fn take(&mut self) -> Vec<TaskCompletion> {
+        self.payload_bytes = 0;
+        self.entries
+            .drain(..)
+            .map(|(completion, _)| completion)
+            .collect()
+    }
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.payload_bytes = 0;
+    }
+    #[cfg(test)]
+    pub(crate) fn back(&self) -> Option<&TaskCompletion> {
+        self.entries.back().map(|(completion, _)| completion)
+    }
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &TaskCompletion> {
+        self.entries.iter().map(|(completion, _)| completion)
+    }
+}
 /// The actual normalized result accepted into the original completion FIFO.
 /// This is admission, not a claim that the VM has resumed or completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +114,7 @@ pub(crate) struct Scheduler {
     pub timers: BTreeMap<(Duration, u64), TaskId>,
     pub host_tickets: BTreeMap<HostTaskHandle, TaskId>,
     pub order: u64,
-    pub completed: VecDeque<TaskCompletion>,
+    pub completed: CompletedTaskQueue,
 }
 impl Scheduler {
     pub fn ready_count(&self) -> usize {
@@ -987,10 +1051,13 @@ impl RunSession {
                         self.scheduler.completed.pop_front();
                     }
                     if self.live_bytes().saturating_add(bytes) <= self.limits.live_bytes {
-                        self.scheduler.completed.push_back(TaskCompletion {
-                            scope: task.scope,
-                            values,
-                        });
+                        self.scheduler.completed.push_back(
+                            TaskCompletion {
+                                scope: task.scope,
+                                values,
+                            },
+                            bytes,
+                        );
                     } else {
                         let mut error = RuntimeError::new(
                             RuntimeErrorKind::Budget,
@@ -1212,7 +1279,7 @@ impl RunSession {
         }
     }
     pub fn take_completed(&mut self) -> Vec<TaskCompletion> {
-        self.scheduler.completed.drain(..).collect()
+        self.scheduler.completed.take()
     }
     pub fn observe(&self) -> RunObservation {
         RunObservation {

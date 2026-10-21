@@ -464,6 +464,13 @@
       "kind": "dev",
       "target": null,
       "reason": "Shared Host regression fixtures compile pure frozen author definitions as an independent execution oracle; no compiler, Project or editor dependency enters the Player production closure."
+    },
+    {
+      "source": "cell_player",
+      "destination": "eui_components",
+      "kind": "dev",
+      "target": null,
+      "reason": "Plot Host integration tests inspect the real retained widget projection; no component dependency is added to Player production."
     }
   ],
   "edge_reasons": {

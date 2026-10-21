@@ -1004,6 +1004,7 @@ dependencies = [
  "cell_ui_eui",
  "db",
  "eui",
+ "eui_components",
  "eui_winit",
  "input",
  "js-sys",

@@ -131,3 +131,7 @@ IME 批次在同一入口结束；剪贴板回执先进入有界队列，在已�
 相机的窄输入适配器由 [`scene::camera_input::CameraInputAdapter`](src/scene/camera_input.rs)
 唯一实现：只把 canonical UI 语义转换为 `NavigationIntent`，不读取作品或改变作者历史。
 Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、来源和模式的生命周期。
+
+通用函数绘图通过[Plot运行适配](docs/plot-runtime.md)复用现有RunSession及typed Host。
+独立采样协调器只提交有界波次，控件与运行变量/时钟分离，实际阶段验收见
+[Plot实施记录](../docs/development/plot-implementation-progress.md)。

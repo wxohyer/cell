@@ -126,6 +126,19 @@ pub enum PlotStatus {
     Limited,
     Error(String),
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotConfiguration {
+    pub view: PlotView,
+    pub pan: PlotAxes,
+    pub zoom: PlotAxes,
+    pub aspect: PlotAspect,
+}
+impl PlotConfiguration {
+    /// Pure declaration parsing shared with author validation and factories.
+    pub fn from_element(element: &eui::UiElement) -> Result<Self, eui::DeclarativeError> {
+        declarative::configuration(element)
+    }
+}
 struct Series {
     key: String,
     label: String,
@@ -136,6 +149,11 @@ struct Series {
     curve: Arc<SampledCurve>,
     job: Option<FunctionSampler>,
     status: PlotStatus,
+}
+struct TraceSeries {
+    key: String,
+    color: Color32,
+    curve: Arc<SampledCurve>,
 }
 #[derive(Clone, Copy)]
 struct Drag {
@@ -156,6 +174,7 @@ pub struct Plot {
     zoom_axes: PlotAxes,
     revision: u64,
     series: Vec<Series>,
+    traces: Vec<TraceSeries>,
     annotations: Vec<PlotAnnotation>,
     style: PlotStyle,
     dirty: bool,
@@ -184,6 +203,7 @@ impl Plot {
             zoom_axes: PlotAxes::Both,
             revision: 0,
             series: Vec::new(),
+            traces: Vec::new(),
             annotations: Vec::new(),
             style: PlotStyle::default(),
             dirty: true,
@@ -209,6 +229,25 @@ impl Plot {
     }
     pub fn view_mode(&self) -> PlotViewMode {
         self.mode
+    }
+    /// Explicitly transfer transient view ownership. A caller must finish or
+    /// cancel an active pointer interaction before transferring ownership.
+    pub fn set_view_mode(&mut self, mode: PlotViewMode) -> Result<bool, PlotError> {
+        if self.mode == mode {
+            return Ok(false);
+        }
+        if self.drag.is_some() {
+            return Err(PlotError(
+                "finish the active interaction before transferring view ownership",
+            ));
+        }
+        self.mode = mode;
+        self.pending_view = None;
+        self.notify_view = false;
+        let rect = self.plot_rect();
+        self.accepted_pixels = (rect.width() > 0. && rect.height() > 0.).then_some(rect.size());
+        self.dirty = true;
+        Ok(true)
     }
     pub fn style(&self) -> &PlotStyle {
         &self.style
@@ -515,6 +554,70 @@ impl Plot {
     }
     pub fn series_status(&self, key: &str) -> Option<&PlotStatus> {
         self.series.iter().find(|s| s.key == key).map(|s| &s.status)
+    }
+    /// An external provider owns its work and publishes status separately from
+    /// geometry. This starts no widget callback or sampling job.
+    pub fn set_external_status(&mut self, key: &str, status: PlotStatus) -> Result<(), PlotError> {
+        if matches!(&status, PlotStatus::Error(message) if message.len() > 1024) {
+            return Err(PlotError("external status text exceeds budget"));
+        }
+        let series = self
+            .series
+            .iter_mut()
+            .find(|s| s.key == key)
+            .ok_or(PlotError("unknown curve"))?;
+        if series.source.is_some() {
+            return Err(PlotError("trusted callback owns this series status"));
+        }
+        if series.status != status {
+            series.status = status;
+            self.dirty = true;
+        }
+        Ok(())
+    }
+    /// A bounded, generic trace layer independent from the four function series.
+    /// Time, expiry and mathematical meaning belong to the caller.
+    pub fn set_trace(
+        &mut self,
+        key: &str,
+        color: Color32,
+        curve: Arc<SampledCurve>,
+    ) -> Result<(), PlotError> {
+        if key.is_empty()
+            || key.len() > 128
+            || curve.segments.len() > 2048
+            || curve.segments.iter().map(Vec::len).sum::<usize>() > 2048
+            || !curve
+                .segments
+                .iter()
+                .flatten()
+                .all(|p| p.x.is_finite() && p.y.is_finite())
+        {
+            return Err(PlotError("invalid or excessive trace snapshot"));
+        }
+        if let Some(trace) = self.traces.iter_mut().find(|trace| trace.key == key) {
+            trace.color = color;
+            trace.curve = curve;
+        } else {
+            if self.traces.len() >= 4 {
+                return Err(PlotError("at most four trace layers"));
+            }
+            self.traces.push(TraceSeries {
+                key: key.into(),
+                color,
+                curve,
+            });
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn remove_trace(&mut self, key: &str) {
+        self.traces.retain(|trace| trace.key != key);
+        self.dirty = true;
+    }
+    pub fn clear_traces(&mut self) {
+        self.traces.clear();
+        self.dirty = true;
     }
     pub fn sampled_curve(&self, key: &str) -> Option<&SampledCurve> {
         self.series

@@ -1,7 +1,7 @@
 # 通用 Plot 与蓝图教案实施记录
 
 用户于2026-10-21批准 [五阶段设计](../architecture/blueprint-plot-design.md)。
-工作分支 `codex/eui-plot`，实施基线main `4c30430e`。P1阶段提交 `84aba7a9`，P2阶段提交 `33a2acf0`。测试与Computer Use使用GPT-6.1 sol / low。
+工作分支 `codex/eui-plot`，实施基线main `4c30430e`。P1阶段提交 `84aba7a9`，P2阶段提交 `33a2acf0`，P3阶段提交 `1bac0add`。测试与Computer Use使用GPT-6.1 sol / low。
 每阶段完成测试、实际运行、文档同步后单独提交；不以Showcase代替正式作品/发布验收。
 
 | 阶段 | 当前状态 | 交付/剩余门禁 |
@@ -9,8 +9,8 @@
 | P1 独立Plot与采样 | R2验收完成，阶段提交 | 独立Native与Chrome Showcase实际通过；测试、精确构建、签名及文档已留证 |
 | P2 蓝图数学与有界求值 | 数值验收完成，阶段提交 | Native、原始Wasm与Chrome四函数20点；预算/取消及回归通过 |
 | P3 正式作者控件与绑定 | 作者闭环验收完成，阶段提交 | 正式Palette/Inspector、草稿取消、一次确认Undo/Redo、保存和进程冷开通过 |
-| P4 运行联动 | 实施中 | typed Host、参数快照、受控视图、统一生命周期与发布Native/Web |
-| P5 教案与完整验收 | 待实施 | 二次函数教案作品、通用gallery及教师操作闭环 |
+| P4 运行联动 | Native/Web验收完成，阶段提交 | 同一正式项目双profile发布、UI→蓝图→Plot/公式、scope/取消/快照回归通过 |
+| P5 教案与完整验收 | 实施与整合验证中 | 二次函数教案作品、通用gallery及教师操作闭环 |
 
 ## P1 实施范围
 
@@ -158,3 +158,56 @@ GPT-6.1 sol / low实际通过Palette、真实Pure函数目录、x/y及系数映�
 Label字号GUI和Shared picker GUI未覆盖；字号cold/warm及Shared复制/目录身份已有自动化回归，
 不把自动化当GUI实测。该阶段作者画布为空曲线预览，不记为P4真实VM采样通过；
 8包Wasm检查通过，但未在Web作者编辑器重复P3交互。没有Release性能结论。
+
+
+## P4 运行联动实施与当前证据
+
+Player新增BlueprintCurveJob，复用原RunSession可靠NumericBatch和math采样规划，Widget不执行VM。
+正式UI的Plot从冻结声明进入Controlled模式；Host维护配置、参数/视图代际、函数任务、
+标记与轨迹。11项typed Host已有实际后端，多字段viewport_changed复用正式事件路由。
+MathFormula运行文本setter先用既有有界parser验证，再原子更新模型与真实Widget。
+完整协议与限制见[运行适配](../../player/docs/plot-runtime.md)。
+
+第一轮GPT-6.1 sol / low真实采样6项与MathFormula原子写1项通过，hosts及ui_editor check通过。
+默认12MiB累计计费和四曲线准入断言未放宽。sin完成177次求值/4波次/1770步，
+retained_bytes=5335311，limited=false；倒数256次/8波次/3584步，
+retained_bytes=9296896、limited=true、gap=1且没有跨极点连线。
+计费数据不是RSS、GPU占用或端到端性能。日志位于`p4/logs/plot-sampling-*.log`。
+
+Host定向6项已实测通过：真实SDK非空point+append名义标记、完整作用域与范围原子拒绝、
+祖先隐藏释放任务、controlled pinch、双曲线参数代际及普通handler静止屏障。
+真实SDK回归发现builtin入口仍只走scalar，已接入既有受限projection codec与SDK typed exact
+适配器，并核对冻结代码自有名义来源；没有将Color/名义值降格为字符串或绕过VM接收校验。
+带真实ordinary Blueprint、Slider/数字框/MathFormula及reset/nav按钮的正式QA作品
+`p4/qa/plot-runtime-r4.cell`已由正式Command生成、保存并通过官方Desktop只读冷开。
+原fixture签名、binding plan/slot、typed context和百分比单位错误均保留失败日志后修正，
+没有放宽生产合同；早期未启用hosts的0-test命令不计通过。
+### 精确发布与运行验收
+
+生产候选tree为`1e1acbfcf10bb77540b430985bba96885d5bdfcb`，从`p4/source-final`导出构建，
+31项改动输入与9项资源实体hash记录在`p4/logs/candidate-source.json`，没有混入P5多项式库。
+正式CLI从`p4/qa/plot-runtime-r5.cell`的Saved main发布Native/Web，每包22928字节；
+Native SHA为`88daaafd5cf89239dc2325737cc35938ff85fc0997bebf8e43c733ce621b0baf`，
+Web SHA为`a79675a3088a9d93eceeac55c6e7567da34794ad2828cade15fe5162bf73e9af`。
+QA bootstrap原缺project.view，正式publish正确拒绝；补权限后新生成r5，未手修原项目或HEAD。
+只有QA generator、旧catalog测试计数和新增生命周期断言在supplement更新，生产候选不变，
+例外hash记录于`p4/logs/qa-supplement-source.json`。
+
+官方Native Debug包`p4/native/Cell Plot P4 Runtime.app`内嵌精确Native包，严格签名通过；
+签后exe SHA为`66af9fd8df7477069168be3dfd081bdec36dd291c829cd4cd0124565d9f93c63`。
+正式Cell Web runtime以web-dev构建，地址`http://127.0.0.1:8778/`加载精确Web包。
+wasm-bindgen工具离线缺失曾使Trunk失败，补下载锁定0.2.128工具后成功，没有升级依赖。
+
+GPT-6.1 sol / low实际在两端通过：系数正/负/0时公式、Slider、数字框和抛物线/水平线一致；
+平移、仅X缩放、双轴、复位视图保持a=3、系数重置恢复a=1。
+Chrome另通过1180×720/1600×1000布局和Stop清画布。主代理已查看负系数实际截图。
+Native AX首次绑定内部耗819秒后恢复，未靠重绑或重复未知写入伪造通过。
+原始图/AX与准确操作序列归档`p4/logs/computer-use.json`及`screenshots/`。
+Native完整缩窗/捏合/键盘与嵌套滚动未重复覆盖，不将Chrome结论冒充Native这些用例通过。
+
+最终四产品check、shared wasm hosts、fmt/docs/deps/diff均通过。
+Player hosts全库102通过/26忽略（按原fixture固定实际helper并串行），Runtime273、UI9、
+Frontend186通过/1忽略；增强close/stop后未开始任务永久terminal单项通过。
+首次旧fixtures缺绑定plan/slot/名义context、旧catalog计数、原helper布局及默认并发retention冲突
+的失败日志均保留，修fixture或按既有串行条件复验，没有更改生产预算或降低断言。
+这些构建/回归与上述两端实际操作分别记账，没有端到端GPU/Release性能结论。

@@ -92,3 +92,15 @@ fn author_values(
     };
     Ok((view, axes("pan-axes")?, axes("zoom-axes")?, aspect))
 }
+
+pub(super) fn configuration(
+    element: &eui::UiElement,
+) -> Result<PlotConfiguration, DeclarativeError> {
+    let (view, pan, zoom, aspect) = author_values(element)?;
+    Ok(PlotConfiguration {
+        view,
+        pan,
+        zoom,
+        aspect,
+    })
+}

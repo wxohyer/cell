@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 
 /// Domain-owned, closed host event vocabulary. Supported payloads are checked
 /// against each real WidgetDescriptor below; this is not a free-form bridge list.
-pub const UI_HOST_EVENTS: [&str; 5] = [
+pub const UI_HOST_EVENTS: [&str; 6] = [
     "ui.mount",
     "ui.unmount",
     "ui.activate",
     "ui.value_changed",
     "ui.submitted",
+    "plot.viewport_changed",
 ];
 
 pub type UiBehaviorResource = ProjectDomainAssetReference;
@@ -196,11 +197,12 @@ pub fn widget_getter_supported(
         blueprint_definition::HostOperation::UiPlotGetViewport => node.tag == "Plot",
         blueprint_definition::HostOperation::UiGetText => matches!(
             node.tag.as_str(),
-            "Label" | "Button" | "TextInput" | "Checkbox"
+            "Label" | "Button" | "TextInput" | "Checkbox" | "MathFormula"
         ),
         blueprint_definition::HostOperation::UiGetValue => matches!(
             node.tag.as_str(),
             "Label"
+                | "MathFormula"
                 | "Button"
                 | "TextInput"
                 | "Checkbox"
@@ -296,6 +298,12 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
             target.ok_or_else(|| invalid("UI control events require an explicit widget target"))?;
         self.validate_local(target)?;
         let node = &self.document.nodes[&target.node()];
+        if event == "plot.viewport_changed" {
+            if node.tag != "Plot" {
+                return Err(invalid("Plot event requires Plot target"));
+            }
+            return Ok(plot_event_parameters());
+        }
         let registry = cell_ui_eui::author_registry();
         let descriptor = registry
             .descriptor(&node.tag)
@@ -324,6 +332,18 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         event: &str,
         parameters: &[blueprint_definition::PortDeclaration],
     ) -> Result<(), ProjectCommandError> {
+        if event == "plot.viewport_changed" {
+            let expected = plot_event_parameters();
+            if parameters.len() == expected.len()
+                && parameters
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.name == b.name && a.data_type == b.data_type)
+            {
+                return Ok(());
+            }
+            return Err(invalid("invalid Plot event schema"));
+        }
         // The deleted control no longer has a descriptor. Validate the closed
         // union of real builtin event shapes, never a free-form event signature.
         let action = match event {
@@ -517,4 +537,22 @@ pub fn library_binding_context(
         bindings,
         public_ui_imports,
     }
+}
+
+fn plot_event_parameters() -> Vec<EventParameterSpec> {
+    [
+        ("x_min", PinType::Number),
+        ("x_max", PinType::Number),
+        ("y_min", PinType::Number),
+        ("y_max", PinType::Number),
+        ("revision", PinType::Integer),
+        ("reason", PinType::Name),
+        ("interaction", PinType::Integer),
+    ]
+    .into_iter()
+    .map(|(name, data_type)| EventParameterSpec {
+        name: name.into(),
+        data_type,
+    })
+    .collect()
 }

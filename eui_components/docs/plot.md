@@ -53,3 +53,11 @@ Plot尺寸始终来自Slot，不随自然函数范围撑宽父布局；世界f64
 提供无需鼠标的入口；Home复位。
 
 蓝图、作者UI及教案的后续接入边界见 [批准设计](../../docs/architecture/blueprint-plot-design.md)。
+
+## 外部受控提供者
+
+`set_view_mode(Controlled)`可在无活动手势时将已有声明Plot交给宿主。
+`set_external_status`只适用于外部点列/快照系列，不运行函数或创建Widget采样任务。
+`set_trace`/`remove_trace`/`clear_traces`提供最多4层、每层2048点的分段轨迹；
+宿主负责时间、淘汰和数学含义，单点段也可见。轨迹不占四条函数系列额度。
+正式运行适配位于cell_ui_eui/Player，基础组件依然不依赖Blueprint、Runtime或Project。

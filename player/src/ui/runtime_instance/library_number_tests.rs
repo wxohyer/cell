@@ -169,3 +169,36 @@ fn render_refresh_keeps_private_empty_preedit_receipt_until_text_commit() {
     assert_eq!(frame.events.len(), 1);
     assert!(driver.get_text(node).unwrap().contains("中文"));
 }
+
+#[test]
+fn formula_runtime_write_validates_before_mutating_model_widget_or_retained_accounting() {
+    let (mut ui, node) = instance("MathFormula");
+    let legal = r"y=\frac{x^2}{2}+1";
+    ui.set_text(node, legal).unwrap();
+    let retained = ui.retained_value_bytes();
+    let widget_id = ui.widget_for(node).unwrap();
+    for invalid in [r"\frac{", r"\unknown", &"x".repeat(8193)] {
+        let error = ui.set_text(node, invalid).unwrap_err();
+        assert_eq!(error.field, "runtime.formula");
+        assert_eq!(ui.get_text(node).unwrap(), legal);
+        assert_eq!(ui.retained_value_bytes(), retained);
+        let displayed = ui
+            .built
+            .scene
+            .with_widget(widget_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::MathFormula>()
+                    .unwrap()
+                    .text()
+                    .unwrap()
+                    .to_string()
+            })
+            .unwrap();
+        assert_eq!(displayed, legal);
+    }
+    let replacement = r"y=\sqrt{x}+2";
+    ui.set_text(node, replacement).unwrap();
+    assert_eq!(ui.get_text(node).unwrap(), replacement);
+    assert!(ui.arrange(Vec2::new(640., 400.)).unwrap().events.is_empty());
+}

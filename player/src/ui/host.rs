@@ -28,6 +28,7 @@ type RuntimeUiInstance = GenericRuntimeUiInstance<FrozenResourceRef>;
 
 mod accessibility;
 mod input_frame;
+mod plot;
 pub use input_frame::{RuntimeUiInputBatch, RuntimeUiInputDisposition, RuntimeUiInputStep};
 mod library_number;
 mod resource_input;
@@ -109,6 +110,7 @@ struct OwnerMeta {
     parent: Option<OwnerHandle>,
 }
 struct UiRecord {
+    plots: BTreeMap<UiNodeId, plot::PlotState>,
     key: FrozenAssetKey,
     root: UiNodeId,
     source: SourceOwner,
@@ -207,6 +209,7 @@ impl RuntimeUiPlan {
 type Pending = RuntimeUiPlan;
 /// A single frozen closure and registered region table. All objects use runtime owner generations.
 pub struct RuntimeUiHost {
+    plot_cursor: usize,
     input: Arc<PreparedRunInput>,
     preparation_error: Option<String>,
     accessibility_namespace: eui::WidgetId,
@@ -288,6 +291,7 @@ impl RuntimeUiHost {
         initial_window_focused: bool,
     ) -> Self {
         Self {
+            plot_cursor: 0,
             input,
             preparation_error: None,
             accessibility_namespace: eui::WidgetId::new_v4(),
@@ -827,21 +831,26 @@ impl RuntimeUiHost {
         let source = record.source;
         let instance = record.instance;
         let nodes = record.objects.keys().copied().collect::<Vec<_>>();
-        if let Some(instance) = instance {
-            if !frame.events.is_empty() {
-                session
-                    .invalidate_host_state(instance)
-                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        if let Some(instance) = instance
+            && !frame.events.is_empty()
+        {
+            session
+                .invalidate_host_state(instance)
+                .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+        }
+        for event in &frame.events {
+            if !nodes.contains(&event.source) {
+                return Err(RuntimeUiHostError::InvalidHandle);
             }
-            for event in &frame.events {
-                if !nodes.contains(&event.source) {
-                    return Err(RuntimeUiHostError::InvalidHandle);
-                }
-                if let Err(error) = self.route_event(session, instance, source, event) {
-                    let _ =
-                        session.report_host_failure(instance, format!("UI事件分发失败：{error}"));
-                    self.diagnose(error);
-                }
+            if event.kind == RuntimeUiEventKind::PlotViewRequested {
+                self.plot_intent(owner, event)?;
+                continue;
+            }
+            if let Some(instance) = instance
+                && let Err(error) = self.route_event(session, instance, source, event)
+            {
+                let _ = session.report_host_failure(instance, format!("UI事件分发失败：{error}"));
+                self.diagnose(error);
             }
         }
         Ok(())
@@ -857,6 +866,7 @@ impl RuntimeUiHost {
             RuntimeUiEventKind::Activated => "ui.activate",
             RuntimeUiEventKind::ValueChanged => "ui.value_changed",
             RuntimeUiEventKind::Submitted => "ui.submitted",
+            RuntimeUiEventKind::PlotViewRequested => return Err(RuntimeUiHostError::InvalidValue),
         };
         let target = LocalSource {
             owner: source,
@@ -961,6 +971,10 @@ impl RuntimeUiHost {
                     }
                 }
             }
+        }
+        if let Err(error) = self.pump_plots(session) {
+            self.diagnose(error.clone());
+            report.errors.push(error);
         }
         report
     }
@@ -1408,9 +1422,11 @@ impl ApplicationHost<FrozenRunAsset> for RuntimeUiHost {
                     object: node.into_raw(),
                 })
                 .collect();
+            let plots = Self::initialize_plots(&mut driver)?;
             self.ui.insert(
                 owner,
                 UiRecord {
+                    plots,
                     key: asset.key,
                     root,
                     source,
@@ -1548,22 +1564,24 @@ impl HostDispatcher for RuntimeUiHost {
             .any(|p| matches!(p, Pending::Mount(_) | Pending::Close(_)))
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
-        if matches!(
-            operation,
-            HostOperation::UiCreate
-                | HostOperation::UiMount
-                | HostOperation::UiClose
-                | HostOperation::UiGetResourceInstance
-                | HostOperation::UiGetSlot
-                | HostOperation::UiGetText
-                | HostOperation::UiSetText
-                | HostOperation::UiGetValue
-                | HostOperation::UiSetValue
-                | HostOperation::UiSetVisible
-                | HostOperation::UiSetEnabled
-                | HostOperation::UiFocus
-                | HostOperation::RuntimeLog
-        ) {
+        if plot::supports(operation)
+            || matches!(
+                operation,
+                HostOperation::UiCreate
+                    | HostOperation::UiMount
+                    | HostOperation::UiClose
+                    | HostOperation::UiGetResourceInstance
+                    | HostOperation::UiGetSlot
+                    | HostOperation::UiGetText
+                    | HostOperation::UiSetText
+                    | HostOperation::UiGetValue
+                    | HostOperation::UiSetValue
+                    | HostOperation::UiSetVisible
+                    | HostOperation::UiSetEnabled
+                    | HostOperation::UiFocus
+                    | HostOperation::RuntimeLog
+            )
+        {
             blueprint::builtin_operation_specs()
                 .into_iter()
                 .find(|s| s.operation == operation)
@@ -1713,6 +1731,9 @@ impl HostDispatcher for RuntimeUiHost {
                 .ok_or(RuntimeUiHostError::Unsupported)?;
             check_args(&spec, &args)?;
             self.effect_scope(scope)?;
+            if plot::supports(operation) {
+                return self.plot_operation(scope, operation, &args);
+            }
             if operation == HostOperation::UiGetSlot {
                 let owner = self.ui_owner(
                     scope,
@@ -1803,6 +1824,9 @@ impl HostDispatcher for RuntimeUiHost {
                 self.caller(scope)?;
             } else {
                 self.effect_scope(scope)?;
+            }
+            if plot::supports(operation) {
+                return self.plot_operation(scope, operation, &args);
             }
             match operation {
                 HostOperation::UiMount => {
@@ -2053,3 +2077,7 @@ mod gate_tests;
 #[cfg(test)]
 #[path = "host/input_frame_tests.rs"]
 mod input_frame_tests;
+
+#[cfg(all(test, feature = "functions"))]
+#[path = "host/plot_tests.rs"]
+mod plot_tests;

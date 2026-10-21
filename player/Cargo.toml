@@ -49,6 +49,7 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["EventTarget", "Event", "Document", "Window"] }
 
 [dev-dependencies]
+eui_components = { workspace = true }
 blueprint_compiler = { workspace = true }
 blueprint_program_codec = { workspace = true }
 pollster = { workspace = true }

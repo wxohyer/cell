@@ -396,6 +396,7 @@ impl RuntimeUiHost {
                             | input::UiInputEventKind::PointerLeave
                             | input::UiInputEventKind::PointerButton { .. }
                             | input::UiInputEventKind::Wheel(_)
+                            | input::UiInputEventKind::Pinch(_)
                     )
                 }) {
                     suppress_pointer = decision.suppress_pointer_idle || decision.consumed;

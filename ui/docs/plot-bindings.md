@@ -34,3 +34,6 @@ Project Adapter从真实授权来源生成目录，App通过Project查询租约�
 Builtin release和Native/Web目标，实际SDK probe核对该摘要，未知来源不能只凭同名类型接入。
 Host端口在实际ResolvedTypeContext中反解为作者的LibraryType地址，发布codec保持完整类型源。
 所有标记仍需运行Host检查有限坐标、单标签256字节及整批32KiB；不使用Any或JSON字符串通道。
+
+Player对正式绑定的实际受控视图、参数快照、多字段事件、标记与轨迹合同见
+[运行适配](../../player/docs/plot-runtime.md)。运行交互只改变Run-owned状态，不写作者默认值。

@@ -79,8 +79,25 @@ impl Plot {
                 false,
             );
         }
-        for s in self.series.iter().filter(|s| s.visible) {
-            for segment in &s.curve.segments {
+        for (curve, color, width) in self
+            .series
+            .iter()
+            .filter(|s| s.visible)
+            .map(|s| (s.curve.as_ref(), s.color, self.style.curve_width))
+            .chain(self.traces.iter().map(|s| (s.curve.as_ref(), s.color, 1.5)))
+        {
+            for segment in &curve.segments {
+                if let [point] = segment.as_slice() {
+                    if point.x >= self.view.x[0]
+                        && point.x <= self.view.x[1]
+                        && point.y >= self.view.y[0]
+                        && point.y <= self.view.y[1]
+                    {
+                        if let Some(p) = self.world_to_screen(*point) {
+                            r.draw_circle(p, 2.5, Some(color), None);
+                        }
+                    }
+                }
                 let mut screen = Vec::new();
                 for pair in segment.windows(2) {
                     if let Some([a, b]) = clip_plot_line(pair[0], pair[1], self.view.x, self.view.y)
@@ -94,10 +111,7 @@ impl Plot {
                         let a = project(a);
                         let b = project(b);
                         if screen.last().is_some_and(|p| *p != a) {
-                            r.draw_polyline_aa(
-                                &screen,
-                                StrokeStyle::new(s.color, self.style.curve_width),
-                            );
+                            r.draw_polyline_aa(&screen, StrokeStyle::new(color, width));
                             screen.clear();
                         }
                         if screen.is_empty() {
@@ -105,14 +119,11 @@ impl Plot {
                         }
                         screen.push(b);
                     } else if !screen.is_empty() {
-                        r.draw_polyline_aa(
-                            &screen,
-                            StrokeStyle::new(s.color, self.style.curve_width),
-                        );
+                        r.draw_polyline_aa(&screen, StrokeStyle::new(color, width));
                         screen.clear();
                     }
                 }
-                r.draw_polyline_aa(&screen, StrokeStyle::new(s.color, self.style.curve_width));
+                r.draw_polyline_aa(&screen, StrokeStyle::new(color, width));
             }
         }
         for a in &self.annotations {

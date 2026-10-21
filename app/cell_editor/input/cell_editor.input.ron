@@ -49,6 +49,9 @@
                             (type: "chord", action: "shortcut.command"),
                             (type: "chord", action: "shortcut.shift"),
                         ], bindings: [(type: "keyboard", key: "KeyN")]),
+                        (name: "run.project", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyR")]),
                         (name: "file.open-project", consume: true, triggers: [
                             (type: "chord", action: "shortcut.command"),
                         ], bindings: [(type: "keyboard", key: "KeyO")]),

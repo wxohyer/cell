@@ -1,5 +1,8 @@
 # Cell Editor
 
+“运行”菜单首项为“运行项目”；快捷键为 macOS `Cmd+R`，其他平台 `Ctrl+R`，
+通过统一 Input 配置触发已有 `run.project` 命令。
+
 默认 Native 构建的源码警告清理及验证范围见[编译警告清理记录](docs/compiler-warning-cleanup.md)。
 
 Project Browser右键在macOS提供 **Show in Finder**，Windows提供“在文件资源管理器中显示”，

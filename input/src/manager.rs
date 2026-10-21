@@ -263,6 +263,9 @@ impl InputManager {
         if !event.is_finite() {
             return false;
         }
+        if let InputEvent::TouchpadPinch(delta) = event {
+            self.ui.pinch(delta);
+        }
         let before = self.current_action_samples();
         if let InputEvent::MouseButton { button, state } = event {
             if state == ElementState::Pressed {

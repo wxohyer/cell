@@ -15,6 +15,7 @@ mod floating_tool_panel;
 mod image_viewport;
 mod inspector_alignment;
 mod log_view;
+pub mod plot;
 mod project_browser;
 mod project_drag;
 mod project_explorer;
@@ -86,4 +87,9 @@ pub use workbench::{
 };
 pub use workbench_bar::{
     WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar, WorkbenchTitleBarStyle,
+};
+
+pub use plot::{
+    Plot, PlotAnnotation, PlotAspect, PlotAxes, PlotError, PlotStatus, PlotStyle, PlotView,
+    PlotViewMode,
 };

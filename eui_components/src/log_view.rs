@@ -1375,7 +1375,8 @@ impl Widget for LogView {
             return;
         }
         match &event.kind {
-            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {}
+            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
+            }
             UiEventKind::Focus(focus) => {
                 let focus_visible =
                     focus.kind == UiFocusEventKind::In && focus.origin == FocusOrigin::Keyboard;

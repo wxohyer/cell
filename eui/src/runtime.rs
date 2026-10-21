@@ -440,6 +440,16 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
         },
         UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
+        UiInputEventKind::Pinch(delta) => {
+            if delta.is_finite()
+                && let Some(position) = event.pointer_position
+            {
+                semantic.push(UiEventKind::Zoom {
+                    position,
+                    factor: f64::from(*delta).clamp(-1.0, 1.0).exp(),
+                });
+            }
+        }
         UiInputEventKind::WindowFocus(focused) => input.window_focused = Some(*focused),
         UiInputEventKind::Text(text) => {
             semantic.push(UiEventKind::Text(UiTextEvent { text: text.clone() }))

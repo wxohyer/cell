@@ -72,6 +72,8 @@ pub enum UiInputEventKind {
         pressed: bool,
     },
     Wheel(Vec2),
+    /// Ordered logarithmic zoom from a platform-neutral pinch input.
+    Pinch(f32),
     Key {
         key: UiInputKey,
         pressed: bool,
@@ -430,6 +432,12 @@ impl UiInputCollector {
             button: UiPointerButton::Secondary,
             pressed: false,
         });
+    }
+
+    pub fn pinch(&mut self, delta: f32) {
+        if delta.is_finite() && delta != 0.0 {
+            self.emit(UiInputEventKind::Pinch(delta.clamp(-1.0, 1.0)));
+        }
     }
 
     pub fn scroll(&mut self, delta: Vec2) {

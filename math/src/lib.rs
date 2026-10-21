@@ -10,6 +10,7 @@ pub mod color;
 pub mod core;
 pub mod geometry;
 pub mod path;
+pub mod plot;
 pub mod shape2d;
 pub mod stroke;
 

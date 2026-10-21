@@ -118,7 +118,9 @@ impl PressableState {
         }
 
         match &event.kind {
-            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => PressableResponse::None,
+            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
+                PressableResponse::None
+            }
             UiEventKind::Pointer(pointer) => {
                 let inside = rect_contains(bounds, pointer.position);
                 match pointer.kind {

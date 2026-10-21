@@ -1,0 +1,988 @@
+//! Independent, bounded plotting of sampled data and trusted Rust scalar functions.
+//! Blueprint integration belongs to the external UI adapter; this module has no VM dependency.
+use eui::layout::{LayoutSupport, MeasureInput};
+use eui::widgets::WidgetUpdate;
+use eui::{
+    EventContext, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind, Renderer,
+    StrokeStyle, UiActionKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget,
+    WidgetId, WidgetInvalidation, WidgetSemantics,
+};
+use math::plot::{FunctionSampler, SamplingConfig, clip_plot_line};
+pub use math::plot::{PlotPoint, Sample, SampledCurve, SamplingError};
+use math::{Color32, Rect, Vec2};
+use std::{rc::Rc, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlotView {
+    pub x: [f64; 2],
+    pub y: [f64; 2],
+}
+impl Default for PlotView {
+    fn default() -> Self {
+        Self {
+            x: [-10., 10.],
+            y: [-6., 6.],
+        }
+    }
+}
+impl PlotView {
+    pub fn new(x: [f64; 2], y: [f64; 2]) -> Result<Self, PlotError> {
+        let v = Self { x, y };
+        v.validate()?;
+        Ok(v)
+    }
+    pub fn validate(self) -> Result<(), PlotError> {
+        for r in [self.x, self.y] {
+            if !r.iter().all(|v| v.is_finite() && v.abs() <= 1e150)
+                || r[0] >= r[1]
+                || !(1e-12..=1e150).contains(&(r[1] - r[0]))
+            {
+                return Err(PlotError("invalid finite increasing range or span"));
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlotAxes {
+    None,
+    X,
+    Y,
+    #[default]
+    Both,
+}
+impl PlotAxes {
+    fn x(self) -> bool {
+        matches!(self, Self::X | Self::Both)
+    }
+    fn y(self) -> bool {
+        matches!(self, Self::Y | Self::Both)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlotViewMode {
+    #[default]
+    Autonomous,
+    Controlled,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlotAspect {
+    #[default]
+    Independent,
+    EqualUnits,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlotError(pub &'static str);
+impl std::fmt::Display for PlotError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for PlotError {}
+#[derive(Clone, Debug)]
+pub struct PlotStyle {
+    pub background: Color32,
+    pub grid: Color32,
+    pub axis: Color32,
+    pub text: Color32,
+    pub curve_width: f32,
+}
+impl Default for PlotStyle {
+    fn default() -> Self {
+        Self {
+            background: Color32::from_rgb(17, 22, 29),
+            grid: Color32::from_rgb(43, 52, 65),
+            axis: Color32::from_rgb(139, 150, 168),
+            text: Color32::from_rgb(197, 207, 221),
+            curve_width: 2.,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlotAnnotation {
+    Point {
+        position: PlotPoint,
+        label: String,
+        color: Color32,
+    },
+    Vertical {
+        x: f64,
+        label: String,
+        color: Color32,
+    },
+    Horizontal {
+        y: f64,
+        label: String,
+        color: Color32,
+    },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlotStatus {
+    Ready,
+    Sampling,
+    Limited,
+    Error(String),
+}
+struct Series {
+    key: String,
+    label: String,
+    color: Color32,
+    visible: bool,
+    source: Option<Rc<dyn Fn(f64) -> Sample>>,
+    domain: Option<[f64; 2]>,
+    curve: Arc<SampledCurve>,
+    job: Option<FunctionSampler>,
+    status: PlotStatus,
+}
+#[derive(Clone, Copy)]
+struct Drag {
+    origin: Vec2,
+    initial: PlotView,
+    button: PointerButton,
+}
+/// Plot is usable without a project, player, Blueprint, GPU image or domain model.
+/// Trusted callbacks run only in update_frame; rendering consumes finite cached segments.
+pub struct Plot {
+    id: WidgetId,
+    bounds: Rect,
+    view: PlotView,
+    initial: PlotView,
+    mode: PlotViewMode,
+    aspect: PlotAspect,
+    pan_axes: PlotAxes,
+    zoom_axes: PlotAxes,
+    revision: u64,
+    series: Vec<Series>,
+    annotations: Vec<PlotAnnotation>,
+    style: PlotStyle,
+    dirty: bool,
+    drag: Option<Drag>,
+    hover: Option<Vec2>,
+    pending_view: Option<PlotView>,
+    evaluation_slice: usize,
+    notify_view: bool,
+    accepted_pixels: Option<Vec2>,
+}
+impl Default for Plot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Plot {
+    pub fn new() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            view: PlotView::default(),
+            initial: PlotView::default(),
+            mode: PlotViewMode::Autonomous,
+            aspect: PlotAspect::Independent,
+            pan_axes: PlotAxes::Both,
+            zoom_axes: PlotAxes::Both,
+            revision: 0,
+            series: Vec::new(),
+            annotations: Vec::new(),
+            style: PlotStyle::default(),
+            dirty: true,
+            drag: None,
+            hover: None,
+            pending_view: None,
+            evaluation_slice: 256,
+            notify_view: false,
+            accepted_pixels: None,
+        }
+    }
+    pub fn controlled() -> Self {
+        Self {
+            mode: PlotViewMode::Controlled,
+            ..Self::new()
+        }
+    }
+    pub fn view(&self) -> PlotView {
+        self.view
+    }
+    pub fn view_revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn view_mode(&self) -> PlotViewMode {
+        self.mode
+    }
+    pub fn style(&self) -> &PlotStyle {
+        &self.style
+    }
+    pub fn set_style(&mut self, style: PlotStyle) -> Result<(), PlotError> {
+        if !style.curve_width.is_finite() || !(0.5..=12.).contains(&style.curve_width) {
+            return Err(PlotError("invalid curve width"));
+        }
+        self.style = style;
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn set_view(&mut self, view: PlotView) -> Result<bool, PlotError> {
+        view.validate()?;
+        if self.aspect == PlotAspect::EqualUnits
+            && self.bounds.width() > 80.
+            && self.bounds.height() > 70.
+        {
+            let r = self.plot_rect();
+            let px = r.width() as f64 / (view.x[1] - view.x[0]);
+            let py = r.height() as f64 / (view.y[1] - view.y[0]);
+            if (px - py).abs() > 1e-8 * px.max(py) {
+                return Err(PlotError(
+                    "exact ranges conflict with equal units; use contain_view",
+                ));
+            }
+        }
+        let changed = self.install_view(view)?;
+        self.pending_view = None;
+        self.notify_view = false;
+        Ok(changed)
+    }
+    fn install_view(&mut self, view: PlotView) -> Result<bool, PlotError> {
+        view.validate()?;
+        let rect = self.plot_rect();
+        self.accepted_pixels = (rect.width() > 0. && rect.height() > 0.).then_some(rect.size());
+        if self.view == view {
+            return Ok(false);
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(PlotError("view revision exhausted"))?;
+        self.view = view;
+        self.revision = revision;
+        self.restart();
+        Ok(true)
+    }
+    fn normalized_view(&self, mut view: PlotView) -> Result<PlotView, PlotError> {
+        view.validate()?;
+        if self.aspect == PlotAspect::EqualUnits {
+            let r = self.plot_rect();
+            if r.width() > 0. && r.height() > 0. {
+                let s = ((view.x[1] - view.x[0]) / r.width() as f64)
+                    .max((view.y[1] - view.y[0]) / r.height() as f64);
+                let cx = view.x[0] * 0.5 + view.x[1] * 0.5;
+                let cy = view.y[0] * 0.5 + view.y[1] * 0.5;
+                view.x = [
+                    cx - s * r.width() as f64 * 0.5,
+                    cx + s * r.width() as f64 * 0.5,
+                ];
+                view.y = [
+                    cy - s * r.height() as f64 * 0.5,
+                    cy + s * r.height() as f64 * 0.5,
+                ];
+            }
+        }
+        view.validate()?;
+        Ok(view)
+    }
+    pub fn contain_view(&mut self, view: PlotView) -> Result<bool, PlotError> {
+        self.install_view(self.normalized_view(view)?)
+    }
+    pub fn set_initial_view(&mut self, view: PlotView) -> Result<(), PlotError> {
+        view.validate()?;
+        self.contain_view(view)?;
+        self.initial = view;
+        Ok(())
+    }
+    pub fn reset_view(&mut self) -> Result<bool, PlotError> {
+        self.contain_view(self.initial)
+    }
+    pub fn set_x_range(&mut self, min: f64, max: f64) -> Result<bool, PlotError> {
+        self.set_view(PlotView {
+            x: [min, max],
+            ..self.view
+        })
+    }
+    pub fn set_y_range(&mut self, min: f64, max: f64) -> Result<bool, PlotError> {
+        self.set_view(PlotView {
+            y: [min, max],
+            ..self.view
+        })
+    }
+    pub fn set_navigation(&mut self, pan: PlotAxes, zoom: PlotAxes) -> Result<(), PlotError> {
+        if self.aspect == PlotAspect::EqualUnits && matches!(zoom, PlotAxes::X | PlotAxes::Y) {
+            return Err(PlotError("single-axis zoom conflicts with equal units"));
+        }
+        self.pan_axes = pan;
+        self.zoom_axes = zoom;
+        Ok(())
+    }
+    pub fn set_aspect(&mut self, aspect: PlotAspect) -> Result<(), PlotError> {
+        if aspect == PlotAspect::EqualUnits && matches!(self.zoom_axes, PlotAxes::X | PlotAxes::Y) {
+            return Err(PlotError("single-axis zoom conflicts with equal units"));
+        }
+        let old = self.aspect;
+        self.aspect = aspect;
+        if let Err(error) = self.contain_view(self.view) {
+            self.aspect = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub fn plot_rect(&self) -> Rect {
+        let b = self.bounds;
+        Rect::from_min_max(
+            b.min + Vec2::new(54., 32.),
+            Vec2::new(
+                (b.max.x - 18.).max(b.min.x + 54.),
+                (b.max.y - 34.).max(b.min.y + 32.),
+            ),
+        )
+    }
+    pub fn world_to_screen(&self, p: PlotPoint) -> Option<Vec2> {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            return None;
+        }
+        let r = self.plot_rect();
+        let x = (p.x - self.view.x[0]) / (self.view.x[1] - self.view.x[0]);
+        let y = (p.y - self.view.y[0]) / (self.view.y[1] - self.view.y[0]);
+        let s = Vec2::new(
+            r.min.x + x as f32 * r.width(),
+            r.max.y - y as f32 * r.height(),
+        );
+        (s.x.is_finite() && s.y.is_finite()).then_some(s)
+    }
+    pub fn screen_to_world(&self, p: Vec2) -> Option<PlotPoint> {
+        let r = self.plot_rect();
+        if r.width() <= 0. || r.height() <= 0. || !finite(p) {
+            return None;
+        }
+        Some(PlotPoint::new(
+            self.view.x[0]
+                + ((p.x - r.min.x) / r.width()) as f64 * (self.view.x[1] - self.view.x[0]),
+            self.view.y[0]
+                + ((r.max.y - p.y) / r.height()) as f64 * (self.view.y[1] - self.view.y[0]),
+        ))
+    }
+    pub fn set_function(
+        &mut self,
+        key: &str,
+        label: &str,
+        color: Color32,
+        function: impl Fn(f64) -> Sample + 'static,
+    ) -> Result<(), PlotError> {
+        self.put_series(
+            key,
+            label,
+            color,
+            Some(Rc::new(function)),
+            Arc::new(SampledCurve::default()),
+        )
+    }
+    pub fn set_points(
+        &mut self,
+        key: &str,
+        label: &str,
+        color: Color32,
+        segments: Vec<Vec<PlotPoint>>,
+    ) -> Result<(), PlotError> {
+        if segments.len() > 4096
+            || segments.iter().map(Vec::len).sum::<usize>() > 16384
+            || !segments
+                .iter()
+                .flatten()
+                .all(|p| p.x.is_finite() && p.y.is_finite())
+        {
+            return Err(PlotError("invalid or excessive point data"));
+        }
+        self.set_sampled_curve(
+            key,
+            label,
+            color,
+            Arc::new(SampledCurve {
+                segments,
+                ..Default::default()
+            }),
+        )
+    }
+    pub fn set_sampled_curve(
+        &mut self,
+        key: &str,
+        label: &str,
+        color: Color32,
+        curve: Arc<SampledCurve>,
+    ) -> Result<(), PlotError> {
+        if curve.segments.len() > 4096
+            || curve.segments.iter().map(Vec::len).sum::<usize>() > 16384
+            || !curve
+                .segments
+                .iter()
+                .flatten()
+                .all(|p| p.x.is_finite() && p.y.is_finite())
+        {
+            return Err(PlotError("invalid or excessive curve snapshot"));
+        }
+        self.put_series(key, label, color, None, curve)
+    }
+    fn put_series(
+        &mut self,
+        key: &str,
+        label: &str,
+        color: Color32,
+        source: Option<Rc<dyn Fn(f64) -> Sample>>,
+        curve: Arc<SampledCurve>,
+    ) -> Result<(), PlotError> {
+        if key.is_empty() || key.len() > 128 || label.len() > 256 {
+            return Err(PlotError("invalid curve identity or label"));
+        }
+        let i = self.series.iter().position(|s| s.key == key);
+        if i.is_none() && self.series.len() >= 4 {
+            return Err(PlotError("at most four curve series"));
+        }
+        let (visible, domain) = i
+            .map(|i| {
+                (
+                    self.series[i].visible,
+                    if source.is_some() {
+                        self.series[i].domain
+                    } else {
+                        None
+                    },
+                )
+            })
+            .unwrap_or((true, None));
+        let status = if source.is_some() {
+            PlotStatus::Sampling
+        } else if curve.limited {
+            PlotStatus::Limited
+        } else {
+            PlotStatus::Ready
+        };
+        let s = Series {
+            key: key.into(),
+            label: label.into(),
+            color,
+            visible,
+            source,
+            domain,
+            curve,
+            job: None,
+            status,
+        };
+        if let Some(i) = i {
+            self.series[i] = s;
+        } else {
+            self.series.push(s);
+        }
+        self.start_jobs();
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn set_domain(&mut self, key: &str, domain: Option<[f64; 2]>) -> Result<(), PlotError> {
+        if let Some(d) = domain {
+            PlotView::new(d, [-1., 1.])?;
+        }
+        let s = self
+            .series
+            .iter_mut()
+            .find(|s| s.key == key)
+            .ok_or(PlotError("unknown curve"))?;
+        if s.source.is_none() {
+            return Err(PlotError("domain applies to function sources"));
+        }
+        s.domain = domain;
+        s.job = None;
+        s.curve = Arc::new(SampledCurve::default());
+        self.start_jobs();
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn set_series_visible(&mut self, key: &str, visible: bool) -> Result<(), PlotError> {
+        let s = self
+            .series
+            .iter_mut()
+            .find(|s| s.key == key)
+            .ok_or(PlotError("unknown curve"))?;
+        if s.visible != visible {
+            s.visible = visible;
+            s.job = None;
+            self.start_jobs();
+            self.dirty = true;
+        }
+        Ok(())
+    }
+    pub fn remove_series(&mut self, key: &str) {
+        self.series.retain(|s| s.key != key);
+        self.dirty = true;
+    }
+    pub fn clear_series(&mut self) {
+        self.series.clear();
+        self.dirty = true;
+    }
+    pub fn series_status(&self, key: &str) -> Option<&PlotStatus> {
+        self.series.iter().find(|s| s.key == key).map(|s| &s.status)
+    }
+    pub fn sampled_curve(&self, key: &str) -> Option<&SampledCurve> {
+        self.series
+            .iter()
+            .find(|s| s.key == key)
+            .map(|s| s.curve.as_ref())
+    }
+    pub fn set_annotations(&mut self, items: Vec<PlotAnnotation>) -> Result<(), PlotError> {
+        if items.len() > 128
+            || items.iter().any(|a| match a {
+                PlotAnnotation::Point {
+                    position, label, ..
+                } => !position.x.is_finite() || !position.y.is_finite() || label.len() > 256,
+                PlotAnnotation::Vertical { x, label, .. } => !x.is_finite() || label.len() > 256,
+                PlotAnnotation::Horizontal { y, label, .. } => !y.is_finite() || label.len() > 256,
+            })
+        {
+            return Err(PlotError("invalid annotations"));
+        }
+        self.annotations = items;
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn fit_data(&mut self) -> Result<bool, PlotError> {
+        let mut x = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut y = x;
+        for s in &self.series {
+            if s.visible {
+                for p in s.curve.segments.iter().flatten() {
+                    x[0] = x[0].min(p.x);
+                    x[1] = x[1].max(p.x);
+                    y[0] = y[0].min(p.y);
+                    y[1] = y[1].max(p.y);
+                }
+            }
+        }
+        if !x[0].is_finite() {
+            return Err(PlotError("no completed finite data to fit"));
+        }
+        for r in [&mut x, &mut y] {
+            let pad = ((r[1] - r[0]) * 0.08).max(0.5);
+            r[0] -= pad;
+            r[1] += pad;
+        }
+        self.contain_view(PlotView::new(x, y)?)
+    }
+    fn restart(&mut self) {
+        for s in &mut self.series {
+            if s.source.is_some() {
+                s.job = None;
+                s.curve = Arc::new(SampledCurve::default());
+            }
+        }
+        self.start_jobs();
+        self.dirty = true;
+    }
+    fn start_jobs(&mut self) {
+        let r = self.plot_rect();
+        if r.width() <= 0. || r.height() <= 0. {
+            return;
+        }
+        for s in &mut self.series {
+            if s.source.is_none() || !s.visible || s.job.is_some() || !s.curve.segments.is_empty() {
+                continue;
+            }
+            let x = if let Some(d) = s.domain {
+                [self.view.x[0].max(d[0]), self.view.x[1].min(d[1])]
+            } else {
+                self.view.x
+            };
+            if x[0] >= x[1] {
+                s.status = PlotStatus::Ready;
+                continue;
+            }
+            let config = SamplingConfig {
+                x,
+                y: self.view.y,
+                pixels: [r.width() as f64, r.height() as f64],
+                ..Default::default()
+            };
+            match FunctionSampler::new(config) {
+                Ok(job) => {
+                    s.job = Some(job);
+                    s.status = PlotStatus::Sampling;
+                }
+                Err(e) => s.status = PlotStatus::Error(e.to_string()),
+            }
+        }
+    }
+    /// Bound the number of trusted callback calls per update. All active curves share this slice.
+    pub fn set_evaluation_slice(&mut self, calls: usize) -> Result<(), PlotError> {
+        if !(1..=4096).contains(&calls) {
+            return Err(PlotError("invalid evaluation slice"));
+        }
+        self.evaluation_slice = calls;
+        Ok(())
+    }
+    pub fn advance_sampling(&mut self) -> usize {
+        let mut count = 0;
+        for s in &mut self.series {
+            while count < self.evaluation_slice && s.visible {
+                let Some(job) = s.job.as_mut() else {
+                    break;
+                };
+                if let Some(x) = job.next_x() {
+                    let Some(f) = &s.source else {
+                        break;
+                    };
+                    count += 1;
+                    if let Err(e) = job.submit(f(x)) {
+                        s.job = None;
+                        s.curve = Arc::new(SampledCurve::default());
+                        s.status = PlotStatus::Error(e.to_string());
+                        break;
+                    }
+                } else {
+                    let curve = s.job.take().unwrap().finish().expect("finished sampler");
+                    s.status = if curve.limited {
+                        PlotStatus::Limited
+                    } else {
+                        PlotStatus::Ready
+                    };
+                    s.curve = Arc::new(curve);
+                    self.dirty = true;
+                    break;
+                }
+            }
+        }
+        count
+    }
+    fn pan_candidate(&self, mut v: PlotView, delta: Vec2) -> Result<PlotView, PlotError> {
+        if !finite(delta) {
+            return Err(PlotError("invalid pan delta"));
+        }
+        let r = self.plot_rect();
+        if r.width() <= 0. || r.height() <= 0. {
+            return Ok(v);
+        }
+        let dx = if self.pan_axes.x() {
+            -(delta.x as f64) / r.width() as f64 * (v.x[1] - v.x[0])
+        } else {
+            0.
+        };
+        let dy = if self.pan_axes.y() {
+            (delta.y as f64) / r.height() as f64 * (v.y[1] - v.y[0])
+        } else {
+            0.
+        };
+        v.x = [v.x[0] + dx, v.x[1] + dx];
+        v.y = [v.y[0] + dy, v.y[1] + dy];
+        v.validate()?;
+        Ok(v)
+    }
+    pub fn pan_pixels(&mut self, delta: Vec2) -> Result<bool, PlotError> {
+        self.request_view(self.pan_candidate(self.view, delta)?)
+    }
+    pub fn zoom_at(&mut self, factor: f64, anchor: Vec2) -> Result<bool, PlotError> {
+        if !factor.is_finite() || factor <= 0. {
+            return Err(PlotError("invalid zoom factor"));
+        }
+        let Some(p) = self.screen_to_world(anchor) else {
+            return Ok(false);
+        };
+        let mut v = self.view;
+        for (r, at, enabled) in [
+            (&mut v.x, p.x, self.zoom_axes.x()),
+            (&mut v.y, p.y, self.zoom_axes.y()),
+        ] {
+            if enabled {
+                *r = [at + (r[0] - at) / factor, at + (r[1] - at) / factor];
+            }
+        }
+        self.request_view(v)
+    }
+    fn request_view(&mut self, v: PlotView) -> Result<bool, PlotError> {
+        let v = self.normalized_view(v)?;
+        if v == self.view {
+            return Ok(false);
+        }
+        if self.mode == PlotViewMode::Controlled {
+            self.pending_view = Some(v);
+            self.dirty = true;
+            Ok(true)
+        } else {
+            self.install_view(v)
+        }
+    }
+    pub fn take_view_request(&mut self) -> Option<PlotView> {
+        self.notify_view = false;
+        self.pending_view.take()
+    }
+    fn emit_view(&self, ctx: &mut EventContext<'_>, _v: PlotView) {
+        ctx.emit_action(UiActionKind::ViewChanged);
+        ctx.request_paint();
+    }
+    fn cancel(&mut self, ctx: &mut EventContext<'_>) {
+        if let Some(d) = self.drag.take() {
+            if self.mode == PlotViewMode::Autonomous {
+                let _ = self.install_view(d.initial);
+            }
+            self.pending_view = None;
+            ctx.release_pointer();
+            ctx.emit_action(UiActionKind::Cancelled);
+            ctx.request_paint();
+        }
+    }
+}
+fn finite(p: Vec2) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+fn contains(r: Rect, p: Vec2) -> bool {
+    p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
+}
+impl Widget for Plot {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(640., 400.)
+    }
+    fn measure(&self, c: LayoutConstraints) -> Vec2 {
+        c.constrain(self.preferred_size())
+    }
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+    fn measure_with(&self, i: MeasureInput) -> Vec2 {
+        i.constraints.constrain(Vec2::new(
+            i.known_outer_size[0].unwrap_or(640.),
+            i.known_outer_size[1].unwrap_or(400.),
+        ))
+    }
+    fn layout(&mut self, o: Vec2, s: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(o, o + s));
+    }
+    fn arrange_in_slot(&mut self, r: Rect) {
+        if self.bounds != r {
+            let old_rect = self.plot_rect();
+            let size_changed = self.bounds.size() != r.size();
+            self.bounds = r;
+            if size_changed {
+                if self.aspect == PlotAspect::EqualUnits {
+                    let new_rect = self.plot_rect();
+                    let candidate = if old_rect.width() > 0. && old_rect.height() > 0. {
+                        let pixels = if self.mode == PlotViewMode::Controlled {
+                            self.accepted_pixels.unwrap_or(old_rect.size())
+                        } else {
+                            old_rect.size()
+                        };
+                        let scale = ((self.view.x[1] - self.view.x[0]) / pixels.x as f64)
+                            .max((self.view.y[1] - self.view.y[0]) / pixels.y as f64);
+                        let cx = self.view.x[0] * 0.5 + self.view.x[1] * 0.5;
+                        let cy = self.view.y[0] * 0.5 + self.view.y[1] * 0.5;
+                        PlotView::new(
+                            [
+                                cx - scale * new_rect.width() as f64 * 0.5,
+                                cx + scale * new_rect.width() as f64 * 0.5,
+                            ],
+                            [
+                                cy - scale * new_rect.height() as f64 * 0.5,
+                                cy + scale * new_rect.height() as f64 * 0.5,
+                            ],
+                        )
+                    } else {
+                        self.normalized_view(self.view)
+                    };
+                    if let Ok(view) = candidate {
+                        if self.mode == PlotViewMode::Controlled {
+                            if view != self.view {
+                                self.pending_view = Some(view);
+                                self.notify_view = true;
+                            }
+                        } else {
+                            let _ = self.install_view(view);
+                        }
+                    }
+                }
+                self.restart();
+            }
+            self.dirty = true;
+        }
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::Strong
+    }
+    fn needs_frame(&self) -> bool {
+        self.notify_view || self.series.iter().any(|s| s.visible && s.job.is_some())
+    }
+    fn update_frame(&mut self, _dt: f32, _motion: eui::MotionTheme) -> WidgetUpdate {
+        self.advance_sampling();
+        let mut update = WidgetUpdate::default();
+        if std::mem::take(&mut self.notify_view) {
+            update
+                .actions
+                .push(eui::UiAction::new(self.id, UiActionKind::ViewChanged));
+        }
+        update
+    }
+    fn accepts_wheel_input(&self) -> bool {
+        self.zoom_axes != PlotAxes::None
+    }
+    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
+        self.accepts_wheel_input() && contains(self.plot_rect(), p)
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            label: Some("函数曲线图".into()),
+            description: Some(format!(
+                "x {} 到 {}，y {} 到 {}。拖动平移，滚轮缩放；方向键平移，Page Up/Down缩放，Home复位。",
+                self.view.x[0], self.view.x[1], self.view.y[0], self.view.y[1]
+            )),
+            ..Default::default()
+        }
+    }
+    fn apply_theme(&mut self, t: &eui::Theme) {
+        self.style.background = t.palette.surface;
+        self.style.text = t.palette.text;
+        self.style.grid = t.palette.border.with_alpha(100);
+        self.style.axis = t.palette.text.with_alpha(160);
+        self.dirty = true;
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, e: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &e.kind {
+            UiEventKind::Pointer(p)
+                if !finite(p.position) || p.kind == PointerEventKind::Cancel =>
+            {
+                self.cancel(ctx)
+            }
+            UiEventKind::Pointer(p) => match p.kind {
+                PointerEventKind::Down
+                    if contains(self.plot_rect(), p.position)
+                        && self.pan_axes != PlotAxes::None =>
+                {
+                    if self.drag.is_none() {
+                        self.drag = Some(Drag {
+                            origin: p.position,
+                            initial: self.view,
+                            button: p.button,
+                        });
+                        ctx.capture_pointer();
+                        ctx.request_focus();
+                        ctx.emit_action(UiActionKind::Pressed);
+                    }
+                    ctx.stop_propagation();
+                }
+                PointerEventKind::Move | PointerEventKind::Up if self.drag.is_some() => {
+                    let d = self.drag.unwrap();
+                    if p.kind == PointerEventKind::Up && p.button != d.button {
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    let changed = self
+                        .pan_candidate(d.initial, p.position - d.origin)
+                        .and_then(|v| self.request_view(v));
+                    let candidate = self.pending_view.unwrap_or(self.view);
+                    if changed == Ok(true) {
+                        self.emit_view(ctx, candidate);
+                    }
+                    if p.kind == PointerEventKind::Up {
+                        self.drag = None;
+                        ctx.release_pointer();
+                        ctx.emit_action(UiActionKind::Released);
+                    }
+                    ctx.stop_propagation();
+                }
+                PointerEventKind::Move if contains(self.plot_rect(), p.position) => {
+                    self.hover = Some(p.position);
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                PointerEventKind::Leave => {
+                    self.hover = None;
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                _ => {}
+            },
+            UiEventKind::Zoom { position, factor } if self.accepts_wheel_input_at(*position) => {
+                if self.zoom_at(*factor, *position) == Ok(true) {
+                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Wheel(w) if self.accepts_wheel_input_at(w.position) && finite(w.delta) => {
+                if self.zoom_at((-w.delta.y as f64 * 0.002).clamp(-2., 2.).exp(), w.position)
+                    == Ok(true)
+                {
+                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Text(text)
+                if ctx.is_focused() && matches!(text.text.as_str(), "+" | "=" | "-") =>
+            {
+                let factor = if text.text == "-" { 0.8 } else { 1.25 };
+                let rect = self.plot_rect();
+                if self.zoom_at(factor, (rect.min + rect.max) * 0.5) == Ok(true) {
+                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Key(k) if ctx.is_focused() => {
+                let d = match k.key {
+                    UiKey::ArrowLeft => Some(Vec2::new(32., 0.)),
+                    UiKey::ArrowRight => Some(Vec2::new(-32., 0.)),
+                    UiKey::ArrowUp => Some(Vec2::new(0., 32.)),
+                    UiKey::ArrowDown => Some(Vec2::new(0., -32.)),
+                    _ => None,
+                };
+                let changed =
+                    if let Some(d) = d {
+                        self.pan_pixels(d)
+                    } else {
+                        match k.key {
+                            UiKey::Escape => {
+                                self.cancel(ctx);
+                                return;
+                            }
+                            UiKey::Home => {
+                                let v = self.initial;
+                                self.request_view(v)
+                            }
+                            UiKey::PageUp => self
+                                .zoom_at(1.25, (self.plot_rect().min + self.plot_rect().max) * 0.5),
+                            UiKey::PageDown => self
+                                .zoom_at(0.8, (self.plot_rect().min + self.plot_rect().max) * 0.5),
+                            _ => return,
+                        }
+                    };
+                if changed == Ok(true) {
+                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Focus(f) if f.kind == UiFocusEventKind::Out => self.cancel(ctx),
+            _ => {}
+        }
+    }
+    fn render(&self, r: &mut Renderer) {
+        self.paint(r);
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+mod paint;
+
+mod declarative;
+pub(crate) use declarative::register as register_declarative;

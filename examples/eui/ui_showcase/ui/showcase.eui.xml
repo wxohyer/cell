@@ -81,6 +81,7 @@
           <Button class="nav-button" text="图标资源" on-click="nav-icons"/>
           <Button class="nav-button" text="二维图形" on-click="nav-vectors"/>
           <Button class="nav-button" text="数学公式" on-click="nav-formulas"/>
+          <Button class="nav-button" text="函数绘图" on-click="nav-plots"/>
           <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">
@@ -416,6 +417,15 @@
                 <MathFormula id="formula-case-nested" class="formula-example" text="\frac{1}{1+\frac{1}{x}}+\sqrt{1+\sqrt{x}}" semantics-label="10 · 嵌套结构"/>
               </VBox></Frame>
             </UniformGridPanel>
+          </VBox></ScrollView></Tab>
+          <Tab title="函数绘图"><ScrollView id="plot-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page">
+            <Label class="eyebrow">PLOT · REUSABLE FUNCTION WIDGET</Label>
+            <Label class="hero-title small-title">通用函数绘图</Label>
+            <Typography variant="paragraph">独立 Plot：点列、三角、指数、对数、倒数、分段函数共用同一 Widget。拖动平移、滚轮缩放，Page Up/Down 缩放，Home 复位。</Typography>
+            <WrapBox class="formula-controls"><Button class="formula-button" text="sin(x)" on-click="plot-sin"/><Button class="formula-button" text="exp(x)" on-click="plot-exp"/><Button class="formula-button" text="1/x" on-click="plot-reciprocal"/><Button class="formula-button" text="ln(x)" on-click="plot-ln"/><Button class="formula-button" text="sqrt(x)" on-click="plot-sqrt"/><Button class="formula-button" text="分段函数" on-click="plot-piecewise"/><Button class="formula-button" text="静态点列" on-click="plot-points"/></WrapBox>
+            <WrapBox class="formula-controls"><Button class="formula-button" text="复位视图" on-click="plot-reset"/><Button class="formula-button" text="适配当前数据" on-click="plot-fit"/><Button class="formula-button" text="双轴导航" on-click="plot-both"/><Button class="formula-button" text="仅 X 轴" on-click="plot-x"/><Button class="formula-button" text="仅 Y 轴" on-click="plot-y"/><Button class="formula-button" text="锁定导航" on-click="plot-locked"/><Button class="formula-button" text="单位等比例" on-click="plot-equal"/></WrapBox>
+            <Plot id="plot-preview" slot-width="100%" slot-height="440px"/>
+            <Typography variant="paragraph">函数只在更新阶段按预算采样；绘制只读缓存。倒数与分段函数保留断点，未知定义域留空。此页通过公开 Rust API 设置函数，不依赖蓝图或项目。</Typography>
           </VBox></ScrollView></Tab>
         </TabView>
         </SizeBox>

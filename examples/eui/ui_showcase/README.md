@@ -199,3 +199,11 @@ wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验
 内容区由 `AnchorPanel` 和百分比 `SizeBox` 将 Dock 分配的完整视口交给 TabView，
 避免自动滚动 Panel 把当前页的自然宽度扩大为整个页面宽度。MathFormula 保留自然尺寸，
 滚动与裁剪由其父 ScrollView 负责；不通过缩小字号或截断公式控制溢出。
+
+## 通用函数绘图
+
+`UI_SHOWCASE_PAGE=plots cargo run --locked -p ui_showcase` 可直接打开“函数绘图”。
+sin、exp、倒数、对数、平方根、分段和静态点列共用 `eui_components::Plot`；
+页面按钮切换数据源、轴策略、等比例、复位及当前数据适配。绘图区支持拖动平移、
+滚轮/捏合缩放、方向键与Page Up/Down。通用组件与[独立示例](../plot/README.md)
+不依赖蓝图或项目；正式蓝图和教案接入按[五阶段记录](../../../docs/development/plot-implementation-progress.md)推进。

@@ -4,7 +4,16 @@
 多个基础 Widget 组合成可由 `app/*` 和 `arena/*` 直接使用的稳定界面单元，同时避免
 把 Cell 产品结构和开发工具语义放入底层 `eui`。
 
+## Plot 实施设计
+
+- [通用 Plot Widget、函数采样与 Blueprint 接入](../docs/architecture/blueprint-plot-design.md)：
+  独立点列/函数绘图、缩放平移与可选蓝图适配；已批准，分阶段实施中；当前状态见[实施记录](../docs/development/plot-implementation-progress.md)。
+  首个产品案例为[二次函数互动教案](../design/products/cell-parabola-lesson/README.md)。
+
 ## 当前组件
+
+- `Plot`：独立点列/标量函数绘图，分段采样、网格/轴、缩放平移、锁轴、等比例与可选受控视图；
+  [使用说明](docs/plot.md)，不依赖蓝图或项目服务。
 
 - `AxisTripleField`：声明式 XYZ 组合输入；`labels="inside"` 把彩色轴标识放入
   三个等宽 InputNumber，随父容器拉伸。默认仍在输入外显示标签。

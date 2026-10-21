@@ -1360,6 +1360,26 @@ impl UiScene {
             let focused_id = self.overlay_keyboard_owner.or(self.focus.current());
             if let Some(events) = &transaction.semantic {
                 for kind in events {
+                    if let UiEventKind::Zoom { position, .. } = kind {
+                        let path = if frame.blocking_overlay_path.is_empty() {
+                            pointer_event_path(self.root(), *position)
+                        } else {
+                            frame.blocking_overlay_path.clone()
+                        };
+                        if let Some(&target) = path.last() {
+                            let stopped = dispatch_event_along_path(
+                                self.root_mut(),
+                                &path,
+                                &UiEvent {
+                                    target,
+                                    kind: kind.clone(),
+                                },
+                                &mut frame,
+                            );
+                            frame.wheel_consumed |= stopped;
+                        }
+                        continue;
+                    }
                     if cancel_consumed
                         && matches!(
                             kind,
@@ -1689,6 +1709,15 @@ fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
         summary.nodes_visited = summary.nodes_visited.saturating_add(child.nodes_visited);
     });
     summary
+}
+
+/// Render-only command refreshes may start work after the previous update's
+/// active registry was settled. Discover it without executing any widget code.
+fn collect_active_widgets(widget: &dyn Widget, active: &mut HashSet<WidgetId>) {
+    if widget.needs_frame() {
+        active.insert(widget.id());
+    }
+    widget.visit_children(&mut |child| collect_active_widgets(child, active));
 }
 
 fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {

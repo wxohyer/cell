@@ -5,7 +5,7 @@ use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     DeclarativeUi, SelectOption, TextInput, Theme, TreeNode, TreeView, UiAction, UiActionKind,
-    UiActionValue, UiSelectionKey, Widget, WidgetRef,
+    UiActionValue, UiSelectionKey, WidgetRef,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;

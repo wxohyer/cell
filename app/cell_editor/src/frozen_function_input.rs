@@ -69,10 +69,11 @@ fn source_key(
     (source.project, source.asset, source.revision)
 }
 
-pub(crate) use cell_publish::catalog::{catalog_from_frozen, package_source};
+pub(crate) use cell_publish::catalog::package_source;
 
 /// Revalidate complete retained archives for only the WASM calls present in the
 /// compiled closure. Reads reauthorize exact revision/role and never use latest.
+#[cfg(test)]
 pub(crate) async fn prepare_functions(
     prepared: &crate::run_compile::PreparedRunInput,
     session: &dyn cell_project::ProjectSessionQueryPort,

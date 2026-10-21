@@ -686,9 +686,6 @@ impl ProjectController {
             export.context.cancellation.cancel();
         }
     }
-    pub(crate) fn package_export_work_pending(&self) -> bool {
-        self.package_export.is_some()
-    }
     #[cfg(test)]
     pub(crate) fn package_export_verifications_for_test(&self) -> Option<usize> {
         self.package_export

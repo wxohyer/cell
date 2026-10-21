@@ -96,9 +96,6 @@ fn backend_for(
     Ok(shared.backend.clone())
 }
 impl Backend {
-    pub fn new() -> Result<Self, LibraryCallError> {
-        Self::new_with_provider(None)
-    }
     pub fn new_with_provider(
         provider: Option<&crate::platform::NativeHelperProvider>,
     ) -> Result<Self, LibraryCallError> {
@@ -299,7 +296,7 @@ impl ScalarReservation {
     pub fn reserve() -> Result<Self, LibraryCallError> {
         use std::sync::atomic::Ordering;
         SCALAR_SLOTS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < TASK_LIMIT).then_some(n + 1)
             })
             .map_err(|_| {

@@ -5189,6 +5189,7 @@ impl CellEditor {
                     self.project_controller.import_resource_package(selected)
                 }
                 Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Saved(true)) => {
                     crate::scene_ui::status(if cfg!(target_arch = "wasm32") {
                         "已请求浏览器下载资源包"
@@ -5196,6 +5197,7 @@ impl CellEditor {
                         "资源包已保存到项目外"
                     })
                 }
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
                 #[cfg(not(target_arch = "wasm32"))]
                 Ok(PackageFileResult::ResourceSelected(selected)) => self
@@ -5205,6 +5207,7 @@ impl CellEditor {
                 Ok(PackageFileResult::RuntimeSelected(selected)) => self
                     .project_controller
                     .select_runtime_export_output(selected),
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
                     if cfg!(target_arch = "wasm32") {
                         "已请求浏览器下载 .cellapp 已发布项目"

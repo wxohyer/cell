@@ -5,7 +5,7 @@ use blueprint_editor::behavior::BehaviorHost;
 use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
 use cell_semantics::{SemanticRef, SemanticValue};
 use db::AssetId;
-use eui::{UiActionKind, WidgetFactoryRegistry};
+use eui::UiActionKind;
 use std::collections::BTreeMap;
 
 /// Domain-owned, closed host event vocabulary. Supported payloads are checked

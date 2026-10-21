@@ -1,26 +1,34 @@
 //! Author-input adapter to the single shared Scene Host.
+#[cfg(test)]
 use crate::run_compile::{PreparedRunInput, frozen_reference};
+#[cfg(test)]
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset};
+#[cfg(test)]
 use blueprint::*;
 #[cfg(test)]
 use cell_3d::{asset::*, document::*, projection::*};
 #[cfg(test)]
-use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+#[cfg(test)]
 use cell_player::ApplicationHost;
 pub use cell_player::runtime_scene_host::*;
+#[cfg(test)]
 use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
 #[cfg(test)]
 use cell_storage::OperationContext;
 #[cfg(test)]
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
+#[cfg(test)]
 use std::{
     ops::{Deref, DerefMut},
     sync::Arc,
 };
+#[cfg(test)]
 pub(crate) struct RuntimeSceneHost {
     pub(crate) core: cell_player::runtime_scene_host::RuntimeSceneHost,
     input: Arc<PreparedRunInput>,
 }
+#[cfg(test)]
 impl RuntimeSceneHost {
     pub(crate) fn new(input: Arc<PreparedRunInput>) -> Self {
         let (mut prepared, mut failure) = match crate::player_input::prepare_metadata(&input) {
@@ -90,18 +98,22 @@ impl RuntimeSceneHost {
         self.core.deliver_preparation(sequence, result)
     }
 }
+#[cfg(test)]
 impl Deref for RuntimeSceneHost {
     type Target = cell_player::runtime_scene_host::RuntimeSceneHost;
     fn deref(&self) -> &Self::Target {
         &self.core
     }
 }
+#[cfg(test)]
 impl DerefMut for RuntimeSceneHost {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.core
     }
 }
+#[cfg(test)]
 cell_player::delegate_host_dispatcher!(RuntimeSceneHost, core);
+#[cfg(test)]
 impl ApplicationHost<FrozenRunAsset> for RuntimeSceneHost {
     fn prepare_asset(
         &mut self,

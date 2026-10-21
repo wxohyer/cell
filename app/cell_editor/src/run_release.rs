@@ -1,11 +1,9 @@
 //! Editor compatibility adapter for the existing saved resource-exchange export.
 //! Actual freezing, compilation, archive verification and report encoding are shared.
 #[cfg(test)]
-use crate::run_input::{FrozenRunInput, RunInputLimits, RunReadPolicy};
+use crate::run_input::{RunInputLimits, RunReadPolicy};
 use blueprint::HostOperationSpec;
 use cell_blueprint_function::LibraryTarget;
-#[cfg(test)]
-use cell_project::SavedResourcePackageExport;
 use cell_project::{ProjectRevision, ProjectSessionPort};
 pub use cell_publish::legacy_release::*;
 use cell_storage::OperationContext;

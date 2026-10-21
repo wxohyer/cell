@@ -1,9 +1,9 @@
 //! Type-only imports use the same verified frozen catalog as executable calls.
 //! Candidate construction does not grant execution or write author documents.
 use crate::run_compile::PreparedRunInput;
-use blueprint::{
-    LibraryCallError, LibraryCallErrorKind, LibraryTypePublication, LibraryTypeSource, TypeSource,
-};
+#[cfg(test)]
+use blueprint::{LibraryCallError, LibraryCallErrorKind};
+use blueprint::{LibraryTypePublication, LibraryTypeSource, TypeSource};
 use blueprint_editor::{LibraryCatalogEntry, function_library::ImplementationRef};
 use cell_runtime::LibraryTypeClosureCandidate;
 use std::{collections::BTreeMap, sync::Arc};
@@ -112,6 +112,7 @@ pub(crate) fn candidates(
         .collect())
 }
 
+#[cfg(test)]
 pub(crate) fn authorize(
     input: &PreparedRunInput,
     candidate: &LibraryTypeClosureCandidate,

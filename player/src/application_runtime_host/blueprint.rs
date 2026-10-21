@@ -33,7 +33,7 @@ impl ApplicationRuntimeHost {
                 .unwrap()
         })
     }
-    pub fn enqueue_blueprint(&mut self, plan: BlueprintPlan) -> Result<(), String> {
+    pub(crate) fn enqueue_blueprint(&mut self, plan: BlueprintPlan) -> Result<(), String> {
         if self.blueprint_pending.len() >= 256 {
             return Err("蓝图实例安装请求超出预算".into());
         }

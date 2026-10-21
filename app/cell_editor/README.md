@@ -1,5 +1,7 @@
 # Cell Editor
 
+默认 Native 构建的源码警告清理及验证范围见[编译警告清理记录](docs/compiler-warning-cleanup.md)。
+
 Project Browser右键在macOS提供 **Show in Finder**，Windows提供“在文件资源管理器中显示”，
 Linux提供“在文件管理器中显示”。支持资源、目录与项目根，只读项目也可定位。
 Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。

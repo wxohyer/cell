@@ -57,7 +57,7 @@ impl Default for SamplingConfig {
             x: [-10., 10.],
             y: [-10., 10.],
             pixels: [640., 400.],
-            tolerance: 0.75,
+            tolerance: 0.3,
             max_evaluations: 4096,
             max_depth: 12,
         }
@@ -97,7 +97,7 @@ pub struct FunctionSampler {
     config: SamplingConfig,
     cells: usize,
     seeds: Vec<Sample>,
-    pending: Vec<Interval>,
+    pending: VecDeque<Interval>,
     requests: VecDeque<(f64, Request)>,
     edges: Vec<[PlotPoint; 2]>,
     evaluations: usize,
@@ -123,12 +123,14 @@ impl FunctionSampler {
         }
         let cells = ((config.pixels[0] / 16.).ceil() as usize)
             .clamp(8, 128)
+            // Reserve most of a small budget for refinement, not just seed verification.
+            .min((config.max_evaluations / 8).max(8))
             .min(config.max_evaluations / 2 - 1);
         Ok(Self {
             config,
             cells,
             seeds: Vec::with_capacity(cells + 1),
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             requests: VecDeque::new(),
             edges: Vec::new(),
             evaluations: 0,
@@ -187,7 +189,9 @@ impl FunctionSampler {
             }
         } else {
             for _ in 0..limit {
-                let Some(i) = self.pending.pop() else { break };
+                let Some(i) = self.pending.pop_front() else {
+                    break;
+                };
                 self.requests
                     .push_back((i.a * 0.5 + i.b * 0.5, Request::Mid(i)));
             }
@@ -209,10 +213,10 @@ impl FunctionSampler {
             Request::Seed(i) => {
                 self.seeds.push(sample);
                 if i == self.cells {
-                    for i in (0..self.cells).rev() {
+                    for i in 0..self.cells {
                         let t0 = i as f64 / self.cells as f64;
                         let t1 = (i + 1) as f64 / self.cells as f64;
-                        self.pending.push(Interval {
+                        self.pending.push_back(Interval {
                             a: self.config.x[0] * (1. - t0) + self.config.x[1] * t0,
                             b: self.config.x[0] * (1. - t1) + self.config.x[1] * t1,
                             ya: self.seeds[i],
@@ -223,38 +227,61 @@ impl FunctionSampler {
                 }
             }
             Request::Mid(i) => {
+                let mut outside = false;
                 let valid = match (i.ya.value(), sample.value(), i.yb.value()) {
                     (Some(a), Some(m), Some(b)) => {
                         let span = self.config.y[1] - self.config.y[0];
-                        // Normalize before subtracting to keep huge finite outputs out of geometry.
-                        let e = ((m / span) - (a / span * 0.5 + b / span * 0.5)).abs()
-                            * self.config.pixels[1];
-                        let jump = ((b / span) - (a / span)).abs() * self.config.pixels[1];
-                        e.is_finite()
-                            && e <= self.config.tolerance
-                            && jump <= self.config.pixels[1] * 2.
+                        let (an, mn, bn) = (a / span, m / span, b / span);
+                        let dx = ((i.b - i.a) / (self.config.x[1] - self.config.x[0]))
+                            * self.config.pixels[0];
+                        let dy = (bn - an) * self.config.pixels[1];
+                        let vertical = (mn - (an * 0.5 + bn * 0.5)).abs() * self.config.pixels[1];
+                        let error = vertical * (dx / dx.hypot(dy));
+                        // Refine what can affect the visible image. A quadratic turning-point
+                        // estimate protects narrow extrema between same-side outside samples.
+                        outside = outside_without_turn(a, m, b, self.config.y);
+                        error.is_finite()
+                                && error <= self.config.tolerance
+                                // At subpixel x spans, a persistent vertical residual is
+                                // an unresolved jump, not a steep continuous chord.
+                                && (vertical <= self.config.tolerance || dx > 2. * self.config.tolerance)
+                                && (dy.abs() <= self.config.pixels[1] * 2.
+                                    || vertical <= self.config.tolerance)
                     }
                     _ => false,
                 };
                 if valid {
-                    self.edges.push([
+                    // The midpoint has already been evaluated: retain it rather than
+                    // discarding half the available geometry. No invented spline samples.
+                    let mid = PlotPoint::new(x, sample.value().unwrap());
+                    self.edges
+                        .push([PlotPoint::new(i.a, i.ya.value().unwrap()), mid]);
+                    self.edges
+                        .push([mid, PlotPoint::new(i.b, i.yb.value().unwrap())]);
+                } else if outside {
+                    // Keep finite extrema for fit, but never turn a culled interval into
+                    // a stroke that might become a false bridge when reprojected later.
+                    for point in [
                         PlotPoint::new(i.a, i.ya.value().unwrap()),
+                        PlotPoint::new(x, sample.value().unwrap()),
                         PlotPoint::new(i.b, i.yb.value().unwrap()),
-                    ]);
+                    ] {
+                        self.edges.push([point, point]);
+                    }
                 } else if i.depth < self.config.max_depth && x > i.a && x < i.b {
                     // Entirely undefined cells need no exponential subdivision.
                     if !(i.ya.value().is_none()
                         && sample.value().is_none()
                         && i.yb.value().is_none())
                     {
-                        self.pending.push(Interval {
+                        self.pending.push_back(Interval {
                             a: x,
                             b: i.b,
                             ya: sample,
                             yb: i.yb,
                             depth: i.depth + 1,
                         });
-                        self.pending.push(Interval {
+                        self.pending.push_back(Interval {
                             a: i.a,
                             b: x,
                             ya: i.ya,
@@ -292,6 +319,33 @@ impl FunctionSampler {
             limited: self.limited,
         })
     }
+}
+// Three same-side offscreen samples cannot contribute a clipped stroke unless
+// their estimated curvature can turn back into view. Normalize before arithmetic.
+fn outside_without_turn(a: f64, m: f64, b: f64, view: [f64; 2]) -> bool {
+    let above = a > view[1] && m > view[1] && b > view[1];
+    let below = a < view[0] && m < view[0] && b < view[0];
+    if !above && !below {
+        return false;
+    }
+    let scale = a.abs().max(m.abs()).max(b.abs()).max(1.);
+    let (a, m, b) = (a / scale, m / scale, b / scale);
+    let curvature = a * 0.5 + b * 0.5 - m;
+    let slope = b * 0.5 - a * 0.5;
+    if curvature == 0. {
+        return true;
+    }
+    let offset = -slope / (4. * curvature);
+    if offset.abs() >= 0.5 {
+        return true;
+    }
+    let extremum = m + slope * offset;
+    extremum.is_finite()
+        && if above {
+            extremum > view[1] / scale
+        } else {
+            extremum < view[0] / scale
+        }
 }
 /// Clip a finite line in normalized coordinates before converting to renderer f32.
 pub fn clip_plot_line(

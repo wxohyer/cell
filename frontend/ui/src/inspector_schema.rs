@@ -456,6 +456,14 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
             text: false,
         },
         AttributeDefinition {
+            key: "tick-placement",
+            label: "刻度位置",
+            tags: &["Plot"],
+            choices: &[("frame", "Plot 边框"), ("axes", "坐标轴")],
+            default: "frame",
+            text: false,
+        },
+        AttributeDefinition {
             key: "equal-units",
             label: "等比例坐标",
             tags: &["Plot"],

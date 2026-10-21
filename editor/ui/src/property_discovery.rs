@@ -13,6 +13,7 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
         "math-style" if tag == "MathFormula" => Some(vec!["text", "display"]),
         "formula-align" if tag == "MathFormula" => Some(vec!["start", "center", "end"]),
         "pan-axes" | "zoom-axes" if tag == "Plot" => Some(vec!["both", "x", "y", "none"]),
+        "tick-placement" if tag == "Plot" => Some(vec!["axes", "frame"]),
         "equal-units" if tag == "Plot" => Some(vec!["false", "true"]),
         _ => None,
     };

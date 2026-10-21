@@ -1,7 +1,7 @@
 //! Demo presets over the public, independent Plot API; no Blueprint or project service.
 use eui::DeclarativeUi;
 use eui_components::plot::{PlotAnnotation, PlotPoint, Sample};
-use eui_components::{Plot, PlotAspect, PlotAxes, PlotView};
+use eui_components::{Plot, PlotAspect, PlotAxes, PlotTickPlacement, PlotView};
 use math::Color32;
 pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
     let Some(preset) = command.strip_prefix("plot-") else {
@@ -28,6 +28,8 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
         "both",
         "locked",
         "equal",
+        "ticks-axes",
+        "ticks-frame",
     ]
     .contains(&preset)
     {
@@ -69,6 +71,8 @@ pub(crate) fn execute(ui: &mut DeclarativeUi, command: &str) -> bool {
         .with_widget_mut_preserving_structure(id, |w| {
             let p = w.as_any_mut().downcast_mut::<Plot>().expect("Plot preview");
             match preset {
+                "ticks-axes" => p.set_tick_placement(PlotTickPlacement::Axes),
+                "ticks-frame" => p.set_tick_placement(PlotTickPlacement::Frame),
                 "reset" => {
                     let _ = p.reset_view();
                 }

@@ -335,7 +335,7 @@ fn waves_obey_256_and_remaining_evaluation_budget_without_forging_completion() {
         assert!(xs.len() <= 1024 - before);
         saw_full_wave |= xs.len() == 256;
         for x in xs {
-            job.submit(Sample::valid(x * x)).unwrap();
+            job.submit(Sample::valid((x * 123.4567).sin())).unwrap();
         }
     }
     let curve = job.finish().unwrap();
@@ -351,4 +351,146 @@ fn waves_obey_256_and_remaining_evaluation_budget_without_forging_completion() {
     );
     assert!(tiny.limited);
     assert_eq!(tiny.evaluations, 16);
+}
+
+fn assert_visible_curve(curve: &SampledCurve, x: [f64; 2], y: [f64; 2]) {
+    assert!(
+        curve.segments.iter().any(|s| s
+            .windows(2)
+            .any(|p| clip_plot_line(p[0], p[1], x, y).is_some())),
+        "bounded sampler lost every visible interval: {curve:?}"
+    );
+}
+#[test]
+fn interaction_budget_preserves_visible_parabola_under_wide_pan_and_narrow_vertex() {
+    for (a, h, k) in [(1., 0., 0.), (1000., 1., -1.)] {
+        let config = SamplingConfig {
+            x: [-40., 40.],
+            y: [-8., 8.],
+            pixels: [1100., 650.],
+            max_evaluations: 128,
+            tolerance: 0.3,
+            ..Default::default()
+        };
+        let curve = sample(config, |x| Sample::valid(a * (x - h) * (x - h) + k));
+        assert!(curve.evaluations <= 128);
+        assert_visible_curve(&curve, config.x, config.y);
+        let points: Vec<_> = curve
+            .segments
+            .iter()
+            .flatten()
+            .filter(|p| p.y >= -8. && p.y <= 8.)
+            .collect();
+        assert!(
+            points.iter().any(|p| p.x < h) && points.iter().any(|p| p.x > h),
+            "both visible vertex branches must survive: a={a} h={h}, {curve:?}"
+        );
+    }
+}
+#[test]
+fn high_curvature_visible_chords_have_subpixel_normal_error_with_interaction_budget() {
+    let config = SamplingConfig {
+        x: [-3., 3.],
+        y: [-2., 10.],
+        pixels: [1100., 650.],
+        max_evaluations: 128,
+        tolerance: 0.3,
+        ..Default::default()
+    };
+    let curve = sample(config, |x| Sample::valid(x.exp()));
+    assert_visible_curve(&curve, config.x, config.y);
+    let project = |p: PlotPoint| {
+        (
+            (p.x - config.x[0]) / (config.x[1] - config.x[0]) * config.pixels[0],
+            (p.y - config.y[0]) / (config.y[1] - config.y[0]) * config.pixels[1],
+        )
+    };
+    let mut checked = 0;
+    for pair in curve.segments.iter().flat_map(|s| s.windows(2)) {
+        if clip_plot_line(pair[0], pair[1], config.x, config.y).is_none() {
+            continue;
+        }
+        let (ax, ay) = project(pair[0]);
+        let (bx, by) = project(pair[1]);
+        for t in [0.25, 0.5, 0.75] {
+            let x = pair[0].x * (1. - t) + pair[1].x * t;
+            let (px, py) = project(PlotPoint::new(x, x.exp()));
+            let normal =
+                ((bx - ax) * (ay - py) - (ax - px) * (by - ay)).abs() / ((bx - ax).hypot(by - ay));
+            assert!(
+                normal <= 0.6,
+                "visible chord error {normal}px exceeds subpixel target at x={x}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked > 12,
+        "quality check must cover actual visible chords"
+    );
+}
+
+#[test]
+fn exact_steep_affine_crossing_is_not_mistaken_for_a_discontinuity() {
+    let config = SamplingConfig {
+        x: [-40., 40.],
+        y: [-8., 8.],
+        pixels: [1100., 650.],
+        max_evaluations: 128,
+        tolerance: 0.3,
+        ..Default::default()
+    };
+    let curve = sample(config, |x| Sample::valid(1e8 * x + 1.));
+    assert_visible_curve(&curve, config.x, config.y);
+    assert!(
+        !curve.limited,
+        "exact affine geometry requires no discontinuity subdivision"
+    );
+    let clipped: Vec<_> = curve
+        .segments
+        .iter()
+        .flat_map(|s| s.windows(2))
+        .filter_map(|p| clip_plot_line(p[0], p[1], config.x, config.y))
+        .collect();
+    assert!(
+        clipped.first().is_some_and(|p| p[0].y <= 1e-9)
+            && clipped.last().is_some_and(|p| p[1].y >= 1. - 1e-9),
+        "steep affine must cross the whole visible height: {clipped:?}"
+    );
+    assert!(curve.evaluations <= 128);
+}
+
+#[test]
+fn offscreen_step_retains_finite_fit_points_without_a_bridge_when_reprojected() {
+    let config = SamplingConfig {
+        x: [-4., 4.],
+        y: [-8., 8.],
+        pixels: [1000., 650.],
+        max_evaluations: 128,
+        tolerance: 0.3,
+        ..Default::default()
+    };
+    let curve = sample(config, |x| {
+        Sample::valid(if x < 0.013 { 100. } else { 200. })
+    });
+    let points: Vec<_> = curve.segments.iter().flatten().collect();
+    assert!(points.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    assert!(
+        points.iter().any(|p| p.y == 100.) && points.iter().any(|p| p.y == 200.),
+        "fit needs finite samples from both plateaus"
+    );
+    for segment in &curve.segments {
+        assert!(
+            !(segment.iter().any(|p| p.y == 100.) && segment.iter().any(|p| p.y == 200.)),
+            "offscreen discontinuity must not become a retained bridge: {segment:?}"
+        );
+        for pair in segment.windows(2) {
+            if clip_plot_line(pair[0], pair[1], config.x, [90., 210.]).is_some() {
+                assert_eq!(
+                    pair[0].y, pair[1].y,
+                    "reprojecting retained samples must not create a step bridge"
+                );
+            }
+        }
+    }
 }

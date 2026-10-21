@@ -14,6 +14,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "pan-axes",
         "zoom-axes",
         "equal-units",
+        "tick-placement",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -27,6 +28,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     registry.register_composite_descriptor(d, |_, element, _| {
         let (view, pan, zoom, aspect) = author_values(element)?;
         let mut p = Plot::new();
+        p.set_tick_placement(tick_placement(element)?);
         p.set_initial_view(view)
             .map_err(|e| DeclarativeError::Build {
                 tag: "Plot".into(),
@@ -71,6 +73,7 @@ fn author_values(
             })
             .unwrap_or(Ok(default))
     };
+    tick_placement(element)?;
     let view = PlotView::new(
         [number("x-min", -10.)?, number("x-max", 10.)?],
         [number("y-min", -6.)?, number("y-max", 6.)?],
@@ -103,4 +106,17 @@ pub(super) fn configuration(
         zoom,
         aspect,
     })
+}
+
+pub(super) fn tick_placement(
+    element: &eui::UiElement,
+) -> Result<PlotTickPlacement, DeclarativeError> {
+    match element.attribute("tick-placement").unwrap_or("frame") {
+        "axes" => Ok(PlotTickPlacement::Axes),
+        "frame" => Ok(PlotTickPlacement::Frame),
+        _ => Err(DeclarativeError::Build {
+            tag: "Plot".into(),
+            message: "tick-placement must be axes or frame".into(),
+        }),
+    }
 }

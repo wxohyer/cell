@@ -322,3 +322,77 @@ fn real_compiled_safe_reciprocal_turns_valid_false_into_a_gap_without_crossing_t
         }
     }
 }
+
+#[test]
+fn superseded_completed_waves_are_cancelled_before_poll_and_release_admission_for_latest_jobs() {
+    let (mut run, instance, plan, _) = probe::session("sin").unwrap();
+    let mut stale: Vec<_> = (0..4)
+        .map(|generation| {
+            let mut generation_tag = tag(instance);
+            generation_tag.generation = generation;
+            BlueprintCurveJob::new(
+                generation_tag,
+                plan.clone(),
+                Default::default(),
+                config(),
+                Default::default(),
+            )
+            .unwrap()
+        })
+        .collect();
+    for job in &mut stale {
+        assert!(job.try_start_wave(&mut run).unwrap());
+    }
+    // Let the VM complete, but intentionally leave reliable results unconsumed.
+    // A navigation/parameter revision can supersede this exact boundary.
+    for _ in 0..1000 {
+        run.tick(Duration::ZERO, &mut probe::BuiltinHost).unwrap();
+        if run.observe().ready_items == 0 {
+            break;
+        }
+    }
+    for job in &mut stale {
+        job.cancel(&mut run, &mut probe::BuiltinHost).unwrap();
+        job.poll(&mut run);
+        assert_eq!(
+            job.result().unwrap().as_ref().unwrap_err().kind,
+            RuntimeErrorKind::Stopped
+        );
+        assert!(!job.is_pending());
+        assert!(!job.try_start_wave(&mut run).unwrap());
+    }
+    let mut latest: Vec<_> = (100..104)
+        .map(|generation| {
+            let mut generation_tag = tag(instance);
+            generation_tag.generation = generation;
+            BlueprintCurveJob::new(
+                generation_tag,
+                plan.clone(),
+                Default::default(),
+                config(),
+                Default::default(),
+            )
+            .unwrap()
+        })
+        .collect();
+    for job in &mut latest {
+        assert!(
+            job.try_start_wave(&mut run).unwrap(),
+            "cancelled completed waves must release their reliable reservation"
+        );
+    }
+    for _ in 0..10000 {
+        run.tick(Duration::ZERO, &mut probe::BuiltinHost).unwrap();
+        for job in &mut latest {
+            job.poll(&mut run);
+            job.try_start_wave(&mut run).unwrap();
+        }
+        if latest.iter().all(BlueprintCurveJob::is_finished) {
+            break;
+        }
+    }
+    for job in latest {
+        assert!(job.generation().generation >= 100);
+        assert!(!job.result().unwrap().as_ref().unwrap().segments.is_empty());
+    }
+}

@@ -90,6 +90,6 @@ pub use workbench_bar::{
 };
 
 pub use plot::{
-    Plot, PlotAnnotation, PlotAspect, PlotAxes, PlotError, PlotStatus, PlotStyle, PlotView,
-    PlotViewMode,
+    Plot, PlotAnnotation, PlotAspect, PlotAxes, PlotError, PlotStatus, PlotStyle,
+    PlotTickPlacement, PlotView, PlotViewMode,
 };

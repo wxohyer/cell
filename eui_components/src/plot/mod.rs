@@ -74,6 +74,13 @@ pub enum PlotAspect {
     Independent,
     EqualUnits,
 }
+/// Position of tick marks and labels; presentation only, independent of the view owner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlotTickPlacement {
+    Axes,
+    #[default]
+    Frame,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotError(pub &'static str);
 impl std::fmt::Display for PlotError {
@@ -177,6 +184,7 @@ pub struct Plot {
     traces: Vec<TraceSeries>,
     annotations: Vec<PlotAnnotation>,
     style: PlotStyle,
+    tick_placement: PlotTickPlacement,
     dirty: bool,
     drag: Option<Drag>,
     hover: Option<Vec2>,
@@ -206,6 +214,7 @@ impl Plot {
             traces: Vec::new(),
             annotations: Vec::new(),
             style: PlotStyle::default(),
+            tick_placement: PlotTickPlacement::default(),
             dirty: true,
             drag: None,
             hover: None,
@@ -248,6 +257,15 @@ impl Plot {
         self.accepted_pixels = (rect.width() > 0. && rect.height() > 0.).then_some(rect.size());
         self.dirty = true;
         Ok(true)
+    }
+    pub fn tick_placement(&self) -> PlotTickPlacement {
+        self.tick_placement
+    }
+    pub fn set_tick_placement(&mut self, placement: PlotTickPlacement) {
+        if self.tick_placement != placement {
+            self.tick_placement = placement;
+            self.dirty = true;
+        }
     }
     pub fn style(&self) -> &PlotStyle {
         &self.style
@@ -491,6 +509,13 @@ impl Plot {
         } else {
             PlotStatus::Ready
         };
+        // Retain one completed presentation while a replacement function is sampled.
+        // It is explicitly marked Sampling and never reported as the new result.
+        let curve = if source.is_some() {
+            i.map(|i| self.series[i].curve.clone()).unwrap_or(curve)
+        } else {
+            curve
+        };
         let s = Series {
             key: key.into(),
             label: label.into(),
@@ -526,6 +551,7 @@ impl Plot {
         s.domain = domain;
         s.job = None;
         s.curve = Arc::new(SampledCurve::default());
+        s.status = PlotStatus::Sampling;
         self.start_jobs();
         self.dirty = true;
         Ok(())
@@ -678,7 +704,7 @@ impl Plot {
         for s in &mut self.series {
             if s.source.is_some() {
                 s.job = None;
-                s.curve = Arc::new(SampledCurve::default());
+                s.status = PlotStatus::Sampling;
             }
         }
         self.start_jobs();
@@ -690,7 +716,11 @@ impl Plot {
             return;
         }
         for s in &mut self.series {
-            if s.source.is_none() || !s.visible || s.job.is_some() || !s.curve.segments.is_empty() {
+            if s.source.is_none()
+                || !s.visible
+                || s.job.is_some()
+                || !matches!(s.status, PlotStatus::Sampling)
+            {
                 continue;
             }
             let x = if let Some(d) = s.domain {
@@ -699,6 +729,7 @@ impl Plot {
                 self.view.x
             };
             if x[0] >= x[1] {
+                s.curve = Arc::new(SampledCurve::default());
                 s.status = PlotStatus::Ready;
                 continue;
             }

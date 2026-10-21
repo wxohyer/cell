@@ -16,6 +16,7 @@ struct Curve {
     job: Option<BlueprintCurveJob>,
     geometry: Arc<SampledCurve>,
     status: display::Status,
+    editing_status: Option<display::Status>,
     dirty: bool,
     retries: u16,
     view_revision: u64,
@@ -145,6 +146,7 @@ impl PlotState {
                             job: None,
                             geometry: Arc::new(SampledCurve::default()),
                             status: display::Status::Sampling,
+                            editing_status: None,
                             dirty: true,
                             retries: 0,
                             view_revision: u64::MAX,
@@ -599,21 +601,30 @@ impl RuntimeUiHost {
                 .observe_instance(instance)
                 .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
             // A handler may yield between coefficient writes. Do not freeze a
-            // half-written tuple, or present an older curve as the new formula.
+            // half-written tuple. Retain the last presentation with an explicit
+            // Sampling badge until the complete replacement is ready.
             // UI handlers publish a snapshot after their event queue quiesces.
             let editing = observation.tasks > 0 || observation.queued_events > 0;
             for (node, p) in &mut record.plots {
-                if editing {
+                if editing && !observation.faulted {
+                    let shown = mounted && record.driver.plot_visible(*node);
                     for c in p.curves.values_mut() {
-                        if let Some(mut job) = c.job.take() {
-                            let _ = job.cancel(session, &mut cell_runtime::NullHost);
-                        }
-                        if !matches!(c.status, display::Status::Sampling)
-                            || !c.geometry.segments.is_empty()
-                        {
-                            c.geometry = Arc::new(SampledCurve::default());
-                            c.status = display::Status::Sampling;
-                            c.dirty = true;
+                        if !shown || !c.visible {
+                            if let Some(mut job) = c.job.take() {
+                                let _ = job.cancel(session, &mut cell_runtime::NullHost);
+                            }
+                        } else {
+                            // An unrelated UI handler must not repeatedly cancel a numeric job.
+                            // Consume reliable results to release VM reservations, but publish only
+                            // after the ordinary event queue has produced an atomic parameter tuple.
+                            if let Some(job) = &mut c.job {
+                                job.poll(session);
+                            }
+                            c.editing_status.get_or_insert_with(|| c.status.clone());
+                            if !matches!(c.status, display::Status::Sampling) {
+                                c.status = display::Status::Sampling;
+                                c.dirty = true;
+                            }
                         }
                         if c.dirty {
                             let b = &c.binding;
@@ -634,12 +645,11 @@ impl RuntimeUiHost {
                             c.dirty = false;
                         }
                     }
+                    // Keep the last completed annotations together with the preview curve.
+                    // The authoritative view still follows each accepted navigation intent.
                     record
                         .driver
-                        .project_plot(*node, |w| {
-                            display::apply_view(w, p.config)?;
-                            display::set_annotations(w, Vec::new())
-                        })
+                        .project_plot(*node, |w| display::apply_view(w, p.config))
                         .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
                     p.dirty = true;
                     continue;
@@ -696,6 +706,12 @@ impl RuntimeUiHost {
                         || c.pixels != pixels;
                     c.view_revision = p.revision;
                     c.pixels = pixels;
+                    if let Some(previous) = c.editing_status.take() {
+                        if !stale {
+                            c.status = previous;
+                            c.dirty = true;
+                        }
+                    }
                     if stale || !visible || !c.visible {
                         if let Some(mut job) = c.job.take() {
                             // Qualified numeric functions exclude Host work. Cancellation
@@ -703,7 +719,6 @@ impl RuntimeUiHost {
                             let _ = job.cancel(session, &mut cell_runtime::NullHost);
                         }
                         if stale {
-                            c.geometry = Arc::new(SampledCurve::default());
                             c.status = display::Status::Sampling;
                             c.dirty = true;
                             c.retries = 0;
@@ -731,7 +746,10 @@ impl RuntimeUiHost {
                                 };
                                 c.geometry = curve;
                             }
-                            Err(e) => c.status = display::Status::Error(e.to_string()),
+                            Err(e) => {
+                                c.geometry = Arc::new(SampledCurve::default());
+                                c.status = display::Status::Error(e.to_string());
+                            }
                         }
                         c.job = None;
                         c.dirty = true;
@@ -756,6 +774,7 @@ impl RuntimeUiHost {
                             p.config.view.x
                         };
                         if x[0] >= x[1] {
+                            c.geometry = Arc::new(SampledCurve::default());
                             c.status = display::Status::Ready;
                             c.dirty = true;
                             continue;
@@ -765,7 +784,7 @@ impl RuntimeUiHost {
                             y: p.config.view.y,
                             pixels: [pixels[0] as f64, pixels[1] as f64],
                             max_evaluations: 128,
-                            tolerance: 1.5,
+                            tolerance: 0.3,
                             ..Default::default()
                         };
                         let tag = CurveGeneration {
@@ -792,15 +811,23 @@ impl RuntimeUiHost {
                 }
                 if p.dirty {
                     let config = p.config;
+                    let refreshing = p
+                        .curves
+                        .values()
+                        .any(|c| c.visible && matches!(c.status, display::Status::Sampling));
                     let items = p.annotations.clone();
                     record
                         .driver
                         .project_plot(*node, |w| {
                             display::apply_view(w, config)?;
-                            display::set_annotations(w, items)
+                            if refreshing {
+                                Ok(())
+                            } else {
+                                display::set_annotations(w, items)
+                            }
                         })
                         .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
-                    p.dirty = false;
+                    p.dirty = refreshing;
                 }
                 for c in p.curves.values_mut().filter(|c| c.dirty) {
                     let b = &c.binding;

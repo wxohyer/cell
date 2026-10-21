@@ -212,3 +212,8 @@ sin、exp、倒数、对数、平方根、分段和静态点列共用 `eui_compo
 MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同图的三个普通Rust函数独立
 求值；同一数学关系通过实际采样数据核对。长公式仅在自己的横向ScrollView中滚动。
 正式可编辑Blueprint教案与课堂操作见[两课时教案](../../../design/products/cell-parabola-lesson/teaching-guide.md)。
+
+
+“函数绘图”的“刻度在坐标轴/刻度在边框”按钮演示Plot的`tick-placement`显示属性；
+切换不改变函数或视口，也不重新求值。连续导航保留上次完整曲线直到新结果替换，
+更新中有明确标注；函数采样默认弦法向误差0.3逻辑像素并沿用连续AA绘制。

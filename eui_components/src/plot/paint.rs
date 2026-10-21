@@ -22,7 +22,8 @@ impl Plot {
             );
             let badge = match &s.status {
                 PlotStatus::Ready => "",
-                PlotStatus::Sampling => " · …",
+                PlotStatus::Sampling if s.curve.segments.is_empty() => " · 更新中",
+                PlotStatus::Sampling => " · 更新中（上次结果）",
                 PlotStatus::Limited => " · 采样受限",
                 PlotStatus::Error(_) => " · 错误",
             };
@@ -110,7 +111,13 @@ impl Plot {
                         };
                         let a = project(a);
                         let b = project(b);
-                        if screen.last().is_some_and(|p| *p != a) {
+                        if (b - a).length_squared() <= f32::EPSILON {
+                            continue;
+                        }
+                        if screen
+                            .last()
+                            .is_some_and(|p: &Vec2| (*p - a).length_squared() > 0.0001)
+                        {
                             r.draw_polyline_aa(&screen, StrokeStyle::new(color, width));
                             screen.clear();
                         }
@@ -201,25 +208,69 @@ impl Plot {
             }
         }
         r.pop_clip();
+        let on_axes = self.tick_placement == PlotTickPlacement::Axes;
+        let axis = self
+            .world_to_screen(PlotPoint::new(
+                0f64.clamp(self.view.x[0], self.view.x[1]),
+                0f64.clamp(self.view.y[0], self.view.y[1]),
+            ))
+            .unwrap();
+        let tick_y = if on_axes { axis.y } else { rect.max.y };
+        let tick_x = if on_axes { axis.x } else { rect.min.x };
         for x in xs {
             let p = self
                 .world_to_screen(PlotPoint::new(x, self.view.y[0]))
                 .unwrap();
-            r.draw_text(
-                Vec2::new(p.x - 16., rect.max.y + 8.),
-                &number(x),
-                self.style.text,
-                11.,
-                Some(68.),
+            r.draw_polyline_aa(
+                &[Vec2::new(p.x, tick_y - 3.), Vec2::new(p.x, tick_y + 3.)],
+                StrokeStyle::new(self.style.axis, 1.),
             );
+            let label = number(x);
+            let width = label.chars().count() as f32 * 6.5;
+            let anchor = if on_axes && x == 0. && self.view.x[0] <= 0. && self.view.x[1] >= 0. {
+                p.x - width - 7.
+            } else {
+                p.x - width * 0.5
+            };
+            let left = anchor.clamp(
+                self.bounds.min.x + 3.,
+                (self.bounds.max.x - width - 3.).max(self.bounds.min.x + 3.),
+            );
+            let y = if on_axes && tick_y + 20. > rect.max.y {
+                tick_y - 18.
+            } else {
+                tick_y + 7.
+            };
+            r.draw_text(Vec2::new(left, y), &label, self.style.text, 11., Some(68.));
         }
         for y in ys {
+            // One origin label is enough when both axes cross inside the plot.
+            if on_axes
+                && y == 0.
+                && self.view.x[0] <= 0.
+                && self.view.x[1] >= 0.
+                && self.view.y[0] <= 0.
+                && self.view.y[1] >= 0.
+            {
+                continue;
+            }
             let p = self
                 .world_to_screen(PlotPoint::new(self.view.x[0], y))
                 .unwrap();
+            r.draw_polyline_aa(
+                &[Vec2::new(tick_x - 3., p.y), Vec2::new(tick_x + 3., p.y)],
+                StrokeStyle::new(self.style.axis, 1.),
+            );
+            let label = number(y);
+            let width = label.chars().count() as f32 * 6.5;
+            let left = if on_axes {
+                (tick_x - width - 7.).max(self.bounds.min.x + 4.)
+            } else {
+                self.bounds.min.x + 4.
+            };
             r.draw_text(
-                Vec2::new(self.bounds.min.x + 4., p.y - 7.),
-                &number(y),
+                Vec2::new(left, p.y - 7.),
+                &label,
                 self.style.text,
                 11.,
                 Some(46.),

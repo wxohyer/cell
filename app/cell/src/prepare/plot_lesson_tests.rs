@@ -699,6 +699,8 @@ fn official_lesson_rapid_real_host_numeric_batch_preserves_last_confirmation_per
         "the baseline must queue real handler work before its first Runtime drive"
     );
     let binding = lesson.binding("一般式");
+    let retained = lesson.geometry(&binding).1.segments;
+    assert!(!retained.is_empty());
     let mut complete = false;
     for _ in 0..2000 {
         lesson.frame(Duration::from_millis(16));
@@ -710,7 +712,10 @@ fn official_lesson_rapid_real_host_numeric_batch_preserves_last_confirmation_per
                 Some(PlotStatus::Sampling),
                 "pending handlers must not present old geometry as accepted final data"
             );
-            assert!(curve.segments.is_empty());
+            assert_eq!(
+                curve.segments, retained,
+                "pending handlers must preserve the last complete geometry without claiming current Ready"
+            );
         } else if matches!(status, Some(PlotStatus::Ready | PlotStatus::Limited))
             && !curve.segments.is_empty()
         {
@@ -719,6 +724,7 @@ fn official_lesson_rapid_real_host_numeric_batch_preserves_last_confirmation_per
         }
     }
     assert!(complete, "rapid actual UI handler batch did not settle");
+    lesson.assert_curve("一般式");
     assert_eq!(
         lesson.coefficients(),
         [4., 2., -3.],
@@ -1023,4 +1029,34 @@ fn official_lesson_layout_keeps_numeric_controls_usable_and_long_formula_contain
             );
         }
     }
+}
+
+#[test]
+#[ignore = "requires official recipe package via CELL_PLOT_LESSON_PACKAGE"]
+fn official_lesson_unrelated_visibility_handler_never_erases_completed_curve() {
+    let mut lesson = Lesson::load();
+    lesson.settle("一般式");
+    let binding = lesson.binding("一般式");
+    let previous = lesson.geometry(&binding).1.segments;
+    assert!(!previous.is_empty());
+    let coefficients = lesson.coefficients();
+    lesson.click("显示 / 隐藏性质答案");
+    for _ in 0..1000 {
+        lesson.frame(Duration::from_millis(16));
+        assert_eq!(
+            lesson.geometry(&binding).1.segments,
+            previous,
+            "unrelated answer visibility may not erase or resample stable curve"
+        );
+        let observed = lesson
+            .run
+            .session()
+            .observe_instance(lesson.run.root_instance().unwrap())
+            .unwrap();
+        if observed.tasks == 0 && observed.queued_events == 0 {
+            assert_eq!(lesson.coefficients(), coefficients);
+            return;
+        }
+    }
+    panic!("answer visibility handler did not settle");
 }

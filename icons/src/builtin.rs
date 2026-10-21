@@ -65,6 +65,7 @@ pub mod editor {
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
     pub const PREVIEW: IconRef = IconRef::from_static("cell/editor/preview");
+    pub const PROJECT_BROWSER: IconRef = IconRef::from_static("cell/editor/project-browser");
     pub const PROJECT_ENTRY: IconRef = IconRef::from_static("cell/editor/project-entry");
     pub const PROJECT_INFO: IconRef = IconRef::from_static("cell/editor/project-info");
     pub const PROPERTIES: IconRef = IconRef::from_static("cell/editor/properties");
@@ -414,6 +415,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/preview.svg")
             }
+            // sha256: 104e9768f099627ba464d328cc3f3ebecb6b2cb1abb73bc8434957be889f46b4
+            "assets/editor/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/project-browser.svg")
+            }
             // sha256: 5327268e798021b7974c53a7341f63b1c4b2c764e7e087a2d85d657bf7c120cc
             "assets/editor/project-entry.svg" => {
                 include_bytes!("../packs/cell/assets/editor/project-entry.svg")
@@ -582,6 +587,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/preview.svg")
             }
+            // sha256: e8751411c6deb2d3f79098497826a66d28b3ce51192730213e6a4637b6f89e89
+            "assets/editor/variants/16/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/project-browser.svg")
+            }
             // sha256: f4fd6bdc8dfe58b3307eac44bfe31c583422b3550094a326d339bc16c3fb2d7a
             "assets/editor/variants/16/project-entry.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/project-entry.svg")
@@ -709,6 +718,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 41d5a446e4f3f2a60b979b14d893a1ab78f6ea34c5c2c59ecd1c850d47946f72
             "assets/editor/variants/20/wireframe.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/wireframe.svg")
+            }
+            // sha256: bec0b27cba04fd374584f8758303e070ef27b5538cb353ef0a7e947623b88498
+            "assets/editor/variants/24/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/24/project-browser.svg")
             }
             // sha256: 8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726
             "assets/editor/wireframe.svg" => {

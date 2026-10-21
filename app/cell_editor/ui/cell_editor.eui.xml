@@ -88,7 +88,7 @@
           <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
           <ActivityItem key="blueprint-variables" label="当前蓝图变量" icon-ref="cell/editor/variable"/>
           <ActivityItem key="behavior-reuse" label="蓝图声明与实例" icon-ref="cell/resources/blueprint-scene"/>
-          <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/resources/project-identity-thumbnail"/>
+          <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/editor/project-browser"/>
           <ActivityItem key="user" label="用户" group="global" order="0" icon-ref="cell/navigation/user"/>
           <ActivityItem key="settings" label="设置" group="global" order="1" icon-ref="cell/editor/settings"/>
         </ActivityBar>
@@ -143,7 +143,7 @@
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
-          <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
+          <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/editor/project-browser">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>
           <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/editor/output">

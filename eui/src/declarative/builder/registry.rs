@@ -614,8 +614,8 @@ impl WidgetFactoryRegistry {
         use UiActionKind::{
             Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
             Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted, Expanded,
-            Highlighted, Incremented, Moved, Opened, Resized, SelectionChanged, Submitted,
-            ValueChanged,
+            Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized, SelectionChanged,
+            Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -1322,8 +1322,35 @@ impl WidgetFactoryRegistry {
             Some(Value),
             Some(slider_binding()),
             build_slider,
-            &["value", "min", "max", "step", "disabled", "bind"],
-            &[ValueChanged],
+            &[
+                "value",
+                "min",
+                "max",
+                "step",
+                "disabled",
+                "bind",
+                "range",
+                "range-start",
+                "range-end",
+                "orientation",
+                "vertical",
+                "reverse",
+                "included",
+                "draggable-track",
+                "dots",
+                "marks",
+                "tooltip",
+                "tooltip-format",
+            ],
+            &[
+                Pressed,
+                Released,
+                EditStarted,
+                EditConfirmed,
+                EditCancelled,
+                Completed,
+                ValueChanged
+            ],
             NoChildren
         );
         builtin!(
@@ -1553,7 +1580,7 @@ fn builtin_descriptor(
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
         style_properties: (if matches!(
             tag,
-            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula"
+            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula" | "Slider"
         ) {
             styles::supported_fields(tag)
         } else {

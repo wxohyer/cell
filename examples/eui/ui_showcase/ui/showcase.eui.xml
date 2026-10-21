@@ -249,6 +249,28 @@
               </HBox>
               <HBox class="demo-row"><VBox spacing="6"><Label class="value">隐藏按钮 · 仅编辑文本</Label><InputNumber id="number-demo-text-only" class="number-input" value="123.45" step="0.1" format="roundtrip" spinner-width="0"/></VBox><Label class="value">按钮每纵向拖动 8 px 调整一个完整步长；Escape 撤销，Enter 或移出焦点确认文本。</Label></HBox>
             </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Slider · 数值与区间</Label>
+              <Label class="value">拖动圆柄选择，悬停或聚焦查看数值；双圆柄选择区间，Escape 撤销当前拖动。</Label>
+              <Label class="value">与 InputNumber 双向绑定</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-bound" width="300" height="40" min="0" max="100" value="35" step="1" bind="demo.slider-value"/><InputNumber id="slider-demo-input" class="number-input" min="0" max="100" step="1" value="35" bind="demo.slider-value"/></HBox>
+              <Label class="value">连续值与步长 5</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-continuous" width="300" height="40" min="0" max="100" value="34.5"/><Slider id="slider-demo-step" width="300" height="40" min="0" max="100" value="35" step="5"/></HBox>
+              <Label class="value">双端区间 · typed Range 双向绑定</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-range" width="300" height="40" min="0" max="100" range="true" value="20,80" step="1" bind="demo.slider-range"/><Label class="value" bind="demo.slider-range"/></HBox>
+              <Label class="value">整段拖动 · 保持跨度</Label>
+              <Slider id="slider-demo-track" width="420" height="40" min="0" max="100" range="true" range-start="30" range-end="60" step="1" draggable-track="true"/>
+              <Label class="value">刻度与圆点 · 温度提示</Label>
+              <Slider id="slider-demo-marks" width="420" height="62" min="0" max="100" value="26" step="1" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">仅刻度可选 · 不填充区间</Label>
+              <Slider id="slider-demo-marks-only" width="420" height="62" min="0" max="100" value="26" step="null" included="false" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">反向与禁用</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-reverse" width="300" height="40" min="0" max="100" value="65" reverse="true"/><Slider id="slider-demo-disabled" width="300" height="40" min="0" max="100" range="true" value="20,80" disabled="true"/></HBox>
+              <Label class="value">提示常显、隐藏与自定义单位</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-tooltip-always" width="300" height="56" min="0" max="100" value="40" tooltip="always" tooltip-format="{}%"/><Slider id="slider-demo-tooltip-hidden" width="300" height="56" min="0" max="100" value="60" tooltip="false"/></HBox>
+              <Label class="value">纵向单值与反向区间</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-vertical" width="90" height="190" min="0" max="100" value="30" orientation="vertical" marks="0:0;50:50;100:100"/><Slider id="slider-demo-vertical-range" width="100" height="190" min="0" max="100" range="true" value="25,70" orientation="vertical" reverse="true" draggable-track="true"/></HBox>
+            </VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 

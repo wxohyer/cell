@@ -130,7 +130,10 @@ pub use segmented::{
     SegmentedStyle,
 };
 pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
-pub use slider::{Slider, SliderResponse, SliderStyle};
+pub use slider::{
+    Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
+    SliderTooltipVisibility,
+};
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};

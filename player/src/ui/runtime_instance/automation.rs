@@ -436,7 +436,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 }
             }
             RuntimeUiAutomationAction::SetValue(UiValue::Number(value))
-                if value.is_finite() && matches!(node.tag.as_str(), "Slider" | "InputNumber") =>
+                if value.is_finite()
+                    && matches!(node.tag.as_str(), "Slider" | "InputNumber")
+                    && !matches!(self.state.get_value(target.source)?, UiValue::Range { .. }) =>
             {
                 SemanticsAction::SetValue(value.to_string())
             }

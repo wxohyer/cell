@@ -16,6 +16,14 @@ pub(super) fn standard_binding_value_from_action(
             UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
             UiActionValue::Number(value),
         ) => Some(UiValue::Number(*value)),
+        (
+            BindingProperty::Value,
+            UiActionKind::ValueChanged,
+            UiActionValue::Range { start, end },
+        ) => Some(UiValue::Range {
+            start: *start,
+            end: *end,
+        }),
         (BindingProperty::Checked, UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
             Some(UiValue::Bool(*value))
         }
@@ -407,13 +415,29 @@ pub(super) fn apply_slider_binding(
     if property != BindingProperty::Value {
         return false;
     }
-    let Some(value) = value.as_number().map(|value| value as f32) else {
-        return false;
-    };
     let Some(widget) = widget.as_any_mut().downcast_mut::<Slider>() else {
         return false;
     };
-    if (widget.value() - value).abs() <= f32::EPSILON {
+    if let UiValue::Range { start, end } = value {
+        if !start.is_finite() || !end.is_finite() || start > end {
+            return false;
+        }
+        let values = [*start as f32, *end as f32];
+        if widget.range_values().is_none() || !values.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let before = widget.range_values();
+        widget.set_range_values(values);
+        return widget.range_values() != before;
+    }
+    let Some(value) = value
+        .as_number()
+        .map(|value| value as f32)
+        .filter(|v| v.is_finite())
+    else {
+        return false;
+    };
+    if widget.range_values().is_some() || widget.value() == widget.normalize_value(value) {
         return false;
     }
     widget.set_value(value);
@@ -627,7 +651,22 @@ pub(super) fn input_number_binding() -> WidgetBindingAdapter {
 }
 
 pub(super) fn slider_binding() -> WidgetBindingAdapter {
-    WidgetBindingAdapter::new(apply_slider_binding, standard_binding_value_from_action)
+    WidgetBindingAdapter::new(apply_slider_binding, slider_binding_value_from_action)
+}
+
+fn slider_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Value && action.kind == crate::UiActionKind::EditCancelled {
+        return match action.value {
+            crate::UiActionValue::Number(value) => Some(UiValue::Number(value)),
+            crate::UiActionValue::Range { start, end } => Some(UiValue::Range { start, end }),
+            _ => None,
+        };
+    }
+    standard_binding_value_from_action(widget, property, action)
 }
 
 pub(super) fn badge_binding() -> WidgetBindingAdapter {

@@ -40,6 +40,18 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 逻辑像素调整一个完整步长，向上增加、向下减少。`0.15` 起点以 `0.1` 调整后保留其小数偏移，
 不会先吸附成 `0.2`。隐藏按钮示例只允许文本编辑，鼠标拖动文本只改变选区。
 
+## Slider
+
+`Data Entry` 页的“Slider · 数值与区间”集中展示连续单值、step、InputNumber 双向绑定、typed Range
+区间绑定、整段拖动、marks/dots、仅刻度模式、included=false、reverse、disabled、提示控制和
+纵向单值／反向区间。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。圆柄位置不做追赶缓动，
+颜色、尺寸和焦点状态使用主题动画；Tooltip 不参与指针命中或夺取编辑焦点。
+
+示例 ID 统一使用 `slider-demo-*`；`slider-demo-bound` 与 `slider-demo-input` 共享
+`demo.slider-value`，`slider-demo-range` 与文本读数共享 `demo.slider-range`（`UiValue::Range`）。
+区间读数只是展示格式，真实绑定事件保持 typed 数值对。接口、兼容边界与验收项见
+[Slider 合同](../../../eui/docs/slider.md)。本段描述演示入口，不替代 Native/Web 实际验收。
+
 ## Runtime Console
 
 按反引号键 `` ` ``，或点击底部状态栏的 `Console`，会从状态栏上方向上展开 Runtime

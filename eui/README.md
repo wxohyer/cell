@@ -8,6 +8,9 @@
 
 ## 当前能力
 
+Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
+[Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
+
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
 - `MathFormula` 复用共享字体图集显示受限 LaTeX 数学公式，支持分式、根式、上下标和两列推导；

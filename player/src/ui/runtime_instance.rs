@@ -101,9 +101,14 @@ impl Default for RuntimeUiState {
         }
     }
 }
+fn range_scalar(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+
 fn value_bytes(value: &UiValue) -> usize {
     match value {
         UiValue::Text(value) => value.len(),
+        UiValue::Range { .. } => 16,
         _ => 8,
     }
 }
@@ -125,6 +130,13 @@ impl RuntimeUiState {
                 .is_some_and(|value| value_bytes(value) > MAX_RUNTIME_VALUE_BYTES)
         {
             return Err(error("runtime.capacity", "UI value exceeds 1 MiB budget"));
+        }
+        if matches!(node.value, Some(UiValue::Range { start, end }) if !start.is_finite() || !end.is_finite() || start > end)
+        {
+            return Err(error(
+                "runtime.value",
+                "UI range must have finite ordered endpoints",
+            ));
         }
         if matches!(node.value,Some(UiValue::Number(value)) if !value.is_finite()) {
             return Err(error("runtime.value", "UI numeric values must be finite"));
@@ -321,7 +333,14 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::Switch>() {
                         state.value = Some(UiValue::Bool(widget.checked()));
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::Slider>() {
-                        state.value = Some(UiValue::Number(widget.value() as f64));
+                        state.value = Some(if let Some([start, end]) = widget.range_values() {
+                            UiValue::Range {
+                                start: range_scalar(start),
+                                end: range_scalar(end),
+                            }
+                        } else {
+                            UiValue::Number(widget.value() as f64)
+                        });
                         state.enabled = widget.is_enabled();
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::InputNumber>()
                     {
@@ -474,6 +493,41 @@ impl<R: Clone> RuntimeUiInstance<R> {
         }
         Ok(())
     }
+    // Lifecycle-only frames do not publish business events, but a Slider's
+    // cancelled draft must still restore the same checked runtime model state.
+    fn restore_slider_cancellations(&mut self, frame: &eui::UiFrame) -> Result<(), LayoutError> {
+        for action in &frame.actions {
+            if action.kind != UiActionKind::EditCancelled {
+                continue;
+            }
+            let Some(node) = self.node_for(action.source) else {
+                continue;
+            };
+            let mut state = self.state.node(node)?.clone();
+            if state.tag != "Slider" {
+                continue;
+            }
+            let value = match (&state.value, &action.value) {
+                (Some(UiValue::Number(_)), UiActionValue::Number(value)) => UiValue::Number(*value),
+                (Some(UiValue::Range { .. }), UiActionValue::Range { start, end }) => {
+                    UiValue::Range {
+                        start: *start,
+                        end: *end,
+                    }
+                }
+                _ => {
+                    return Err(error(
+                        "runtime.type",
+                        "cancelled Slider value shape does not match its runtime model",
+                    ));
+                }
+            };
+            state.value = Some(value);
+            // commit_state applies the existing finite/order and retained-byte budget checks.
+            self.commit_state(node, state)?;
+        }
+        Ok(())
+    }
     /// Observe actual Host/area activation; never activates a platform window.
     /// Deactivation is a lifecycle transition, not a business submit.
     pub fn set_host_focus(&mut self, focused: bool) -> Result<(), LayoutError> {
@@ -491,6 +545,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 ..Default::default()
             },
         );
+        self.restore_slider_cancellations(&frame)?;
         self.cached_mesh = frame.mesh.clone();
         if frame.mesh_changed {
             self.changed_paint();
@@ -710,11 +765,19 @@ impl<R: Clone> RuntimeUiInstance<R> {
             (&original.value, &value),
             (Some(UiValue::Bool(_)), UiValue::Bool(_))
                 | (Some(UiValue::Number(_)), UiValue::Number(_))
+                | (Some(UiValue::Range { .. }), UiValue::Range { .. })
         ) {
             return Err(error("runtime.type", "UI value type does not match widget"));
         }
         if matches!(value,UiValue::Number(value) if !value.is_finite()) {
             return Err(error("runtime.value", "UI number must be finite"));
+        }
+        if matches!(value, UiValue::Range { start, end } if !start.is_finite() || !end.is_finite() || start > end)
+        {
+            return Err(error(
+                "runtime.value",
+                "UI range must have finite ordered endpoints",
+            ));
         }
         let id = self.built.widgets[&node];
         let normalized = self
@@ -742,6 +805,19 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         None
                     }
                 }
+                UiValue::Range { start, end } => {
+                    let widget = widget.as_any().downcast_ref::<eui::Slider>()?;
+                    let values = [*start as f32, *end as f32];
+                    if widget.range_values().is_none() || !values.iter().all(|v| v.is_finite()) {
+                        return None;
+                    }
+                    let start = widget.normalize_value(values[0]);
+                    let end = widget.normalize_value(values[1]);
+                    Some(UiValue::Range {
+                        start: range_scalar(start.min(end)),
+                        end: range_scalar(start.max(end)),
+                    })
+                }
                 UiValue::Bool(value) => Some(UiValue::Bool(*value)),
                 _ => None,
             })
@@ -763,6 +839,14 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         true
                     } else if let Some(widget) = widget.as_any_mut().downcast_mut::<eui::Switch>() {
                         widget.set_checked(value);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                UiValue::Range { start, end } => {
+                    if let Some(widget) = widget.as_any_mut().downcast_mut::<eui::Slider>() {
+                        widget.set_range_values([start as f32, end as f32]);
                         true
                     } else {
                         false
@@ -1158,6 +1242,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 navigation_consumed: false,
             });
         }
+        if !active {
+            self.restore_slider_cancellations(&frame)?;
+        }
         let mut candidate = self.state.clone();
         let mut events = Vec::new();
         if active {
@@ -1168,6 +1255,15 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 let Some(state) = candidate.nodes.get_mut(&node) else {
                     continue;
                 };
+                if action.kind == UiActionKind::EditCancelled && state.tag == "Slider" {
+                    // Restore the retained model without inventing a runtime business event.
+                    state.value = match action.value {
+                        UiActionValue::Number(value) => Some(UiValue::Number(value)),
+                        UiActionValue::Range { start, end } => Some(UiValue::Range { start, end }),
+                        _ => state.value.clone(),
+                    };
+                    continue;
+                }
                 if action.kind == UiActionKind::ViewChanged && state.tag == "Plot" {
                     if let Some(view) = self
                         .built
@@ -1198,6 +1294,10 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     UiActionValue::Text(value) => Some(UiValue::Text(value.clone())),
                     UiActionValue::Bool(value) => Some(UiValue::Bool(*value)),
                     UiActionValue::Number(value) => Some(UiValue::Number(*value)),
+                    UiActionValue::Range { start, end } => Some(UiValue::Range {
+                        start: *start,
+                        end: *end,
+                    }),
                     _ => None,
                 };
                 if matches!(

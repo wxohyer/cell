@@ -240,7 +240,13 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
         "Slider" => Some(WidgetStyleAdapter::typed_with_setter(
             Slider::style,
             Slider::set_declarative_style,
-            |_, theme| crate::SliderStyle::from_theme(theme),
+            |widget, theme| {
+                let mut base = crate::SliderStyle::from_theme(theme);
+                if widget.orientation() == crate::SliderOrientation::Vertical {
+                    base.preferred_size = Vec2::new(base.preferred_size.y, base.preferred_size.x);
+                }
+                base
+            },
             |style, target| apply_slider_style(&element("Slider"), style, target),
             Slider::declarative_style_owned,
         )),
@@ -1493,8 +1499,22 @@ pub(super) fn apply_slider_style(
     style: &ResolvedStyle,
     target: &mut crate::SliderStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(value) = size(element, style)? {
-        target.preferred_size = value;
+    // Width and height are physical axes. A partial override must retain the
+    // orientation-aware default on the other axis, including after theme changes.
+    if let Some(value) = number(element, style, "width")? {
+        if value < 0.0 {
+            return Err(build_error(element, "Slider width must not be negative"));
+        }
+        target.preferred_size.x = value;
+    }
+    if let Some(value) = number(element, style, "height")? {
+        if value < 0.0 {
+            return Err(build_error(element, "Slider height must not be negative"));
+        }
+        target.preferred_size.y = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
     }
     if let Some(value) = color(element, style, "track-color")?.flatten() {
         target.track_color = value;
@@ -1504,6 +1524,144 @@ pub(super) fn apply_slider_style(
     }
     if let Some(value) = color(element, style, "handle-color")?.flatten() {
         target.handle_color = value;
+    }
+    if let Some(value) = color(element, style, "rail-hover-color")?.flatten() {
+        target.rail_hover_color = value;
+    }
+    if let Some(value) = color(element, style, "fill-hover-color")?.flatten() {
+        target.fill_hover_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-track-color")?.flatten() {
+        target.disabled_track_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-fill-color")?.flatten() {
+        target.disabled_fill_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-handle-border-color")?.flatten() {
+        target.disabled_handle_border_color = value;
+    }
+    if let Some(value) = color(element, style, "handle-active-border-color")?.flatten() {
+        target.handle_active_border_color = value;
+    }
+    if let Some(value) = color(element, style, "handle-hover-color")?.flatten() {
+        target.handle_hover_color = value;
+    }
+    if let Some(value) = color(element, style, "handle-drag-color")?.flatten() {
+        target.handle_drag_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-ring-color")?.flatten() {
+        target.focus_ring_color = value;
+    }
+    if let Some(value) = color(element, style, "tooltip-background")?.flatten() {
+        target.tooltip_background = value;
+    }
+    if let Some(value) = color(element, style, "tooltip-color")?.flatten() {
+        target.tooltip_text_color = value;
+    }
+    if let Some(value) = color(element, style, "mark-color")?.flatten() {
+        target.mark_color = value;
+    }
+    if let Some(value) = color(element, style, "mark-active-color")?.flatten() {
+        target.mark_active_color = value;
+    }
+    if let Some(value) = number(element, style, "track-height")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider track-height must not be negative",
+            ));
+        }
+        target.track_height = value;
+    }
+    if let Some(value) = number(element, style, "handle-border-width")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider handle-border-width must not be negative",
+            ));
+        }
+        target.handle_border_width = value;
+    }
+    if let Some(value) = number(element, style, "handle-hover-scale")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider handle-hover-scale must not be negative",
+            ));
+        }
+        target.handle_hover_scale = value;
+    }
+    if let Some(value) = number(element, style, "handle-hover-border-width")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider handle-hover-border-width must not be negative",
+            ));
+        }
+        target.handle_hover_border_width = value;
+    }
+    if let Some(value) = number(element, style, "handle-hit-size")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider handle-hit-size must not be negative",
+            ));
+        }
+        target.handle_hit_size = value;
+    }
+    if let Some(value) = number(element, style, "focus-ring-width")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider focus-ring-width must not be negative",
+            ));
+        }
+        target.focus_ring_width = value;
+    }
+    if let Some(value) = number(element, style, "focus-ring-gap")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider focus-ring-gap must not be negative",
+            ));
+        }
+        target.focus_ring_gap = value;
+    }
+    if let Some(value) = number(element, style, "tooltip-font-size")? {
+        if value < 0.0 {
+            return Err(build_error(
+                element,
+                "Slider tooltip-font-size must not be negative",
+            ));
+        }
+        target.tooltip_font_size = value;
+    }
+    if let Some(value) = number(element, style, "mark-font-size")? {
+        if value <= 0.0 {
+            return Err(build_error(
+                element,
+                "Slider mark-font-size must be positive",
+            ));
+        }
+        target.mark_font_size = value;
+    }
+    if let Some(value) = number(element, style, "dot-size")? {
+        if value < 0.0 {
+            return Err(build_error(element, "Slider dot-size must not be negative"));
+        }
+        target.dot_size = value;
+    }
+    if let Some(value) = color(element, style, "handle-border-color")? {
+        target.handle_border_color = value;
+    }
+    if let Some(value) = number(element, style, "handle-radius")? {
+        if value <= 0.0 {
+            return Err(build_error(
+                element,
+                "Slider handle-radius must be positive",
+            ));
+        }
+        target.handle_shape = crate::SliderHandleShape::Circle { radius: value };
     }
     Ok(())
 }
@@ -2252,11 +2410,37 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "width",
         ],
         "Slider" => &[
+            "width",
+            "height",
+            "padding",
+            "track-color",
             "fill-color",
             "handle-color",
-            "height",
-            "track-color",
-            "width",
+            "rail-hover-color",
+            "fill-hover-color",
+            "disabled-track-color",
+            "disabled-fill-color",
+            "disabled-handle-border-color",
+            "handle-active-border-color",
+            "handle-hover-color",
+            "handle-drag-color",
+            "focus-ring-color",
+            "tooltip-background",
+            "tooltip-color",
+            "mark-color",
+            "mark-active-color",
+            "track-height",
+            "handle-border-width",
+            "handle-hover-scale",
+            "handle-hover-border-width",
+            "handle-hit-size",
+            "focus-ring-width",
+            "focus-ring-gap",
+            "tooltip-font-size",
+            "mark-font-size",
+            "dot-size",
+            "handle-border-color",
+            "handle-radius",
         ],
         "Switch" => &[
             "border-color",

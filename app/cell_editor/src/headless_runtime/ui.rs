@@ -34,7 +34,7 @@ impl HeadlessRuntime {
             let value=if node.sensitive {Value::Null}else{match node.value {
                 Some(eui::UiValue::Text(value))=>json!({"kind":"text","value":value}),
                 Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),
-                Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),None=>Value::Null}};
+                Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),Some(eui::UiValue::Range{start,end})=>json!({"kind":"range","start":start,"end":end}),None=>Value::Null}};
             let actions=if blocked||!node.visible||!node.enabled {vec![]}else{node.actions.into_iter().map(action_name).collect()};
             Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,
                 "tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible,"enabled":node.enabled,"focused":node.focused,

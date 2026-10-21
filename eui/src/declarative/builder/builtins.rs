@@ -2736,27 +2736,178 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Slider, DeclarativeError> {
+        use crate::{SliderMark, SliderOrientation, SliderTooltipVisibility};
         let min = number(element, style, "min")?.unwrap_or(0.0);
+        // Existing XML without max remains a normalized 0..1 slider.
         let max = number(element, style, "max")?.unwrap_or(1.0);
-        let mut slider = Slider::new(min, max);
-        if let Some(value) = number(element, style, "value")? {
-            slider.set_value(value);
+        if max <= min || !(max - min).is_finite() {
+            return Err(build_error(
+                element,
+                "Slider max must be greater than min with a finite span",
+            ));
         }
-        if let Some(step) = number(element, style, "step")? {
-            slider.set_step(Some(step));
+        let mut slider = Slider::new(min, max);
+        let range = bool_property(element, style, "range")?.unwrap_or(false);
+        slider.set_range(range);
+        let vertical = bool_property(element, style, "vertical")?.unwrap_or(false);
+        let orientation = match property(element, style, "orientation") {
+            None if vertical => SliderOrientation::Vertical,
+            None | Some("horizontal") => SliderOrientation::Horizontal,
+            Some("vertical") => SliderOrientation::Vertical,
+            Some(value) => {
+                return Err(build_error(
+                    element,
+                    format!("Slider orientation must be horizontal or vertical, got '{value}'"),
+                ));
+            }
+        };
+        slider.set_orientation(orientation);
+        slider.set_reverse(bool_property(element, style, "reverse")?.unwrap_or(false));
+        slider.set_included(bool_property(element, style, "included")?.unwrap_or(true));
+        let draggable = bool_property(element, style, "draggable-track")?.unwrap_or(false);
+        if draggable && !range {
+            return Err(build_error(
+                element,
+                "Slider draggable-track requires range=true",
+            ));
+        }
+        slider.set_draggable_track(draggable);
+        slider.set_dots(bool_property(element, style, "dots")?.unwrap_or(false));
+        if let Some(raw) = property(element, style, "marks") {
+            if raw.len() > 32_768
+                || raw
+                    .split(';')
+                    .filter(|mark| !mark.trim().is_empty())
+                    .count()
+                    > 128
+            {
+                return Err(build_error(
+                    element,
+                    "Slider marks exceed 128 entries or 32 KiB",
+                ));
+            }
+            let mut marks = Vec::new();
+            let mut values = Vec::new();
+            for entry in raw.split(';').filter(|mark| !mark.trim().is_empty()) {
+                let (value, label) = entry.split_once(':').ok_or_else(|| {
+                    build_error(
+                        element,
+                        "Slider marks must use value:label entries separated by semicolons",
+                    )
+                })?;
+                let value = value
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|value| value.is_finite() && *value >= min && *value <= max)
+                    .ok_or_else(|| {
+                        build_error(
+                            element,
+                            format!("Slider mark '{value}' must be finite and within min..max"),
+                        )
+                    })?;
+                if values.contains(&value) || label.len() > 256 {
+                    return Err(build_error(
+                        element,
+                        "Slider marks require unique values and labels at most 256 bytes",
+                    ));
+                }
+                values.push(value);
+                marks.push(SliderMark::new(value, label.trim()));
+            }
+            slider.set_marks(marks);
+        }
+        match property(element, style, "step") {
+            Some("null") => slider.set_marks_only(true),
+            Some(_) => {
+                let step = number(element, style, "step")?.unwrap();
+                if step <= 0.0 {
+                    return Err(build_error(
+                        element,
+                        "Slider step must be greater than zero or null",
+                    ));
+                }
+                slider.set_step(Some(step));
+            }
+            None => {}
+        }
+        let range_start = number(element, style, "range-start")?;
+        let range_end = number(element, style, "range-end")?;
+        let value = property(element, style, "value");
+        if range {
+            let values = match (range_start, range_end, value) {
+                (Some(start), Some(end), None) => [start, end],
+                (None, None, Some(value)) => {
+                    let parts: Vec<_> = value.split(',').collect();
+                    if parts.len() != 2 {
+                        return Err(build_error(
+                            element,
+                            "Range Slider value must contain exactly two numbers: start,end",
+                        ));
+                    }
+                    let parse = |raw: &str| {
+                        raw.trim()
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| {
+                                build_error(
+                                    element,
+                                    "Range Slider endpoints must be finite numbers",
+                                )
+                            })
+                    };
+                    [parse(parts[0])?, parse(parts[1])?]
+                }
+                (None, None, None) => [min, max],
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Range Slider accepts either range-start and range-end together, or value=start,end",
+                    ));
+                }
+            };
+            if values[0] > values[1] {
+                return Err(build_error(
+                    element,
+                    "Range Slider start must not exceed end",
+                ));
+            }
+            slider.set_range_values(values);
+        } else {
+            if range_start.is_some() || range_end.is_some() {
+                return Err(build_error(
+                    element,
+                    "range-start/range-end require range=true",
+                ));
+            }
+            if let Some(value) = number(element, style, "value")? {
+                slider.set_value(value);
+            }
+        }
+        let tooltip = match property(element, style, "tooltip").unwrap_or("auto") {
+            "auto" => SliderTooltipVisibility::Auto,
+            "always" | "true" => SliderTooltipVisibility::Always,
+            "false" | "hidden" => SliderTooltipVisibility::Hidden,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Slider tooltip must be auto, always or false, got '{value}'"),
+                ));
+            }
+        };
+        slider.set_tooltip_visibility(tooltip);
+        if let Some(format) = property(element, style, "tooltip-format") {
+            if format.len() > 256 {
+                return Err(build_error(
+                    element,
+                    "Slider tooltip-format exceeds 256 bytes",
+                ));
+            }
+            slider.set_tooltip_format(format.to_owned());
         }
         slider.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "track-color",
-                "fill-color",
-                "handle-color",
-            ],
-        ) {
+        if has_any_property(element, style, styles::supported_fields("Slider")) {
             styles::apply_slider_style(element, style, slider.style_mut())?;
         }
         Ok(slider)

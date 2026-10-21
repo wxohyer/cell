@@ -42,6 +42,11 @@ pub enum UiActionValue {
     None,
     Bool(bool),
     Number(f64),
+    /// Ordered numeric interval, preserving range semantics across bindings.
+    Range {
+        start: f64,
+        end: f64,
+    },
     Index(usize),
     Selection {
         index: usize,

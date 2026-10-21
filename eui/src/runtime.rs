@@ -523,7 +523,20 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 text: text.clone(),
             }));
         }
-        UiInputEventKind::Key { pressed: false, .. } => return None,
+        UiInputEventKind::Key {
+            key,
+            pressed: false,
+            repeat,
+        } => {
+            // Named key releases are required to confirm held keyboard gestures.
+            // Key-down remains the existing UiKey event and is never emitted twice.
+            semantic.push(UiEventKind::KeyState {
+                key: key.clone(),
+                pressed: false,
+                repeat: *repeat,
+                modifiers: event.modifiers,
+            });
+        }
     }
     Some(UiInputTransaction {
         accessibility: None,

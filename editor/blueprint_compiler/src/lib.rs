@@ -16,3 +16,16 @@ pub use program_compiler::{
 
 #[cfg(test)]
 mod tests;
+
+/// Qualify a compiled numerical Function over the caller's exact shared execution index.
+/// Author UI, publication and runtime all delegate eligibility to the same Core validator.
+pub fn compile_numeric_function_plan(
+    prepared: std::sync::Arc<blueprint::PreparedProgram>,
+    selector: blueprint::NumericFunctionSelector,
+) -> Result<blueprint::CheckedNumericFunction, ProgramCompileError> {
+    blueprint::checked_numeric_function(prepared, selector).map_err(|error| ProgramCompileError {
+        graph: error.source.as_ref().map(|source| source.graph),
+        node: error.source.as_ref().and_then(|source| source.node),
+        message: error.message,
+    })
+}

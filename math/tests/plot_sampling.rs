@@ -214,3 +214,141 @@ fn opposite_finite_extrema_clip_across_normal_and_tiny_viewports() {
         assert_eq!(clipped, [PlotPoint::new(0., 0.), PlotPoint::new(1., 1.)]);
     }
 }
+
+fn sampled_in_waves(config: SamplingConfig, f: impl Fn(f64) -> Sample) -> SampledCurve {
+    let limit = config.max_evaluations;
+    let mut job = FunctionSampler::new(config).unwrap();
+    loop {
+        let xs = job.next_batch(64);
+        if xs.is_empty() {
+            break;
+        }
+        assert_eq!(job.next_batch(64), xs);
+        assert!(xs.len() <= 64);
+        assert!(xs.len() <= limit - job.evaluations());
+        for x in xs {
+            job.submit(f(x)).unwrap();
+        }
+    }
+    job.finish().unwrap()
+}
+#[test]
+fn batched_sampling_prepares_real_smooth_curves_and_keeps_unsampled_poles_separate() {
+    for f in [f64::sin as fn(f64) -> f64, f64::exp] {
+        let curve = sampled_in_waves(
+            SamplingConfig {
+                x: [-2., 2.],
+                ..Default::default()
+            },
+            |x| Sample::from_finite(f(x)),
+        );
+        assert!(!curve.segments.is_empty());
+        assert!(!curve.limited);
+        assert_eq!(curve.segments.first().unwrap().first().unwrap().x, -2.);
+        assert_eq!(curve.segments.last().unwrap().last().unwrap().x, 2.);
+        assert!(
+            curve
+                .segments
+                .iter()
+                .flatten()
+                .all(|p| (p.y - f(p.x)).abs() < 1e-12)
+        );
+    }
+    let pole = 0.013;
+    let curve = sampled_in_waves(
+        SamplingConfig {
+            x: [-1., 1.],
+            y: [-5., 5.],
+            ..Default::default()
+        },
+        |x| Sample::from_finite(1. / (x - pole)),
+    );
+    assert!(curve.segments.iter().flatten().any(|p| p.x < pole));
+    assert!(curve.segments.iter().flatten().any(|p| p.x > pole));
+    assert!(
+        curve
+            .segments
+            .iter()
+            .all(|s| s.windows(2).all(|p| !(p[0].x < pole && p[1].x > pole)))
+    );
+    let step = sampled_in_waves(
+        SamplingConfig {
+            x: [-1., 1.],
+            ..Default::default()
+        },
+        |x| Sample::valid(if x < 0.013 { 0. } else { 1. }),
+    );
+    assert!(
+        step.segments
+            .iter()
+            .all(|s| s.windows(2).all(|p| p[0].y == p[1].y))
+    );
+}
+#[test]
+fn unsubmitted_waves_are_idempotent_zero_requests_do_not_consume_and_next_x_stays_compatible() {
+    let mut job = FunctionSampler::new(Default::default()).unwrap();
+    assert!(job.next_batch(0).is_empty());
+    assert_eq!(job.evaluations(), 0);
+    let wave = job.next_batch(8);
+    assert_eq!(wave.len(), 8);
+    assert_eq!(job.next_batch(8), wave);
+    assert_eq!(job.next_x(), Some(wave[0]));
+    assert!(job.next_batch(0).is_empty());
+    assert_eq!(job.next_batch(8), wave);
+    for x in &wave[..4] {
+        job.submit(Sample::valid(x.sin())).unwrap();
+    }
+    assert_eq!(job.next_batch(8), wave[4..]);
+    assert_eq!(job.evaluations(), 4);
+    for x in &wave[4..] {
+        job.submit(Sample::valid(x.sin())).unwrap();
+    }
+    loop {
+        let xs = job.next_batch(64);
+        if xs.is_empty() {
+            break;
+        }
+        for x in xs {
+            job.submit(Sample::valid(x.sin())).unwrap();
+        }
+    }
+    assert!(!job.finish().unwrap().segments.is_empty());
+}
+#[test]
+fn waves_obey_256_and_remaining_evaluation_budget_without_forging_completion() {
+    let mut job = FunctionSampler::new(SamplingConfig {
+        x: [-100., 100.],
+        y: [-1., 1.],
+        pixels: [100000., 4096.],
+        max_evaluations: 1024,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut saw_full_wave = false;
+    loop {
+        let before = job.evaluations();
+        let xs = job.next_batch(usize::MAX);
+        if xs.is_empty() {
+            break;
+        }
+        assert!(xs.len() <= 256);
+        assert!(xs.len() <= 1024 - before);
+        saw_full_wave |= xs.len() == 256;
+        for x in xs {
+            job.submit(Sample::valid(x * x)).unwrap();
+        }
+    }
+    let curve = job.finish().unwrap();
+    assert!(saw_full_wave);
+    assert_eq!(curve.evaluations, 1024);
+    assert!(curve.limited);
+    let tiny = sampled_in_waves(
+        SamplingConfig {
+            max_evaluations: 16,
+            ..Default::default()
+        },
+        |x| Sample::valid((x * 10000.).sin()),
+    );
+    assert!(tiny.limited);
+    assert_eq!(tiny.evaluations, 16);
+}

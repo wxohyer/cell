@@ -55,6 +55,9 @@ P3 的接口协作与逐文件迁移边界见 [Host 运行上下文迁移](docs/
 
 ## 共享函数运行准备
 
+内置`org.cell.math`提供严格标量数学和显式有效性的try系列，Native/Web共用正式SDK
+catalog、版本与LibraryCall派发，约定见[数值函数合同](../blueprint/docs/numeric-functions.md)。
+
 可选 `functions` 提供唯一的真实内置函数注册、精确外部模块容器、同步证书/代码准备、
 可撤销本地执行 grant、任务诊断和同一 advance 的工作预算。编辑器经兼容重导出使用它们，
 授权表与项目函数包发现/读取仍属于制作端。执行 grant 不序列化，撤销影响全部克隆；

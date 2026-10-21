@@ -1,5 +1,5 @@
 //! Bounded adaptive scalar-function sampling. No UI, executor or function ownership.
-use std::fmt;
+use std::{collections::VecDeque, fmt};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlotPoint {
@@ -98,7 +98,7 @@ pub struct FunctionSampler {
     cells: usize,
     seeds: Vec<Sample>,
     pending: Vec<Interval>,
-    request: Option<(f64, Request)>,
+    requests: VecDeque<(f64, Request)>,
     edges: Vec<[PlotPoint; 2]>,
     evaluations: usize,
     gaps: usize,
@@ -129,7 +129,7 @@ impl FunctionSampler {
             cells,
             seeds: Vec::with_capacity(cells + 1),
             pending: Vec::new(),
-            request: None,
+            requests: VecDeque::new(),
             edges: Vec::new(),
             evaluations: 0,
             gaps: 0,
@@ -144,41 +144,62 @@ impl FunctionSampler {
         self.finished
     }
     pub fn next_x(&mut self) -> Option<f64> {
-        if let Some((x, _)) = self.request {
-            return Some(x);
+        self.prepare_requests(1);
+        self.requests.front().map(|(x, _)| *x)
+    }
+    /// Request a bounded wave of independent samples, in submission order.
+    /// Unsubmitted requests are returned again; consumers must submit each result
+    /// once, in order. A wave contains at most 256 samples and never exceeds the
+    /// remaining evaluation budget.
+    pub fn next_batch(&mut self, max_samples: usize) -> Vec<f64> {
+        if max_samples == 0 {
+            return Vec::new();
         }
-        if self.finished {
-            return None;
+        self.prepare_requests(max_samples.min(256));
+        self.requests
+            .iter()
+            .take(max_samples)
+            .map(|r| r.0)
+            .collect()
+    }
+    fn prepare_requests(&mut self, limit: usize) {
+        if !self.requests.is_empty() || self.finished {
+            return;
+        }
+        if self.seeds.len() > self.cells && self.pending.is_empty() {
+            self.finished = true;
+            return;
         }
         if self.evaluations >= self.config.max_evaluations {
             self.limited = true;
             self.finished = true;
             self.pending.clear();
-            return None;
+            return;
         }
-        let req = if self.seeds.len() <= self.cells {
-            let i = self.seeds.len();
-            let t = i as f64 / self.cells as f64;
-            (
-                self.config.x[0] * (1. - t) + self.config.x[1] * t,
-                Request::Seed(i),
-            )
-        } else if let Some(i) = self.pending.pop() {
-            (i.a * 0.5 + i.b * 0.5, Request::Mid(i))
+        let limit = limit.min(self.config.max_evaluations - self.evaluations);
+        if self.seeds.len() <= self.cells {
+            for i in self.seeds.len()..=(self.seeds.len() + limit - 1).min(self.cells) {
+                let t = i as f64 / self.cells as f64;
+                self.requests.push_back((
+                    self.config.x[0] * (1. - t) + self.config.x[1] * t,
+                    Request::Seed(i),
+                ));
+            }
         } else {
-            self.finished = true;
-            return None;
-        };
-        self.request = Some(req);
-        Some(req.0)
+            for _ in 0..limit {
+                let Some(i) = self.pending.pop() else { break };
+                self.requests
+                    .push_back((i.a * 0.5 + i.b * 0.5, Request::Mid(i)));
+            }
+        }
     }
     pub fn submit(&mut self, sample: Sample) -> Result<(), SamplingError> {
         if matches!(sample,Sample::Valid(y) if !y.is_finite()) {
             return Err(SamplingError("valid sample must be finite"));
         }
         let (x, request) = self
-            .request
-            .take()
+            .requests
+            .pop_front()
             .ok_or(SamplingError("no pending sample request"))?;
         self.evaluations += 1;
         if matches!(sample, Sample::Gap(_)) {

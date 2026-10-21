@@ -71,6 +71,7 @@ impl RunSession {
         self.scheduler
             .tasks
             .len()
+            .saturating_add(self.numeric_batches.jobs.len())
             .saturating_add(self.service_count())
             .saturating_add(
                 self.public

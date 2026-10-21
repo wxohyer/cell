@@ -99,3 +99,8 @@ mod typed_parameter_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod library_object_context_tests;
+
+mod numeric_batch;
+pub use numeric_batch::{
+    NumericBatchHandle, NumericFunctionHandle, NumericBatchLimits, NumericBatchResult, NumericSample,
+};

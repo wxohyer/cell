@@ -45,3 +45,8 @@ mod type_source_tests;
 
 #[cfg(test)]
 mod library_compound_tests;
+
+pub mod numeric_function;
+pub use numeric_function::{
+    CheckedNumericFunction, NumericFunctionError, NumericFunctionSelector, checked_numeric_function,
+};

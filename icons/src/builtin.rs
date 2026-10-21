@@ -60,10 +60,12 @@ pub mod editor {
     pub const NAMED_REROUTE: IconRef = IconRef::from_static("cell/editor/named-reroute");
     pub const NODE: IconRef = IconRef::from_static("cell/editor/node");
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
+    pub const OUTPUT: IconRef = IconRef::from_static("cell/editor/output");
     pub const PAN: IconRef = IconRef::from_static("cell/editor/pan");
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
     pub const PREVIEW: IconRef = IconRef::from_static("cell/editor/preview");
+    pub const PROJECT_BROWSER: IconRef = IconRef::from_static("cell/editor/project-browser");
     pub const PROJECT_ENTRY: IconRef = IconRef::from_static("cell/editor/project-entry");
     pub const PROJECT_INFO: IconRef = IconRef::from_static("cell/editor/project-info");
     pub const PROPERTIES: IconRef = IconRef::from_static("cell/editor/properties");
@@ -152,9 +154,11 @@ pub mod resources {
 }
 pub mod status {
     use super::IconRef;
+    pub const ABOUT: IconRef = IconRef::from_static("cell/status/about");
     pub const BREAKPOINT: IconRef = IconRef::from_static("cell/status/breakpoint");
     pub const BUG: IconRef = IconRef::from_static("cell/status/bug");
     pub const CHECK: IconRef = IconRef::from_static("cell/status/check");
+    pub const DOCUMENTATION: IconRef = IconRef::from_static("cell/status/documentation");
     pub const ERROR: IconRef = IconRef::from_static("cell/status/error");
     pub const INFO: IconRef = IconRef::from_static("cell/status/info");
     pub const SUCCESS: IconRef = IconRef::from_static("cell/status/success");
@@ -395,6 +399,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: a79458e6d4715ffe8ecddef9d140a67c9b3a72cf304c11622126c7fe2b67e42a
             "assets/editor/node.svg" => include_bytes!("../packs/cell/assets/editor/node.svg"),
+            // sha256: 31677be4770149c0e62838dc034e88af179641f94c92ee435cd6430a025d719e
+            "assets/editor/output.svg" => include_bytes!("../packs/cell/assets/editor/output.svg"),
             // sha256: df006d08a11fb7fcb767bebb044c460dce158b3020ed7ad869c52e042551505c
             "assets/editor/pan.svg" => include_bytes!("../packs/cell/assets/editor/pan.svg"),
             // sha256: 92d46ea93640f9b805e957c60b3364df6d7deb5d13383482f96e91e7d9d5acf1
@@ -408,6 +414,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 4508422fd652016445f7d7a9c8f3221a7c3ce0f09b6415e76cf9f56d34449ccf
             "assets/editor/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/preview.svg")
+            }
+            // sha256: 104e9768f099627ba464d328cc3f3ebecb6b2cb1abb73bc8434957be889f46b4
+            "assets/editor/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/project-browser.svg")
             }
             // sha256: 5327268e798021b7974c53a7341f63b1c4b2c764e7e087a2d85d657bf7c120cc
             "assets/editor/project-entry.svg" => {
@@ -577,6 +587,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/preview.svg")
             }
+            // sha256: e8751411c6deb2d3f79098497826a66d28b3ce51192730213e6a4637b6f89e89
+            "assets/editor/variants/16/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/project-browser.svg")
+            }
             // sha256: f4fd6bdc8dfe58b3307eac44bfe31c583422b3550094a326d339bc16c3fb2d7a
             "assets/editor/variants/16/project-entry.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/project-entry.svg")
@@ -704,6 +718,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 41d5a446e4f3f2a60b979b14d893a1ab78f6ea34c5c2c59ecd1c850d47946f72
             "assets/editor/variants/20/wireframe.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/wireframe.svg")
+            }
+            // sha256: bec0b27cba04fd374584f8758303e070ef27b5538cb353ef0a7e947623b88498
+            "assets/editor/variants/24/project-browser.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/24/project-browser.svg")
             }
             // sha256: 8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726
             "assets/editor/wireframe.svg" => {
@@ -1227,6 +1245,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/20/texture.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/texture.svg")
             }
+            // sha256: e1c0b17c81bd1218f3d565ede0bf39fdb55aa4e5fdad3d9cabf7eaea4764ee5b
+            "assets/status/about.svg" => include_bytes!("../packs/cell/assets/status/about.svg"),
             // sha256: 321ae0ff8d453f4d006a83d52ae39c91667e26e06f469cdea3450dec973726d2
             "assets/status/breakpoint.svg" => {
                 include_bytes!("../packs/cell/assets/status/breakpoint.svg")
@@ -1235,6 +1255,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/status/bug.svg" => include_bytes!("../packs/cell/assets/status/bug.svg"),
             // sha256: 7ed3c34600b1316b41840266faefb74f6d4c4bf93a72b765323d1f6b2642d371
             "assets/status/check.svg" => include_bytes!("../packs/cell/assets/status/check.svg"),
+            // sha256: faf58f147d5dba36d2ee57c9a16018807d5bac39aec18a9be0a70dce650fabe1
+            "assets/status/documentation.svg" => {
+                include_bytes!("../packs/cell/assets/status/documentation.svg")
+            }
             // sha256: c9ac005ea266b65c732bc4ee96bcf29a5769e5a17cdfd12b090bffef917d6300
             "assets/status/error.svg" => include_bytes!("../packs/cell/assets/status/error.svg"),
             // sha256: f3bd292a6cdaabfa329b5fe96546e63df78c5b30d13aeed5f5eab2846b21f91a

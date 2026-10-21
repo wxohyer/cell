@@ -10,7 +10,7 @@ pub(super) enum ImportStatus {
     CleanupQueued,
     Cleaning,
     CleanupFailed,
-    Applying(String),
+    Applying,
     Unknown,
 }
 #[derive(Clone, Debug)]
@@ -359,7 +359,7 @@ impl Automation {
     pub(super) fn mark_import_apply(&mut self, handle: &str, operation: &str) {
         if let Some(lease) = self.imports.get_mut(handle) {
             lease.apply_operation = Some(operation.into());
-            lease.status = ImportStatus::Applying(operation.into());
+            lease.status = ImportStatus::Applying;
         }
     }
     pub(super) fn finish_import_apply(&mut self, operation: &str, result: &Reply) {

@@ -620,8 +620,8 @@ impl NativeTask {
                         }
                 )
             )
-        }) && !(if (self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
-            || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"])
+        }) && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+            || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"]
         {
             self.context.0.borrow().public_read_issued
         } else {

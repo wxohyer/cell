@@ -20,4 +20,6 @@ watch = [
     "../../blueprint", "../../blueprint_definition", "../../blueprint_function",
     "../../blueprint_function_macros", "../../blueprint_function_wasm", "../../runtime", "../../console", "../../perf",
 ]
-ignore = ["dist"]
+# Trunk excludes its effective build.dist automatically. Do not also name a
+# relative dist directory: --dist may point outside the checkout, and Trunk
+# canonicalizes explicit ignore paths even when that local directory is absent.

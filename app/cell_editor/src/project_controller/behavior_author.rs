@@ -1,5 +1,7 @@
 //! Current project registration; creation already published the complete baseline.
+#[cfg(test)]
 use super::*;
+#[cfg(test)]
 pub(super) async fn initialize_new_editor_project(
     session: &dyn ProjectSessionPort,
 ) -> Result<(), String> {

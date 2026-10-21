@@ -201,6 +201,7 @@ impl CellEditorCommand {
             Self::NewProject => Some("CmdOrCtrl+Shift+N"),
             Self::OpenProject => Some("CmdOrCtrl+O"),
             Self::SaveProject => Some("CmdOrCtrl+S"),
+            Self::RunProject => Some("CmdOrCtrl+R"),
             Self::NewBlueprint => Some("CmdOrCtrl+Alt+B"),
             Self::NewUi => Some("CmdOrCtrl+Alt+U"),
             Self::NewScene => Some("CmdOrCtrl+Alt+S"),
@@ -215,7 +216,6 @@ impl CellEditorCommand {
             | Self::PreviewCurrentResource
             | Self::TestCurrentUi
             | Self::TryCurrentGraph
-            | Self::RunProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -260,6 +260,11 @@ impl CellEditorCommand {
             Self::NewProject => Some("Ctrl+Shift+N"),
             Self::OpenProject => Some("Ctrl+O"),
             Self::SaveProject => Some("Ctrl+S"),
+            Self::RunProject => Some(if cfg!(target_os = "macos") {
+                "Cmd+R"
+            } else {
+                "Ctrl+R"
+            }),
             Self::NewBlueprint => Some("Ctrl+Alt+B"),
             Self::NewUi => Some("Ctrl+Alt+U"),
             Self::NewScene => Some("Ctrl+Alt+S"),
@@ -276,7 +281,6 @@ impl CellEditorCommand {
             | Self::PreviewCurrentResource
             | Self::TestCurrentUi
             | Self::TryCurrentGraph
-            | Self::RunProject
             | Self::PauseProject
             | Self::ResumeProject
             | Self::StopProject
@@ -358,8 +362,8 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
 ];
 
 pub const RUN_COMMANDS: &[CellEditorCommand] = &[
-    CellEditorCommand::ManageFunctionLibraries,
     CellEditorCommand::RunProject,
+    CellEditorCommand::ManageFunctionLibraries,
     CellEditorCommand::PreviewCurrentResource,
     CellEditorCommand::TestCurrentUi,
     CellEditorCommand::PauseProject,
@@ -488,6 +492,7 @@ impl CellEditorCommandRegistry {
     pub fn triggered_command(&self, input: &InputFrame) -> Option<CellEditorCommand> {
         for command in [
             CellEditorCommand::BlueprintMaximize,
+            CellEditorCommand::RunProject,
             CellEditorCommand::NewProject,
             CellEditorCommand::OpenProject,
             CellEditorCommand::NewBlueprint,
@@ -860,6 +865,68 @@ mod tests {
                 registry.execute(command, context, &mut project),
                 CellEditorCommandExecution::OpenHierarchy(kind)
             );
+        }
+    }
+
+    #[test]
+    fn run_project_is_first_and_exposes_platform_shortcuts() {
+        let registry = CellEditorCommandRegistry::new();
+        assert_eq!(RUN_COMMANDS.first(), Some(&CellEditorCommand::RunProject));
+        let group = registry
+            .groups()
+            .iter()
+            .find(|group| group.commands.contains(&CellEditorCommand::RunProject))
+            .unwrap();
+        assert_eq!(group.commands.first(), Some(&CellEditorCommand::RunProject));
+        assert_eq!(
+            CellEditorCommand::RunProject.accelerator(),
+            Some("CmdOrCtrl+R")
+        );
+        assert_eq!(
+            CellEditorCommand::RunProject.title_shortcut(),
+            Some(if cfg!(target_os = "macos") {
+                "Cmd+R"
+            } else {
+                "Ctrl+R"
+            })
+        );
+        for other in [
+            CellEditorCommand::TestCurrentUi,
+            CellEditorCommand::TryCurrentGraph,
+            CellEditorCommand::PauseProject,
+            CellEditorCommand::ResumeProject,
+            CellEditorCommand::StopProject,
+        ] {
+            assert_eq!(other.accelerator(), None);
+            assert_eq!(other.title_shortcut(), None);
+        }
+    }
+
+    #[test]
+    fn run_project_shortcut_routes_real_input_and_ignores_unmodified_r() {
+        let registry = CellEditorCommandRegistry::new();
+        for modifier in [KeyCode::SuperLeft, KeyCode::ControlLeft] {
+            let mut input = InputManager::new();
+            input.apply_config(registry.input_config()).unwrap();
+            input.handle_input_event(InputEvent::keyboard(KeyCode::KeyR, ElementState::Pressed));
+            assert_eq!(
+                registry.triggered_command(&input.next_frame()),
+                None,
+                "bare R must remain available to the active editor"
+            );
+            input.handle_input_event(InputEvent::keyboard(KeyCode::KeyR, ElementState::Released));
+            input.next_frame();
+            input.handle_input_event(InputEvent::keyboard(modifier, ElementState::Pressed));
+            input.handle_input_event(InputEvent::keyboard(KeyCode::KeyR, ElementState::Pressed));
+            let frame = input.next_frame();
+            assert!(frame.triggered("run.project"));
+            assert_eq!(
+                registry.triggered_command(&frame),
+                Some(CellEditorCommand::RunProject)
+            );
+            input.handle_input_event(InputEvent::keyboard(KeyCode::KeyR, ElementState::Released));
+            input.handle_input_event(InputEvent::keyboard(modifier, ElementState::Released));
+            assert_eq!(registry.triggered_command(&input.next_frame()), None);
         }
     }
 

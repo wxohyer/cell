@@ -5011,6 +5011,112 @@
         24.0
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "status/about",
+      "category": "status",
+      "tags": [
+        "help",
+        "about"
+      ],
+      "description": "About Cell Editor, user supplied helper.svg",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/about.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "license": "User-provided"
+    },
+    {
+      "name": "status/documentation",
+      "category": "status",
+      "tags": [
+        "help",
+        "documentation"
+      ],
+      "description": "Cell documentation, user supplied documentation.svg",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/documentation.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "license": "User-provided"
+    },
+    {
+      "name": "editor/output",
+      "category": "editor",
+      "tags": [
+        "output",
+        "console",
+        "log"
+      ],
+      "description": "Output panel, user supplied changelog.svg",
+      "license": "User-provided",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/output.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ]
+    },
+    {
+      "name": "editor/project-browser",
+      "category": "editor",
+      "tags": [
+        "project",
+        "browser",
+        "blueprint"
+      ],
+      "description": "Project Browser: folder containing Blueprint nodes, approved Figma design",
+      "license": "Cell-owned",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/project-browser.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/project-browser.svg"
+          }
+        },
+        {
+          "logical_size": 24,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/24/project-browser.svg"
+          }
+        }
+      ]
     }
   ],
   "aliases": {

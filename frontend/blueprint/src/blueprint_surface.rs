@@ -90,6 +90,7 @@ struct State {
     inspector_metadata_epoch: u64,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
+    cleared_edits_generation: u64,
     pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
     read_only: bool,
     busy: bool,
@@ -446,6 +447,9 @@ impl State {
     }
 
     fn clear_queued_edits(&mut self) {
+        if !self.edits.is_empty() {
+            self.cleared_edits_generation = self.cleared_edits_generation.wrapping_add(1);
+        }
         self.edits.clear();
         if self.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
             self.pending_wire = None;

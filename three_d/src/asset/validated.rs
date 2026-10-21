@@ -10,6 +10,38 @@ pub struct ValidatedAssetDocument<'a> {
     model_uses: Option<super::model::ModelBlobUses<'a>>,
 }
 
+/// Complete metadata proof retained with its exact immutable allocation across loader batches.
+/// It proves neither payload bytes nor Project permission. Replacing/mutating another Arc does
+/// not change this owner; every role still receives typed validation through a scoped borrow.
+pub struct OwnedValidatedAssetDocument {
+    document: std::sync::Arc<AssetDocument>,
+    model_uses: Option<super::model::ModelBlobUseIndex>,
+}
+impl OwnedValidatedAssetDocument {
+    pub fn new(document: std::sync::Arc<AssetDocument>) -> AssetResult<Self> {
+        document.validate()?;
+        let model_uses = match &document.data {
+            AssetData::Model(model) => Some(super::model::ModelBlobUseIndex::new(model)),
+            _ => None,
+        };
+        Ok(Self {
+            document,
+            model_uses,
+        })
+    }
+    pub fn scoped(&self) -> ValidatedAssetDocument<'_> {
+        ValidatedAssetDocument {
+            document: &self.document,
+            model_uses: match (&self.document.data, &self.model_uses) {
+                (AssetData::Model(model), Some(index)) => {
+                    Some(super::model::ModelBlobUses::with_index(model, index))
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
 impl AssetDocument {
     pub fn validated(&self) -> AssetResult<ValidatedAssetDocument<'_>> {
         self.validate()?;
@@ -222,6 +254,34 @@ mod blob_proof_tests {
             .unwrap()
             .validate_proven_blob("geometry", &proof)
             .unwrap();
+        let mut allocation = Arc::new(document.clone());
+        let original = Arc::downgrade(&allocation);
+        let retained = OwnedValidatedAssetDocument::new(allocation.clone()).unwrap();
+        let AssetData::Model(replacement) = &mut Arc::make_mut(&mut allocation).data else {
+            unreachable!()
+        };
+        replacement.meshes[0].primitives[0].bounds = Bounds {
+            min: [1.; 3],
+            max: [2.; 3],
+        };
+        retained
+            .scoped()
+            .validate_proven_blob("geometry", &proof)
+            .unwrap();
+        assert!(
+            OwnedValidatedAssetDocument::new(allocation.clone())
+                .unwrap()
+                .scoped()
+                .validate_proven_blob("geometry", &proof)
+                .is_err(),
+            "a new allocation cannot inherit an old owner's typed bounds proof"
+        );
+        assert!(original.upgrade().is_some());
+        drop(retained);
+        assert!(
+            original.upgrade().is_none(),
+            "the proof owns only its exact document allocation"
+        );
         let mut other = document.clone();
         let AssetData::Model(model) = &mut other.data else {
             unreachable!()

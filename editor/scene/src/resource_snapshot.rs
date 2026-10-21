@@ -76,6 +76,8 @@ pub struct SceneSnapshotStats {
     pub unique_resource_bytes: u64,
     /// Re-authorization reads between progressive batches, separate from the descriptor graph.
     pub authorization_bytes_read: u64,
+    /// Accepted exact-resource checkpoints, including immutable-source checks that reread zero bytes.
+    pub resource_checkpoints: u64,
     /// Payload identity scans performed by this loader (descriptor hashes and decoder work excluded).
     pub payload_content_hashes: u64,
     pub payload_content_hash_bytes: u64,
@@ -1052,6 +1054,61 @@ impl<'a> Loader<'a> {
         self.check()?;
         Ok(result)
     }
+    /// Every header is authorized anew and bound to the frozen catalog, including cache hits.
+    pub(crate) async fn reauthorize_resource_from_catalog(
+        &mut self,
+        version: ResourceVersion,
+        catalog: &SceneProjectionCatalog,
+    ) -> Result<(), Error> {
+        let provenance = catalog
+            .provenance
+            .get(&version)
+            .ok_or_else(|| invalid("resource has no projection source provenance"))?;
+        let record = catalog
+            .revisions
+            .get(&version.revision)
+            .filter(|record| record.id == version.revision && record.asset_id == version.asset)
+            .ok_or_else(|| invalid("resource revision owner mismatch"))?;
+        let mut contents = record.blobs.iter().filter(|blob| blob.role == "content");
+        let content = contents
+            .next()
+            .ok_or_else(|| invalid("resource has no content role"))?;
+        if contents.next().is_some() || content.blob != provenance.content_hash() {
+            return Err(invalid("resource checkpoint provenance/manifest mismatch"));
+        }
+        if content.len > MAX_DESCRIPTOR_BYTES as u64 {
+            return Err(error(
+                Code::BudgetExceeded,
+                "resource checkpoint descriptor",
+            ));
+        }
+        let bytes = self
+            .port
+            .reauthorize_resource(
+                self.project,
+                version,
+                content.blob,
+                content.len,
+                self.revision,
+                self.bounded(content.len)?,
+            )
+            .await?;
+        if bytes > content.len {
+            return Err(invalid("resource checkpoint accounting exceeds descriptor"));
+        }
+        self.stats.authorization_bytes_read = self
+            .stats
+            .authorization_bytes_read
+            .checked_add(bytes)
+            .ok_or_else(|| error(Code::BudgetExceeded, "authorization read counter"))?;
+        self.stats.resource_checkpoints = self
+            .stats
+            .resource_checkpoints
+            .checked_add(1)
+            .ok_or_else(|| error(Code::BudgetExceeded, "resource checkpoint counter"))?;
+        self.check()
+    }
+
     /// Every header is authorized anew and bound to the frozen catalog, including cache hits.
     pub(crate) async fn header_from_catalog(
         &mut self,

@@ -58,6 +58,7 @@ impl CellEditor {
                     workbench.set_exclusive_auxiliary_region(Some(region));
                 }
             });
+            self.sync_run_output();
         }
     }
     pub(super) fn toggle_output_console(&mut self) {

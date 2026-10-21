@@ -559,6 +559,21 @@ pub trait ProjectSessionQueryPort {
     fn current_explorer_snapshot(&self)
     -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
 
+    /// Current in-session published revision without materializing an Explorer tree.
+    /// This is a read cursor, not authorization or proof of external Head freshness.
+    /// Providers may retain the existing Explorer fallback until they expose a narrow query.
+    fn current_project_revision(&self) -> Result<crate::ProjectRevision, ProjectSessionPortError> {
+        let snapshot = self.current_explorer_snapshot()?;
+        if snapshot.project_id != self.manifest().project_id {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "current project revision",
+                "project snapshot no longer belongs to the bound session",
+            ));
+        }
+        Ok(crate::ProjectRevision::new(snapshot.generation))
+    }
+
     fn current_browser_snapshot(
         &self,
         location: Option<&ProjectEntryRef>,

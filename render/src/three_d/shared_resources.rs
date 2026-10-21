@@ -282,6 +282,10 @@ pub struct StaticPreparationStats {
     /// Descriptor/mip identity hash operations, not a hardware texel fetch counter.
     pub texture_fingerprints: u64,
     pub material_signature_bytes: u64,
+    pub material_metadata_validations: u64,
+    pub material_owner_hits: u64,
+    pub texture_owner_hits: u64,
+    pub material_signature_hits: u64,
 }
 /// Count actual full-path draws once at scope exit, including failed preparation, without
 /// adding a preparation-cache lock to every draw.
@@ -299,13 +303,83 @@ impl Drop for FullDrawCounter<'_> {
 #[derive(Default)]
 pub(super) struct PreparationCache {
     models: BTreeMap<ResourceVersion, ModelIdentity>,
-    stats: StaticPreparationStats,
+    pub(super) materials: BTreeMap<ResourceVersion, MaterialIdentity>,
+    textures: BTreeMap<ResourceVersion, TextureIdentity>,
+    pub(super) stats: StaticPreparationStats,
 }
 struct ModelIdentity {
     owner: super::SourceModelOwner,
     keys: BTreeMap<LocalId, PhysicalKey>,
 }
+pub(super) struct MaterialIdentity {
+    pub owner: super::SourceMaterialOwner,
+    pub demand: cell_3d::display::ResourceDemand,
+    pub versions: [Option<ResourceVersion>; 7],
+    pub cpu: super::scene::CpuMaterial,
+    pub physical: Option<([PhysicalKey; 7], [PhysicalKey; 7], PhysicalKey)>,
+}
+struct TextureIdentity {
+    owner: super::SourceTextureOwner,
+    physical: PhysicalKey,
+}
 impl super::StaticSceneRenderer {
+    pub(super) fn retain_preparation_materials(
+        &self,
+        versions: &std::collections::BTreeSet<ResourceVersion>,
+    ) {
+        self.preparation_cache
+            .lock()
+            .unwrap()
+            .materials
+            .retain(|v, _| versions.contains(v));
+    }
+    pub(super) fn retain_preparation_textures(
+        &self,
+        versions: &std::collections::BTreeSet<ResourceVersion>,
+    ) {
+        self.preparation_cache
+            .lock()
+            .unwrap()
+            .textures
+            .retain(|v, _| versions.contains(v));
+    }
+    pub(super) fn prepare_texture_identity(
+        &self,
+        version: ResourceVersion,
+        document: &TextureAsset,
+        source: &dyn super::SceneRenderSource,
+    ) -> Result<PhysicalKey, StaticRenderError> {
+        let mut cache = self.preparation_cache.lock().unwrap();
+        if let Some(entry) = cache
+            .textures
+            .get(&version)
+            .filter(|e| e.owner.matches(version, document))
+        {
+            let physical = entry.physical;
+            cache.stats.texture_owner_hits += 1;
+            return Ok(physical);
+        }
+        drop(cache);
+        let owner = source.texture_owner(version);
+        if owner
+            .as_ref()
+            .is_some_and(|owner| !owner.matches(version, document))
+        {
+            return Err(StaticRenderError::Missing("texture owner identity"));
+        }
+        self.preparation_work(|s| s.texture_descriptors_validated += 1);
+        document.validate()?;
+        self.preparation_work(|s| s.texture_fingerprints += 1);
+        let physical = texture_key(document)?;
+        if let Some(owner) = owner {
+            self.preparation_cache
+                .lock()
+                .unwrap()
+                .textures
+                .insert(version, TextureIdentity { owner, physical });
+        }
+        Ok(physical)
+    }
     pub fn preparation_stats(&self) -> StaticPreparationStats {
         self.preparation_cache.lock().unwrap().stats
     }

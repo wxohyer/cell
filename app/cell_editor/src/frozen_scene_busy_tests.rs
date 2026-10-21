@@ -33,6 +33,89 @@ async fn described<'a>(
 }
 
 #[test]
+fn formal_frozen_prepare_warm_checkpoint_preserves_inner_proof_through_retry_wrapper() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let frozen = f.freeze().await;
+        let cache = Arc::new(editor_resources::resource_cache::ResourceCache::default());
+        let authority = f.port.baseline();
+        let cold = prepare_scene_with_cache(
+            &frozen,
+            &f.port,
+            frozen.root,
+            OperationContext::default(),
+            Some(cache.clone()),
+        )
+        .await
+        .unwrap();
+        f.port.reads.borrow_mut().clear();
+        f.port.authorization_calls.set(0);
+        f.port.authorization_busy.set(20);
+        let warm = prepare_scene_with_cache(
+            &frozen,
+            &f.port,
+            frozen.root,
+            OperationContext::default(),
+            Some(cache.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            f.port.authorization_busy.get(),
+            0,
+            "formal wrapper preserves the original Busy wait policy"
+        );
+        assert!(
+            f.port.authorization_calls.get() > 20,
+            "warm proof still requires live grants"
+        );
+        assert_eq!(warm.source.stats.resource_bytes_read, 0);
+        assert!(warm.source.stats.reused_resource_bytes > 0);
+        assert!(warm.source.stats.resource_checkpoints > 0);
+        // This fixture completes four payload/CPU objects in one ordinary eight-object batch.
+        // Its two full root-author checkpoints are still accounted separately; resource
+        // headers must cost zero. A wrapper that silently selects the default read fallback
+        // adds both Model headers here and fails this production-entry regression.
+        assert_eq!(
+            warm.source.stats.authorization_bytes_read,
+            2 * frozen.assets[&frozen.root].bytes.len() as u64,
+            "retry wrapper must preserve zero-byte exact RESOURCE checkpoints"
+        );
+        assert_eq!(
+            warm.source.ready_projection(),
+            cold.source.ready_projection()
+        );
+        assert_eq!(f.port.baseline(), authority);
+        let context = OperationContext::default();
+        *f.port.cancel_on_authorization.borrow_mut() = Some(context.cancellation.clone());
+        assert!(
+            prepare_scene_with_cache(&frozen, &f.port, frozen.root, context, Some(cache.clone()))
+                .await
+                .err()
+                .unwrap()
+                .contains("Cancelled")
+        );
+        assert_eq!(f.port.baseline(), authority);
+        f.deny(f.model).await;
+        let denied = f.port.baseline();
+        assert!(
+            prepare_scene_with_cache(
+                &frozen,
+                &f.port,
+                frozen.root,
+                OperationContext::default(),
+                Some(cache)
+            )
+            .await
+            .err()
+            .unwrap()
+            .contains("PermissionDenied")
+        );
+        assert_eq!(f.port.baseline(), denied);
+    });
+}
+
+#[test]
 fn frozen_busy_beyond_one_read_limit_resumes_without_reloading_completed_batches() {
     pollster::block_on(async {
         let f = Fixture::new().await;

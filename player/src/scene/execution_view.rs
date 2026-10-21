@@ -219,6 +219,18 @@ impl<'a> CompositeResources<'a> {
     }
 }
 impl render::three_d::SceneRenderSource for CompositeResources<'_> {
+    fn material_owner(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<render::three_d::SourceMaterialOwner> {
+        self.adapters.iter().find_map(|s| s.material_owner(v))
+    }
+    fn texture_owner(
+        &self,
+        v: cell_3d::projection::ResourceVersion,
+    ) -> Option<render::three_d::SourceTextureOwner> {
+        self.adapters.iter().find_map(|s| s.texture_owner(v))
+    }
     fn model_owner(&self, v: cell_3d::projection::ResourceVersion) -> Option<SourceModelOwner> {
         self.adapters.iter().find_map(|s| s.model_owner(v))
     }

@@ -1567,6 +1567,56 @@ impl CellEditor {
         None
     }
 
+    /// Current active tool attachment; retained Widget lookup also finds hidden docks.
+    pub(super) fn tool_view_visible(&self, key: &str) -> bool {
+        let Some((region, host_id, container)) = self.tool_view_owner(key) else {
+            return false;
+        };
+        let scene = self.declarative.runtime().scene();
+        let region_visible = scene
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::Workbench>()
+                    .unwrap();
+                if workbench.has_exclusive_body() {
+                    return workbench.exclusive_auxiliary_region() == Some(region);
+                }
+                if workbench.editor_maximized() {
+                    return false;
+                }
+                let state = workbench.layout_state();
+                if state.panel_maximized {
+                    return region == WorkbenchRegion::Panel;
+                }
+                match region {
+                    WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                    WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                    WorkbenchRegion::Panel => state.panel_visible,
+                    _ => false,
+                }
+            })
+            .unwrap_or(false);
+        region_visible
+            && scene
+                .with_widget(host_id, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.active_key() == Some(container.as_str())
+                        && (host.view_count(&container) == Some(1)
+                            || host.view_expanded(&container, key) == Some(true))
+                })
+                .unwrap_or(false)
+    }
+
+    pub(super) fn sync_run_output(&mut self) -> bool {
+        let visible = self.tool_view_visible("run-output");
+        self.run_output
+            .sync_for_visibility(&mut self.declarative, visible)
+    }
+
     fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
         self.show_hierarchy(
             if self.author_surface_is_blueprint() && kind != EditorKind::Ui {
@@ -3667,9 +3717,10 @@ impl EuiApplication for CellEditor {
             || breakpoints_changed
             || breakpoint_canvas_changed
             || trace_changed
-            || (self.application_run_ui.diagnostic_output_run.is_some()
-                && self.run_output.library_progress_frame_due())
-            || self.run_output.library_ui_access_frame_due()
+            || (self.tool_view_visible("run-output")
+                && ((self.application_run_ui.diagnostic_output_run.is_some()
+                    && self.run_output.library_progress_frame_due())
+                    || self.run_output.library_ui_access_frame_due()))
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
@@ -3828,7 +3879,9 @@ impl EuiApplication for CellEditor {
             || self.debugger_ui.needs_frame()
             || self.behavior_reuse.needs_frame()
             || self.recovery_prompt_needs_frame()
-            || self.run_output.needs_frame()
+            || self
+                .run_output
+                .needs_frame_for_visibility(self.tool_view_visible("run-output"))
             || self.ui_resource_author.needs_frame()
             || self.plot_author.needs_frame()
             || self.editor_documents.scene_animation_playing()
@@ -3966,7 +4019,7 @@ impl EuiApplication for CellEditor {
         self.poll_function_libraries();
         self.poll_behavior_reuse();
         self.poll_blueprint_declarations();
-        self.run_output.sync(&mut self.declarative);
+        self.sync_run_output();
         self.poll_ui_resource_author();
         self.poll_plot_author();
         // Retire completed author forms before freezing the gate for this input frame.
@@ -4529,7 +4582,7 @@ impl EuiApplication for CellEditor {
                         workbench.chrome_mut().status_left = status
                     });
                 }
-                self.run_output.sync(&mut self.declarative);
+                self.sync_run_output();
                 changed = true;
                 continue;
             }
@@ -5099,6 +5152,9 @@ impl EuiApplication for CellEditor {
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
         changed |= self.sync_editor_titlebar();
+        // Actions can reveal a dock or restore it after Stop. Publish its newest
+        // accepted presentation before this frame is rendered, without another input.
+        changed |= self.sync_run_output();
         let mut mesh_changed = changed || frame.mesh_changed;
         let mut mesh = if changed {
             self.declarative.apply_bindings();
@@ -5371,3 +5427,7 @@ mod debug_execution_p6_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/run_output_visibility_tests.rs"]
+mod run_output_visibility_tests;

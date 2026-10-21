@@ -1,6 +1,6 @@
 //! Read-only static scene and model expansion. Author documents and identities are never mutated.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::{
     asset::{AssetRef, LocalId, ModelAsset, ModelNode, Transform},
@@ -785,7 +785,8 @@ fn ensure_model(
     resources: &SceneProjectionResources,
     limits: &ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
-    models: &mut BTreeMap<AssetId, PreparedModel>,
+    models: &mut BTreeMap<AssetId, Arc<PreparedModel>>,
+    cache: Option<&PreparedRuntimeProjection>,
     nodes: &mut usize,
     draws: &mut usize,
 ) -> Result<(), ProjectionError> {
@@ -807,7 +808,23 @@ fn ensure_model(
         max_draws: limits.max_draws - *draws,
         ..*limits
     };
-    let prepared = prepare_model(resource, &remaining, cancelled)?;
+    let cached = cache.and_then(|cache| {
+        cache
+            .models
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&model)
+            .cloned()
+    });
+    let prepared = if let Some(prepared) = cached {
+        // The per-traversal remaining draw budget still applies to a cache hit.
+        if prepared.draws.len() > remaining.max_draws {
+            return Err(ProjectionError::Budget("model draws"));
+        }
+        prepared
+    } else {
+        Arc::new(prepare_model(resource, &remaining, cancelled)?)
+    };
     *draws = add_count(
         *draws,
         prepared.draws.len(),
@@ -853,22 +870,7 @@ pub fn project_runtime_scene(
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<SceneProjection, ProjectionError> {
-    for prefix in &overrides.retired_prefabs {
-        if !scene.components.values().any(|c| matches!(c.kind,SceneComponentKind::PrefabInstance {instance,..} if instance==*prefix)) {
-            return Err(ProjectionError::RuntimePrefabTarget(*prefix));
-        }
-    }
-    for transform in overrides.transforms.values() {
-        transform.validate()?;
-    }
-    if overrides
-        .transforms
-        .len()
-        .saturating_add(overrides.active.len())
-        > limits.max_expanded_entities.saturating_mul(2)
-    {
-        return Err(ProjectionError::Budget("runtime overrides"));
-    }
+    validate_runtime_overrides(scene, overrides, &limits)?;
     // A skinned Model's rest pose is geometrically identical to a MeshRenderer. Normalize the
     // component only for this read-only static projection; playback later supplies a transient
     // animated pose. The author document remains typed and unchanged.
@@ -899,9 +901,121 @@ pub fn project_runtime_scene(
                 };
             }
         }
-        return project_static_scene_internal(&normalized, resources, overrides, limits, cancelled);
+        return project_static_scene_internal(
+            &normalized,
+            resources,
+            overrides,
+            limits,
+            cancelled,
+            None,
+        );
     }
-    project_static_scene_internal(scene, resources, overrides, limits, cancelled)
+    project_static_scene_internal(scene, resources, overrides, limits, cancelled, None)
+}
+
+/// An exact, privately owned immutable Scene/resource preparation for repeated runtime projection.
+/// Documents and generated geometry are validated once. Model hierarchy preparation remains lazy,
+/// so unused resources retain the ordinary projection's validation and activation behavior.
+/// This is a derived CPU cache, not an authorization or source-identity certificate.
+pub struct PreparedRuntimeProjection {
+    scene: SceneDocument,
+    resources: SceneProjectionResources,
+    limits: ProjectionLimits,
+    generated: BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
+    models: Mutex<BTreeMap<AssetId, Arc<PreparedModel>>>,
+}
+impl PreparedRuntimeProjection {
+    pub fn new(
+        mut scene: SceneDocument,
+        resources: SceneProjectionResources,
+        limits: ProjectionLimits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, ProjectionError> {
+        check_cancel(cancelled)?;
+        // Match the ordinary runtime projector's rest-pose normalization exactly.
+        for component in scene.components.values_mut() {
+            if let SceneComponentKind::SkinnedMeshRenderer { model, .. } = &component.kind {
+                if resources
+                    .models
+                    .get(model)
+                    .and_then(|model| model.document.skinning.as_ref())
+                    .is_none()
+                {
+                    return Err(ProjectionError::SkinnedRenderer(
+                        ProjectedComponentId::Author(component.id),
+                    ));
+                }
+                component.kind = SceneComponentKind::MeshRenderer {
+                    model: *model,
+                    material_bindings: Vec::new(),
+                    cast_shadows: true,
+                    receive_shadows: true,
+                };
+            }
+        }
+        check_document(&scene, &limits)?;
+        validate_static_instances(&scene)?;
+        let mut generated = BTreeMap::new();
+        prepare_generated_document(&scene, &resources, &mut generated, cancelled)?;
+        for prefab in resources.prefabs.values() {
+            check_cancel(cancelled)?;
+            prefab.document.validate_metadata()?;
+            check_document(&prefab.document.scene, &limits)?;
+            prepare_generated_document(
+                &prefab.document.scene,
+                &resources,
+                &mut generated,
+                cancelled,
+            )?;
+        }
+        check_cancel(cancelled)?;
+        Ok(Self {
+            scene,
+            resources,
+            limits,
+            generated,
+            models: Mutex::new(BTreeMap::new()),
+        })
+    }
+    pub fn project(
+        &self,
+        overrides: &RuntimeProjectionOverrides,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SceneProjection, ProjectionError> {
+        check_cancel(cancelled)?;
+        validate_runtime_overrides(&self.scene, overrides, &self.limits)?;
+        project_static_scene_internal(
+            &self.scene,
+            &self.resources,
+            overrides,
+            self.limits,
+            cancelled,
+            Some(self),
+        )
+    }
+}
+fn validate_runtime_overrides(
+    scene: &SceneDocument,
+    overrides: &RuntimeProjectionOverrides,
+    limits: &ProjectionLimits,
+) -> Result<(), ProjectionError> {
+    for prefix in &overrides.retired_prefabs {
+        if !scene.components.values().any(|c| matches!(c.kind,SceneComponentKind::PrefabInstance {instance,..} if instance==*prefix)) {
+            return Err(ProjectionError::RuntimePrefabTarget(*prefix));
+        }
+    }
+    for transform in overrides.transforms.values() {
+        transform.validate()?;
+    }
+    if overrides
+        .transforms
+        .len()
+        .saturating_add(overrides.active.len())
+        > limits.max_expanded_entities.saturating_mul(2)
+    {
+        return Err(ProjectionError::Budget("runtime overrides"));
+    }
+    Ok(())
 }
 
 fn project_static_scene_internal(
@@ -910,25 +1024,30 @@ fn project_static_scene_internal(
     overrides: &RuntimeProjectionOverrides,
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
+    prepared: Option<&PreparedRuntimeProjection>,
 ) -> Result<SceneProjection, ProjectionError> {
     check_cancel(cancelled)?;
-    check_document(scene, &limits)?;
-    validate_static_instances(scene)?;
     let mut generated_cache = BTreeMap::new();
-    prepare_generated_document(scene, resources, &mut generated_cache, cancelled)?;
-    for prefab in resources.prefabs.values() {
-        check_cancel(cancelled)?;
-        prefab.document.validate_metadata()?;
-        check_document(&prefab.document.scene, &limits)?;
-        prepare_generated_document(
-            &prefab.document.scene,
-            resources,
-            &mut generated_cache,
-            cancelled,
-        )?;
+    if let Some(prepared) = prepared {
+        generated_cache.clone_from(&prepared.generated);
+    } else {
+        check_document(scene, &limits)?;
+        validate_static_instances(scene)?;
+        prepare_generated_document(scene, resources, &mut generated_cache, cancelled)?;
+        for prefab in resources.prefabs.values() {
+            check_cancel(cancelled)?;
+            prefab.document.validate_metadata()?;
+            check_document(&prefab.document.scene, &limits)?;
+            prepare_generated_document(
+                &prefab.document.scene,
+                resources,
+                &mut generated_cache,
+                cancelled,
+            )?;
+        }
     }
     let mut output = SceneProjection::default();
-    let mut prepared_models = BTreeMap::<AssetId, PreparedModel>::new();
+    let mut prepared_models = BTreeMap::<AssetId, Arc<PreparedModel>>::new();
     let mut validated_prefabs = BTreeSet::new();
     let mut unique_primitives = BTreeSet::new();
     let mut name_bytes = 0usize;
@@ -1135,7 +1254,7 @@ fn project_static_scene_internal(
                         .get(prefab)
                         .filter(|resource| resource.version.asset == *prefab)
                         .ok_or(ProjectionError::Resource(*prefab))?;
-                    if validated_prefabs.insert(*prefab) {
+                    if validated_prefabs.insert(*prefab) && prepared.is_none() {
                         check_document(&prefab_resource.document.scene, &limits)?;
                         prefab_resource.document.validate_metadata()?;
                     }
@@ -1169,6 +1288,7 @@ fn project_static_scene_internal(
                             &limits,
                             cancelled,
                             &mut prepared_models,
+                            prepared,
                             &mut prepared_nodes,
                             &mut prepared_draws,
                         )?;
@@ -1207,6 +1327,7 @@ fn project_static_scene_internal(
                         &limits,
                         cancelled,
                         &mut prepared_models,
+                        prepared,
                         &mut prepared_nodes,
                         &mut prepared_draws,
                     )?;
@@ -1411,6 +1532,17 @@ fn project_static_scene_internal(
         .find(|target| !identities.contains(target))
     {
         return Err(ProjectionError::RuntimeTarget(*target));
+    }
+    // A cancelled or failed traversal never publishes partially prepared cache entries.
+    if let Some(prepared) = prepared {
+        check_cancel(cancelled)?;
+        let mut cached = prepared
+            .models
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Keep only resources visited by this successful traversal. Dynamic retirement or
+        // activation combinations cannot grow residency beyond one projection's budgets.
+        *cached = prepared_models;
     }
     Ok(output)
 }
@@ -1685,3 +1817,7 @@ fn skin_palette_for_worlds(
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "projection_prepared_tests.rs"]
+mod prepared_tests;

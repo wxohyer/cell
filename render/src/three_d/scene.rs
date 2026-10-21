@@ -996,6 +996,15 @@ impl StaticSceneRenderer {
                 )?;
             }
         }
+        let mut live_materials: BTreeSet<_> = material_keys
+            .iter()
+            .filter_map(|key| key.version())
+            .collect();
+        live_materials.extend(self.materials.keys().filter_map(|key| key.version()));
+        if let Some(pending) = self.streamed.as_ref().and_then(|v| v.prepared.as_ref()) {
+            live_materials.extend(pending.material_keys.iter().filter_map(|key| key.version()));
+        }
+        self.retain_preparation_materials(&live_materials);
         let mut new_materials = BTreeMap::new();
         let mut material_states = BTreeMap::new();
         let mut texture_keys = BTreeSet::new();
@@ -1011,7 +1020,7 @@ impl StaticSceneRenderer {
                         .ok_or(StaticRenderError::Missing("material"))
                 })
                 .transpose()?;
-            let mut cpu = CpuMaterial::new(key.version(), document, source)?;
+            let mut cpu = self.prepare_material_cpu(key.version(), document, source)?;
             if *key == MaterialSourceKey::BuiltinGeneratedNeutral {
                 cpu.uniform.color = [0.5, 0.5, 0.5, 1.];
                 cpu.uniform.factors = [0., 0.6, 1., 1.];
@@ -1044,6 +1053,12 @@ impl StaticSceneRenderer {
         if texture_keys.len() > self.limits.max_textures {
             return Err(StaticRenderError::Budget("textures"));
         }
+        let mut live_textures = texture_keys.clone();
+        live_textures.extend(self.textures.keys().copied());
+        if let Some(pending) = self.streamed.as_ref().and_then(|v| v.prepared.as_ref()) {
+            live_textures.extend(pending.texture_keys.iter().copied());
+        }
+        self.retain_preparation_textures(&live_textures);
         let mut physical_textures = BTreeMap::new();
         let mut candidate_textures = BTreeMap::new();
         let mut counted_textures = BTreeSet::new();
@@ -1053,10 +1068,7 @@ impl StaticSceneRenderer {
             let texture = source
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
-            self.preparation_work(|s| {
-                s.texture_descriptors_validated = s.texture_descriptors_validated.saturating_add(1)
-            });
-            texture.validate()?;
+            let physical = self.prepare_texture_identity(*key, texture, source)?;
             if texture.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
                 return Err(StaticRenderError::UnsupportedTexture {
                     texture: *key,
@@ -1064,10 +1076,6 @@ impl StaticSceneRenderer {
                     reason: "RGBA16F material bindings are not supported by this preview profile; HDR texture storage/upload is available independently",
                 });
             }
-            self.preparation_work(|s| {
-                s.texture_fingerprints = s.texture_fingerprints.saturating_add(1)
-            });
-            let physical = texture_key(texture)?;
             physical_textures.insert(*key, physical);
             let cached = self
                 .textures
@@ -1190,20 +1198,14 @@ impl StaticSceneRenderer {
                 });
                 sampler_signature(specs[index], mips).0
             });
-            self.preparation_work(|s| {
-                s.material_signature_bytes = s
-                    .material_signature_bytes
-                    .saturating_add(material_signature_bytes())
-            });
             physical_materials.insert(
                 *key,
-                material_key(
-                    bytemuck::bytes_of(&cpu.uniform),
+                self.prepare_material_signature(
+                    key.version(),
+                    key.version().and_then(|v| source.material(v)),
+                    cpu,
                     textures,
                     samplers,
-                    cpu.demand,
-                    cpu.blend,
-                    cpu.double_sided,
                 ),
             );
         }
@@ -1639,7 +1641,7 @@ struct MaterialRetention {
 }
 
 #[derive(Clone)]
-struct CpuMaterial {
+pub(super) struct CpuMaterial {
     demand: cell_3d::display::ResourceDemand,
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
@@ -2054,6 +2056,130 @@ impl CpuMaterial {
             _textures: retained_textures,
             _samplers: retained_samplers,
         })
+    }
+}
+
+impl StaticSceneRenderer {
+    fn prepare_material_cpu(
+        &self,
+        version: Option<ResourceVersion>,
+        document: Option<&MaterialAsset>,
+        source: &dyn SceneRenderSource,
+    ) -> Result<CpuMaterial, StaticRenderError> {
+        let (Some(version), Some(document)) = (version, document) else {
+            return CpuMaterial::new(version, document, source);
+        };
+        let owner = self
+            .preparation_cache
+            .lock()
+            .unwrap()
+            .materials
+            .get(&version)
+            .filter(|entry| entry.owner.matches(version, document))
+            .map(|entry| entry.owner.clone());
+        let owner = owner.or_else(|| source.material_owner(version));
+        let Some(owner) = owner else {
+            // Preserve the exact borrowed-source path, including a single role resolution.
+            self.preparation_work(|s| s.material_metadata_validations += 1);
+            return CpuMaterial::new(Some(version), Some(document), source);
+        };
+        if !owner.matches(version, document) {
+            return Err(StaticRenderError::Missing("material owner identity"));
+        }
+        // Resolve every declared supported role on every snapshot, even if demand omits its
+        // payload. This is source qualification, separate from immutable descriptor proof.
+        let base = if matches!(document.model, MaterialModel::MatCap { .. }) {
+            TextureUsage::MatCap
+        } else {
+            TextureUsage::BaseColor
+        };
+        let usages = [
+            base,
+            TextureUsage::MetallicRoughness,
+            TextureUsage::Normal,
+            TextureUsage::Occlusion,
+            TextureUsage::Emissive,
+            TextureUsage::SpecularWeight,
+            TextureUsage::SpecularColor,
+        ];
+        if document.textures.len() > usages.len() {
+            // Preserve the canonical descriptor's fast resource-budget rejection before
+            // scanning any unvalidated, externally supplied binding collection.
+            self.preparation_work(|s| s.material_metadata_validations += 1);
+            return CpuMaterial::new(Some(version), Some(document), source);
+        }
+        let mut versions = [None; 7];
+        for (slot, usage) in usages.into_iter().enumerate() {
+            versions[slot] = document
+                .textures
+                .iter()
+                .find(|b| b.usage == usage)
+                .map(|b| resolve(source, &b.texture))
+                .transpose()?;
+        }
+        let demand = source.resource_demand();
+        let mut cache = self.preparation_cache.lock().unwrap();
+        if let Some(entry) = cache.materials.get(&version).filter(|e| {
+            e.owner.matches(version, document) && e.demand == demand && e.versions == versions
+        }) {
+            let cpu = entry.cpu.clone();
+            cache.stats.material_owner_hits += 1;
+            return Ok(cpu);
+        }
+        drop(cache);
+        self.preparation_work(|s| s.material_metadata_validations += 1);
+        let cpu = CpuMaterial::new(Some(version), Some(document), source)?;
+        self.preparation_cache.lock().unwrap().materials.insert(
+            version,
+            MaterialIdentity {
+                owner,
+                demand,
+                versions,
+                cpu: cpu.clone(),
+                physical: None,
+            },
+        );
+        Ok(cpu)
+    }
+    fn prepare_material_signature(
+        &self,
+        version: Option<ResourceVersion>,
+        document: Option<&MaterialAsset>,
+        cpu: &CpuMaterial,
+        textures: [PhysicalKey; 7],
+        samplers: [PhysicalKey; 7],
+    ) -> PhysicalKey {
+        let mut cache = self.preparation_cache.lock().unwrap();
+        let entry = version
+            .zip(document)
+            .and_then(|(v, d)| cache.materials.get(&v).filter(|e| e.owner.matches(v, d)));
+        let same_cpu = entry.is_some_and(|entry| {
+            entry.cpu.demand == cpu.demand
+                && entry.cpu.blend == cpu.blend
+                && entry.cpu.double_sided == cpu.double_sided
+                && bytemuck::bytes_of(&entry.cpu.uniform) == bytemuck::bytes_of(&cpu.uniform)
+        });
+        if same_cpu
+            && let Some((old_textures, old_samplers, key)) = entry.and_then(|e| e.physical)
+            && old_textures == textures
+            && old_samplers == samplers
+        {
+            cache.stats.material_signature_hits += 1;
+            return key;
+        }
+        cache.stats.material_signature_bytes += material_signature_bytes();
+        let key = material_key(
+            bytemuck::bytes_of(&cpu.uniform),
+            textures,
+            samplers,
+            cpu.demand,
+            cpu.blend,
+            cpu.double_sided,
+        );
+        if same_cpu && let Some(entry) = version.and_then(|v| cache.materials.get_mut(&v)) {
+            entry.physical = Some((textures, samplers, key));
+        }
+        key
     }
 }
 

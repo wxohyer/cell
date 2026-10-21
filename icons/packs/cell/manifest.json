@@ -5055,6 +5055,29 @@
         20.0
       ],
       "license": "User-provided"
+    },
+    {
+      "name": "editor/output",
+      "category": "editor",
+      "tags": [
+        "output",
+        "console",
+        "log"
+      ],
+      "description": "Output panel, user supplied changelog.svg",
+      "license": "User-provided",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/output.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 20,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ]
     }
   ],
   "aliases": {

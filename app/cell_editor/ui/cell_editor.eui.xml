@@ -70,7 +70,7 @@
               <MenuItem key="view.blueprint-functions" icon-ref="cell/editor/function" label="当前蓝图函数"/>
               <MenuItem key="view.blueprint-variables" icon-ref="cell/resources/blueprint-scene" label="当前蓝图变量"/>
               <MenuItem key="view.blueprint-maximize" icon-ref="cell/navigation/fullscreen" label="蓝图全屏 / 恢复"/>
-              <MenuItem key="view.output-console" icon-ref="cell/widgets/label" label="输出控制台"/>
+              <MenuItem key="view.output-console" icon-ref="cell/editor/output" label="输出控制台"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">
               <MenuItem key="help.documentation" icon-ref="cell/status/documentation" label="Cell 文档"/>
@@ -146,7 +146,7 @@
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>
-          <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/widgets/label">
+          <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/editor/output">
             <OverlayPanel id="run-output-panel"/>
           </SideBarPage>
         </SideBarHost>

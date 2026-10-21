@@ -60,6 +60,7 @@ pub mod editor {
     pub const NAMED_REROUTE: IconRef = IconRef::from_static("cell/editor/named-reroute");
     pub const NODE: IconRef = IconRef::from_static("cell/editor/node");
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
+    pub const OUTPUT: IconRef = IconRef::from_static("cell/editor/output");
     pub const PAN: IconRef = IconRef::from_static("cell/editor/pan");
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
@@ -397,6 +398,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: a79458e6d4715ffe8ecddef9d140a67c9b3a72cf304c11622126c7fe2b67e42a
             "assets/editor/node.svg" => include_bytes!("../packs/cell/assets/editor/node.svg"),
+            // sha256: 31677be4770149c0e62838dc034e88af179641f94c92ee435cd6430a025d719e
+            "assets/editor/output.svg" => include_bytes!("../packs/cell/assets/editor/output.svg"),
             // sha256: df006d08a11fb7fcb767bebb044c460dce158b3020ed7ad869c52e042551505c
             "assets/editor/pan.svg" => include_bytes!("../packs/cell/assets/editor/pan.svg"),
             // sha256: 92d46ea93640f9b805e957c60b3364df6d7deb5d13383482f96e91e7d9d5acf1

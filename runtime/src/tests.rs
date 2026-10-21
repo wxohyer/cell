@@ -4,6 +4,9 @@ use blueprint_definition::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
+#[path = "tests/completed_accounting.rs"]
+mod completed_accounting;
+
 fn owner(ids: &mut SequenceIdGenerator) -> SourceOwner {
     SourceOwner {
         project: ids.generate::<OwnerId>().into_raw(),

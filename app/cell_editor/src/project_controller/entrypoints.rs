@@ -24,7 +24,31 @@ impl ProjectController {
     }
 
     pub fn can_set_main_entrypoint(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
-        self.can_modify_project() && self.selected_entrypoint_asset(entries).is_some()
+        if !self.can_modify_project() || self.model.state != ProjectExplorerState::Ready {
+            return false;
+        }
+        let [entry] = entries else { return false };
+        if entry.source_id != PROJECT_BROWSER_SOURCE_ID
+            || entry.entry_key.parse::<AssetId>().is_err()
+        {
+            return false;
+        }
+        let Some(item) = self
+            .model
+            .items
+            .iter()
+            .find(|item| item.key == entry.entry_key)
+        else {
+            return false;
+        };
+        // Menu eligibility is a disposable display projection, not authorization.
+        // Execution below still resolves the selection against the live Session.
+        main_entrypoint_policy()
+            .allowed_kinds
+            .into_iter()
+            .any(|asset_kind| {
+                eui_project::item_kind(&ProjectEntryKind::Asset { asset_kind }) == item.kind
+            })
     }
 
     pub fn set_selected_main_entrypoint(

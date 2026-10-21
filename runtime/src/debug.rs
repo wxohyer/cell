@@ -695,12 +695,13 @@ impl RunSession {
                             "debug completion cannot fit bounded result storage",
                         ));
                     }
-                    self.scheduler
-                        .completed
-                        .push_back(crate::scheduler::TaskCompletion {
+                    self.scheduler.completed.push_back(
+                        crate::scheduler::TaskCompletion {
                             scope: task.scope,
                             values: values.clone(),
-                        });
+                        },
+                        bytes,
+                    );
                 }
                 if let Some(return_step) = return_step
                     && let Some(report) = self.restore_sync_debug_caller(return_step, steps)?

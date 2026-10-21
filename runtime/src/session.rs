@@ -721,12 +721,7 @@ impl RunSession {
                 _ => 0,
             })
             .fold(0usize, usize::saturating_add);
-        let completed_bytes = self
-            .scheduler
-            .completed
-            .iter()
-            .map(|completion| crate::events::values_bytes(&completion.values).unwrap_or(usize::MAX))
-            .fold(0usize, usize::saturating_add);
+        let completed_bytes = self.scheduler.completed.payload_bytes();
         let bytes = self.bytes.stats();
 
         self.events

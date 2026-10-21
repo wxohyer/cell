@@ -10,6 +10,7 @@ pub(crate) struct OrganizationLayoutDraft {
     positions: BTreeMap<NodeId, Vec2>,
     groups: BTreeMap<PresentationId, [f32; 2]>,
 }
+#[derive(Clone, Copy)]
 enum RegionTarget {
     Group(PresentationId),
     Comment(PresentationId),
@@ -21,6 +22,13 @@ pub(crate) struct OrganizationRegionDraft {
     down: Vec2,
     delta: Vec2,
     members: BTreeMap<NodeId, Vec2>,
+    target_origin: [f32; 2],
+    groups: BTreeMap<PresentationId, [f32; 2]>,
+    final_target: Option<[f32; 2]>,
+    final_groups: Option<BTreeMap<PresentationId, [f32; 2]>>,
+    action: Option<BlueprintEditAction>,
+    accepted: bool,
+    cleared_edits_generation: u64,
     pub(crate) submitted: bool,
     rejected_generation: u64,
 }
@@ -147,6 +155,12 @@ impl BlueprintViews {
     }
 }
 impl View {
+    #[cfg(test)]
+    pub(crate) fn organization_region_geometry_for_test(&self) -> Option<CanvasGeometry> {
+        self.organization_region_draft
+            .as_ref()
+            .map(|draft| draft.geometry)
+    }
     pub(crate) fn organization_node_position(&self, node: NodeId) -> Option<Vec2> {
         if let Some(draft) = &self.organization_region_draft
             && let Some(position) = draft.members.get(&node)
@@ -163,21 +177,19 @@ impl View {
     }
     pub(crate) fn organization_group_positions(
         &self,
-        document: &BlueprintEditor,
+        _document: &BlueprintEditor,
     ) -> BTreeMap<PresentationId, [f32; 2]> {
         if let Some(draft) = &self.organization_region_draft {
-            return document
-                .presentation
+            if let Some(groups) = &draft.final_groups {
+                return groups.clone();
+            }
+            return draft
                 .groups
-                .values()
-                .filter(|g| {
-                    !draft.members.is_empty()
-                        && g.members.iter().all(|id| draft.members.contains_key(id))
-                })
-                .map(|g| {
+                .iter()
+                .map(|(id, position)| {
                     (
-                        g.id,
-                        [g.position[0] + draft.delta.x, g.position[1] + draft.delta.y],
+                        *id,
+                        [position[0] + draft.delta.x, position[1] + draft.delta.y],
                     )
                 })
                 .collect();
@@ -192,10 +204,10 @@ impl View {
         if let Some(draft) = &self.organization_region_draft
             && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
         {
-            return [
-                comment.position[0] + draft.delta.x,
-                comment.position[1] + draft.delta.y,
-            ];
+            return draft.final_target.unwrap_or([
+                draft.target_origin[0] + draft.delta.x,
+                draft.target_origin[1] + draft.delta.y,
+            ]);
         }
         comment.position
     }
@@ -212,17 +224,75 @@ impl View {
         }
     }
     pub(crate) fn retire_stale_organization_region(&mut self) {
-        let stale = self.organization_region_draft.as_ref().is_some_and(|draft| {
-            let state = self.state.borrow();
-            if !draft.submitted { return state.context != Some(draft.context) || state.geometry != Some(draft.geometry) || state.busy || state.read_only; }
-            if state.read_only || state.rejected_generation != draft.rejected_generation
-                || state.context.is_some_and(|ctx| !ctx.same_graph(draft.context)) { return true; }
-            if let Some((action, false)) = &state.pointer_submission_ack
-                && action.context == draft.context && matches!(&action.kind, BlueprintEditKind::MoveMany { positions } if positions == &draft.members.iter().map(|(id,p)| (*id, *p + draft.delta)).collect::<Vec<_>>()) { return true;
-            }
-            state.author_context.is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
-                && state.document.as_ref().is_some_and(|document| draft.members.iter().all(|(id,p)| document.node(*id).is_some_and(|node| node.position == *p + draft.delta)))
-        });
+        let stale = self
+            .organization_region_draft
+            .as_mut()
+            .is_some_and(|draft| {
+                let state = self.state.borrow();
+                if !draft.submitted {
+                    return state.context != Some(draft.context)
+                        || state.geometry != Some(draft.geometry)
+                        || state.busy
+                        || state.read_only;
+                }
+                if state.read_only
+                    || state.rejected_generation != draft.rejected_generation
+                    || state
+                        .context
+                        .is_some_and(|ctx| !ctx.same_graph(draft.context))
+                {
+                    return true;
+                }
+                if let Some((action, accepted)) = &state.pointer_submission_ack
+                    && draft.action.as_ref().is_some_and(|queued| {
+                        queued.context == action.context && queued.kind == action.kind
+                    })
+                {
+                    if !accepted {
+                        return true;
+                    }
+                    draft.accepted = true;
+                }
+                // Queueing is not Session acceptance. A cancelled queue cannot deliver.
+                if !draft.accepted
+                    && state.cleared_edits_generation != draft.cleared_edits_generation
+                {
+                    return true;
+                }
+                let Some(document) = state.document.as_ref() else {
+                    return true;
+                };
+                let target = match draft.target {
+                    RegionTarget::Group(id) => {
+                        document.presentation.groups.get(&id).map(|g| g.position)
+                    }
+                    RegionTarget::Comment(id) => {
+                        document.presentation.comments.get(&id).map(|c| c.position)
+                    }
+                };
+                let Some(target) = target else {
+                    return true;
+                };
+                // Unrelated revisions must not retire a pending position preview.
+                state
+                    .author_context
+                    .is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
+                    && Some(target) == draft.final_target
+                    && draft.members.iter().all(|(id, p)| {
+                        document
+                            .node(*id)
+                            .is_some_and(|node| node.position == *p + draft.delta)
+                    })
+                    && draft.final_groups.as_ref().is_some_and(|groups| {
+                        groups.iter().all(|(id, position)| {
+                            document
+                                .presentation
+                                .groups
+                                .get(id)
+                                .is_some_and(|group| group.position == *position)
+                        })
+                    })
+            });
         if stale {
             self.cancel_organization_region(true);
         }
@@ -245,11 +315,32 @@ impl View {
         let Some(geometry) = self.capture_gesture_geometry(context) else {
             return;
         };
+        let target_origin = match target {
+            RegionTarget::Group(id) => document.presentation.groups.get(&id).map(|g| g.position),
+            RegionTarget::Comment(id) => {
+                document.presentation.comments.get(&id).map(|c| c.position)
+            }
+        };
+        let Some(target_origin) = target_origin else {
+            return;
+        };
+        let groups = document
+            .presentation
+            .groups
+            .values()
+            .filter(|group| {
+                !group.members.is_empty() && group.members.iter().all(|id| members.contains(id))
+            })
+            .map(|group| (group.id, group.position))
+            .collect();
         let originals = members
             .iter()
             .filter_map(|id| document.node(*id).map(|node| (*id, node.position)))
             .collect();
-        let rejected_generation = self.state.borrow().rejected_generation;
+        let state = self.state.borrow();
+        let rejected_generation = state.rejected_generation;
+        let cleared_edits_generation = state.cleared_edits_generation;
+        drop(state);
         self.organization_region_draft = Some(OrganizationRegionDraft {
             target,
             context,
@@ -257,6 +348,13 @@ impl View {
             down: point,
             delta: Vec2::ZERO,
             members: originals,
+            target_origin,
+            groups,
+            final_target: None,
+            final_groups: None,
+            action: None,
+            accepted: false,
+            cleared_edits_generation,
             submitted: false,
             rejected_generation,
         });
@@ -290,7 +388,7 @@ impl View {
         &mut self,
         ctx: &mut EventContext<'_>,
         pointer: &editor_input::PointerIntent,
-        _document: &Arc<BlueprintEditor>,
+        document: &Arc<BlueprintEditor>,
     ) -> bool {
         if self
             .organization_region_draft
@@ -320,30 +418,84 @@ impl View {
                         && draft.delta.x.is_finite()
                         && draft.delta.y.is_finite()
                     {
-                        match draft.target {
-                            RegionTarget::Group(_id) => {
-                                state.edits.push(BlueprintEditAction {
-                                    context: draft.context,
-                                    kind: BlueprintEditKind::MoveMany {
-                                        positions: draft
-                                            .members
-                                            .iter()
-                                            .map(|(id, p)| (*id, *p + draft.delta))
-                                            .collect(),
-                                    },
-                                });
-                                draft.submitted = true;
+                        let kind = match draft.target {
+                            RegionTarget::Group(_) => BlueprintEditKind::MoveMany {
+                                positions: draft
+                                    .members
+                                    .iter()
+                                    .map(|(id, p)| (*id, *p + draft.delta))
+                                    .collect(),
+                            },
+                            RegionTarget::Comment(id) => BlueprintEditKind::Organize {
+                                operation: OrganizationOperation::TranslateComment {
+                                    id,
+                                    delta: [draft.delta.x, draft.delta.y],
+                                    move_members: true,
+                                },
+                            },
+                        };
+                        let action = BlueprintEditAction {
+                            context: draft.context,
+                            kind,
+                        };
+                        // Use the owner's reducer for the expected group geometry.
+                        // MoveMany derives its group delta from member subtraction,
+                        // whose f32 rounding can differ from adding the pointer delta.
+                        // This disposable projection is never installed as author state.
+                        let mut projected = (**document).clone();
+                        let valid = match &action.kind {
+                            BlueprintEditKind::MoveMany { positions } => {
+                                blueprint_editor::organization::apply_member_move(
+                                    &mut projected,
+                                    positions,
+                                )
+                            }
+                            BlueprintEditKind::Organize { operation } => {
+                                blueprint_editor::organization::apply_organization(
+                                    &mut projected,
+                                    operation,
+                                )
+                            }
+                            _ => unreachable!(),
+                        }
+                        .is_ok();
+                        draft.final_target = match draft.target {
+                            RegionTarget::Group(id) => {
+                                projected.presentation.groups.get(&id).map(|g| g.position)
                             }
                             RegionTarget::Comment(id) => {
-                                state.queue_organization(
-                                    draft.context,
-                                    OrganizationOperation::TranslateComment {
-                                        id,
-                                        delta: [draft.delta.x, draft.delta.y],
-                                        move_members: true,
-                                    },
-                                );
+                                projected.presentation.comments.get(&id).map(|c| c.position)
                             }
+                        };
+                        draft.final_groups = Some(
+                            draft
+                                .groups
+                                .keys()
+                                .filter_map(|id| {
+                                    projected
+                                        .presentation
+                                        .groups
+                                        .get(id)
+                                        .map(|g| (*id, g.position))
+                                })
+                                .collect(),
+                        );
+                        let queued = valid
+                            && match &action.kind {
+                                BlueprintEditKind::Organize { operation } => {
+                                    state.queue_organization(draft.context, operation.clone())
+                                }
+                                _ => {
+                                    state.edits.push(action.clone());
+                                    true
+                                }
+                            };
+                        if queued {
+                            // A retry can have identical context and arguments; an
+                            // old acknowledgement must not decide this new gesture.
+                            state.pointer_submission_ack = None;
+                            draft.submitted = true;
+                            draft.action = Some(action);
                         }
                         state.epoch = state.epoch.wrapping_add(1);
                     }

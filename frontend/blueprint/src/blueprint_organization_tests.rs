@@ -924,3 +924,464 @@ fn collapsed_interface_projects_multiple_data_and_flow_outputs() {
     assert_eq!(before.nodes.len(), 4);
     assert_eq!(before.connections.len(), 1);
 }
+
+fn comment_drag_fixture(
+    with_members: bool,
+) -> (
+    BlueprintViews,
+    eui::UiScene,
+    Arc<BlueprintEditor>,
+    CommentBox,
+    BlueprintEditContext,
+) {
+    let (views, mut scene, nodes) = fixture();
+    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let comment = CommentBox {
+        id: new_presentation_id(),
+        title: "delayed comment".into(),
+        position: [20., 80.],
+        size: [650., 350.],
+        color: [0.2, 0.4, 0.8, 0.3],
+        members: if with_members {
+            nodes[..2].to_vec()
+        } else {
+            vec![]
+        },
+    };
+    blueprint_editor::organization::apply_organization(
+        &mut document,
+        &OrganizationOperation::PutComment {
+            comment: comment.clone(),
+        },
+    )
+    .unwrap();
+    let mut context = views.state.borrow().context.unwrap();
+    context.graph = crate::test_support::current_graph(&document);
+    views.set_edit_context(Some(context), false, false);
+    let document = Arc::new(document);
+    views.sync_author_snapshot(document.clone(), context, None, "comment fixture".into());
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    scene
+        .root()
+        .as_any()
+        .downcast_ref::<View>()
+        .unwrap()
+        .publish_geometry();
+    (views, scene, document, comment, context)
+}
+fn comment_idle(scene: &mut eui::UiScene, views: &BlueprintViews) {
+    views.invalidate_changed_views(scene);
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+}
+fn drag_comment(
+    scene: &mut eui::UiScene,
+    views: &BlueprintViews,
+    comment: &CommentBox,
+    release: bool,
+) -> Vec2 {
+    let g = views.canvas_geometry().unwrap();
+    let down = g.origin + (Vec2::from(comment.position) + Vec2::new(500., 12.)) * g.scale;
+    let delta = Vec2::new(64., 32.);
+    pointer(
+        scene,
+        down,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Down,
+    );
+    let author = views.state.borrow().document.as_ref().unwrap().clone();
+    let view = scene
+        .root_mut()
+        .as_any_mut()
+        .downcast_mut::<View>()
+        .unwrap();
+    view.gesture = None;
+    view.marquee = None;
+    view.publish_geometry();
+    if view.organization_region_draft.is_none() {
+        view.begin_comment_region(comment, down, &author);
+    }
+    assert!(
+        view.organization_region_draft.is_some(),
+        "semantic comment begin must capture painted geometry"
+    );
+    let gesture_scale = view.organization_region_geometry_for_test().unwrap().scale;
+    pointer(
+        scene,
+        down + delta,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Move,
+    );
+    assert!(
+        views.take_edit_actions().is_empty(),
+        "draft movement must not write author history"
+    );
+    if release {
+        pointer(
+            scene,
+            down + delta,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Up,
+        );
+    }
+    delta / gesture_scale
+}
+fn assert_comment_pose(
+    scene: &eui::UiScene,
+    author: &BlueprintEditor,
+    comment: &CommentBox,
+    delta: Vec2,
+) {
+    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+    let live = &author.presentation.comments[&comment.id];
+    let expected = Vec2::from(comment.position) + delta;
+    assert!(
+        (Vec2::from(view.presented_comment(live)) - expected).length() < 0.001,
+        "comment presentation jumped before matching author delivery"
+    );
+    for id in &comment.members {
+        let baseline = author.node(*id).unwrap();
+        let shown = view.node_position(baseline);
+        assert!(
+            (shown - (baseline.position + delta)).length() < 0.001,
+            "member preview must remain at the same frozen-draft position"
+        );
+    }
+}
+fn later_comment_context(mut context: BlueprintEditContext) -> BlueprintEditContext {
+    context.document_revision += 1;
+    context.project_revision =
+        cell_project::ProjectRevision::new(context.project_revision.value() + 1);
+    context
+}
+#[test]
+fn comment_release_retains_final_pose_through_busy_missing_context_and_exact_author_handoff() {
+    for with_members in [false, true] {
+        let (views, mut scene, author, comment, context) = comment_drag_fixture(with_members);
+        let baseline = author.to_graph_data().unwrap();
+        let delta = drag_comment(&mut scene, &views, &comment, true);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(&actions[0].kind,BlueprintEditKind::Organize{operation:OrganizationOperation::TranslateComment{id,delta:d,move_members:true}} if *id==comment.id && (Vec2::from(*d)-delta).length()<0.001)
+        );
+        assert_eq!(actions[0].context, context);
+        assert_comment_pose(&scene, &author, &comment, delta);
+        assert_eq!(
+            views
+                .state
+                .borrow()
+                .document
+                .as_ref()
+                .unwrap()
+                .to_graph_data()
+                .unwrap(),
+            baseline
+        );
+        for next in [Some(context), None] {
+            views.set_edit_context(next, false, next.is_some());
+            for _ in 0..3 {
+                comment_idle(&mut scene, &views);
+                assert_comment_pose(&scene, &author, &comment, delta);
+                assert!(views.take_edit_actions().is_empty());
+            }
+        }
+        views.move_submission_result(&actions[0], true);
+        views.set_edit_context(Some(context), false, true);
+        comment_idle(&mut scene, &views);
+        assert_comment_pose(&scene, &author, &comment, delta);
+        let unrelated_context = later_comment_context(context);
+        views.set_edit_context(Some(unrelated_context), false, false);
+        let mut unrelated_author = (*author).clone();
+        unrelated_author
+            .nodes
+            .iter_mut()
+            .find(|node| !comment.members.contains(&node.id))
+            .unwrap()
+            .position
+            .x += 1.;
+        views.sync_author_snapshot(
+            Arc::new(unrelated_author.clone()),
+            unrelated_context,
+            None,
+            "unrelated same-graph revision".into(),
+        );
+        comment_idle(&mut scene, &views);
+        assert_comment_pose(&scene, &author, &comment, delta);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .organization_region_draft
+                .is_some(),
+            "empty comments must not retire by vacuous member equality"
+        );
+        let mut delivered = unrelated_author;
+        let BlueprintEditKind::Organize { operation } = &actions[0].kind else {
+            unreachable!()
+        };
+        blueprint_editor::organization::apply_organization(&mut delivered, operation).unwrap();
+        let after = later_comment_context(unrelated_context);
+        views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+            before: context,
+            after,
+        }));
+        views.set_edit_context(Some(after), false, false);
+        views.sync_author_snapshot(
+            Arc::new(delivered.clone()),
+            after,
+            None,
+            "matching final author".into(),
+        );
+        for _ in 0..3 {
+            comment_idle(&mut scene, &views);
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.organization_region_draft.is_none());
+            assert_eq!(
+                view.presented_comment(&delivered.presentation.comments[&comment.id]),
+                delivered.presentation.comments[&comment.id].position
+            );
+            for id in &comment.members {
+                assert_eq!(
+                    view.node_position(delivered.node(*id).unwrap()),
+                    author.node(*id).unwrap().position + delta
+                );
+            }
+            assert!(views.take_edit_actions().is_empty());
+        }
+        assert_eq!(
+            author.to_graph_data().unwrap(),
+            baseline,
+            "frontend Draft must never mutate retained author graph"
+        );
+    }
+}
+#[test]
+fn comment_submission_rejection_is_exact_and_cross_graph_or_cancel_never_write_author() {
+    for mode in ["reject", "switch", "cancel"] {
+        let (views, mut scene, author, comment, context) = comment_drag_fixture(true);
+        let baseline = author.to_graph_data().unwrap();
+        let delta = drag_comment(&mut scene, &views, &comment, mode != "cancel");
+        if mode == "cancel" {
+            views.cancel_input_drafts(&mut scene);
+            assert!(views.take_edit_actions().is_empty());
+        } else {
+            let actions = views.take_edit_actions();
+            assert_eq!(actions.len(), 1);
+            if mode == "reject" {
+                let mut wrong = actions[0].clone();
+                if let BlueprintEditKind::Organize {
+                    operation: OrganizationOperation::TranslateComment { delta, .. },
+                } = &mut wrong.kind
+                {
+                    delta[0] += 1.;
+                }
+                views.move_submission_result(&wrong, false);
+                comment_idle(&mut scene, &views);
+                assert_comment_pose(&scene, &author, &comment, delta);
+                views.move_submission_result(&actions[0], false);
+            } else {
+                let mut other = context;
+                other.graph = crate::test_support::current_graph(&author);
+                views.set_edit_context(Some(other), false, false);
+                views.sync_author_snapshot(author.clone(), other, None, "other graph".into());
+            }
+        }
+        comment_idle(&mut scene, &views);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(view.organization_region_draft.is_none());
+        assert_eq!(view.presented_comment(&comment), comment.position);
+        assert!(views.take_edit_actions().is_empty());
+        if mode == "reject" {
+            let retry_delta = drag_comment(&mut scene, &views, &comment, true);
+            assert_eq!(
+                retry_delta, delta,
+                "retry must match the previously rejected action exactly"
+            );
+            let retried = views.take_edit_actions();
+            assert_eq!(retried.len(), 1);
+            for _ in 0..3 {
+                comment_idle(&mut scene, &views);
+                assert_comment_pose(&scene, &author, &comment, delta);
+                assert!(
+                    scene
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .organization_region_draft
+                        .is_some(),
+                    "a stale identical rejection must not cancel a fresh submission"
+                );
+                assert!(views.take_edit_actions().is_empty());
+            }
+            views.move_submission_result(&retried[0], true);
+        }
+        assert_eq!(
+            views
+                .state
+                .borrow()
+                .document
+                .as_ref()
+                .unwrap()
+                .to_graph_data()
+                .unwrap(),
+            baseline
+        );
+    }
+}
+
+#[test]
+fn fractional_group_region_handoff_uses_the_author_reducers_exact_final_coordinates() {
+    let (views, mut scene, nodes) = fixture();
+    let mut author = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    for (index, id) in nodes[..2].iter().enumerate() {
+        author
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == *id)
+            .unwrap()
+            .position = Vec2::new(1000. + index as f32 * 380., 1000.);
+    }
+    let id = new_presentation_id();
+    blueprint_editor::organization::apply_organization(
+        &mut author,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id,
+                title: "fractional".into(),
+                members: nodes[..2].to_vec(),
+                parent: None,
+                position: [500., 500.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let mut context = views.state.borrow().context.unwrap();
+    context.graph = crate::test_support::current_graph(&author);
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(
+        Arc::new(author.clone()),
+        context,
+        None,
+        "fractional group".into(),
+    );
+    comment_idle(&mut scene, &views);
+    let down = Vec2::new(500., 350.);
+    pointer(
+        &mut scene,
+        down,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Down,
+    );
+    let scale = {
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.gesture = None;
+        view.marquee = None;
+        view.publish_geometry();
+        view.begin_group_region(id, down, &author);
+        view.organization_region_geometry_for_test()
+            .expect("semantic group begin")
+            .scale
+    };
+    let (end, pointer_delta, expected_positions, delivered) = [5.1, 8.1, 16.1, 32.1, 64.1]
+        .into_iter()
+        .find_map(|delta| {
+            let end = down + Vec2::new(scale * delta, 0.);
+            if (end - down).length() < 4. {
+                return None;
+            }
+            let actual = (end - down) / scale;
+            let positions: Vec<_> = nodes[..2]
+                .iter()
+                .map(|id| (*id, author.node(*id).unwrap().position + actual))
+                .collect();
+            let mut projected = author.clone();
+            blueprint_editor::organization::apply_member_move(&mut projected, &positions).unwrap();
+            (projected.presentation.groups[&id].position[0]
+                != author.presentation.groups[&id].position[0] + actual.x)
+                .then_some((end, actual, positions, projected))
+        })
+        .expect("bounded real pointer path must exercise f32 rounding");
+    pointer(
+        &mut scene,
+        end,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Move,
+    );
+    pointer(
+        &mut scene,
+        end,
+        eui::PointerButton::Primary,
+        eui::PointerEventKind::Up,
+    );
+    let actions = views.take_edit_actions();
+    assert_eq!(actions.len(), 1);
+    let BlueprintEditKind::MoveMany { positions } = &actions[0].kind else {
+        panic!("one real member move required")
+    };
+    assert!(
+        (positions[0].1.x - author.node(positions[0].0).unwrap().position.x - pointer_delta.x)
+            .abs()
+            < 0.0001
+    );
+    assert_eq!(
+        *positions, expected_positions,
+        "PointerEnd must emit the independently calculated frozen-camera positions"
+    );
+    let exact_group = delivered.presentation.groups[&id].position;
+    assert_ne!(
+        exact_group[0],
+        author.presentation.groups[&id].position[0] + pointer_delta.x,
+        "fixture must exercise inexact member-subtraction rounding"
+    );
+    assert_ne!(exact_group, author.presentation.groups[&id].position);
+    views.move_submission_result(&actions[0], true);
+    views.set_edit_context(Some(context), false, true);
+    for _ in 0..3 {
+        comment_idle(&mut scene, &views);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.organization_group_positions(&author)[&id], exact_group);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    let after = later_comment_context(context);
+    views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+        before: context,
+        after,
+    }));
+    views.set_edit_context(Some(after), false, false);
+    views.sync_author_snapshot(
+        Arc::new(delivered.clone()),
+        after,
+        None,
+        "fractional final author".into(),
+    );
+    for _ in 0..3 {
+        comment_idle(&mut scene, &views);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(
+            view.organization_region_draft.is_none(),
+            "floating-point reducer output must retire the exact accepted overlay"
+        );
+        assert!(
+            !view
+                .organization_group_positions(&delivered)
+                .contains_key(&id)
+        );
+        for (node, position) in positions {
+            assert_eq!(
+                view.node_position(delivered.node(*node).unwrap()),
+                *position
+            );
+        }
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

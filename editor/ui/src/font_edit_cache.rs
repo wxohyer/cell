@@ -80,6 +80,7 @@ impl Page {
 }
 
 struct Root {
+    plot_curves: Arc<Vec<cell_ui::plot::PlotCurveBinding>>,
     schema_version: u32,
     attachment: Option<
         Arc<
@@ -126,6 +127,7 @@ impl Root {
         );
         let nodes: Vec<_> = document.nodes.into_values().map(Arc::new).collect();
         Ok(Self {
+            plot_curves: Arc::new(document.plot_curves),
             schema_version: document.schema_version,
             attachment: document.attachment.map(Arc::new),
             public_slots: Arc::new(document.public_slots),
@@ -141,6 +143,8 @@ impl Root {
     fn encode(&self) -> Result<Vec<u8>, ProjectCommandError> {
         #[derive(Serialize)]
         struct Image<'a> {
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            plot_curves: &'a Vec<cell_ui::plot::PlotCurveBinding>,
             schema_id: &'a str,
             schema_version: u32,
             title: &'a str,
@@ -160,6 +164,7 @@ impl Root {
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
         let bytes = serde_json::to_vec_pretty(&Image {
+            plot_curves: &self.plot_curves,
             schema_id: crate::layout_document::UI_SCHEMA_ID,
             schema_version: self.schema_version,
             attachment: self.attachment.as_deref(),
@@ -349,6 +354,7 @@ impl UiProjectAdapter {
             }]
         };
         let next = Arc::new(Root {
+            plot_curves: root.plot_curves.clone(),
             schema_version: root.schema_version,
             attachment: root.attachment.clone(),
             public_slots: root.public_slots.clone(),

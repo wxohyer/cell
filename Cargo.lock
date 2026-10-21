@@ -990,6 +990,7 @@ dependencies = [
  "blueprint",
  "blueprint_compiler",
  "blueprint_definition",
+ "blueprint_program_codec",
  "cell_3d",
  "cell_audio",
  "cell_blueprint_function",
@@ -1155,6 +1156,7 @@ version = "0.1.0"
 dependencies = [
  "cell_ui",
  "eui",
+ "eui_components",
  "math",
 ]
 
@@ -5325,6 +5327,7 @@ dependencies = [
 name = "ui_editor_frontend"
 version = "0.1.0"
 dependencies = [
+ "blueprint_definition",
  "cell_icons",
  "cell_id",
  "cell_player",

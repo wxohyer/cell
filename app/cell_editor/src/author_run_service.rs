@@ -143,10 +143,7 @@ pub async fn prepare_source(
 /// Real product registry. Both GUI installation and a non-Widget Host use this
 /// same built-in registration; it initializes no UiScene, GPU or audio device.
 pub fn runtime_registry() -> Result<eui::WidgetFactoryRegistry, String> {
-    let mut registry = eui::WidgetFactoryRegistry::default();
-    eui_components::register_declarative_factories(&mut registry)
-        .map_err(|error| error.to_string())?;
-    Ok(registry)
+    cell_ui_eui::widget_registry().map_err(|error| error.to_string())
 }
 
 /// Complete original UI/Scene/behavior/constructor validation, on the caller's

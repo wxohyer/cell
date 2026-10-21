@@ -12,6 +12,8 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
         "type" => Some(vec!["primary", "secondary", "text"]),
         "math-style" if tag == "MathFormula" => Some(vec!["text", "display"]),
         "formula-align" if tag == "MathFormula" => Some(vec!["start", "center", "end"]),
+        "pan-axes" | "zoom-axes" if tag == "Plot" => Some(vec!["both", "x", "y", "none"]),
+        "equal-units" if tag == "Plot" => Some(vec!["false", "true"]),
         _ => None,
     };
     if let Some(values) = choices {
@@ -30,6 +32,10 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     ) {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
+    } else if tag == "Plot" && matches!(key, "x-min" | "x-max" | "y-min" | "y-max") {
+        v["literal_type"] = json!("FiniteNumber");
+        v["range"] =
+            json!("ordered axis endpoints, abs <= 1e150, span >= 1e-12; validated atomically");
     } else if key == "font-size" {
         v["literal_type"] = json!("FiniteNumber");
         v["unit"] = json!("logical_pixels");

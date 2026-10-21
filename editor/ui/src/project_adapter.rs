@@ -24,6 +24,12 @@ mod font_edit_cache;
 mod resource_relations;
 pub use font_edit_cache::FontEditStats;
 
+pub(crate) fn query_projection_value(
+    value: serde_json::Value,
+) -> Result<SemanticValue, ProjectCommandError> {
+    layout_adapter::json_semantic(value)
+}
+
 #[derive(Default)]
 pub struct UiProjectAdapter {
     font_cache: font_edit_cache::FontEditCache,
@@ -152,6 +158,33 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                 attachment,
                 descriptors,
                 Clone::clone,
+            )?;
+            let blueprint_definition::BehaviorSource::Shared { resource, .. } = &attachment.source
+            else {
+                unreachable!()
+            };
+            let (source_revision, source_hash) = if let Some(pin) = resource.pinned_revision {
+                (
+                    None,
+                    descriptors
+                        .get(resource.asset, Some(pin))
+                        .map(|d| *d.hash.as_bytes()),
+                )
+            } else {
+                let descriptor = descriptors.get_author(resource.asset);
+                (
+                    descriptor.map(|d| d.document_revision),
+                    descriptor.map(|d| *d.hash.as_bytes()),
+                )
+            };
+            crate::plot_authoring::enrich_catalog(
+                &mut snapshot,
+                asset,
+                &doc,
+                &resolved.definition,
+                resolved.declaration_source,
+                source_revision,
+                source_hash,
             )?;
             let mut attached = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
                 asset.into_raw(),

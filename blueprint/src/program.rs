@@ -2008,11 +2008,110 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
     let animator = || param("target", ValueType::Handle, Some(ObjectKind::Animator));
     let audio_source = || param("target", ValueType::Handle, Some(ObjectKind::AudioSource));
     let resource = || param("resource", ValueType::Resource, None);
+    let plot_view = || {
+        vec![
+            param("actual_x_min", ValueType::Float, None),
+            param("actual_x_max", ValueType::Float, None),
+            param("actual_y_min", ValueType::Float, None),
+            param("actual_y_max", ValueType::Float, None),
+            param("revision", ValueType::Int, None),
+            param("changed", ValueType::Bool, None),
+        ]
+    };
     HostOperation::ALL
         .into_iter()
         .map(|operation| {
             use HostOperation::*;
             let (inputs, outputs) = match operation {
+                UiPlotSetViewport => (
+                    vec![
+                        widget(),
+                        param("x_min", ValueType::Float, None),
+                        param("x_max", ValueType::Float, None),
+                        param("y_min", ValueType::Float, None),
+                        param("y_max", ValueType::Float, None),
+                        param("policy", ValueType::Name, None),
+                    ],
+                    plot_view(),
+                ),
+                UiPlotSetXRange | UiPlotSetYRange => (
+                    vec![
+                        widget(),
+                        param("min", ValueType::Float, None),
+                        param("max", ValueType::Float, None),
+                        param("policy", ValueType::Name, None),
+                    ],
+                    plot_view(),
+                ),
+                UiPlotGetViewport => (
+                    vec![widget()],
+                    vec![
+                        param("x_min", ValueType::Float, None),
+                        param("x_max", ValueType::Float, None),
+                        param("y_min", ValueType::Float, None),
+                        param("y_max", ValueType::Float, None),
+                        param("revision", ValueType::Int, None),
+                        param("parameter_revision", ValueType::Int, None),
+                    ],
+                ),
+                UiPlotSetNavigation => (
+                    vec![
+                        widget(),
+                        param("pan_axes", ValueType::Name, None),
+                        param("zoom_axes", ValueType::Name, None),
+                        param("aspect", ValueType::Name, None),
+                    ],
+                    plot_view(),
+                ),
+                UiPlotResetView => (vec![widget()], plot_view()),
+                UiPlotFit => {
+                    let mut outputs = plot_view();
+                    outputs.push(param("available", ValueType::Bool, None));
+                    (
+                        vec![
+                            widget(),
+                            param("mode", ValueType::Name, None),
+                            param("padding", ValueType::Float, None),
+                        ],
+                        outputs,
+                    )
+                }
+                UiPlotSetCurveVisible => (
+                    vec![
+                        widget(),
+                        param("series", ValueType::Name, None),
+                        param("visible", ValueType::Bool, None),
+                    ],
+                    vec![param("changed", ValueType::Bool, None)],
+                ),
+                UiPlotSetAnnotations => (
+                    vec![
+                        widget(),
+                        param(
+                            "items",
+                            crate::plot_protocol::annotation_snapshot_type(),
+                            None,
+                        ),
+                        param("expected_parameter_revision", ValueType::Int, None),
+                    ],
+                    vec![param("accepted", ValueType::Bool, None)],
+                ),
+                UiPlotAppendTracePoint => (
+                    vec![
+                        widget(),
+                        param("trace", ValueType::Name, None),
+                        param("x", ValueType::Float, None),
+                        param("y", ValueType::Float, None),
+                        param("expected_parameter_revision", ValueType::Int, None),
+                        param("segment", ValueType::Int, None),
+                        param("lifetime", ValueType::Float, None),
+                    ],
+                    vec![param("accepted", ValueType::Bool, None)],
+                ),
+                UiPlotClearTrace => (
+                    vec![widget(), param("trace", ValueType::Name, None)],
+                    vec![param("changed", ValueType::Bool, None)],
+                ),
                 BlueprintCreate | UiCreate => (
                     vec![resource()],
                     vec![param("instance", ValueType::Handle, None)],

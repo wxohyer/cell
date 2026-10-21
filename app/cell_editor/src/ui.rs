@@ -118,6 +118,8 @@ mod material_overlay;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/material_overlay_tests.rs"]
 mod material_overlay_tests;
+#[path = "ui/plot_author.rs"]
+mod plot_author;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
 mod recent_projects;
@@ -317,6 +319,7 @@ pub struct CellEditor {
     #[cfg(feature = "memory-first-authoring")]
     recovery_reconciliation: recovery_integration::RecoveryReconciliation,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
+    plot_author: plot_author::PlotAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
@@ -685,6 +688,7 @@ impl CellEditor {
             #[cfg(feature = "memory-first-authoring")]
             recovery_reconciliation: Default::default(),
             ui_resource_author: Default::default(),
+            plot_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
             structure_editor: None,
@@ -1458,6 +1462,38 @@ impl CellEditor {
                 } if valid(node, revision) => {
                     self.project_controller.ui_select_node(node);
                     self.project_controller.ui_set_property(&property, value)
+                }
+                UiAuthorAction::SetPlotCurve {
+                    revision,
+                    catalog_token,
+                    curve,
+                } if valid(curve.target, revision) => {
+                    if let Some(token) = catalog_token {
+                        match self.plot_author.valid_context(token) {
+                            Some(context) => self
+                                .project_controller
+                                .ui_set_plot_curve_from_context(context, curve),
+                            None => crate::scene_ui::status("函数目录来源已变化，请重新读取"),
+                        }
+                    } else {
+                        self.project_controller.ui_set_plot_curve(curve)
+                    }
+                }
+                UiAuthorAction::RemovePlotCurve {
+                    node,
+                    revision,
+                    series,
+                } if valid(node, revision) => {
+                    self.project_controller.ui_remove_plot_curve(node, series)
+                }
+                UiAuthorAction::ReloadPlotCatalog { node, revision } if valid(node, revision) => {
+                    match self.plot_author.reload() {
+                        Ok(()) => {
+                            self.author_views.clear_plot_function_catalog();
+                            crate::scene_ui::status("正在重新读取函数目录…")
+                        }
+                        Err(error) => crate::scene_ui::status(&error),
+                    }
                 }
                 UiAuthorAction::SetSlot {
                     node,
@@ -3544,6 +3580,9 @@ impl EuiApplication for CellEditor {
         self.run_output.set_waker(wake.clone());
         self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
+        self.plot_author
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         let runtime_wake = self
             .application_run_ui
             .bind_runtime_progress_waker(wake.clone());
@@ -3791,6 +3830,7 @@ impl EuiApplication for CellEditor {
             || self.recovery_prompt_needs_frame()
             || self.run_output.needs_frame()
             || self.ui_resource_author.needs_frame()
+            || self.plot_author.needs_frame()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
@@ -3928,6 +3968,7 @@ impl EuiApplication for CellEditor {
         self.poll_blueprint_declarations();
         self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
+        self.poll_plot_author();
         // Retire completed author forms before freezing the gate for this input frame.
         self.application_run_ui.gate = self.current_live_gate();
         let focused = input

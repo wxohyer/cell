@@ -8,6 +8,28 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         domain: "cell.ui".parse().unwrap(),
         operations: vec![
             op(
+                "ui.plot_curve_set",
+                target,
+                "Atomically add or replace one stable Plot series binding to the current behavior function. Exact typed IDs and parameter mapping are validated; expected revision required.",
+                vec![p(
+                    "ui.curve",
+                    Some(Object),
+                    true,
+                    "Strict versioned PlotCurveBinding DTO with recursively ui.-prefixed keys; no callable values or runtime handles",
+                )],
+            ),
+            op(
+                "ui.plot_curve_remove",
+                target,
+                "Remove a declared series from this Plot in one transaction; expected revision required.",
+                vec![p(
+                    "ui.series",
+                    Some(Text),
+                    true,
+                    "Canonical stable PlotSeriesId belonging to the target Plot",
+                )],
+            ),
+            op(
                 "ui.widget_create",
                 target,
                 "Add a child to a container. ui.widget_kind uses the supported widget type name.",
@@ -194,7 +216,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         for parameter in &mut op.action.parameters {
             if parameter.name.as_str() == "ui.widget_kind" {
                 parameter.schema.allowed = crate::layout_document::author_widget_kind_values(
-                    &eui::WidgetFactoryRegistry::default(),
+                    &cell_ui_eui::author_registry(),
                 )
                 .into_iter()
                 .map(cell_semantics::SemanticValue::Text)

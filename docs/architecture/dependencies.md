@@ -69,6 +69,14 @@ python3 scripts/workspace_dependencies.py --check
 `input` 不依赖 `eui`。平台事件先在 `input` 中归一化为 `UiInputFrame`，再由 `eui` 或
 其它消费者读取；窗口循环、剪贴板和 GPU surface 仍由 `eui_winit` 等组合层拥有。
 
+## 正式 UI 控件注册与 Plot
+
+`cell_ui_eui → eui_components`用于作者、发布和Player共享的代码注册表与窄投影。
+Plot保留在独立组件库，math中的采样器不持有函数来源或执行器；运行变量与有界VM工作由
+Player/Runtime编排。基础EUI只增加通用纯作者属性合同，不反向依赖组件或UI领域。
+`cell_ui`只保存稳定绑定身份、声明式元数据和发行DTO，不持有Widget或运行能力。
+这一依赖边的理由同时由workspace-policy登记；不能据此让组件依赖Player/Project。
+
 ## 图标依赖理由
 
 `eui → cell_icons` 用于共享稳定引用、注册校验和 CPU 光栅结果。EUI 的资源上下文负责

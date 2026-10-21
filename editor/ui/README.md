@@ -27,6 +27,13 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 单内容容器通过 `ui.widget_replace_content` 一次候选替换整棵子树，Undo 恢复完整旧内容。
 `ui.properties_set`、批量布局、删除、复制、重排和重设父级均发布一次完整 Project Diff。
 
+Plot通过共享可信注册表进入Palette和Inspector，默认范围、平移/缩放轴及等比例策略使用正式属性命令。
+版本化`plot_curves`保存稳定系列/目标/附件/函数/端口和系数变量映射；旧文档缺省为空。
+`ui.plot_curve_set/remove`原子更新绑定，语义快照包含完整列表，删除Plot随同退休其绑定。
+Inline曲线源表单仅保留本地Draft，选择所有系数后“连接函数到Plot”才发送一次正式命令。
+完整资源复制重映射UI、系列及实际来源命名空间中的行为身份；携带行为的局部剪贴板仍明确拒绝。
+带曲线绑定的文档暂走完整Blueprint reducer，避免增量快路径绕过跨域签名约束；字号快路径保留完整绑定。
+
 `author_commands::UiAuthorCommandPlan` 纯构造完整引用与语义参数；GUI、Agent、CLI 经
 同一 `ProjectCommand::ApplySemanticAction` 执行。ProjectSession 管理工作副本、修订、权限、
 事务、历史、保存和故障恢复。Editor 不拥有第二份作品或持久化入口。输入与 Draft 契约见

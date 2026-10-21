@@ -206,7 +206,7 @@ fn key(s: &str) -> SemanticName {
 }
 // Read-only query metadata encodes JSON objects as ordered key/value pairs.
 // This decoder is bounded and rejects duplicates; it never accepts author input.
-fn query_json(
+pub(super) fn query_json(
     value: &SemanticValue,
     depth: usize,
     count: &mut usize,

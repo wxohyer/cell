@@ -243,6 +243,7 @@ flowchart LR
     p31 -->|"normal"| p4
     p31 -->|"dev"| p6
     p31 -->|"normal"| p7
+    p31 -->|"dev"| p10
     p31 -->|"normal optional: hosts, scene"| p12
     p31 -->|"normal optional: scene"| p14
     p31 -->|"normal optional: functions"| p15
@@ -299,6 +300,7 @@ flowchart LR
     p39 -->|"normal"| p28
     p40 -->|"normal"| p39
     p40 -->|"normal"| p46
+    p40 -->|"normal"| p47
     p40 -->|"normal"| p55
     p41 -->|"normal"| p18
     p41 -->|"normal"| p19
@@ -439,6 +441,7 @@ flowchart LR
     p63 -->|"normal"| p42
     p63 -->|"normal"| p46
     p63 -->|"normal"| p55
+    p64 -->|"dev"| p7
     p64 -->|"normal"| p27
     p64 -->|"normal"| p28
     p64 -->|"normal"| p31
@@ -495,6 +498,7 @@ flowchart LR
 - `cell_release -> cell_storage`: Runtime-package reader consumes bounded immutable byte ranges without Project author sessions.
 - `cell_release -> db`: Reuse existing typed project, asset, revision and content identities; the reader never opens an author repository.
 - `cell_ui_eui -> eui`: One shared slot/lowering adapter preserves EUI as the sole widget and layout semantics owner while the UI definition crate remains device-neutral.
+- `cell_ui_eui -> eui_components`: The shared author/runtime registry registers trusted component author contracts without moving Plot or application dependencies into EUI or cell_ui.
 - `editor_resources -> cell_resources`: Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation.
 - `effect_render_shared -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
 - `scene_editor_frontend -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.

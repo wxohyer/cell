@@ -10,7 +10,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod host_signature_types;
 mod trial;
+pub use host_signature_types::{host_signatures_for_definition, host_signatures_with_context};
 pub use trial::trial_definition;
 #[derive(Clone, Copy, Debug)]
 pub enum CompileModuleKind {
@@ -118,36 +120,62 @@ pub fn author_type(ty: &ValueType) -> Result<PinType, ProgramCompileError> {
         ValueType::None => return Err(error("nil cannot define a host port")),
     })
 }
-pub fn host_signatures(
-    specs: &[HostOperationSpec],
-) -> Result<Vec<HostSignature>, ProgramCompileError> {
+/// Validate the complete catalog without erasing nominal type contracts.
+pub fn validate_host_catalog(specs: &[HostOperationSpec]) -> Result<(), ProgramCompileError> {
     let mut seen = BTreeSet::new();
     if specs.len() > HostOperation::ALL.len() {
         return Err(error("host catalog exceeds operation budget"));
     }
+    for spec in specs {
+        spec.validate().map_err(error)?;
+        let mut names = BTreeSet::new();
+        if !seen.insert(spec.operation) {
+            return Err(error("ambiguous host operation catalog"));
+        }
+        if spec.inputs.len() > 256
+            || spec.outputs.len() > 256
+            || spec.inputs.iter().chain(&spec.outputs).any(|p| {
+                p.name.len() > 256
+                    || matches!(p.name.as_str(), "exec" | "then" | "completed")
+                    || !names.insert(&p.name)
+            })
+        {
+            return Err(error("host port identity or budget is invalid"));
+        }
+    }
+    Ok(())
+}
+/// Compatibility inventory for scalar Host ports. Nominal operations require
+/// `host_signatures_for_definition` or the exact frozen context variant.
+pub fn host_signatures(
+    specs: &[HostOperationSpec],
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    validate_host_catalog(specs)?;
+    let scalar = specs
+        .iter()
+        .filter(|s| {
+            !s.inputs
+                .iter()
+                .chain(&s.outputs)
+                .any(|p| matches!(p.ty, ValueType::Typed(_)))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    host_signatures_using(&scalar, &author_type)
+}
+fn host_signatures_using(
+    specs: &[HostOperationSpec],
+    resolve: &impl Fn(&ValueType) -> Result<PinType, ProgramCompileError>,
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    validate_host_catalog(specs)?;
     specs
         .iter()
         .map(|s| {
-            s.validate().map_err(error)?;
-            let mut names = BTreeSet::new();
-            if s.inputs.len() > 256
-                || s.outputs.len() > 256
-                || s.inputs.iter().chain(&s.outputs).any(|p| {
-                    p.name.len() > 256
-                        || matches!(p.name.as_str(), "exec" | "then" | "completed")
-                        || !names.insert(&p.name)
-                })
-            {
-                return Err(error("host port identity or budget is invalid"));
-            }
-            if !seen.insert(s.operation) {
-                return Err(error("ambiguous host operation catalog"));
-            }
             let convert = |p: &blueprint::HostParameter, d| {
                 Ok(PinDefinition {
                     id: p.name.clone().into(),
                     label: p.name.clone().into(),
-                    data_type: author_type(&p.ty)?,
+                    data_type: resolve(&p.ty)?,
                     direction: d,
                     port: None,
                 })
@@ -569,7 +597,6 @@ pub fn compile_definition_with_types(
             "Blueprint main graph must match its actual current event canvas",
         ));
     }
-    let signatures = host_signatures(host_specs)?;
     let library_sources =
         crate::function_library::resolve_frozen_library_types(definition, library_catalog)
             .map_err(error)?;
@@ -578,6 +605,7 @@ pub fn compile_definition_with_types(
         public_imports: input.imports,
         library_imports: &library_sources,
     };
+    let signatures = host_signatures_with_context(definition, host_specs, &context)?;
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
         crate::typed_compiler::resolve_author_type_with_context(&context, ty)
     };

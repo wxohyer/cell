@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const UI_RUNTIME_SCHEMA_ID: &str = "cell.ui_runtime";
-pub const UI_RUNTIME_SCHEMA_VERSION: u32 = 1;
+pub const UI_RUNTIME_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiRuntimeCodecError {
@@ -46,6 +46,7 @@ fn codec(e: impl fmt::Display) -> UiRuntimeCodecError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "R: Deserialize<'de>"))]
 struct RuntimeWire<R> {
+    plot_curves: Vec<crate::plot::PlotCurveBinding>,
     schema_id: String,
     schema_version: u32,
     root: UiNodeId,
@@ -57,6 +58,7 @@ struct RuntimeWire<R> {
 }
 #[derive(Serialize)]
 struct RuntimeWireRef<'a, R> {
+    plot_curves: &'a [crate::plot::PlotCurveBinding],
     schema_id: &'static str,
     schema_version: u32,
     root: UiNodeId,
@@ -93,6 +95,8 @@ pub fn validate_runtime_references<R>(
 
 fn validate<R>(data: &UiRuntimeData<R>, budget: LayoutBudget) -> Result<(), UiRuntimeCodecError> {
     data.validate_structure(budget)?;
+    crate::plot::validate_plot_bindings(&data.plot_curves, &data.nodes)
+        .map_err(|e| UiRuntimeCodecError::new("plot_curves", e))?;
     for node in data.nodes.values() {
         if node
             .resource_instance
@@ -147,6 +151,7 @@ pub fn encode_runtime<R: Serialize>(
 ) -> Result<Vec<u8>, UiRuntimeCodecError> {
     validate(data, budget)?;
     let wire = RuntimeWireRef {
+        plot_curves: &data.plot_curves,
         schema_id: UI_RUNTIME_SCHEMA_ID,
         schema_version: UI_RUNTIME_SCHEMA_VERSION,
         root: data.root,
@@ -178,6 +183,7 @@ pub fn decode_runtime<R: DeserializeOwned>(
         ));
     }
     let data = UiRuntimeData {
+        plot_curves: wire.plot_curves,
         root: wire.root,
         nodes: wire.nodes,
         stylesheet: wire.stylesheet,
@@ -350,6 +356,7 @@ mod tests {
             nodes: BTreeMap::from([(root.id, root), (label.id, label)]),
             stylesheet: "Label { color: #fff; }".into(),
             public_slots: BTreeMap::new(),
+            plot_curves: vec![],
         }
     }
     #[test]
@@ -368,7 +375,7 @@ mod tests {
         for altered in [
             wire.replacen('{', "{\"schema_id\":\"cell.ui_runtime\",", 1),
             wire.replacen('{', "{\"attachment\":null,", 1),
-            wire.replace("\"schema_version\":1", "\"schema_version\":2"),
+            wire.replace("\"schema_version\":2", "\"schema_version\":1"),
             wire.replace("cell.ui_runtime", "cell.ui"),
             format!("{wire} null"),
         ] {
@@ -530,6 +537,7 @@ mod tests {
             nodes: &data.nodes,
             stylesheet: &data.stylesheet,
             public_slots: &data.public_slots,
+            plot_curves: &data.plot_curves,
         })
         .unwrap();
         let decoded_error = decode_runtime::<String>(&bytes, Default::default()).unwrap_err();

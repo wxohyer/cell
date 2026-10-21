@@ -193,6 +193,7 @@ pub fn widget_getter_supported(
         return false;
     }
     match operation {
+        blueprint_definition::HostOperation::UiPlotGetViewport => node.tag == "Plot",
         blueprint_definition::HostOperation::UiGetText => matches!(
             node.tag.as_str(),
             "Label" | "Button" | "TextInput" | "Checkbox"
@@ -295,7 +296,7 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
             target.ok_or_else(|| invalid("UI control events require an explicit widget target"))?;
         self.validate_local(target)?;
         let node = &self.document.nodes[&target.node()];
-        let registry = WidgetFactoryRegistry::default();
+        let registry = cell_ui_eui::author_registry();
         let descriptor = registry
             .descriptor(&node.tag)
             .ok_or_else(|| invalid("UI event target widget is not registered"))?;
@@ -331,7 +332,7 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
             "ui.submitted" => UiActionKind::Submitted,
             _ => return Err(invalid("unbound UI host event name is unsupported")),
         };
-        let valid = WidgetFactoryRegistry::default()
+        let valid = cell_ui_eui::author_registry()
             .descriptors()
             .iter()
             .any(|descriptor| {
@@ -394,7 +395,7 @@ pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -
     // TextInput's actual builtin uses the declared boolean attribute (not CSS or
     // text contents). Keep the author String ports intact for old handlers, while
     // advertising that protected value events have no safe runtime bridge yet.
-    let registry = WidgetFactoryRegistry::default();
+    let registry = cell_ui_eui::author_registry();
     let protected = target
         .and_then(|id| document.nodes.get(&id))
         .is_some_and(|node| {

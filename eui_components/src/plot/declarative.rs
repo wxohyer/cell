@@ -25,46 +25,25 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         UiActionKind::Cancelled,
     ];
     registry.register_composite_descriptor(d, |_, element, _| {
-        let error = |s: String| DeclarativeError::Build {
-            tag: "Plot".into(),
-            message: s,
-        };
-        let number = |key: &str, default: f64| -> Result<f64, DeclarativeError> {
-            element
-                .attribute(key)
-                .map(|s| {
-                    s.parse::<f64>()
-                        .map_err(|_| error(format!("{key} must be a finite number")))
-                })
-                .unwrap_or(Ok(default))
-        };
-        let view = PlotView::new(
-            [number("x-min", -10.)?, number("x-max", 10.)?],
-            [number("y-min", -6.)?, number("y-max", 6.)?],
-        )
-        .map_err(|e| error(e.to_string()))?;
-        let axes = |key: &str| -> Result<PlotAxes, DeclarativeError> {
-            match element.attribute(key).unwrap_or("both") {
-                "both" => Ok(PlotAxes::Both),
-                "x" => Ok(PlotAxes::X),
-                "y" => Ok(PlotAxes::Y),
-                "none" => Ok(PlotAxes::None),
-                _ => Err(error(format!("invalid {key}"))),
-            }
-        };
+        let (view, pan, zoom, aspect) = author_values(element)?;
         let mut p = Plot::new();
-        p.set_initial_view(view).map_err(|e| error(e.to_string()))?;
-        p.set_navigation(axes("pan-axes")?, axes("zoom-axes")?)
-            .map_err(|e| error(e.to_string()))?;
-        match element.attribute("equal-units") {
-            Some("true") => p
-                .set_aspect(PlotAspect::EqualUnits)
-                .map_err(|e| error(e.to_string()))?,
-            None | Some("false") => {}
-            _ => return Err(error("equal-units must be true or false".into())),
-        }
+        p.set_initial_view(view)
+            .map_err(|e| DeclarativeError::Build {
+                tag: "Plot".into(),
+                message: e.to_string(),
+            })?;
+        p.set_navigation(pan, zoom)
+            .map_err(|e| DeclarativeError::Build {
+                tag: "Plot".into(),
+                message: e.to_string(),
+            })?;
+        p.set_aspect(aspect).map_err(|e| DeclarativeError::Build {
+            tag: "Plot".into(),
+            message: e.to_string(),
+        })?;
         Ok(Box::new(p))
     })?;
+    registry.register_author_validator("Plot", |element| author_values(element).map(|_| ()))?;
     registry.register_layout_descriptor(
         "Plot",
         WidgetLayoutDescriptor {
@@ -73,4 +52,43 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
             ..Default::default()
         },
     )
+}
+
+// Shared by the pure author contract and the actual widget factory.
+fn author_values(
+    element: &eui::UiElement,
+) -> Result<(PlotView, PlotAxes, PlotAxes, PlotAspect), DeclarativeError> {
+    let error = |s: String| DeclarativeError::Build {
+        tag: "Plot".into(),
+        message: s,
+    };
+    let number = |key: &str, default: f64| -> Result<f64, DeclarativeError> {
+        element
+            .attribute(key)
+            .map(|s| {
+                s.parse::<f64>()
+                    .map_err(|_| error(format!("{key} must be a finite number")))
+            })
+            .unwrap_or(Ok(default))
+    };
+    let view = PlotView::new(
+        [number("x-min", -10.)?, number("x-max", 10.)?],
+        [number("y-min", -6.)?, number("y-max", 6.)?],
+    )
+    .map_err(|e| error(e.to_string()))?;
+    let axes = |key: &str| -> Result<PlotAxes, DeclarativeError> {
+        match element.attribute(key).unwrap_or("both") {
+            "both" => Ok(PlotAxes::Both),
+            "x" => Ok(PlotAxes::X),
+            "y" => Ok(PlotAxes::Y),
+            "none" => Ok(PlotAxes::None),
+            _ => Err(error(format!("invalid {key}"))),
+        }
+    };
+    let aspect = match element.attribute("equal-units") {
+        Some("true") => PlotAspect::EqualUnits,
+        None | Some("false") => PlotAspect::Independent,
+        _ => return Err(error("equal-units must be true or false".into())),
+    };
+    Ok((view, axes("pan-axes")?, axes("zoom-axes")?, aspect))
 }

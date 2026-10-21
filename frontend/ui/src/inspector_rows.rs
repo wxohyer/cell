@@ -1550,6 +1550,13 @@ fn alignment_axis(key: &str) -> AlignmentAxis {
 }
 
 fn choices(field: &UiInspectorFieldSpec) -> Vec<eui::SelectOption> {
+    if !field.choices.is_empty() {
+        return field
+            .choices
+            .iter()
+            .map(|(value, label)| eui::SelectOption::new(value, label))
+            .collect();
+    }
     if let Some(attribute) = &field.attribute {
         return attribute
             .choices
@@ -1893,6 +1900,7 @@ mod tests {
                 label: "宽度".into(),
                 value: "120px".into(),
                 editor: UiInspectorEditorKind::Length,
+                choices: vec![],
                 attribute: None,
                 mixed: false,
             },

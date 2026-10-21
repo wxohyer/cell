@@ -49,6 +49,7 @@ pub struct UiInspectorAttribute {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiInspectorFieldSpec {
+    pub choices: Vec<(String, String)>,
     pub key: String,
     pub label: String,
     pub value: String,
@@ -64,6 +65,7 @@ fn field(
     editor: UiInspectorEditorKind,
 ) -> UiInspectorFieldSpec {
     UiInspectorFieldSpec {
+        choices: Vec::new(),
         key: key.into(),
         label: label.into(),
         value: value.into(),
@@ -84,7 +86,7 @@ pub fn project_inspector_fields(
         selected,
         selected_nodes,
         preset_keep_rect,
-        &eui::WidgetFactoryRegistry::new(),
+        &ui_editor::layout_document::author_registry(),
     )
 }
 
@@ -395,6 +397,72 @@ struct AttributeDefinition {
 
 fn attribute_definitions() -> Vec<AttributeDefinition> {
     let mut definitions = vec![
+        AttributeDefinition {
+            key: "x-min",
+            label: "X 最小值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "-10",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "x-max",
+            label: "X 最大值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "10",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "y-min",
+            label: "Y 最小值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "-6",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "y-max",
+            label: "Y 最大值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "6",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "pan-axes",
+            label: "平移轴",
+            tags: &["Plot"],
+            choices: &[
+                ("both", "双轴"),
+                ("x", "仅 X"),
+                ("y", "仅 Y"),
+                ("none", "锁定"),
+            ],
+            default: "both",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "zoom-axes",
+            label: "缩放轴",
+            tags: &["Plot"],
+            choices: &[
+                ("both", "双轴"),
+                ("x", "仅 X"),
+                ("y", "仅 Y"),
+                ("none", "锁定"),
+            ],
+            default: "both",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "equal-units",
+            label: "等比例坐标",
+            tags: &["Plot"],
+            choices: &[("false", "独立刻度"), ("true", "等比例")],
+            default: "false",
+            text: false,
+        },
         AttributeDefinition {
             key: "math-style",
             label: "数学样式",

@@ -306,6 +306,42 @@ fn prepare_run_internal(
                         Clone::clone,
                         |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
                     )?;
+                    if !document.plot_curves.is_empty() {
+                        let prepared = blueprint::PreparedProgram::prepare(program.clone())
+                            .map_err(|e| e.to_string())?;
+                        for curve in &document.plot_curves {
+                            if curve.behavior_slot != plan.binding_owner.slot
+                                || curve.definition != plan.definition_source.definition
+                                || curve.parameters.values().any(|variable| {
+                                    !program
+                                        .variables
+                                        .get(variable)
+                                        .is_some_and(|(ty, _)| *ty == blueprint::ValueType::Float)
+                                })
+                            {
+                                return Err("Plot binding does not match the exact compiled behavior instance".into());
+                            }
+                            let checked = blueprint::checked_numeric_function(
+                                prepared.clone(),
+                                blueprint::NumericFunctionSelector {
+                                    function: curve.function,
+                                    x: curve.x,
+                                    y: curve.y,
+                                    valid: curve.valid,
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                            if checked
+                                .parameters()
+                                .iter()
+                                .copied()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                != curve.parameters.keys().copied().collect()
+                            {
+                                return Err("Plot function parameter signature differs from the author binding".into());
+                            }
+                        }
+                    }
                     binding_plans.insert(*key, plan);
                     Some(program)
                 } else {

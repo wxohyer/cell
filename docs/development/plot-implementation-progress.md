@@ -1,15 +1,15 @@
 # 通用 Plot 与蓝图教案实施记录
 
 用户于2026-10-21批准 [五阶段设计](../architecture/blueprint-plot-design.md)。
-工作分支 `codex/eui-plot`，实施基线main `4c30430e`。P1阶段提交 `84aba7a9`。测试与Computer Use使用GPT-6.1 sol / low。
+工作分支 `codex/eui-plot`，实施基线main `4c30430e`。P1阶段提交 `84aba7a9`，P2阶段提交 `33a2acf0`。测试与Computer Use使用GPT-6.1 sol / low。
 每阶段完成测试、实际运行、文档同步后单独提交；不以Showcase代替正式作品/发布验收。
 
 | 阶段 | 当前状态 | 交付/剩余门禁 |
 | --- | --- | --- |
 | P1 独立Plot与采样 | R2验收完成，阶段提交 | 独立Native与Chrome Showcase实际通过；测试、精确构建、签名及文档已留证 |
 | P2 蓝图数学与有界求值 | 数值验收完成，阶段提交 | Native、原始Wasm与Chrome四函数20点；预算/取消及回归通过 |
-| P3 正式作者控件与绑定 | 后续阶段 | 正式作者registry、函数绑定、codec与编辑器操作 |
-| P4 运行联动 | 待实施 | typed Host、参数快照、受控视图、统一生命周期与发布Native/Web |
+| P3 正式作者控件与绑定 | 作者闭环验收完成，阶段提交 | 正式Palette/Inspector、草稿取消、一次确认Undo/Redo、保存和进程冷开通过 |
+| P4 运行联动 | 实施中 | typed Host、参数快照、受控视图、统一生命周期与发布Native/Web |
 | P5 教案与完整验收 | 待实施 | 二次函数教案作品、通用gallery及教师操作闭环 |
 
 ## P1 实施范围
@@ -115,4 +115,46 @@ Chrome结论只覆盖该真实Wasm数值诊断页；不冒充P4 Plot生产联动
 P1暂存源码不混入工作区P2批次采样；P3正在准备的UI schema/注册表变更不计为P2结果。
 
 
-P2的QA example显式要求functions feature，普通UI/无函数后端的包测试不会错误编译该例。
+## P3 正式作者接入与验收
+
+Plot保持custom descriptor，通过EUI纯作者属性校验和cell_ui_eui共享注册表进入正式作者路径。
+新增UI-owned版本化曲线绑定，保存目标/系列/当前附件和稳定函数/端口/系数变量身份。
+Inline声明校验与Shared授权来源解析复用现有路径；共享publish编译再检查真实编译闭包资格。
+中立发行UI schema升到2，只携带绑定元数据，不存作者图或Runtime能力。
+
+完整资源复制分别按UI与实际函数来源命名空间映射；有行为的局部剪贴板明确拒绝。
+字号缓存保留绑定，非空绑定的Blueprint作者编辑先走完整reducer重验约束。
+Inspector新增范围/轴策略与曲线源草稿，明确选择x/y/valid及系数映射后一次正式Command连接。
+Shared函数签名目录由已授权Project Adapter投影，App通过正式单节点query_domain读取，
+核对完整context、author cursor及单调token；确认时再次验证来源，不向前端复制函数图。
+新增org.cell.plot名义标记库与11个Plot Host ABI声明；真正的Host后台实现属于P4。
+编译器用同一ResolvedTypeContext解析名义Host端口，作者地址选择不授予运行权限。
+四产品编译、SDK真实摘要核对、新增19项回归已通过；Core库235、Compiler4、UI9、UI Editor92、
+Frontend186通过/1忽略。新增回归覆盖真实Project Command非空Diff、Undo/保存冷开、完整复制、
+字号cold/warm保留、增量fallback、Inspector草稿、目录token以及typed作者→编译→发行codec。
+8包wasm、依赖边、docs、fmt与diff检查通过。
+
+实际SDK第一次核对发现手工推导摘要未计入typed ID序列化前缀，Core已采用SDK实际结果
+`sha256:152d4b71347d10fa87e3ceffdee0fdf92e425cde87cea4683742e8065da6b7a4`，原断言复验通过。
+首次失败以及测试fixture缺失输入、未保存Author来源被发行codec拒绝的日志均保留，没有降低门禁。
+
+QA例最初把存储挂在.cell下，产生双.cell路径；同一错误存储的重开自洽没有证明正式Host能打开，
+CUA从真实Editor启动发现HEAD missing。原失败项目保留，生成例改挂workspace根，新增正式
+DesktopProjectSession ReadOnly打开与read_domain_document字节一致校验，以及HEAD路径断言。
+新的`p3/qa/plot-author-r2.cell`已实际通过一次绑定事务、SaveAll、冷开和正式Desktop Host读取。
+正式作者协议见[Plot绑定](../../ui/docs/plot-bindings.md)。
+精确Native Debug Editor来自冻结树`ec517bb2bca593145fecc8894612e0842b719b59`，
+包位于`p3/native/Cell Editor.app`，严格签名通过，签后可执行文件SHA-256为
+`f0dbd23cfcb3b05855a88c655539319f78ce3c0fd8922e6b76684727de794d26`。
+冻结后QA生成例补正存储路径并新增只读inspect入口，未改变已构建生产可执行输入。
+
+GPT-6.1 sol / low实际通过Palette、真实Pure函数目录、x/y及系数映射、取消草稿不改历史、
+一次确认新增绑定、一次Undo及Redo。修改X最小值-12和仅X平移后保存，文档重开保留；
+退出旧PID8971后新PID9677冷开，新会话Undo/Redo禁用，仍保留2条绑定和配置。
+正式DesktopProjectSession只读读取同一落盘作品，dirty=false、curves=2、x-min=-12、pan-axes=x。
+原始46条CUA操作、19张截图/AX及10张关键图归档于`p3/logs/computer-use.json`和`screenshots/`，
+冷开与签名日志位于`p3/logs/native-cold-reopen-*`。
+
+Label字号GUI和Shared picker GUI未覆盖；字号cold/warm及Shared复制/目录身份已有自动化回归，
+不把自动化当GUI实测。该阶段作者画布为空曲线预览，不记为P4真实VM采样通过；
+8包Wasm检查通过，但未在Web作者编辑器重复P3交互。没有Release性能结论。

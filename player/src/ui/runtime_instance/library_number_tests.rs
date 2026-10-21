@@ -16,6 +16,7 @@ fn instance(tag: &str) -> (RuntimeUiInstance, UiNodeId) {
     }
     let id = node.id;
     let document = cell_ui::runtime::UiRuntimeData {
+        plot_curves: vec![],
         root: id,
         nodes: BTreeMap::from([(id, node)]),
         stylesheet: String::new(),

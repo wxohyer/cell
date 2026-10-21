@@ -109,8 +109,7 @@ pub async fn build_saved(
         // Retain only the title, not another complete Catalog beside the build.
         saved.catalog.project_name
     };
-    let mut registry = eui::WidgetFactoryRegistry::new();
-    eui_components::register_declarative_factories(&mut registry).map_err(|e| e.to_string())?;
+    let registry = cell_ui_eui::widget_registry().map_err(|e| e.to_string())?;
     let specs = blueprint::builtin_operation_specs();
     let publication = cell_publish::build::publish_saved_main(
         session,

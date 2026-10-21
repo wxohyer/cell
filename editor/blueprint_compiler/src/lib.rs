@@ -11,7 +11,8 @@ pub use function_library::LibraryCatalogEntry;
 pub use program_compiler::{
     CompileDefinitionInput, CompileModuleKind, ProgramCompileError, compile_definition,
     compile_definition_with_types, compiled_import_sources, compiled_library_sources,
-    host_signatures, normalize_compiled_signature, trial_definition,
+    host_signatures, host_signatures_for_definition, host_signatures_with_context,
+    normalize_compiled_signature, trial_definition,
 };
 
 #[cfg(test)]

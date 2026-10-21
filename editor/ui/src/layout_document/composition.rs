@@ -8,6 +8,8 @@ use db::AssetKind;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceDocument {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
     schema_id: String,
     schema_version: u32,
     title: String,
@@ -186,6 +188,7 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
         let stored = ResourceDocument {
+            plot_curves: self.plot_curves.clone(),
             schema_id: UI_SCHEMA_ID.into(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             title: self.title.clone(),
@@ -275,6 +278,7 @@ impl LayoutDocument {
             }
         }
         let document = Self {
+            plot_curves: stored.plot_curves,
             schema_id: stored.schema_id,
             schema_version: stored.schema_version,
             title: stored.title,
@@ -292,6 +296,26 @@ impl LayoutDocument {
         &self,
         registry: &WidgetFactoryRegistry,
     ) -> Result<(), LayoutError> {
+        cell_ui::plot::validate_plot_bindings(&self.plot_curves, &self.nodes)
+            .map_err(|e| error("plot_curves", e))?;
+        for curve in &self.plot_curves {
+            let attachment = self.attachment.as_ref().ok_or_else(|| {
+                error("plot_curves", "Plot binding requires a behavior attachment")
+            })?;
+            if curve.behavior_slot != attachment.slot_id
+                || curve.definition != attachment.source.definition_id()
+            {
+                return Err(error(
+                    "plot_curves",
+                    "Plot function must belong to the exact UI behavior attachment",
+                ));
+            }
+            if let Some(definition) = attachment.source.inline_definition() {
+                curve
+                    .validate_definition(definition)
+                    .map_err(|e| error("plot_curves", e))?;
+            }
+        }
         cell_ui::validation::validate_composition_values(&self.nodes, &self.public_slots)
             .map_err(|e| error(e.field, e.reason))?;
         for node in self.nodes.values() {

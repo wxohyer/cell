@@ -72,12 +72,10 @@ impl<R: Clone> UiTree<'_, R> {
                     "data/region topology is not representable by current widget links",
                 ));
             }
-            // Layout metadata does not validate arbitrary custom properties. Fail closed until
-            // the registry exposes a pure custom-property schema validator to the author codec.
-            if !descriptor.builtin {
+            if !registry.supports_authoring(render_tag) {
                 return Err(error(
                     "node.tag",
-                    "custom author property validation is not yet supported",
+                    "widget has no trusted pure author property contract",
                 ));
             }
             match descriptor.child_policy {
@@ -103,6 +101,9 @@ impl<R: Clone> UiTree<'_, R> {
                 text: node.text.clone(),
             };
             element.attributes.insert("id".into(), node.name.clone());
+            registry
+                .validate_author_properties(&element)
+                .map_err(|e| error("node.attributes", e.to_string()))?;
             let resolved = styles
                 .resolve(&element)
                 .map_err(|e| error("stylesheet", e.to_string()))?;

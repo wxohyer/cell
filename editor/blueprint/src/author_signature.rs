@@ -13,8 +13,8 @@ pub(crate) fn configure_node_in_candidate(
     property: NodeProperty,
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<(), ProjectCommandError> {
-    let signatures =
-        crate::program_compiler::host_signatures(specs).map_err(|e| failure(e.to_string()))?;
+    let signatures = crate::program_compiler::host_signatures_for_definition(definition, specs)
+        .map_err(|e| failure(e.to_string()))?;
     let original = definition
         .graph(graph)
         .and_then(|g| g.nodes.iter().find(|n| n.id == node))

@@ -474,6 +474,7 @@ pub(crate) async fn build_from_compiled_with_dynamic(
                     })
                     .collect::<Result<BTreeMap<_, _>, _>>()?;
                 let mut data = cell_ui::runtime::UiRuntimeData {
+                    plot_curves: document.plot_curves,
                     root: document.root,
                     nodes,
                     stylesheet: document.stylesheet,

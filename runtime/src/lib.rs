@@ -102,5 +102,6 @@ mod library_object_context_tests;
 
 mod numeric_batch;
 pub use numeric_batch::{
-    NumericBatchHandle, NumericFunctionHandle, NumericBatchLimits, NumericBatchResult, NumericSample,
+    NumericBatchHandle, NumericBatchLimits, NumericBatchResult, NumericFunctionHandle,
+    NumericSample,
 };

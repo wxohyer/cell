@@ -188,6 +188,7 @@ fn description(tag: &str) -> &str {
         "Visibility" => "显隐容器",
         "Typography" => "排版文本",
         "MathFormula" => "数学公式",
+        "Plot" => "函数绘图 · 缩放与平移",
         _ => "基础控件",
     }
 }

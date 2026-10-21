@@ -18,6 +18,17 @@ pub enum HostOperation {
     UiSetVisible,
     UiSetEnabled,
     UiFocus,
+    UiPlotSetViewport,
+    UiPlotSetXRange,
+    UiPlotSetYRange,
+    UiPlotGetViewport,
+    UiPlotSetNavigation,
+    UiPlotResetView,
+    UiPlotFit,
+    UiPlotSetCurveVisible,
+    UiPlotSetAnnotations,
+    UiPlotAppendTracePoint,
+    UiPlotClearTrace,
     SceneLoad,
     SceneReplace,
     SceneGetTransform,
@@ -57,7 +68,8 @@ pub enum HostOperationKind {
 impl HostOperation {
     pub fn kind(self) -> HostOperationKind {
         match self {
-            Self::UiGetText
+            Self::UiPlotGetViewport
+            | Self::UiGetText
             | Self::UiGetValue
             | Self::UiGetResourceInstance
             | Self::UiGetSlot
@@ -77,7 +89,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 54] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -93,6 +105,17 @@ impl HostOperation {
         Self::UiSetVisible,
         Self::UiSetEnabled,
         Self::UiFocus,
+        Self::UiPlotSetViewport,
+        Self::UiPlotSetXRange,
+        Self::UiPlotSetYRange,
+        Self::UiPlotGetViewport,
+        Self::UiPlotSetNavigation,
+        Self::UiPlotResetView,
+        Self::UiPlotFit,
+        Self::UiPlotSetCurveVisible,
+        Self::UiPlotSetAnnotations,
+        Self::UiPlotAppendTracePoint,
+        Self::UiPlotClearTrace,
         Self::SceneLoad,
         Self::SceneReplace,
         Self::SceneGetTransform,
@@ -122,6 +145,22 @@ impl HostOperation {
         Self::AudioIsPlaying,
         Self::RuntimeLog,
     ];
+    pub const fn is_plot(self) -> bool {
+        matches!(
+            self,
+            Self::UiPlotSetViewport
+                | Self::UiPlotSetXRange
+                | Self::UiPlotSetYRange
+                | Self::UiPlotGetViewport
+                | Self::UiPlotSetNavigation
+                | Self::UiPlotResetView
+                | Self::UiPlotFit
+                | Self::UiPlotSetCurveVisible
+                | Self::UiPlotSetAnnotations
+                | Self::UiPlotAppendTracePoint
+                | Self::UiPlotClearTrace
+        )
+    }
     pub const fn identifier(self) -> &'static str {
         match self {
             Self::BlueprintCreate => "blueprint.create",
@@ -139,6 +178,17 @@ impl HostOperation {
             Self::UiSetVisible => "ui.set_visible",
             Self::UiSetEnabled => "ui.set_enabled",
             Self::UiFocus => "ui.focus",
+            Self::UiPlotSetViewport => "plot.set_viewport",
+            Self::UiPlotSetXRange => "plot.set_x_range",
+            Self::UiPlotSetYRange => "plot.set_y_range",
+            Self::UiPlotGetViewport => "plot.get_viewport",
+            Self::UiPlotSetNavigation => "plot.set_navigation",
+            Self::UiPlotResetView => "plot.reset_view",
+            Self::UiPlotFit => "plot.fit",
+            Self::UiPlotSetCurveVisible => "plot.set_curve_visible",
+            Self::UiPlotSetAnnotations => "plot.set_annotations",
+            Self::UiPlotAppendTracePoint => "plot.append_trace_point",
+            Self::UiPlotClearTrace => "plot.clear_trace",
             Self::SceneLoad => "scene.load",
             Self::SceneReplace => "scene.replace",
             Self::SceneGetTransform => "scene.get_transform",

@@ -13,6 +13,8 @@
 
 ## 候选扩展
 
+- [菜单图标候选 v1](menu-candidates-v1/README.md)（`review`）：用户提供的 9 个 SVG，整理为 16/20/24/32px，尚未接入界面。
+
 - [编辑器入口图标 v1](editor-mode-icons-v1.md)（`review`）：`code-editor`、
   `blueprint-editor`、`scene-3d-editor`、`ui-editor`。
 - [项目文档图标 v1](project-document-icon-v1.md)（`review`）：`project-document`，

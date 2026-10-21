@@ -35,6 +35,7 @@ impl std::error::Error for RuntimeAnimatorSeekError {}
 #[derive(Clone)]
 pub struct RuntimeSceneState {
     source: Arc<SceneResourceSnapshot>,
+    prepared_projection: Arc<PreparedRuntimeProjection>,
     overrides: RuntimeProjectionOverrides,
     local: BTreeMap<ProjectedEntityId, (SceneTransform, bool)>,
     animator_entities: BTreeMap<ProjectedComponentId, ProjectedEntityId>,
@@ -173,8 +174,18 @@ impl RuntimeSceneState {
         let mut clock = PlaybackGroup::new(1.).map_err(|e| e.to_string())?;
         clock.playing = true;
         let projection = source.projection.clone();
+        let prepared_projection = Arc::new(
+            PreparedRuntimeProjection::new(
+                source.scene.clone(),
+                source.resources.clone(),
+                ProjectionLimits::default(),
+                &|| false,
+            )
+            .map_err(|error| error.to_string())?,
+        );
         let mut result = Self {
             source,
+            prepared_projection,
             local,
             animator_entities,
             animators,
@@ -469,14 +480,10 @@ impl RuntimeSceneState {
     }
     fn resample(&mut self) -> Result<(), String> {
         // Unsupported or unresolved components cannot be enabled by an override.
-        let active = project_runtime_scene(
-            &self.source.scene,
-            &self.source.resources,
-            &self.overrides,
-            ProjectionLimits::default(),
-            &|| false,
-        )
-        .map_err(|e| e.to_string())?;
+        let active = self
+            .prepared_projection
+            .project(&self.overrides, &|| false)
+            .map_err(|e| e.to_string())?;
         for (doc, instance) in documents(&self.source) {
             for c in doc.components.values() {
                 let entity = entity_id(c.entity, instance);
@@ -509,14 +516,12 @@ impl RuntimeSceneState {
             .iter()
             .map(|(&id, a)| (id, a.sample()))
             .collect();
-        self.projection = self.effects.sample_runtime(
+        self.projection = self.effects.sample_runtime_from_projection(
             &self.source,
+            active,
             self.clock.sample(),
             &self.overrides,
             &samples,
-            // Runtime cameras use the sampled projection. Whole-cycle FX
-            // bounds are only consumed by explicit editor viewport fitting.
-            false,
         )?;
         self.apply_camera_optics();
         self.validate_camera_driver_projection()?;
@@ -556,6 +561,15 @@ impl RuntimeSceneState {
         }
         let mut next = self.clone();
         next.effects.refresh_resources(&source)?;
+        next.prepared_projection = Arc::new(
+            PreparedRuntimeProjection::new(
+                source.scene.clone(),
+                source.resources.clone(),
+                ProjectionLimits::default(),
+                &|| false,
+            )
+            .map_err(|error| error.to_string())?,
+        );
         next.source = source;
         next.sample_epoch = self.sample_epoch.checked_add(1).ok_or("运行采样代际耗尽")?;
         *self = next;
@@ -690,6 +704,186 @@ fn animator_validation_projection(
 #[cfg(test)]
 mod effect_fit_tests {
     use super::*;
+
+    #[test]
+    fn payload_refresh_rebuilds_exact_model_preparation_without_mutating_previous_source() {
+        let (source, _) = crate::scene::test_support::parameter_source();
+        let mut source = source.as_ref().clone();
+        let version = crate::scene::test_support::version();
+        let (model, _) = crate::scene::test_support::tiny_model();
+        source.resources.models.insert(
+            version.asset,
+            Arc::new(Versioned {
+                version,
+                document: model,
+            }),
+        );
+        let mut ids = cell_id::SequenceIdGenerator::new(945_789);
+        let entity = source.scene.create_entity(&mut ids, None, "Model").unwrap();
+        source
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::MeshRenderer {
+                    model: version.asset,
+                    material_bindings: Vec::new(),
+                    cast_shadows: true,
+                    receive_shadows: true,
+                },
+            )
+            .unwrap();
+        source.projection = project_static_scene(
+            &source.scene,
+            &source.resources,
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        let source = Arc::new(source);
+        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
+        let old_projection = runtime.projection.clone();
+        let old_preparation = runtime.prepared_projection.clone();
+        let mut refreshed = source.as_ref().clone();
+        refreshed.residency_generation += 1;
+        Arc::make_mut(refreshed.resources.models.get_mut(&version.asset).unwrap())
+            .document
+            .nodes[0]
+            .transform
+            .translation[0] += 7.;
+        let expected = project_static_scene(
+            &refreshed.scene,
+            &refreshed.resources,
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        assert_ne!(expected, old_projection);
+        runtime.update_resources(Arc::new(refreshed)).unwrap();
+        assert!(!Arc::ptr_eq(&runtime.prepared_projection, &old_preparation));
+        runtime.advance(0.125).unwrap();
+        assert_eq!(runtime.projection, expected);
+        assert_eq!(
+            old_preparation
+                .project(&Default::default(), &|| false)
+                .unwrap(),
+            old_projection
+        );
+        assert_eq!(
+            project_static_scene(
+                &source.scene,
+                &source.resources,
+                Default::default(),
+                &|| false
+            )
+            .unwrap(),
+            old_projection
+        );
+    }
+
+    #[test]
+    fn failed_resource_refresh_retains_source_preparation_projection_and_time() {
+        let (source, _) = crate::scene::test_support::parameter_source();
+        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
+        runtime.sample_epoch = u64::MAX;
+        let proof = runtime.prepared_projection.clone();
+        let projection = runtime.projection.clone();
+        let sample = runtime.sample();
+        let mut refreshed = source.as_ref().clone();
+        refreshed.residency_generation += 1;
+        assert!(runtime.update_resources(Arc::new(refreshed)).is_err());
+        assert!(Arc::ptr_eq(&runtime.source, &source));
+        assert!(Arc::ptr_eq(&runtime.prepared_projection, &proof));
+        assert_eq!(runtime.projection, projection);
+        assert_eq!(runtime.sample(), sample);
+    }
+
+    #[test]
+    fn navigation_preserves_animator_phase_and_unrelated_model_effect_frame() {
+        let mut fixture = crate::scene::test_support::fixture(true, true);
+        let mut ids = cell_id::SequenceIdGenerator::new(945_790);
+        let entity = fixture
+            .snapshot
+            .scene
+            .create_entity(&mut ids, None, "Camera")
+            .unwrap();
+        fixture
+            .snapshot
+            .scene
+            .set_transform(
+                entity,
+                SceneTransform {
+                    translation: [0., 2., 5.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let camera = fixture
+            .snapshot
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        fixture
+            .snapshot
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                cell_3d::camera_controller::CameraControllerKind::Orbit
+                    .default_config()
+                    .into_component(),
+            )
+            .unwrap();
+        fixture
+            .snapshot
+            .scene
+            .set_main_camera(Some(camera))
+            .unwrap();
+        fixture.snapshot.projection = project_static_scene(
+            &fixture.snapshot.scene,
+            &fixture.snapshot.resources,
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        let source = Arc::new(fixture.snapshot);
+        let author = serde_json::to_vec(&source.scene).unwrap();
+        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
+        runtime.advance(0.125).unwrap();
+        let animator = ProjectedComponentId::Author(fixture.animator.unwrap());
+        let phase = runtime.animator(animator).unwrap().sample();
+        let frames = runtime
+            .effect_inputs()
+            .into_iter()
+            .map(|input| input.frame.clone())
+            .collect::<Vec<_>>();
+        let projection = runtime.projection.clone();
+        runtime
+            .camera_intent(
+                ProjectedComponentId::Author(camera),
+                CameraNavigationIntent::Orbit { delta: [12., 3.] },
+            )
+            .unwrap();
+        assert_ne!(
+            runtime.projection.cameras[0].world,
+            projection.cameras[0].world
+        );
+        assert_eq!(runtime.projection.draws, projection.draws);
+        assert_eq!(runtime.animator(animator).unwrap().sample(), phase);
+        assert_eq!(
+            runtime
+                .effect_inputs()
+                .into_iter()
+                .map(|input| input.frame.clone())
+                .collect::<Vec<_>>(),
+            frames
+        );
+        assert_eq!(serde_json::to_vec(&source.scene).unwrap(), author);
+    }
 
     #[test]
     fn presentation_wait_holds_only_effect_animator_without_catchup_or_cross_instance_state() {

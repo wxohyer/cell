@@ -129,6 +129,7 @@
 - [性能基准测试](development/performance-benchmarking.md)
 - [Cell 运行资源与启动性能优化方案 v2（已批准）](development/cell-runtime-performance-plan.md)
 - [Cell 运行资源与启动性能实施记录](development/cell-runtime-performance-progress.md)
+- [内燃机运行性能分阶段修正](development/engine-runtime-performance-2026-10-21.md)
 - [三编辑器事务 Release 实测（2026-09-19）](development/three-editor-release-audit-2026-09-19.md)
 - [三编辑器单属性亚毫秒重构实施计划（待评审）](development/three-editor-property-refactor-plan-2026-09-19.md)
 - [三编辑器跨平台能力矩阵（R6）](development/three-editor-platform-capability-matrix-2026-09-19.md)

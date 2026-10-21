@@ -52,6 +52,12 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 应用完整 ProjectedEntityId 的临时 Transform/Active overrides，再执行同一投影；空覆盖等于
 静态结果，非法候选拒绝，作者 Scene/Prefab 不被重写。Run/Owner 资格属于调用方。
 契约见[静态快照](../editor/scene/docs/static-scene-snapshot.md)。
+`PreparedRuntimeProjection` 私有持有准确的不可变 Scene 和浅共享资源描述，固定投影预算；
+构造时验证作者 metadata、Prefab 与派生几何，每次运行仅重算临时覆盖后的投影。
+Model 静态层级在实际遍历时惰性准备，只有整次投影成功且未取消才进入有界缓存；
+缓存命中仍检查本次累计 Model、展开、世界矩阵和材质绑定预算。它不按资源 ID 跨来源复用，
+不证明权限；来源或资源描述换代须建立新的准备对象。原 `project_runtime_scene` 保留完整即时校验。
+
 `project_static_model_from_asset`借用不可变Model描述，复用同一校验与层级计算，
 不为调用投影深复制完整描述；调用方仍保留真实owner和版本资格。
 `project_static_model_and_lights_from_asset`在同一次层级准备中返回几何与声明灯光，

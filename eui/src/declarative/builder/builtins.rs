@@ -1517,8 +1517,8 @@ impl Builder<'_> {
             input.set_drag_snap_to_step(snap);
         }
         input.set_bounds(
-            number(element, style, "min")?.map(f64::from),
-            number(element, style, "max")?.map(f64::from),
+            number_f64(element, style, "min")?,
+            number_f64(element, style, "max")?,
         );
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
@@ -1529,8 +1529,8 @@ impl Builder<'_> {
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
         }
-        if let Some(value) = number(element, style, "step")? {
-            input.set_step(f64::from(value));
+        if let Some(value) = number_f64(element, style, "step")? {
+            input.set_step(value);
         }
         if let Some(format) = element.attribute("format") {
             input.set_format(format);
@@ -1541,8 +1541,8 @@ impl Builder<'_> {
         if let Some(suffix) = element.attribute("suffix") {
             input.set_suffix(suffix);
         }
-        if let Some(value) = number(element, style, "value")? {
-            input.set_value(f64::from(value));
+        if let Some(value) = number_f64(element, style, "value")? {
+            input.set_value(value);
         }
         if has_any_property(
             element,
@@ -2802,6 +2802,129 @@ mod author_parameter_tests {
     }
 
     #[test]
+    fn input_number_declarations_preserve_f64_values_bounds_and_real_step_actions() {
+        for css in [false, true] {
+            for (base, step, expected, min, max) in [
+                (0.15_f64, 0.1_f64, 0.25_f64, -1.0_f64, 1.0_f64),
+                (2e-18, 1e-18, 3e-18, -1e-17, 1e-17),
+                (1e100, 1e99, 1.1e100, -2e100, 2e100),
+            ] {
+                let props = format!("value=\"{base}\" step=\"{step}\" min=\"{min}\" max=\"{max}\"");
+                let source = if css {
+                    "<InputNumber class=\"precise\"/>".to_owned()
+                } else {
+                    format!("<InputNumber {props}/>")
+                };
+                let styles = if css {
+                    StyleSheet::parse(&format!(
+                        ".precise {{ value: {base}; step: {step}; min: {min}; max: {max}; }}"
+                    ))
+                    .unwrap()
+                } else {
+                    StyleSheet::default()
+                };
+                let mut output = UiDocument::parse(&source)
+                    .unwrap()
+                    .build(&styles, &WidgetFactoryRegistry::new())
+                    .unwrap();
+                let root = output.take_root();
+                let id = root.id();
+                assert_eq!(
+                    root.as_any()
+                        .downcast_ref::<InputNumber>()
+                        .unwrap()
+                        .value()
+                        .to_bits(),
+                    base.to_bits()
+                );
+                let mut runtime = crate::UiRuntime::new(crate::UiScene::from_boxed(root));
+                let size = Vec2::new(260.0, 50.0);
+                runtime.update(size);
+                let point = runtime
+                    .scene()
+                    .with_widget(id, |w| {
+                        Vec2::new(w.bounds().max.x - 10.0, w.bounds().min.y + 8.0)
+                    })
+                    .unwrap();
+                let mut collector = input::UiInputCollector::default();
+                collector.pointer_moved(point);
+                collector.primary_pressed();
+                collector.primary_released();
+                let frame =
+                    runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.0));
+                let actual = runtime
+                    .scene()
+                    .with_widget(id, |w| {
+                        w.as_any().downcast_ref::<InputNumber>().unwrap().value()
+                    })
+                    .unwrap();
+                assert_eq!(
+                    actual.to_bits(),
+                    expected.to_bits(),
+                    "css={css}, base={base}, step={step}"
+                );
+                assert_eq!(
+                    frame
+                        .actions
+                        .iter()
+                        .filter(|a| a.kind == crate::UiActionKind::EditConfirmed)
+                        .count(),
+                    1
+                );
+                runtime.scene_mut().with_widget_mut(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<InputNumber>()
+                        .unwrap()
+                        .set_value(f64::MAX)
+                });
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .with_widget(id, |w| w
+                            .as_any()
+                            .downcast_ref::<InputNumber>()
+                            .unwrap()
+                            .value())
+                        .unwrap()
+                        .to_bits(),
+                    max.to_bits()
+                );
+                runtime.scene_mut().with_widget_mut(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<InputNumber>()
+                        .unwrap()
+                        .set_value(-f64::MAX)
+                });
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .with_widget(id, |w| w
+                            .as_any()
+                            .downcast_ref::<InputNumber>()
+                            .unwrap()
+                            .value())
+                        .unwrap()
+                        .to_bits(),
+                    min.to_bits()
+                );
+            }
+        }
+        for property in ["value", "step", "min", "max"] {
+            for invalid in ["NaN", "inf", "-inf", "1e999"] {
+                assert!(build(&format!("<InputNumber {property}=\"{invalid}\"/>")).is_err());
+                let styles =
+                    StyleSheet::parse(&format!(".precise {{ {property}: {invalid}; }}")).unwrap();
+                assert!(
+                    UiDocument::parse("<InputNumber class=\"precise\"/>")
+                        .unwrap()
+                        .build(&styles, &WidgetFactoryRegistry::new())
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn current_read_only_parameters_and_password_are_real() {
         let registry = WidgetFactoryRegistry::new();
         for tag in ["TextInput", "InputNumber"] {
@@ -2829,10 +2952,10 @@ mod author_parameter_tests {
     }
 
     #[test]
-    fn input_number_drag_snap_is_explicit_optional_and_boolean() {
+    fn input_number_legacy_drag_snap_boolean_keeps_whole_step_behavior() {
         for (attribute, expected) in [
-            ("", false),
-            ("drag-snap-to-step=\"false\"", false),
+            ("", true),
+            ("drag-snap-to-step=\"false\"", true),
             ("drag-snap-to-step=\"true\"", true),
         ] {
             let mut output = build(&format!(

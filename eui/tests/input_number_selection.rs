@@ -21,6 +21,10 @@ fn setup(value: f64) -> (UiRuntime, WidgetId, WidgetId) {
     runtime.pointer_released();
     runtime.update(SIZE);
     assert_eq!(runtime.scene().focused_widget(), Some(id));
+    // Keyboard cases below begin at the end; a pointer click now places a real caret.
+    let mut collector = UiInputCollector::default();
+    collector.key_input(UiInputKey::End, true, false);
+    runtime.update_with_input(SIZE, &collector.next_frame_with_delta(None, 0.0));
     (runtime, id, other)
 }
 fn inspect<T>(runtime: &UiRuntime, id: WidgetId, f: impl FnOnce(&InputNumber) -> T) -> T {
@@ -242,7 +246,10 @@ fn stepping_dragging_and_blur_clear_selection_and_readonly_prevents_writes() {
             inspect(&runtime, id, InputNumber::value),
             if read_only { 12.0 } else { 13.0 }
         );
-        assert_eq!(selected(&runtime, id), None);
+        assert_eq!(
+            selected(&runtime, id).as_deref(),
+            if read_only { Some("12") } else { None }
+        );
         command(&mut runtime, UiInputCommand::SelectAll);
         let position = runtime
             .scene()
@@ -255,9 +262,8 @@ fn stepping_dragging_and_blur_clear_selection_and_readonly_prevents_writes() {
         runtime.update(SIZE);
         assert_eq!(
             inspect(&runtime, id, InputNumber::value),
-            if read_only { 12.0 } else { 15.0 }
+            if read_only { 12.0 } else { 13.0 }
         );
-        assert_eq!(selected(&runtime, id), None);
         command(&mut runtime, UiInputCommand::SelectAll);
         runtime.focus_widget(other);
         runtime.update(SIZE);
@@ -463,12 +469,17 @@ fn ordered_drag_callbacks_do_not_cancel_the_next_frame_of_the_gesture() {
     let (mut runtime, id, _) = setup(12.0);
     let position = runtime
         .scene()
-        .with_widget(id, |w| w.bounds().min + Vec2::splat(15.0))
+        .with_widget(id, |w| {
+            Vec2::new(
+                w.bounds().max.x - 10.0,
+                (w.bounds().min.y + w.bounds().max.y) * 0.5,
+            )
+        })
         .unwrap();
     runtime.pointer_moved(position);
     runtime.pointer_pressed();
-    runtime.pointer_moved(position + Vec2::new(8.0, 0.0));
-    runtime.pointer_moved(position + Vec2::new(16.0, 0.0));
+    runtime.pointer_moved(position + Vec2::new(0.0, -8.0));
+    runtime.pointer_moved(position + Vec2::new(0.0, -16.0));
     let frame = runtime.update(SIZE);
     assert_eq!(changed(&frame, id), vec![13.0, 14.0]);
     assert_eq!(inspect(&runtime, id, InputNumber::value), 14.0);
@@ -477,10 +488,342 @@ fn ordered_drag_callbacks_do_not_cancel_the_next_frame_of_the_gesture() {
     for value in changed(&frame, id) {
         mutate(&mut runtime, id, |w| w.set_value(value));
     }
-    runtime.pointer_moved(position + Vec2::new(24.0, 0.0));
+    runtime.pointer_moved(position + Vec2::new(0.0, -24.0));
     let frame = runtime.update(SIZE);
     assert_eq!(changed(&frame, id), vec![15.0]);
     assert_eq!(inspect(&runtime, id, InputNumber::value), 15.0);
     runtime.pointer_released();
     assert!(changed(&runtime.update(SIZE), id).is_empty());
+}
+
+fn lifecycle_count(frame: &UiFrame, id: WidgetId, kind: UiActionKind) -> usize {
+    frame
+        .actions
+        .iter()
+        .filter(|a| a.source == id && a.kind == kind)
+        .count()
+}
+
+#[test]
+fn pointer_text_selection_and_navigation_never_start_a_numeric_edit() {
+    for split in [false, true] {
+        let (mut runtime, id, _) = setup(-12345.0);
+        let bounds = runtime.scene().with_widget(id, |w| w.bounds()).unwrap();
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(Vec2::new(
+            bounds.min.x + 8.0,
+            (bounds.min.y + bounds.max.y) * 0.5,
+        ));
+        collector.primary_pressed();
+        if split {
+            let down = flush(&mut runtime, &mut collector);
+            assert!(down.actions.iter().all(|a| a.source != id));
+        }
+        collector.pointer_moved(Vec2::new(
+            bounds.max.x - 40.0,
+            (bounds.min.y + bounds.max.y) * 0.5,
+        ));
+        collector.primary_released();
+        let frame = flush(&mut runtime, &mut collector);
+        assert!(frame.actions.iter().all(|a| a.source != id));
+        assert_eq!(inspect(&runtime, id, InputNumber::value), -12345.0);
+        assert_eq!(selected(&runtime, id).as_deref(), Some("-12345"));
+        let copy = command(&mut runtime, UiInputCommand::Copy);
+        assert_eq!(copy.clipboard_requests.len(), 1);
+        let select = command(&mut runtime, UiInputCommand::SelectAll);
+        assert_eq!(lifecycle_count(&select, id, UiActionKind::EditStarted), 0);
+        collector.key_input(UiInputKey::ArrowLeft, true, false);
+        assert!(changed(&flush(&mut runtime, &mut collector), id).is_empty());
+    }
+}
+
+#[test]
+fn spinner_decimal_click_and_vertical_drag_have_one_confirmation_without_release_step() {
+    for drag in [false, true] {
+        let (mut runtime, id, _) = setup(12.25);
+        mutate(&mut runtime, id, |w| w.set_step(0.1));
+        let origin = runtime
+            .scene()
+            .with_widget(id, |w| {
+                Vec2::new(w.bounds().max.x - 10.0, w.bounds().min.y + 8.0)
+            })
+            .unwrap();
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        if drag {
+            collector.pointer_moved(origin + Vec2::new(80.0, 0.0));
+            let horizontal = flush(&mut runtime, &mut collector);
+            assert!(changed(&horizontal, id).is_empty());
+            assert_eq!(
+                lifecycle_count(&horizontal, id, UiActionKind::EditStarted),
+                1
+            );
+            collector.pointer_moved(origin + Vec2::new(80.0, -16.0));
+        }
+        collector.primary_released();
+        let frame = flush(&mut runtime, &mut collector);
+        assert_eq!(
+            inspect(&runtime, id, InputNumber::value),
+            if drag { 12.45 } else { 12.35 }
+        );
+        assert_eq!(lifecycle_count(&frame, id, UiActionKind::EditConfirmed), 1);
+        assert_eq!(
+            lifecycle_count(&frame, id, UiActionKind::EditStarted),
+            usize::from(!drag)
+        );
+        assert!(flush(&mut runtime, &mut collector).actions.is_empty());
+    }
+}
+
+#[test]
+fn spinner_escape_restores_fractional_baseline_and_held_motion_cannot_restart() {
+    let (mut runtime, id, _) = setup(12.25);
+    let origin = runtime
+        .scene()
+        .with_widget(id, |w| {
+            Vec2::new(w.bounds().max.x - 10.0, w.bounds().min.y + 8.0)
+        })
+        .unwrap();
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(origin);
+    collector.primary_pressed();
+    collector.pointer_moved(origin + Vec2::new(0.0, -16.0));
+    flush(&mut runtime, &mut collector);
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 14.25);
+    collector.key_input(UiInputKey::Escape, true, false);
+    let cancelled = flush(&mut runtime, &mut collector);
+    assert_eq!(
+        lifecycle_count(&cancelled, id, UiActionKind::EditCancelled),
+        1
+    );
+    assert_eq!(
+        lifecycle_count(&cancelled, id, UiActionKind::EditConfirmed),
+        0
+    );
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 12.25);
+    collector.pointer_moved(origin + Vec2::new(0.0, -40.0));
+    collector.primary_released();
+    let held = flush(&mut runtime, &mut collector);
+    assert!(changed(&held, id).is_empty());
+    assert_eq!(lifecycle_count(&held, id, UiActionKind::EditConfirmed), 0);
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 12.25);
+}
+
+#[test]
+fn pointer_caret_change_rejects_a_late_paste_without_starting_an_edit() {
+    let (mut runtime, id, _) = setup(-12345.0);
+    command(&mut runtime, UiInputCommand::SelectAll);
+    let request = command(&mut runtime, UiInputCommand::Paste)
+        .clipboard_requests
+        .remove(0);
+    let point = runtime
+        .scene()
+        .with_widget(id, |w| w.bounds().min + Vec2::new(8.0, 12.0))
+        .unwrap();
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(point);
+    collector.primary_pressed();
+    collector.primary_released();
+    let caret = flush(&mut runtime, &mut collector);
+    assert_eq!(lifecycle_count(&caret, id, UiActionKind::EditStarted), 0);
+    assert_eq!(selected(&runtime, id), None);
+    runtime
+        .scene_mut()
+        .complete_clipboard(request.completion(Ok(Some("999".into()))));
+    let late = runtime.update(SIZE);
+    assert_eq!(
+        late.clipboard_reports[0].status,
+        ClipboardStatus::Rejected(ClipboardRejection::StaleTarget)
+    );
+    assert_eq!(inspect(&runtime, id, InputNumber::value), -12345.0);
+    assert_eq!(lifecycle_count(&late, id, UiActionKind::EditStarted), 0);
+}
+
+#[test]
+fn untouched_formatted_enter_submits_exact_author_value_without_an_edit_lease() {
+    let value = 1.23456789012345_f64;
+    let (mut runtime, id, _) = setup(value);
+    mutate(&mut runtime, id, |w| w.set_format("0.00"));
+    let mut collector = UiInputCollector::default();
+    collector.key_input(UiInputKey::Enter, true, false);
+    let frame = flush(&mut runtime, &mut collector);
+    assert_eq!(
+        inspect(&runtime, id, InputNumber::value).to_bits(),
+        value.to_bits()
+    );
+    assert_eq!(lifecycle_count(&frame, id, UiActionKind::EditStarted), 0);
+    assert_eq!(lifecycle_count(&frame, id, UiActionKind::EditConfirmed), 0);
+    assert!(changed(&frame, id).is_empty());
+    assert!(frame.actions.iter().any(|a| a.source == id
+        && a.kind == UiActionKind::Submitted
+        && a.value == UiActionValue::Number(value)));
+}
+
+#[test]
+fn arrow_decimal_steps_confirm_each_discrete_step_without_enter_reconfirmation() {
+    let (mut runtime, id, _) = setup(0.2);
+    mutate(&mut runtime, id, |w| w.set_step(0.1));
+    let mut collector = UiInputCollector::default();
+    collector.key_input(UiInputKey::ArrowUp, true, false);
+    let up = flush(&mut runtime, &mut collector);
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 0.3);
+    assert_eq!(lifecycle_count(&up, id, UiActionKind::EditStarted), 1);
+    assert_eq!(lifecycle_count(&up, id, UiActionKind::EditConfirmed), 1);
+    collector.key_input(UiInputKey::ArrowDown, true, false);
+    let down = flush(&mut runtime, &mut collector);
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 0.2);
+    assert_eq!(lifecycle_count(&down, id, UiActionKind::EditStarted), 1);
+    assert_eq!(lifecycle_count(&down, id, UiActionKind::EditConfirmed), 1);
+    collector.key_input(UiInputKey::ArrowUp, true, false);
+    collector.key_input(UiInputKey::Enter, true, false);
+    let confirmed = flush(&mut runtime, &mut collector);
+    assert_eq!(inspect(&runtime, id, InputNumber::value), 0.3);
+    assert_eq!(
+        lifecycle_count(&confirmed, id, UiActionKind::EditConfirmed),
+        1
+    );
+}
+
+#[test]
+fn spinner_capture_keeps_vertical_resize_cursor_outside_and_resets_after_release_or_escape() {
+    for cancel in [false, true] {
+        let (mut runtime, id, _) = setup(12.0);
+        let bounds = runtime.scene().with_widget(id, |w| w.bounds()).unwrap();
+        let origin = Vec2::new(bounds.max.x - 10.0, bounds.min.y + 8.0);
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        assert_eq!(
+            flush(&mut runtime, &mut collector).cursor_icon,
+            Some(CursorIcon::NsResize)
+        );
+        collector.pointer_moved(origin + Vec2::new(100.0, -24.0));
+        assert_eq!(
+            flush(&mut runtime, &mut collector).cursor_icon,
+            Some(CursorIcon::NsResize)
+        );
+        if cancel {
+            collector.key_input(UiInputKey::Escape, true, false);
+        } else {
+            collector.primary_released();
+        }
+        assert_eq!(
+            flush(&mut runtime, &mut collector).cursor_icon,
+            Some(CursorIcon::Default)
+        );
+        if cancel {
+            collector.primary_released();
+            flush(&mut runtime, &mut collector);
+        }
+        collector.pointer_moved(bounds.min + Vec2::new(12.0, 12.0));
+        collector.primary_pressed();
+        collector.pointer_moved(bounds.min + Vec2::new(35.0, 12.0));
+        collector.primary_released();
+        assert_ne!(
+            flush(&mut runtime, &mut collector).cursor_icon,
+            Some(CursorIcon::NsResize)
+        );
+    }
+}
+
+#[test]
+fn retyping_a_rounded_display_starts_one_edit_only_when_the_author_value_changes() {
+    for split in [false, true] {
+        for original in [42.125_f64, 42.0_f64] {
+            let (mut runtime, id, _) = setup(original);
+            mutate(&mut runtime, id, |w| w.set_format("#"));
+            let mut collector = UiInputCollector::default();
+            collector.command(UiInputCommand::SelectAll);
+            collector.insert_text("42");
+            let mut actions = Vec::new();
+            if split {
+                actions.extend(flush(&mut runtime, &mut collector).actions);
+                assert_eq!(inspect(&runtime, id, InputNumber::value), original);
+            }
+            collector.key_input(UiInputKey::Enter, true, false);
+            actions.extend(flush(&mut runtime, &mut collector).actions);
+            assert_eq!(inspect(&runtime, id, InputNumber::value), 42.0);
+            let count = |kind| {
+                actions
+                    .iter()
+                    .filter(|a| a.source == id && a.kind == kind)
+                    .count()
+            };
+            let actual_edit = usize::from(original != 42.0);
+            assert_eq!(
+                count(UiActionKind::EditStarted),
+                actual_edit,
+                "split={split}, original={original}"
+            );
+            assert_eq!(
+                count(UiActionKind::EditConfirmed),
+                actual_edit,
+                "split={split}, original={original}"
+            );
+            if actual_edit != 0 {
+                let started = actions
+                    .iter()
+                    .position(|a| a.source == id && a.kind == UiActionKind::EditStarted)
+                    .unwrap();
+                let confirmed = actions
+                    .iter()
+                    .position(|a| a.source == id && a.kind == UiActionKind::EditConfirmed)
+                    .unwrap();
+                assert!(started < confirmed);
+                assert_eq!(actions[confirmed].value, UiActionValue::Number(42.0));
+            }
+            assert!(flush(&mut runtime, &mut collector).actions.is_empty());
+        }
+    }
+}
+
+#[test]
+fn confirmed_paste_of_a_rounded_display_starts_only_a_real_author_value_change() {
+    for original in [42.125_f64, 42.0_f64] {
+        let (mut runtime, id, _) = setup(original);
+        mutate(&mut runtime, id, |w| w.set_format("#"));
+        command(&mut runtime, UiInputCommand::SelectAll);
+        let mut requested = command(&mut runtime, UiInputCommand::Paste);
+        assert_eq!(
+            lifecycle_count(&requested, id, UiActionKind::EditStarted),
+            0
+        );
+        let request = requested.clipboard_requests.remove(0);
+        runtime
+            .scene_mut()
+            .complete_clipboard(request.completion(Ok(Some("42".into()))));
+        let delivered = runtime.update(SIZE);
+        assert_eq!(
+            delivered.clipboard_reports[0].status,
+            ClipboardStatus::Applied
+        );
+        let actual_edit = usize::from(original != 42.0);
+        assert_eq!(
+            lifecycle_count(&delivered, id, UiActionKind::EditStarted),
+            actual_edit
+        );
+        assert_eq!(
+            lifecycle_count(&delivered, id, UiActionKind::EditConfirmed),
+            0
+        );
+        assert_eq!(inspect(&runtime, id, InputNumber::value), original);
+        let mut collector = UiInputCollector::default();
+        collector.key_input(UiInputKey::Enter, true, false);
+        let confirmed = flush(&mut runtime, &mut collector);
+        assert_eq!(
+            lifecycle_count(&confirmed, id, UiActionKind::EditStarted),
+            0
+        );
+        assert_eq!(
+            lifecycle_count(&confirmed, id, UiActionKind::EditConfirmed),
+            actual_edit
+        );
+        assert_eq!(inspect(&runtime, id, InputNumber::value), 42.0);
+        assert_eq!(
+            changed(&confirmed, id),
+            if actual_edit != 0 { vec![42.0] } else { vec![] }
+        );
+        assert!(flush(&mut runtime, &mut collector).actions.is_empty());
+    }
 }

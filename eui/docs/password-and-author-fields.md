@@ -88,6 +88,10 @@ TextInput 增加可配置状态样式：`background-disabled`、`background-read
 运行投影可以先保存归一化结果再更新控件；数值有限性仍由调用协议校验，不能依赖 clamp
 接受无穷或 NaN。InputNumber 只应用 bounds，不将显示 step 当作赋值时的量化步长。
 
-数值控件可选 `drag-snap-to-step="true"`，对应 `InputNumber::set_drag_snap_to_step`。
-默认 `false` 保留连续拖动；启用后将起点之外的拖动增量吸附到整倍 `step`，不舍入
-已有起点、文本确认、绑定赋值或 `normalize_value`。整数领域仍须拒绝小数文本。
+数值控件的文本区只处理光标、鼠标选区与文本替换；按住右侧上下按钮可纵向调数，每 8 个逻辑
+像素改变一个完整 `step`，向上增加、向下减少。按钮单击也按一个 `step` 调整，悬停才淡显按钮，
+并对当前半区播放放大微动画。`spinner-width="0"` 隐藏按钮时不再提供指针调数。
+旧 `drag-snap-to-step` 属性及 `InputNumber::set_drag_snap_to_step` 保留兼容；`false` 不再启用
+连续拖动。仅量化按钮拖动的增量，不舍入已有起点、文本确认、绑定赋值或 `normalize_value`。
+整数领域仍须拒绝小数文本。文本在 Enter／普通失焦时确认，按钮在松手时确认；Escape／指针取消
+撤销当前编辑段，不增加作品历史。

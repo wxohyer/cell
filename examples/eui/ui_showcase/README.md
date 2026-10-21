@@ -31,6 +31,15 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
+## InputNumber
+
+`Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大
+边界、前缀与单位、只读及隐藏按钮七组示例。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。
+文本区点击定位光标，鼠标拖选或全选后输入替换值；Enter 或普通焦点转移确认，Escape 撤销。
+右侧按钮悬停淡显，当前上／下半区有放大微动画；单击增减一个 `step`，按住后纵向每 8 个
+逻辑像素调整一个完整步长，向上增加、向下减少。`0.15` 起点以 `0.1` 调整后保留其小数偏移，
+不会先吸附成 `0.2`。隐藏按钮示例只允许文本编辑，鼠标拖动文本只改变选区。
+
 ## Runtime Console
 
 按反引号键 `` ` ``，或点击底部状态栏的 `Console`，会从状态栏上方向上展开 Runtime

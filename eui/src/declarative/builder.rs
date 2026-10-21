@@ -1349,6 +1349,31 @@ fn number(
         .transpose()
 }
 
+// Numeric author values must not pass through layout's f32 parser.
+fn number_f64(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<f64>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| {
+            value
+                .trim()
+                .trim_end_matches("px")
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| {
+                    build_error(
+                        element,
+                        format!("'{name}' must be a finite number, got '{value}'"),
+                    )
+                })
+        })
+        .transpose()
+}
+
 fn vector(
     element: &UiElement,
     style: &ResolvedStyle,

@@ -1,7 +1,11 @@
 //! 可编辑数值控件，支持键盘输入、上下微调和最小/最大值约束。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
-use std::{cell::Cell, ops::Range};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 use super::{
@@ -35,6 +39,45 @@ enum InputRegion {
 }
 
 #[derive(Clone, Debug)]
+struct NumberGeometry {
+    text: String,
+    field: Rect,
+    font_size: f32,
+    padding: Vec2,
+    prefix: String,
+    geometry: Arc<crate::font::TextGeometry>,
+    origin: Vec2,
+}
+
+// Use shortest decimal operands so repeated decimal steps do not accumulate binary tails.
+// Checked bounded arithmetic falls back to IEEE arithmetic for unrepresentable extremes.
+fn decimal_parts(value: f64) -> Option<(i128, i32)> {
+    let text = value.to_string();
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((&text, "0"));
+    let exponent: i32 = exponent.parse().ok()?;
+    let fraction = mantissa.split_once('.').map_or(0, |(_, f)| f.len() as i32);
+    let coefficient = mantissa.replace('.', "").parse().ok()?;
+    Some((coefficient, exponent - fraction))
+}
+
+fn decimal_step(base: f64, step: f64, count: f64) -> f64 {
+    let exact = || -> Option<f64> {
+        if !count.is_finite() || count.fract() != 0.0 || count.abs() >= i64::MAX as f64 {
+            return None;
+        }
+        let (base_c, base_e) = decimal_parts(base)?;
+        let (step_c, step_e) = decimal_parts(step)?;
+        let exponent = base_e.min(step_e);
+        let scale =
+            |c: i128, e: i32| c.checked_mul(10_i128.checked_pow((e - exponent).try_into().ok()?)?);
+        let coefficient = scale(base_c, base_e)?
+            .checked_add(scale(step_c, step_e)?.checked_mul(count as i128)?)?;
+        format!("{coefficient}e{exponent}").parse().ok()
+    };
+    exact().unwrap_or(base + step * count)
+}
+
+#[derive(Clone, Debug)]
 pub struct InputNumber {
     id: WidgetId,
     bounds: Rect,
@@ -47,7 +90,6 @@ pub struct InputNumber {
     min: Option<f64>,
     max: Option<f64>,
     step: f64,
-    drag_snap_to_step: bool,
     format: Option<String>,
     prefix: String,
     prefix_color: Option<Color32>,
@@ -56,9 +98,13 @@ pub struct InputNumber {
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     dragging: bool,
-    drag_origin_x: f32,
+    drag_origin_y: f32,
+    drag_moved: bool,
+    pointer_selecting: bool,
+    buffer_modified: bool,
+    text_geometry: RefCell<Option<NumberGeometry>>,
+    text_scroll: Cell<f32>,
     drag_start_value: f64,
-    drag_delta: f64,
     focused: bool,
     focus_visible: bool,
     edit_buffer: String,
@@ -73,6 +119,9 @@ pub struct InputNumber {
     read_only: bool,
     error: Option<String>,
     motion: InteractionMotion,
+    spinner_motion: InteractionMotion,
+    upper_motion: InteractionMotion,
+    lower_motion: InteractionMotion,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -107,7 +156,6 @@ impl InputNumber {
             min: None,
             max: None,
             step: 1.0,
-            drag_snap_to_step: false,
             format: None,
             prefix: String::new(),
             prefix_color: None,
@@ -116,9 +164,13 @@ impl InputNumber {
             hovered: None,
             active: None,
             dragging: false,
-            drag_origin_x: 0.0,
+            drag_origin_y: 0.0,
+            drag_moved: false,
+            pointer_selecting: false,
+            buffer_modified: false,
+            text_geometry: RefCell::new(None),
+            text_scroll: Cell::new(0.0),
             drag_start_value: 0.0,
-            drag_delta: 0.0,
             focused: false,
             focus_visible: false,
             edit_buffer: String::new(),
@@ -133,6 +185,9 @@ impl InputNumber {
             read_only: false,
             error: None,
             motion: InteractionMotion::default(),
+            spinner_motion: InteractionMotion::default(),
+            upper_motion: InteractionMotion::default(),
+            lower_motion: InteractionMotion::default(),
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -173,7 +228,7 @@ impl InputNumber {
     }
 
     pub fn set_step(&mut self, step: f64) {
-        if step > 0.0 {
+        if step.is_finite() && step > 0.0 {
             self.step = step;
             if self.dragging {
                 self.dragging = false;
@@ -189,27 +244,17 @@ impl InputNumber {
         }
     }
 
-    /// Quantizes only pointer-drag increments to whole multiples of `step`.
-    /// The default remains continuous. Text, setters and normalization retain full precision.
-    pub fn set_drag_snap_to_step(&mut self, snap: bool) {
-        if self.drag_snap_to_step != snap {
-            self.drag_snap_to_step = snap;
-            if self.dragging {
-                self.dragging = false;
-                self.active = None;
-                self.drag_delta = 0.0;
-                self.dirty = true;
-            }
-        }
-    }
+    /// Compatibility setting: dragging the right-hand controls always uses whole `step`s.
+    /// Text selection never changes the value, including for legacy `false` callers.
+    pub fn set_drag_snap_to_step(&mut self, _snap: bool) {}
 
     pub fn drag_snap_to_step(&self) -> bool {
-        self.drag_snap_to_step
+        true
     }
 
     /// Sets the display format. Supported formats are decimal patterns such as
     /// `0.00`, `#.##`, `%.2f` and `{:.2}`. An absent format shows integers
-    /// without a fractional part and other values with one decimal place.
+    /// without a fractional part and other values with up to six decimal places (or the step precision).
     /// `roundtrip` retains the finite value in shortest form, using scientific
     /// notation for very small/large magnitudes.
     pub fn set_format(&mut self, format: impl Into<String>) {
@@ -227,7 +272,7 @@ impl InputNumber {
     }
 
     /// Sets a fixed leading label column, independent of the numeric editing buffer.
-    /// An empty prefix removes the column. Its entire area retains field dragging.
+    /// An empty prefix removes the column. Clicking this column places the text caret at the start.
     pub fn set_prefix(&mut self, text: impl Into<String>) {
         let text = text.into();
         if self.prefix != text {
@@ -348,8 +393,9 @@ impl InputNumber {
         if !enabled {
             self.hovered = None;
             self.active = None;
+            self.pointer_selecting = false;
+            self.edit_session = false;
             self.dragging = false;
-            self.drag_delta = 0.0;
             self.focused = false;
             self.focus_visible = false;
             self.sync_buffer_with_value();
@@ -362,9 +408,9 @@ impl InputNumber {
     /// This is not a commit and never emits a ValueChanged action.
     pub fn cancel_edit(&mut self) {
         self.edit_session = false;
+        self.pointer_selecting = false;
         self.active = None;
         self.dragging = false;
-        self.drag_delta = 0.0;
         self.sync_buffer_with_value();
     }
 
@@ -376,9 +422,10 @@ impl InputNumber {
         if self.read_only != read_only {
             self.edit_revision = self.edit_revision.wrapping_add(1);
             self.read_only = read_only;
+            self.pointer_selecting = false;
+            self.edit_session = false;
             self.active = None;
             self.dragging = false;
-            self.drag_delta = 0.0;
             self.sync_buffer_with_value();
             self.dirty = true;
         }
@@ -393,7 +440,7 @@ impl InputNumber {
     pub fn has_unconfirmed_edit(&self) -> bool {
         self.is_editing()
             && (self.composition_pending
-                || self.edit_buffer != self.value.to_string()
+                || self.buffer_modified
                 || (self.dragging && self.value.to_bits() != self.drag_start_value.to_bits()))
     }
 
@@ -452,6 +499,40 @@ impl InputNumber {
         ) {
             self.dirty = true;
         }
+        let visible = self.enabled && !self.read_only && (self.hovered.is_some() || self.dragging);
+        self.dirty |= self
+            .spinner_motion
+            .update(visible, false, false, delta_seconds, theme);
+        self.dirty |= self.upper_motion.update(
+            visible && self.hovered == Some(InputRegion::Increment),
+            false,
+            false,
+            delta_seconds,
+            theme,
+        );
+        self.dirty |= self.lower_motion.update(
+            visible && self.hovered == Some(InputRegion::Decrement),
+            false,
+            false,
+            delta_seconds,
+            theme,
+        );
+    }
+
+    fn spinner_rects(&self) -> (Rect, Rect) {
+        let split = self.control_bounds.min.y
+            + self.control_bounds.height()
+                * (0.5 + 0.1 * self.upper_motion.hover() - 0.1 * self.lower_motion.hover());
+        (
+            Rect::from_min_max(
+                self.increment_bounds.min,
+                Vec2::new(self.increment_bounds.max.x, split),
+            ),
+            Rect::from_min_max(
+                Vec2::new(self.decrement_bounds.min.x, split),
+                self.decrement_bounds.max,
+            ),
+        )
     }
 
     fn error_height(&self) -> f32 {
@@ -475,11 +556,8 @@ impl InputNumber {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         // Display precision is not an edit. Enter/blur must round-trip the accepted
         // value exactly until the user actually changes the numeric buffer.
-        self.edit_buffer = if self.is_editing() {
-            self.value.to_string()
-        } else {
-            self.format_value()
-        };
+        self.buffer_modified = false;
+        self.edit_buffer = self.format_value();
         self.cursor = self.edit_buffer.len();
         self.selection_anchor = None;
         self.dirty = true;
@@ -493,17 +571,30 @@ impl InputNumber {
                 self.value.to_string()
             };
         }
+        if self.format.is_none()
+            && self.value != 0.0
+            && (self.value.abs() < 1e-6 || self.value.abs() >= 1e12)
+        {
+            let scientific = format!("{:.6e}", self.value);
+            if let Some((mantissa, exponent)) = scientific.split_once('e') {
+                return format!(
+                    "{}e{exponent}",
+                    mantissa.trim_end_matches('0').trim_end_matches('.')
+                );
+            }
+            return scientific;
+        }
         let decimals = self
             .format
             .as_deref()
             .and_then(decimal_places)
             .unwrap_or_else(|| {
-                if self.value.fract().abs() < f64::EPSILON {
-                    0
-                } else {
-                    1
-                }
-            });
+                decimal_parts(self.step)
+                    .map(|(_, e)| (-e).max(6) as usize)
+                    .unwrap_or(6)
+                    .min(15)
+            })
+            .min(100);
         let mut text = format!(
             "{value:.decimals$}",
             value = self.value,
@@ -524,15 +615,18 @@ impl InputNumber {
                 text.pop();
             }
         }
-        text
-    }
-
-    fn format_delta(&self, value: f64) -> String {
-        if (value.fract()).abs() < f64::EPSILON {
-            format!("{:+.0}", value)
-        } else {
-            format!("{:+.3}", value)
+        if self.format.is_none() && text.contains('.') {
+            while text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+            if text == "-0" {
+                text = "0".into();
+            }
         }
+        text
     }
 
     fn clamp_value(&self, value: f64) -> f64 {
@@ -551,13 +645,14 @@ impl InputNumber {
     }
 
     fn effective_step(&self) -> f64 {
-        self.step.max(f64::EPSILON)
+        self.step
     }
 
     fn hit_test(&self, position: Vec2) -> Option<InputRegion> {
-        if rect_contains(self.increment_bounds, position) {
+        let (upper, lower) = self.spinner_rects();
+        if rect_contains(upper, position) {
             Some(InputRegion::Increment)
-        } else if rect_contains(self.decrement_bounds, position) {
+        } else if rect_contains(lower, position) {
             Some(InputRegion::Decrement)
         } else if rect_contains(self.field_bounds, position) {
             Some(InputRegion::Field)
@@ -570,8 +665,10 @@ impl InputNumber {
         if !self.enabled || self.read_only {
             return None;
         }
-        let delta = self.step * direction;
-        let next = self.clamp_value(self.value + delta);
+        let next = self.clamp_value(decimal_step(self.value, self.effective_step(), direction));
+        if !next.is_finite() {
+            return None;
+        }
         if next != self.value {
             self.value = next;
             self.sync_buffer_with_value();
@@ -586,32 +683,90 @@ impl InputNumber {
         }
     }
 
-    fn update_drag_value(&mut self, pointer_x: f32) -> Option<InputNumberEvent> {
+    fn update_drag_value(&mut self, pointer_y: f32) -> Option<InputNumberEvent> {
         if !self.dragging || self.read_only || !self.enabled {
             return None;
         }
-        let delta = pointer_x - self.drag_origin_x;
-        let step = self.effective_step();
-        let increments = f64::from(delta / self.style.drag_sensitivity);
-        let increments = if self.drag_snap_to_step {
-            increments.round()
-        } else {
-            increments
-        };
-        let target = self.clamp_value(self.drag_start_value + increments * step);
-        if target != self.value {
+        let sensitivity =
+            if self.style.drag_sensitivity.is_finite() && self.style.drag_sensitivity > 0.0 {
+                self.style.drag_sensitivity
+            } else {
+                8.0
+            };
+        let increments = f64::from((self.drag_origin_y - pointer_y) / sensitivity).trunc();
+        self.drag_moved |= increments != 0.0;
+        let target = self.clamp_value(decimal_step(
+            self.drag_start_value,
+            self.effective_step(),
+            increments,
+        ));
+        if target.is_finite() && target != self.value {
             self.value = target;
-            self.drag_delta = target - self.drag_start_value;
             self.sync_buffer_with_value();
-            self.dirty = true;
             Some(InputNumberEvent::Changed(self.value))
         } else {
-            self.drag_delta = 0.0;
             None
         }
     }
 
+    fn text_origin(&self) -> Vec2 {
+        let prefix = if self.prefix.is_empty() {
+            0.0
+        } else {
+            let layout = super::widget::editing_text_layout_with_request(
+                &self.prefix,
+                self.style.font_size,
+                None,
+                &crate::font::FontRequest::default(),
+            );
+            self.prefix_column_width(layout.bounds.width())
+        };
+        Vec2::new(
+            self.field_bounds.min.x + self.style.padding.x + prefix - self.text_scroll.get(),
+            self.field_bounds.min.y + self.style.padding.y,
+        )
+    }
+
+    fn cursor_from_pointer(&self, position: Vec2) -> usize {
+        let cache = self.text_geometry.borrow();
+        if let Some(cache) = cache.as_ref()
+            && cache.text == self.edit_buffer
+            && cache.field == self.field_bounds
+            && cache.font_size == self.style.font_size
+            && cache.padding == self.style.padding
+            && cache.prefix == self.prefix
+        {
+            return cache
+                .geometry
+                .hit_test(position - cache.origin)
+                .min(self.edit_buffer.len());
+        }
+        let layout = super::widget::editing_text_layout_with_request(
+            &self.edit_buffer,
+            self.style.font_size,
+            None,
+            &crate::font::FontRequest::default(),
+        );
+        layout
+            .geometry
+            .hit_test(position - self.text_origin())
+            .min(self.edit_buffer.len())
+    }
+
+    fn edited_buffer_changes_value(&self) -> bool {
+        self.buffer_modified
+            && self
+                .edit_buffer
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .is_some_and(|value| value.is_finite() && value != self.value)
+    }
+
     fn commit_edit_buffer(&mut self) -> Option<InputNumberEvent> {
+        if !self.buffer_modified {
+            return None;
+        }
         let trimmed = self.edit_buffer.trim();
         if trimmed.is_empty() || trimmed == "-" || trimmed == "." || trimmed == "-." {
             self.sync_buffer_with_value();
@@ -741,6 +896,7 @@ impl InputNumber {
                 self.selection_anchor = None;
             }
         }
+        self.buffer_modified |= changed;
         changed || before != (self.cursor, self.selection_anchor)
     }
 
@@ -758,7 +914,6 @@ impl InputNumber {
                 self.hovered = None;
                 self.active = None;
                 self.dragging = false;
-                self.drag_delta = 0.0;
                 self.focused = false;
                 self.focus_visible = false;
                 self.dirty = true;
@@ -766,63 +921,60 @@ impl InputNumber {
             return InputNumberEvent::None;
         }
 
+        // Focus before pointer hit testing: formatting must not erase a new selection.
+        if !self.focused && interaction.focus {
+            self.focused = true;
+            self.sync_buffer_with_value();
+        }
         if let Some(pointer) = interaction.pointer {
             let region = self.hit_test(pointer.position);
             if self.hovered != region {
                 self.hovered = region;
                 self.dirty = true;
             }
-
             if pointer.pressed && self.active.is_none() {
                 self.active = region;
-                if region.is_some() {
-                    self.edit_revision = self.edit_revision.wrapping_add(1);
-                    self.selection_anchor = None;
-                    self.dirty = true;
-                }
-                if matches!(region, Some(InputRegion::Field)) && !self.read_only {
+                self.edit_revision = self.edit_revision.wrapping_add(1);
+                if region == Some(InputRegion::Field) {
+                    self.cursor = self.cursor_from_pointer(pointer.position);
+                    self.selection_anchor = Some(self.cursor);
+                    self.pointer_selecting = true;
+                } else if region.is_some() && !self.read_only {
+                    // Continue a text draft from its typed value before applying a step.
+                    result = self.commit_edit_buffer().unwrap_or(result);
                     self.dragging = true;
-                    self.drag_origin_x = pointer.position.x;
+                    self.drag_moved = false;
+                    self.drag_origin_y = pointer.position.y;
                     self.drag_start_value = self.value;
-                    self.drag_delta = 0.0;
+                    self.selection_anchor = None;
+                }
+                self.dirty = true;
+            }
+            if self.pointer_selecting {
+                let cursor = self.cursor_from_pointer(pointer.position);
+                if self.cursor != cursor {
+                    self.cursor = cursor;
+                    self.edit_revision = self.edit_revision.wrapping_add(1);
                     self.dirty = true;
                 }
             }
-
             if self.dragging {
-                result = self.update_drag_value(pointer.position.x).unwrap_or(result);
+                result = self.update_drag_value(pointer.position.y).unwrap_or(result);
             }
-
             if pointer.released {
-                if let Some(active_region) = self.active
-                    && let Some(hit_region) = region
-                    && active_region == hit_region
-                {
-                    if let InputRegion::Increment = active_region {
-                        if let Some(event) = self.adjust_by_step(1.0) {
-                            result = event;
-                        }
-                    } else if let InputRegion::Decrement = active_region
-                        && let Some(event) = self.adjust_by_step(-1.0)
-                    {
-                        result = event;
+                if !self.drag_moved && self.active == region {
+                    if self.active == Some(InputRegion::Increment) {
+                        result = self.adjust_by_step(1.0).unwrap_or(result);
+                    } else if self.active == Some(InputRegion::Decrement) {
+                        result = self.adjust_by_step(-1.0).unwrap_or(result);
                     }
                 }
                 self.active = None;
                 self.dragging = false;
-                self.drag_delta = 0.0;
+                self.pointer_selecting = false;
+                self.drag_moved = false;
                 self.dirty = true;
             }
-        } else {
-            if self.hovered.take().is_some() {
-                self.dirty = true;
-            }
-            if self.dragging {
-                self.dragging = false;
-                self.drag_delta = 0.0;
-                self.dirty = true;
-            }
-            self.active = None;
         }
 
         if self.focused != interaction.focus {
@@ -833,14 +985,13 @@ impl InputNumber {
             } else {
                 self.active = None;
                 self.dragging = false;
+                self.pointer_selecting = false;
                 if !self.read_only {
                     if let Some(event) = self.commit_edit_buffer() {
                         result = event;
                     }
-                } else {
-                    self.sync_buffer_with_value();
                 }
-                self.drag_delta = 0.0;
+                self.sync_buffer_with_value();
             }
         }
 
@@ -853,20 +1004,31 @@ impl InputNumber {
             && !self.dragging
             && let Some(edit) = interaction.text_edit
         {
-            if self.apply_text_edit(&edit) {
+            if edit.move_up > 0 || edit.move_down > 0 {
+                if !self.read_only {
+                    result = self.commit_edit_buffer().unwrap_or(result);
+                    result = self
+                        .adjust_by_step(edit.move_up as f64 - edit.move_down as f64)
+                        .unwrap_or(result);
+                }
+            } else if self.apply_text_edit(&edit) {
                 self.dirty = true;
             }
             if edit.submit && !self.read_only && !self.composition_pending {
-                self.submitted_value = self
-                    .edit_buffer
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-                    .map(|v| self.clamp_value(v));
+                self.submitted_value = if self.buffer_modified {
+                    self.edit_buffer
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .map(|v| self.clamp_value(v))
+                } else {
+                    Some(self.value)
+                };
             }
             if edit.submit
                 && !self.read_only
+                && !self.composition_pending
                 && let Some(event) = self.commit_edit_buffer()
             {
                 result = event;
@@ -878,6 +1040,9 @@ impl InputNumber {
 }
 
 fn decimal_places(format: &str) -> Option<usize> {
+    if !format.is_empty() && format.chars().all(|ch| matches!(ch, '0' | '#')) {
+        return Some(0);
+    }
     if let Some(percent) = format.rfind('%')
         && let Some(dot) = format[percent..].find('.')
     {
@@ -913,6 +1078,7 @@ impl Widget for InputNumber {
             self.edit_session = false;
             self.cancel_edit();
             ctx.release_pointer();
+            ctx.set_cursor_icon(crate::CursorIcon::Default);
             if had_edit || self.focused {
                 ctx.emit_action(crate::UiActionKind::EditCancelled);
                 ctx.stop_propagation();
@@ -920,6 +1086,10 @@ impl Widget for InputNumber {
             return;
         }
         if let crate::UiEventKind::Pointer(p) = &event.kind {
+            if p.kind == crate::PointerEventKind::Leave {
+                self.hovered = None;
+                self.dirty = true;
+            }
             if p.kind == crate::PointerEventKind::Down {
                 ctx.capture_pointer();
             } else if p.kind == crate::PointerEventKind::Up {
@@ -939,6 +1109,12 @@ impl Widget for InputNumber {
             }
             let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
+            if self.dragging {
+                ctx.set_cursor_icon(crate::CursorIcon::NsResize);
+            } else if matches!(&event.kind, crate::UiEventKind::Pointer(p) if p.kind == crate::PointerEventKind::Up)
+            {
+                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            }
         }
     }
 
@@ -964,6 +1140,8 @@ impl Widget for InputNumber {
         {
             return None;
         }
+        let baseline = self.value;
+        let before = self.edit_buffer.clone();
         let changed = match edit.operation {
             crate::ClipboardOperation::Paste => self.apply_text_edit(&TextEditState {
                 insert: Some(edit.text.clone()?),
@@ -976,7 +1154,18 @@ impl Widget for InputNumber {
             crate::ClipboardOperation::Copy => return None,
         };
         self.dirty |= changed;
-        Some(WidgetUpdate::default())
+        let mut update = WidgetUpdate::default();
+        if before != self.edit_buffer || (changed && self.edited_buffer_changes_value()) {
+            self.buffer_modified = true;
+            if !self.edit_session {
+                self.edit_session = true;
+                self.edit_session_value = baseline;
+                update
+                    .actions
+                    .push(UiAction::new(self.id, UiActionKind::EditStarted));
+            }
+        }
+        Some(update)
     }
 
     fn id(&self) -> WidgetId {
@@ -1049,21 +1238,36 @@ impl Widget for InputNumber {
     ) -> WidgetUpdate {
         let mut interaction = interaction;
         let pointer_begin = interaction.pointer.is_some_and(|p| {
-            p.pressed && self.active.is_none() && self.hit_test(p.position).is_some()
+            p.pressed
+                && self.active.is_none()
+                && matches!(
+                    self.hit_test(p.position),
+                    Some(InputRegion::Increment | InputRegion::Decrement)
+                )
         });
-        let text_begin = interaction.focus && interaction.text_edit.is_some();
-        let begin =
+        let text_begin = interaction.focus
+            && interaction.text_edit.as_ref().is_some_and(|e| {
+                (!e.paste_requested && e.paste.is_none() && e.insert.is_some())
+                    || e.preedit.as_ref().is_some_and(|s| !s.is_empty())
+                    || e.backspace > 0
+                    || e.delete > 0
+                    || e.move_up > 0
+                    || e.move_down > 0
+            });
+        let buffer_before = self.edit_buffer.clone();
+        let composition_before = self.composition_pending;
+        let value_before = self.value;
+        let mut begin =
             !self.edit_session && self.enabled && !self.read_only && (pointer_begin || text_begin);
         if begin {
             self.edit_session = true;
             self.edit_session_value = self.value;
         }
         let confirm = self.edit_session
-            && (interaction.pointer.is_some_and(|p| p.released)
-                || interaction
-                    .text_edit
-                    .as_ref()
-                    .is_some_and(|e| e.submit && !self.composition_pending)
+            && (interaction.pointer.is_some_and(|p| p.released) && self.dragging
+                || interaction.text_edit.as_ref().is_some_and(|e| {
+                    (e.submit && !self.composition_pending) || e.move_up > 0 || e.move_down > 0
+                })
                 || (self.focused && !interaction.focus));
         let clipboard = interaction.text_edit.as_mut().map(|edit| {
             let request = (
@@ -1081,6 +1285,18 @@ impl Widget for InputNumber {
             request
         });
         let event = InputNumber::update_interaction(self, interaction);
+        if begin
+            && !pointer_begin
+            && buffer_before == self.edit_buffer
+            && composition_before == self.composition_pending
+            && value_before == self.value
+            && !self.edited_buffer_changes_value()
+        {
+            // Rejected text and navigation are not authoring transactions. Accepting a
+            // rounded display is a real edit even when its characters remain unchanged.
+            begin = false;
+            self.edit_session = false;
+        }
         let mut update = WidgetUpdate::default();
         if begin {
             update
@@ -1135,7 +1351,7 @@ impl Widget for InputNumber {
                     .with_value(UiActionValue::Number(value)),
             );
         }
-        if confirm {
+        if confirm && self.edit_session {
             self.edit_session = false;
             update.actions.push(
                 UiAction::new(self.id, UiActionKind::EditConfirmed)
@@ -1234,53 +1450,62 @@ impl Widget for InputNumber {
             Some(field_background),
             None,
         );
-        if self.style.spinner_width > 0.0 {
-            let separator = Rect::from_min_max(
-                Vec2::new(self.field_bounds.max.x, self.control_bounds.min.y),
-                Vec2::new(
-                    self.field_bounds.max.x + self.style.separator_width,
-                    self.control_bounds.max.y,
-                ),
-            );
-            let separator_color = if self.enabled {
-                lerp_color(
-                    self.style.spinner_separator_color,
-                    multiply_alpha(self.style.spinner_separator_color, 0.5),
-                    self.motion.hover(),
-                )
-            } else {
-                multiply_alpha(self.style.spinner_separator_color, 0.25)
-            };
-            renderer.draw_rounded_rect_aa(
-                separator,
-                CornerRadii::ZERO,
-                Some(separator_color),
-                None,
-            );
-
+        let visibility = self.spinner_motion.hover();
+        if self.style.spinner_width > 0.0 && self.enabled && !self.read_only && visibility > 0.0 {
+            let (upper, lower) = self.spinner_rects();
+            let mut spinner_style = self.style.clone();
+            spinner_style.spinner_background = multiply_alpha(field_background, visibility);
+            spinner_style.spinner_hover_background =
+                multiply_alpha(self.style.spinner_hover_background, visibility);
+            spinner_style.spinner_pressed_background =
+                multiply_alpha(self.style.spinner_pressed_background, visibility);
             draw_spinner_button(
                 renderer,
-                self.increment_bounds,
+                upper,
                 true,
-                &self.style,
+                &spinner_style,
                 SpinnerInteraction {
                     hovered: self.hovered == Some(InputRegion::Increment),
                     pressed: self.active == Some(InputRegion::Increment),
-                    hover_amount: self.motion.hover(),
+                    hover_amount: self.upper_motion.hover(),
                     press_amount: self.motion.press(),
+                    opacity: visibility,
                 },
             );
             draw_spinner_button(
                 renderer,
-                self.decrement_bounds,
+                lower,
                 false,
-                &self.style,
+                &spinner_style,
                 SpinnerInteraction {
                     hovered: self.hovered == Some(InputRegion::Decrement),
                     pressed: self.active == Some(InputRegion::Decrement),
-                    hover_amount: self.motion.hover(),
+                    hover_amount: self.lower_motion.hover(),
                     press_amount: self.motion.press(),
+                    opacity: visibility,
                 },
+            );
+            let color = multiply_alpha(self.style.spinner_separator_color, visibility);
+            let width = self.style.separator_width.max(0.0);
+            let inset = self.style.border_width.max(0.0);
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(self.field_bounds.max.x, self.control_bounds.min.y + inset),
+                    Vec2::new(
+                        self.field_bounds.max.x + width,
+                        self.control_bounds.max.y - inset,
+                    ),
+                ),
+                Some(color),
+                None,
+            );
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(self.field_bounds.max.x + width, lower.min.y),
+                    Vec2::new(self.control_bounds.max.x - inset, lower.min.y + width),
+                ),
+                Some(color),
+                None,
             );
         }
 
@@ -1347,12 +1572,48 @@ impl Widget for InputNumber {
                 self.format_value()
             };
             let text_size = estimate_text_size(&display_value, self.style.font_size);
-            let text_origin = Vec2::new(
+            let mut text_origin = Vec2::new(
                 text_rect.min.x,
                 text_rect.min.y + (text_rect.height() - text_size.y).max(0.0) * 0.5,
             );
-            let text_layout =
+            let mut text_layout =
                 renderer.layout_text(&display_value, self.style.font_size, text_origin, None);
+            let scroll = if self.focused {
+                let caret = text_layout
+                    .geometry
+                    .caret(self.cursor.min(display_value.len()))
+                    .min
+                    .x;
+                let width = (text_rect.width() - self.style.caret_width).max(1.0);
+                let previous = self
+                    .text_scroll
+                    .get()
+                    .clamp(0.0, (text_layout.bounds.width() - width).max(0.0));
+                if caret < previous {
+                    caret.max(0.0)
+                } else if caret > previous + width {
+                    (caret - width).max(0.0)
+                } else {
+                    previous.min((text_layout.bounds.width() - width).max(0.0))
+                }
+            } else {
+                0.0
+            };
+            self.text_scroll.set(scroll);
+            if scroll > 0.0 {
+                text_origin.x -= scroll;
+                text_layout =
+                    renderer.layout_text(&display_value, self.style.font_size, text_origin, None);
+            }
+            *self.text_geometry.borrow_mut() = Some(NumberGeometry {
+                text: display_value.clone(),
+                field: self.field_bounds,
+                font_size: self.style.font_size,
+                padding: self.style.padding,
+                prefix: self.prefix.clone(),
+                geometry: Arc::clone(&text_layout.geometry),
+                origin: text_layout.origin,
+            });
             renderer.push_clip(text_rect);
             if self.focused
                 && self.enabled
@@ -1381,22 +1642,6 @@ impl Widget for InputNumber {
                     &self.suffix,
                     text_color,
                     self.style.font_size,
-                    None,
-                );
-            }
-
-            if self.focused && self.drag_delta != 0.0 {
-                let delta_text = self.format_delta(self.drag_delta);
-                let delta_width = estimate_text_size(&delta_text, self.style.font_size * 0.85).x;
-                let delta_origin = Vec2::new(
-                    (text_rect.max.x - delta_width).max(text_rect.min.x),
-                    text_rect.min.y + self.style.font_size * 0.22,
-                );
-                renderer.draw_text(
-                    delta_origin,
-                    &delta_text,
-                    self.style.drag_delta_color,
-                    self.style.font_size * 0.85,
                     None,
                 );
             }
@@ -1471,6 +1716,9 @@ impl Widget for InputNumber {
 
     fn needs_frame(&self) -> bool {
         self.motion.is_active()
+            || self.spinner_motion.is_active()
+            || self.upper_motion.is_active()
+            || self.lower_motion.is_active()
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1486,6 +1734,7 @@ struct SpinnerInteraction {
     pressed: bool,
     hover_amount: f32,
     press_amount: f32,
+    opacity: f32,
 }
 
 fn draw_spinner_button(
@@ -1527,15 +1776,25 @@ fn draw_spinner_button(
         (rect.min.x + rect.max.x) * 0.5,
         (rect.min.y + rect.max.y) * 0.5,
     );
-    let half_width = (rect.width() * 0.14).clamp(2.5, 4.0);
-    let half_height = (rect.height() * 0.18).clamp(1.75, 3.0);
+    // AntD uses a 7px icon box. Keep the chevron's size independent of the
+    // animated 50%/60% button height so the glyph itself does not inflate.
+    let half_width = 3.0_f32.min((rect.width() - 2.0).max(0.0) * 0.5);
+    let half_height = 1.5_f32.min((rect.height() - 2.0).max(0.0) * 0.5);
     let direction = if increment { -1.0 } else { 1.0 };
     let points = [
-        Vec2::new(center.x, center.y + direction * half_height),
         Vec2::new(center.x - half_width, center.y - direction * half_height),
+        Vec2::new(center.x, center.y + direction * half_height),
         Vec2::new(center.x + half_width, center.y - direction * half_height),
     ];
-    renderer.draw_polygon_aa(&points, Some(style.spinner_icon_color), None);
+    let icon_color = lerp_color(
+        style.spinner_icon_color,
+        style.focused_border_color,
+        interaction.hover_amount,
+    );
+    renderer.draw_polyline_aa(
+        &points,
+        StrokeStyle::new(multiply_alpha(icon_color, interaction.opacity), 0.8),
+    );
 }
 
 // Validate the entire replacement as a numeric draft. Filtering individual
@@ -1622,6 +1881,7 @@ pub struct InputNumberStyle {
     pub error_font_size: f32,
     pub error_gap: f32,
     pub drag_sensitivity: f32,
+    /// Legacy style key retained for compatibility; drag deltas are no longer overlaid on text.
     pub drag_delta_color: Color32,
 }
 
@@ -1642,12 +1902,19 @@ impl InputNumberStyle {
             text_disabled: multiply_alpha(palette.muted, 0.55),
             font_size: 14.0,
             padding: Vec2::new(10.0, 6.0),
-            spinner_width: 34.0,
+            spinner_width: 22.0,
             spinner_background: palette.surface,
             spinner_hover_background: multiply_alpha(palette.surface, 0.86),
             spinner_pressed_background: palette.elevated,
-            spinner_icon_color: palette.text,
-            spinner_separator_color: multiply_alpha(palette.border, 0.85),
+            spinner_icon_color: multiply_alpha(
+                if theme.mode == crate::style::ThemeMode::Light {
+                    Color32::from_rgb(0, 0, 0)
+                } else {
+                    Color32::from_rgb(255, 255, 255)
+                },
+                0.45,
+            ),
+            spinner_separator_color: palette.border,
             border_color: palette.border,
             focused_border_color: palette.accent,
             border_error: palette.danger,
@@ -1675,7 +1942,12 @@ impl Default for InputNumberStyle {
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+    rect.width() > 0.0
+        && rect.height() > 0.0
+        && point.x >= rect.min.x
+        && point.x <= rect.max.x
+        && point.y >= rect.min.y
+        && point.y <= rect.max.y
 }
 
 impl InputNumber {
@@ -1728,7 +2000,7 @@ mod tests {
         let mut input = InputNumber::new();
         assert_eq!(input.style().background_color, Theme::dark().palette.field);
         assert_eq!(input.style().size, Vec2::new(246.0, 34.0));
-        assert_eq!(input.style().spinner_width, 34.0);
+        assert_eq!(input.style().spinner_width, 22.0);
         input.layout(Vec2::ZERO, Vec2::new(220.0, 64.0));
         input.mark_clean();
 
@@ -1747,6 +2019,15 @@ mod tests {
         assert!(input.preferred_size().y > input.style().size.y);
         input.layout(Vec2::ZERO, Vec2::new(220.0, 80.0));
 
+        input.update_interaction(EventState {
+            pointer: Some(crate::PointerState {
+                position: input.increment_bounds.min + Vec2::splat(3.0),
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        input.advance_motion(1.0, MotionTheme::default());
         let mut font = FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         input.render(&mut renderer);
@@ -1819,10 +2100,36 @@ mod tests {
     }
 
     #[test]
+    fn integer_format_patterns_do_not_add_fractional_zeroes() {
+        for format in ["#", "0"] {
+            let mut input = InputNumber::new();
+            input.set_format(format);
+            input.set_value(42.0);
+            assert_eq!(input.edit_buffer, "42");
+            input.update_interaction(EventState {
+                focus: true,
+                ..Default::default()
+            });
+            assert_eq!(input.edit_buffer, "42");
+            input.set_value(42.125);
+            assert_eq!(input.edit_buffer, "42");
+            input.update_interaction(EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            assert_eq!(input.value(), 42.125);
+        }
+    }
+
+    #[test]
     fn default_and_explicit_number_formats_are_stable() {
         let mut input = InputNumber::new();
         input.set_value(12.345);
-        assert_eq!(input.edit_buffer, "12.3");
+        assert_eq!(input.edit_buffer, "12.345");
         input.set_format("0.00");
         assert_eq!(input.format(), Some("0.00"));
         assert_eq!(input.edit_buffer, "12.35");
@@ -1830,7 +2137,7 @@ mod tests {
         assert_eq!(input.edit_buffer, "12");
         input.set_format("");
         assert_eq!(input.format(), None);
-        assert_eq!(input.edit_buffer, "12.3");
+        assert_eq!(input.edit_buffer, "12.345");
     }
 
     #[test]
@@ -1849,7 +2156,7 @@ mod tests {
                 }),
                 InputNumberEvent::None
             );
-            assert_eq!(input.edit_buffer, original.to_string());
+            assert_eq!(input.edit_buffer, display);
             assert_eq!(
                 input.update_interaction(EventState {
                     focus: true,
@@ -1898,7 +2205,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(event, InputNumberEvent::Changed(edited));
-        assert_eq!(input.edit_buffer, edited.to_string());
+        assert_eq!(input.edit_buffer, "9.88");
         assert_eq!(
             input.update_interaction(EventState::default()),
             InputNumberEvent::None
@@ -1956,10 +2263,10 @@ mod tests {
             }),
             ..Default::default()
         });
-        assert_eq!(input.selection_range(), Some(0..4));
+        assert_eq!(input.selection_range(), Some(0..5));
         assert_eq!(
             input.clipboard_snapshot().unwrap().selected_text.as_deref(),
-            Some("12.5")
+            Some("12.50")
         );
         // Decoration updates must not replace a draft or invalidate its clipboard lease.
         let revision = input.edit_revision;
@@ -1976,7 +2283,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(event, InputNumberEvent::Changed(-90.5));
-        assert_eq!(input.edit_buffer, "-90.5");
+        assert_eq!(input.edit_buffer, "-90.50");
         assert_eq!(input.prefix(), "Y");
         assert_eq!(input.suffix(), " rad");
     }
@@ -2032,12 +2339,127 @@ mod tests {
     }
 
     #[test]
+    fn shortening_scrolled_numeric_text_is_visible_on_the_first_render() {
+        let mut input = InputNumber::new();
+        input.set_format("roundtrip");
+        input.set_value(1234567890123456.0);
+        input.layout(Vec2::ZERO, Vec2::new(90.0, 34.0));
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                move_to_end: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut font = FontAtlas::default();
+        {
+            let mut renderer = Renderer::new(&mut font, None);
+            input.render(&mut renderer);
+        }
+        assert!(
+            input.text_scroll.get() > 0.0,
+            "fixture must scroll the actual long layout"
+        );
+        input.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                insert: Some("1".into()),
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert_eq!(input.text_scroll.get(), 0.0);
+        let geometry = input.text_geometry.borrow();
+        let geometry = geometry
+            .as_ref()
+            .expect("actual render publishes text geometry");
+        assert_eq!(geometry.text, "1");
+        assert!(geometry.origin.x >= input.field_bounds.min.x + input.style.padding.x);
+        assert!(geometry.origin.x + geometry.geometry.caret(1).min.x < input.field_bounds.max.x);
+        assert!(!mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn hovered_spinner_dividers_are_painted_over_button_fills() {
+        let mut input = InputNumber::new();
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 34.0));
+        input.update_interaction(EventState {
+            pointer: Some(crate::PointerState {
+                position: input.increment_bounds.min + Vec2::splat(3.0),
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        input.advance_motion(1.0, MotionTheme::default());
+        let (_, lower) = input.spinner_rects();
+        let width = input.style.separator_width;
+        let points = [
+            Vec2::new(
+                input.field_bounds.max.x + width * 0.5,
+                input.control_bounds.min.y + 5.0,
+            ),
+            Vec2::new(input.field_bounds.max.x + 3.0, lower.min.y + width * 0.5),
+        ];
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+        for point in points {
+            let mut covering = Vec::new();
+            for triangle in mesh.indices.chunks_exact(3) {
+                let vertices = [
+                    mesh.vertices[triangle[0] as usize],
+                    mesh.vertices[triangle[1] as usize],
+                    mesh.vertices[triangle[2] as usize],
+                ];
+                let [a, b, c] = vertices.map(|vertex| vertex.pos);
+                let sides = [
+                    cross(b - a, point - a),
+                    cross(c - b, point - b),
+                    cross(a - c, point - c),
+                ];
+                if (sides.iter().all(|v| *v >= -0.0001) || sides.iter().all(|v| *v <= 0.0001))
+                    && cross(b - a, c - a).abs() > 0.0001
+                {
+                    covering.push(vertices[0].color);
+                }
+            }
+            assert!(
+                covering.len() >= 2,
+                "fixture must contain an underlying fill and the separator at {point:?}"
+            );
+            assert_eq!(
+                covering.last().copied(),
+                Some(input.style.spinner_separator_color),
+                "later button fills must not cover either separator at {point:?}"
+            );
+        }
+    }
+
+    #[test]
     fn spinner_surfaces_keep_the_outer_stroke_on_top() {
         let mut input = InputNumber::new();
         input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
         assert_eq!(input.increment_bounds.max.x, input.control_bounds.max.x);
         assert_eq!(input.decrement_bounds.max.y, input.control_bounds.max.y);
 
+        input.update_interaction(EventState {
+            pointer: Some(crate::PointerState {
+                position: input.increment_bounds.min + Vec2::splat(3.0),
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        input.advance_motion(1.0, MotionTheme::default());
         let mut font = FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         input.render(&mut renderer);
@@ -2183,7 +2605,9 @@ mod drag_snap_tests {
         runtime.update(SIZE);
         let origin = runtime
             .scene()
-            .with_widget(id, |w| w.bounds().min + Vec2::new(20., 16.))
+            .with_widget(id, |w| {
+                Vec2::new(w.bounds().max.x - 10., w.bounds().min.y + 8.)
+            })
             .unwrap();
         (runtime, id, UiInputCollector::default(), origin)
     }
@@ -2211,35 +2635,23 @@ mod drag_snap_tests {
         );
     }
     #[test]
-    fn real_collector_drag_preserves_default_continuous_values_and_optional_whole_steps() {
-        assert!(!InputNumber::new().drag_snap_to_step());
+    fn real_collector_spinner_drag_is_whole_steps_even_with_legacy_false() {
+        assert!(InputNumber::new().drag_snap_to_step());
         for snap in [false, true] {
             let (mut runtime, id, mut collector, origin) = fixture(snap, 12., 1.);
             down(&mut runtime, &mut collector, origin);
-            collector.pointer_moved(origin + Vec2::new(3., 0.));
-            let first = frame(&mut runtime, &mut collector);
-            if snap {
-                assert!(first.actions.is_empty());
-                assert_eq!(value(&runtime, id), 12.);
-            } else {
-                assert_eq!(value(&runtime, id), 12.375);
-                assert!(
-                    first
-                        .actions
-                        .iter()
-                        .any(|a| a.source == id && a.value == UiActionValue::Number(12.375))
-                );
-            }
-            collector.pointer_moved(origin + Vec2::new(5., 0.));
+            collector.pointer_moved(origin + Vec2::new(0., -3.));
+            assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+            assert_eq!(value(&runtime, id), 12.);
+            collector.pointer_moved(origin + Vec2::new(0., -9.));
             let moved = frame(&mut runtime, &mut collector);
-            let expected = if snap { 13. } else { 12.625 };
-            assert_eq!(value(&runtime, id), expected);
+            assert_eq!(value(&runtime, id), 13.);
             assert!(moved.actions.iter().any(|a| a.source == id
                 && a.kind == UiActionKind::ValueChanged
-                && a.value == UiActionValue::Number(expected)));
+                && a.value == UiActionValue::Number(13.)));
             collector.primary_released();
             frame(&mut runtime, &mut collector);
-            assert_eq!(value(&runtime, id), expected);
+            assert_eq!(value(&runtime, id), 13.);
         }
     }
     #[test]
@@ -2247,7 +2659,7 @@ mod drag_snap_tests {
         for (base, step, expected) in [(12., 3., 15.), (12.25, 1., 13.25)] {
             let (mut runtime, id, mut collector, origin) = fixture(true, base, step);
             down(&mut runtime, &mut collector, origin);
-            collector.pointer_moved(origin + Vec2::new(8., 0.));
+            collector.pointer_moved(origin + Vec2::new(0., -8.));
             frame(&mut runtime, &mut collector);
             assert_eq!(value(&runtime, id), expected);
         }
@@ -2292,13 +2704,13 @@ mod drag_snap_tests {
         collector.pointer_moved(origin);
         collector.primary_pressed();
         for i in 1..=100 {
-            collector.pointer_moved(origin + Vec2::new(i as f32, 0.));
+            collector.pointer_moved(origin + Vec2::new(0., -(i as f32)));
         }
         collector.primary_released();
         let actions = frame(&mut runtime, &mut collector).actions;
         assert_eq!(actions.first().unwrap().kind, UiActionKind::EditStarted);
         assert_eq!(actions.last().unwrap().kind, UiActionKind::EditConfirmed);
-        assert_eq!(actions.last().unwrap().value, UiActionValue::Number(24.5));
+        assert_eq!(actions.last().unwrap().value, UiActionValue::Number(24.));
         assert_eq!(
             actions
                 .iter()
@@ -2318,7 +2730,7 @@ mod drag_snap_tests {
                 .iter()
                 .filter(|a| a.kind == UiActionKind::ValueChanged)
                 .count()
-                >= 90
+                == 12
         );
         assert!(actions.iter().all(|a| a.source == id));
     }
@@ -2327,7 +2739,7 @@ mod drag_snap_tests {
         for blur in [false, true] {
             let (mut runtime, id, mut collector, origin) = fixture(false, 12., 1.);
             down(&mut runtime, &mut collector, origin);
-            collector.pointer_moved(origin + Vec2::new(20., 0.));
+            collector.pointer_moved(origin + Vec2::new(0., -20.));
             frame(&mut runtime, &mut collector);
             if blur {
                 collector.focus_lost();
@@ -2352,7 +2764,7 @@ mod drag_snap_tests {
                 collector.focus_gained();
                 frame(&mut runtime, &mut collector);
             }
-            collector.pointer_moved(origin + Vec2::new(50., 0.));
+            collector.pointer_moved(origin + Vec2::new(0., -50.));
             let held = frame(&mut runtime, &mut collector);
             assert!(!held.actions.iter().any(|a| matches!(
                 a.kind,

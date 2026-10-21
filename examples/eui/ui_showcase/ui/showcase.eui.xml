@@ -234,6 +234,21 @@
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DATA ENTRY · 11 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">InputNumber · 文本选择与纵向步进</Label>
+              <Label class="value">点击数字定位光标，拖选或全选后重输；悬停右侧按钮，单击或按住上下拖动调数。</Label>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">整数 · step 1</Label><InputNumber id="number-demo-integer" class="number-input" value="42" step="1" format="#" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">负小数 · step 0.1</Label><InputNumber id="number-demo-negative" class="number-input" value="-12.75" step="0.1" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">保留起点 · 0.15 + 0.1</Label><InputNumber id="number-demo-offset" class="number-input" value="0.15" step="0.1" format="roundtrip" spinner-width="22"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">边界 [-1, 1] · step 0.25</Label><InputNumber id="number-demo-bounded" class="number-input" value="0.5" min="-1" max="1" step="0.25" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">前缀与单位不参与编辑</Label><InputNumber id="number-demo-affixes" class="number-input" value="12.345" step="0.1" prefix="X" suffix=" m" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">只读 · 可选择与复制</Label><InputNumber id="number-demo-readonly" class="number-input" value="-9.5" read-only="true" format="roundtrip" spinner-width="22"/></VBox>
+              </HBox>
+              <HBox class="demo-row"><VBox spacing="6"><Label class="value">隐藏按钮 · 仅编辑文本</Label><InputNumber id="number-demo-text-only" class="number-input" value="123.45" step="0.1" format="roundtrip" spinner-width="0"/></VBox><Label class="value">按钮每纵向拖动 8 px 调整一个完整步长；Escape 撤销，Enter 或移出焦点确认文本。</Label></HBox>
+            </VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 

@@ -891,6 +891,11 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
+VS Code 的“运行和调试”可选择 `Web: Serve Cell Editor` 启动同一 Trunk 开发服务，
+访问 `http://127.0.0.1:8080`。服务持续监听源码变化；在启动终端按 `Ctrl+C` 停止。
+该配置沿用 `Trunk.toml` 的 `web-dev` profile，并将 dist 和编译缓存放在
+`/Volumes/App/codex/cell-editor-web/`。需要本机已安装 Trunk 和锁定工具链的 wasm32 target。
+
 上述 Native 库测试入口固定实际外部函数 helper 并使用全新独立运行目录。完整回归与
 原 32 项问题的分阶段修复见 [R32 记录](../../docs/development/editor-regression-r32.md)；
 编译/测试不能代替 GUI、Web 或声音验收。

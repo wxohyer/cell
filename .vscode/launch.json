@@ -5,6 +5,16 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Web: Serve Cell Editor",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "trunk serve --locked --address 127.0.0.1 --port 8080 --dist /Volumes/App/codex/cell-editor-web/dist",
+            "cwd": "${workspaceFolder}/app/cell_editor",
+            "env": {
+                "CARGO_TARGET_DIR": "/Volumes/App/codex/cell-editor-web/target"
+            }
+        },
+        {
             "name": "macOS: Debug Cell (.app)",
             "type": "lldb",
             "request": "launch",

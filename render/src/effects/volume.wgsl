@@ -80,6 +80,9 @@ fn profile_radius(index: u32, y: f32) -> f32 {
 }
 fn free_space(p: vec3<f32>) -> f32 {
     var value = mask_value(p);
+    // This function is consumed only by field's same strict cutoff. Every occluder
+    // multiplies by [0,1], so later profiles cannot restore a discarded sample.
+    if value < .004 { return value; }
     for(var i=0u; i<4u; i+=1u) {
         if i>=u32(volume.counts.y) { break; }
         let center = volume.occluders[i].center.xyz;
@@ -88,6 +91,7 @@ fn free_space(p: vec3<f32>) -> f32 {
         let radius = profile_radius(i,p.y-center.y);
         if radius>0. {
             value *= smoothstep(radius,radius+max(1e-7,volume.occluders[i].parameters.y),radial_distance);
+            if value < .004 { return value; }
         }
     }
     return value;
@@ -114,11 +118,17 @@ fn field(p: vec3<f32>) -> vec4<f32> {
     var material = vec3(p.x-volume.chamber.x,(p.y-volume.chamber.w)/max(volume.chamber_top.z,volume.chamber_top.x-volume.chamber.w)*volume.chamber_top.y,p.z-volume.chamber.y);
     let rotated = rotate(material.xz,volume.time.x*volume.optics_more.w);
     material = vec3(rotated.x,material.y,rotated.y);
-    let q = material*volume.noise.x + volume.time.x*volume.advection.xyz + vec3(0.,0.,.3);
-    let n = fbm(q+vec3(0.,noise(material*volume.noise.y)*volume.noise.z,0.));
-    let detail = fbm(material*volume.noise.w+volume.time.x*volume.detail_advection.xyz);
-    let fill = clamp((n-volume.advection.w)*volume.detail_advection.w,0.,1.)*(.65+.35*detail);
-    let cloud_density = chamber*fill*volume.chamber_feather.w;
+    // Cloud turbulence only contributes inside the exact analytic chamber support. Keep
+    // the original operations/sample locations when it contributes; no density approximation.
+    var detail = 0.;
+    var cloud_density = 0.;
+    if chamber > 0. {
+        let q = material*volume.noise.x + volume.time.x*volume.advection.xyz + vec3(0.,0.,.3);
+        let n = fbm(q+vec3(0.,noise(material*volume.noise.y)*volume.noise.z,0.));
+        detail = fbm(material*volume.noise.w+volume.time.x*volume.detail_advection.xyz);
+        let fill = clamp((n-volume.advection.w)*volume.detail_advection.w,0.,1.)*(.65+.35*detail);
+        cloud_density = chamber*fill*volume.chamber_feather.w;
+    }
     var jet=0.; var tracer=0.; var soot=0.;
     for(var flow_index=0u; flow_index<2u; flow_index+=1u) {
         if flow_index>=u32(volume.counts.z) { break; }
@@ -150,6 +160,10 @@ fn field(p: vec3<f32>) -> vec4<f32> {
         let entrance=smoothstep(fade.x,max(fade.x+1e-7,fade.y),fraction);
         let concentration=mix(fade.z,fade.w,smoothstep(fade.x,max(fade.x+1e-7,fade.y),fraction));
         tube*=entrance*concentration*volume.flows[flow_index].parameters.y;
+        // A zero tube still contributes the original far-field soot when smoke and soot
+        // are enabled. Do not discard that billow dependency or change chamber coloration.
+        let needs_soot = volume.time.w > 0. && volume.optics.w > 0.;
+        if tube <= 0. && !needs_soot { continue; }
         let flow_travel=mix(travel,total.x-travel,volume.flows[flow_index].parameters.w);
         let longitudinal=(flow_travel-volume.flows[flow_index].parameters.z)*volume.optics_more.y;
         let transverse=rotate(cross_uv,arc*volume.optics_more.z);
@@ -157,23 +171,38 @@ fn field(p: vec3<f32>) -> vec4<f32> {
         let curl=.22*vec2(sin(longitudinal*.7),cos(longitudinal*.61));
         flow_q=vec3(flow_q.x,flow_q.yz+curl);
         let billow=fbm(flow_q*.48+vec3(7.2,2.4,5.1));
-        let distortion=volume.time.w*volume.optics_more.x*vec2(sin(longitudinal*1.6+billow*4.),cos(longitudinal*1.3+billow*3.));
-        flow_q=vec3(flow_q.x,flow_q.yz+distortion);
-        let wisps=smoothstep(.27,.72,fbm(flow_q));
-        var flow_density=tube*(.12+1.65*wisps*wisps)*volume.flows[flow_index].density.x;
-        flow_density*=mix(1.,volume.optics.z*(.8+.5*billow),volume.time.w);
-        jet=max(jet,flow_density); tracer=max(tracer,tube*concentration);
+        if tube > 0. {
+            let distortion=volume.time.w*volume.optics_more.x*vec2(sin(longitudinal*1.6+billow*4.),cos(longitudinal*1.3+billow*3.));
+            flow_q=vec3(flow_q.x,flow_q.yz+distortion);
+            let wisps=smoothstep(.27,.72,fbm(flow_q));
+            var flow_density=tube*(.12+1.65*wisps*wisps)*volume.flows[flow_index].density.x;
+            flow_density*=mix(1.,volume.optics.z*(.8+.5*billow),volume.time.w);
+            jet=max(jet,flow_density); tracer=max(tracer,tube*concentration);
+        }
         soot=max(soot,volume.time.w*clamp(volume.optics.w*(.10+1.35*smoothstep(.38,.73,billow)),0.,1.));
     }
-    let front=clamp(volume.ignition_position.w*volume.ignition.x-distance(p,volume.ignition_position.xyz)*volume.ignition.y+detail*volume.ignition.z-volume.ignition.w,0.,1.);
-    let heat=front*volume.warm_color.w*(.55+.7*detail);
-    return vec4(max(cloud_density,jet)*free*volume.optics.y,clamp(tracer,0.,1.),heat,soot);
+    let density=max(cloud_density,jet)*free*volume.optics.y;
+    // The caller uses exactly this threshold. Its unused tracer/heat/soot channels cannot
+    // influence integration for an empty sample, so skip only that unobservable work.
+    if !(density > .0003) { return vec4(density,0.,0.,0.); }
+    var heat=0.;
+    if volume.warm_color.w > 0. {
+        if chamber <= 0. {
+            detail = fbm(material*volume.noise.w+volume.time.x*volume.detail_advection.xyz);
+        }
+        let front=clamp(volume.ignition_position.w*volume.ignition.x-distance(p,volume.ignition_position.xyz)*volume.ignition.y+detail*volume.ignition.z-volume.ignition.w,0.,1.);
+        heat=front*volume.warm_color.w*(.55+.7*detail);
+    }
+    return vec4(density,clamp(tracer,0.,1.),heat,soot);
 }
 fn local_position(ndc: vec3<f32>) -> vec3<f32> {
     let world = volume.inverse_view_projection*vec4(ndc,1.);
     return (volume.relative_world_to_local*vec4(world.xyz/world.w,1.)).xyz;
 }
 @fragment fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
+    // Only zero optical depth guarantees identity compositing. Intensity==0 still absorbs
+    // the existing background and must retain its black-smoke alpha contribution.
+    if volume.optics.x == 0. || volume.optics.y == 0. || volume.time.z == 0. { return vec4(0.); }
     let dimensions=vec2<f32>(textureDimensions(opaque_depth));
     let ndc=vec2(pixel.x/dimensions.x*2.-1.,1.-pixel.y/dimensions.y*2.);
     let ro=local_position(vec3(ndc,0.));

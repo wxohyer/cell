@@ -154,45 +154,12 @@ impl Support {
             lod_max_clamp: 0.,
             ..Default::default()
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("effects.volume.analytical-raymarch"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("volume.wgsl").into()),
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("effects.volume.pipeline.layout"),
-            bind_group_layouts: &[Some(&uniform_layout), Some(&depth_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("effects.volume.linear-hdr-premultiplied"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::RED
-                        | wgpu::ColorWrites::GREEN
-                        | wgpu::ColorWrites::BLUE,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = pipeline_for_source(
+            device,
+            &uniform_layout,
+            &depth_layout,
+            include_str!("volume.wgsl"),
+        );
         Self {
             pipeline,
             uniform_layout,
@@ -200,6 +167,54 @@ impl Support {
             sampler,
         }
     }
+}
+// Shared pipeline construction keeps the original reference shader's ABI and render state
+// identical in real GPU parity tests; production always supplies the current embedded shader.
+fn pipeline_for_source(
+    device: &wgpu::Device,
+    uniform_layout: &wgpu::BindGroupLayout,
+    depth_layout: &wgpu::BindGroupLayout,
+    source: &str,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("effects.volume.analytical-raymarch"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("effects.volume.pipeline.layout"),
+        bind_group_layouts: &[Some(uniform_layout), Some(depth_layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("effects.volume.linear-hdr-premultiplied"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::RED
+                    | wgpu::ColorWrites::GREEN
+                    | wgpu::ColorWrites::BLUE,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 impl PreparedEffects {
     pub fn has_volumes(&self) -> bool {
@@ -239,13 +254,22 @@ impl EffectRenderer {
         depth: &PreparedVolumeDepth,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
+        self.encode_volumes_pipeline(prepared, depth, pass, None);
+    }
+    fn encode_volumes_pipeline(
+        &self,
+        prepared: &PreparedEffects,
+        depth: &PreparedVolumeDepth,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline_override: Option<&wgpu::RenderPipeline>,
+    ) {
         let Some(managed) = &prepared.managed else {
             return;
         };
         let Some(support) = &managed.volume_support else {
             return;
         };
-        pass.set_pipeline(&support.pipeline);
+        pass.set_pipeline(pipeline_override.unwrap_or(&support.pipeline));
         pass.set_bind_group(1, &depth.binding, &[]);
         for volume in &managed.volumes {
             pass.set_bind_group(0, &volume.binding, &[]);
@@ -261,6 +285,16 @@ impl EffectRenderer {
         encoder: &mut wgpu::CommandEncoder,
         hdr: &wgpu::TextureView,
         depth_snapshot: &wgpu::TextureView,
+    ) -> Result<(), EffectRenderError> {
+        self.encode_with_depth_pipeline(prepared, encoder, hdr, depth_snapshot, None)
+    }
+    fn encode_with_depth_pipeline(
+        &self,
+        prepared: &PreparedEffects,
+        encoder: &mut wgpu::CommandEncoder,
+        hdr: &wgpu::TextureView,
+        depth_snapshot: &wgpu::TextureView,
+        pipeline_override: Option<&wgpu::RenderPipeline>,
     ) -> Result<(), EffectRenderError> {
         if let Some(depth) = self.prepare_volume_depth(prepared, depth_snapshot)? {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -279,7 +313,7 @@ impl EffectRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.encode_volumes(prepared, &depth, &mut pass);
+            self.encode_volumes_pipeline(prepared, &depth, &mut pass, pipeline_override);
         }
         if prepared.stats.particles != 0 || prepared.stats.surfaces != 0 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -584,3 +618,7 @@ pub(super) fn collect(
     })
 }
 use bytemuck::Zeroable;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "volume_optimization_tests.rs"]
+mod optimization_tests;

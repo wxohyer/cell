@@ -174,10 +174,33 @@ P50 8.159 ms，强所有者缓存路径 P50 7.966 ms，约减少 2.4%。热路�
 
 固定 2880×1730、199 draw、14 材质、31 纹理、48 个展开区域光样本的离屏探针已输出
 首末完整 PNG，并人工确认模型可见、无额外 section plane。该探针刻意隔离模型渲染，
-不含体积效果、UI、VM、声音和窗口呈现，不能作为课件 FPS。默认动画组已运行；显式
-Cycle_720 组因旧探针找到两个可匹配的 `(Animator, ResourceVersion)` 候选而拒绝，
-不擅自任选候选；这不代表存在两个 Animator。可选 GPU 时间戳自检
-返回零或退行计数，保留空值与原因，不能以完成等待伪造 GPU 耗时。
+不含体积效果、UI、VM、声音和窗口呈现，不能作为课件 FPS。默认动画组与正确绑定的
+Cycle_720 组均已运行。旧探针曾将同一 Animator 的浮动/历史 pinned 版本同时当成候选而拒绝；
+后续探针按正式 `RuntimeSceneHost` 的 declared/current 规则和确切作者 binding 选择，
+并断言其它 Animator 不变，没有将两个版本误说成两个 Animator。首末完整 PNG 已人工查看，
+模型可见且活塞、曲轴、气门姿态变化。可选 GPU 时间戳自检返回零或退行计数，
+保留空值与原因，不能以完成等待伪造 GPU 耗时。
+
+### 模型本体的独立 Metal 采样
+
+普通离屏探针 PID 27250 正常执行了 12 次预热与 120 次测量；`--all-processes` Metal
+trace 只覆盖前 71 次实际模型绘制。通过精确 `(command-buffer-id, encoder-id)` 关联与
+真实 command-buffer completion 校验，429 个目标编码器全部完成；Vertex/Fragment/
+嵌套 GPU 区间取并集。按串行循环顺序剔除前 12 次预热，实际捕获到 59 个测量 opaque pass：
+GPU 活跃区间并集 P50 **16.430 ms**，P95 **26.697 ms**；包括抢占间隙的跨度 P50
+18.664 ms。未将 trace 结束后的另外 61 次测量冒充已采样。保持同源 FP、2880×1730、
+199 draw、48 个 Area Light 采样、HDR16F/Depth32F，未缩放或移除原模型材质。
+
+模型主体已接近 16.67 ms 整帧预算，且 P95 超预算；体积效果之外仍需继续压缩模型通道开销。
+该实验不含 VFX/UI/VM/声音/present，Mac 锁屏且有录制和并发编译，不能用通道倒数声称
+稳定 60 FPS。原件 `phase3/model-only-metal-all/analysis/report.json` 与
+`gpu-completion-verified.json`。第一次 `--launch` 录制没有目标执行样本，SIGKILL/退出
+54 的失败独立保留，未混入成功数据；不猜测未提供的错误码定义。
+
+系统工具导出忽略 TMPDIR，一度将解包缓存写入系统盘并耗尽临时空间。仅将精确属于本任务
+失败 export PID 的六个缓存目录迁移约 14.65 GB 至任务目录并保留原路径软链接，恢复约
+13 GiB 系统可用空间；其它会话缓存、swap 未动。随后按单任务串行、4 GiB 空间守卫导出
+四张必需表成功，成功进程自行清理缓存。此为采样工具限制，不归因于 Cell 的内存泄漏。
 
 ## 补修一：完成历史预算记账
 
@@ -250,6 +273,105 @@ fingerprint 均为 `blob:1565a090391eea3a2f3f0df0dd40c477049f8e66e6574a5fa5fef7e
 旧身份且不新增历史。测试修正遵守既有 `Session(InvalidTarget)` 返回合同，没有为测试
 改变生产错误语义。原件 `freeze-frontier-fix/tests/result.json` 的 entrypoints 组。
 这证明该显示查询消除重复 Session 读取，不代表全 UI 已无重建或前台交互已验收。
+
+## 体积特效候选：只跳过无贡献计算
+
+候选保留原分辨率、72 步用例/128 步循环上限、原 mask/深度采样、光照/噪声/光学参数和
+所有截止条件。在原 `.004` free-space 截止后终止无法恢复的遮挡乘法；chamber 为零时
+跳过云噪声；tube 为零时跳过无用 wisps，但 smoke/soot 开启时保留远场 billow/soot；
+flow 有密度且 heat 需要 detail 时仍计算 detail。密度剪枝沿用原 `>.0003` 条件。
+精确零 extinction/density/tint alpha 才提前返回透明，**不对 intensity=0 提前返回**，
+以保留黑烟对非零背景的吸收。pipeline 的生产参数仍为 None，参考 shader override 仅用于测试。
+
+冻结参考来自 `123ae8b4` 原文件，SHA 为 `5034595f…007eee`，与 Git 原字节核对一致。
+Apple M4/Metal 显式执行 1 项 GPU 回归：19 用例 × 4 相位 × 2 背景，共 152 次
+RGBA16Float 原字节完全相同，92 帧实际改变背景；特别防止零 intensity、远场 soot 两张空图
+误判通过。独立代码/证据复核未发现新贡献丢失。原件
+`phase3/volume-audit-20261022/tests/result.json` 和 `independent-review.md`。
+这是 32×32、72 步矩阵证据，不外推为所有 f64 合法作者参数的普遍位等价：既有极小 feather
+转 f32 后可使 smoothstep 边界重合，此既有数值边界未在性能补修中扩大处理。
+
+为做同质量性能对照，任务目录的普通 bin 现在通过真实 `RuntimeSceneState.freeze_effect_frame`
+取得当前 VolumeDraw、mask 和锚点，用正式预算准备、统一上传 pump、真实模型深度 snapshot
+及 `encode_with_depth` 绘制，不再用空 overlay。版本 52 实际为 1 个体积、10 MiB 原 mask、
+2 个各 43 点的径向 occluder；暖帧不重新上传静态源。480 次测量与 12 次预热、原 `1/60`
+模拟步长连续覆盖 (0.2, 8.2] 秒，保存 1/3/5/7 秒四冲程中心的完整 PNG。候选功能运行
+已完成，人工确认模型姿态、燃烧和排烟可见；它没有执行 UI/VM/音频/present。
+
+参考版本来自任务目录内 COW 源/私有构建缓存镜像，除体积 WGSL 外所有产品源码逐文件
+SHA 相同，原仓库及 manifest 原样保持。参考和候选使用同一个 full-FX 探针、helper 与
+正确冻结来源；两对 ABBA、每次 480 帧已运行完成并经独立复核，顺序 before/after/after/before，
+不并发编译。每个 run 分别计算再取同 variant 中位数：
+
+| 已计时阶段合计 | 修前 ms | 修后 ms | 降幅 |
+| --- | ---: | ---: | ---: |
+| P50 的中位数 | 114.974604 | 79.438322 | 30.91% |
+| 均值的中位数 | 127.354523 | 84.018487 | 34.03% |
+| P95 的中位数 | 189.942062 | 137.107375 | 27.82% |
+
+两对 P50 降幅分别 29.57% 和 32.35%。该合计包括 CPU 侧已计时准备、编码、提交、模拟及
+阻塞 GPU 完成等待，不是 GPU 时间或 GUI FPS，也没有包含计时区间外的诊断字符串、
+readback/PNG、统计等工作。四组逐帧 EffectInputs、tick、视图统计与动态灯数一致，
+相机计划/最终姿态、Animator 起末一致；未导出 480 份独立 camera uniform。
+Area 采样始终 48，每组 146 帧另有一个点火光源，总灯数 49，其余 334 帧总数 48，
+没有将动态点火光源省略。原件 `phase3/full-fx-paired/results.json` 与
+`independent-validation.json`。
+
+实际解码核对 24 张 PNG，各 variant 两次 run 的对应 6 张图完全一致。跨 variant 的首末与
+5 秒燃烧中心图完全相同；1/3/7 秒各仅 1/3/1 像素的一个通道相差 1/255，每张图
+4,982,400 像素，alpha 全同。不是全部 480 帧或所有 HDR 输入的普遍位等价证明。
+另用公开 `StaticSceneView::linear_color()` 正式 COPY_SRC 读取固定 3 秒姿态的完整
+RGBA16Float：首末各有 15 个像素的单通道相差 1 binary16 ULP，最大绝对差 0.000244140625，
+无非有限值、alpha 无差。这份固定态一次 advance(3)、后续 dt=0，与 v2 累计浮点时刻独立，
+只比较自己的前后版本，不能冒称 v2 第 180 帧。原件 `phase3/fixed-hdr-v3/hdr-comparison.json`。
+控制流改变造成编译浮点收缩/重排是可行解释，尚未做指令级归因；实际微小差异如实保留，
+没有用“数学等价”替代测量。
+
+同一固定 3 秒姿态、原分辨率/模型/材质/灯光/72 步，普通启动后 attach Metal System Trace：
+
+| 体积通道完整 encoder | 原 shader | 候选 shader |
+| --- | ---: | ---: |
+| 捕获内完成核验数量 | 323 | 390 |
+| GPU Active 区间并集 P50 ms | 21.759458 | 10.408354 |
+| GPU Active 区间并集 P95 ms | 24.421083 | 11.583624 |
+| 包含间隙的跨度 P50 ms | 27.820542 | 17.507417 |
+
+该固定态单对记录中，体积 Active P50 观测减少 52.17%，P95 减少 52.57%。CPU encoder/GPU 区间精确关联，
+并通过 command-buffer completion 校验；末尾不完整通道不计。两 probe 各运行 480 帧且
+正常结束，两 recorder 同样成功。该记录未并发编译，但 Mac 仍锁屏、存在系统 GPU 工作，
+且目前只 before→after 一对。两次非目标 GPU 负载不等：Codex Service 活动区间并集约
+1249.57→15.91 ms，NotificationCenter 在 before 约 248.09 ms；不同进程可重叠，不能
+将其相加当作利用率或从目标耗时直接相减。因此不可无条件将全部观测降幅归因于 shader。
+opaque 通道本次 6.563→7.576 ms，未同比变快；不能将体积
+收益外推其它通道、所有相位或整窗口 FPS，也不能把之前不同负载的 131.593 ms 与此
+10.408 ms 连成同质量前后对比。原件 `phase3/fixed-gpu-v3/gpu-analysis.json` 及各
+`analysis/gpu-completion-verified.json`。完整前台性能与交互验收仍待解锁。
+
+## 当前回归与四端准备
+
+当前 Runtime/menu/freezer 候选的原生 UI/输出面板 26 项已重新执行全过，包含隐藏投影、
+显现、Run 切换、Stop/项目切换/第二次运行。实际新测试二进制 SHA 为 `bd282f…40eab`，
+helper 为 `06530671…df731`；原件 `phase3/final-candidate-ui26/result.json`。这组自动回归
+不替代物理窗口视觉、输入或音频验收。
+
+| 对照端 | 当前构建 | 实机/帧率状态 |
+| --- | --- | --- |
+| Editor Debug | final-debug-20261022，`cf905cfe…` | 含四项补修；前台最终验收待解锁 |
+| Editor Release | zero-work-candidate/release-build，`e78b911a…` | 构建成功；尚未实机采样 |
+| 独立 Cell Debug | cell-debug/attempt2，`e754721a…` | 当前正式发行包 verify/打包通过；尚未实机采样 |
+| 独立 Cell Release | cell-release，`f971249d…` | 同一正式发行包 verify/打包通过；尚未实机采样 |
+| 真实 VS Code 插件 | 已安装 OHZI 3.1.0 与 Cesium 2.5.1 | 实际用户预览端与帧率尚未观察，不能用浏览器控制组替代 |
+
+准备中的候选 GLB 与正确课件两份导入 Model，199 个 primitive 的 position/normal/UV
+和展开 u32 三角索引，共 809 个字段、13,166,672 字节逐项相同。此证据不证明原容器、
+材质/贴图、节点变换或动画曲线全部相同，后续插件实测仍须记录实际负载差异。
+安装候选 OHZI 的源码使用预滤波工作室 IBL、DPR 上限 2、默认播放全部 clips；
+这是本机已安装源码事实，不代表已确认用户当时使用该插件或同分辨率运行。
+原件在 `four-way/glb-geometry-equivalence.json`、`vscode-static-render-workload.json`。
+
+已验证补修按独立检查点提交：完成历史记账 `4fbeb317`、冻结元数据 `1ebf3ce3`、菜单查询
+`f0df2b2b`；同证据文档一起合并并推送 main `f924e507`。GPU 体积补修按本记录与源码独立交付，前台验收仍待解锁。
+检查点提交不表示已达到 60 FPS；源码、构建、离屏运行、物理实机与最终验收分别报告。
 
 ## 后续验收
 

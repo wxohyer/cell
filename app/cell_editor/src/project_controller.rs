@@ -966,19 +966,15 @@ impl ProjectController {
                 "请先打开项目",
             )
         })?;
-        let snapshot = session.current_explorer_snapshot()?;
-        if Some(snapshot.project_id) != self.current_project_id() {
+        if Some(session.manifest().project_id) != self.current_project_id() {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::RevisionConflict,
                 "install run",
                 "运行项目会话已变化",
             ));
         }
-        Ok((
-            session,
-            cell_project::ProjectRevision::new(snapshot.generation),
-            self.session_binding_generation,
-        ))
+        let revision = session.current_project_revision()?;
+        Ok((session, revision, self.session_binding_generation))
     }
     fn session_save_pending(&self) -> bool {
         #[cfg(feature = "memory-authoring-test")]

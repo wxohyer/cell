@@ -155,6 +155,56 @@ pub trait SceneSnapshotReadPort {
         revision: ProjectRevision,
     ) -> Result<SceneProjectionCatalog, Error>;
     fn check_generation(&self, project: ProjectId, revision: ProjectRevision) -> Result<(), Error>;
+    /// Reauthorize an already described exact content identity. Returns newly read descriptor
+    /// bytes for checkpoint accounting. The fallback performs the original complete header read;
+    /// only readers retaining their own immutable source proof may avoid that copy/hash.
+    fn reauthorize_resource<'a>(
+        &'a self,
+        project: ProjectId,
+        view: ResourceVersion,
+        content: BlobId,
+        content_bytes: u64,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, u64> {
+        Box::pin(async move {
+            context.check(0).map_err(|e| {
+                Error::new(Code::Cancelled, "reauthorize scene resource", e.to_string())
+            })?;
+            let response = self
+                .read(
+                    project,
+                    view,
+                    "content",
+                    content_bytes,
+                    revision,
+                    context.clone(),
+                )
+                .await?;
+            if response.view != view
+                || response.role != "content"
+                || response.blob != content
+                || response.bytes.len() as u64 != content_bytes
+                || BlobId::for_bytes(&response.bytes) != content
+            {
+                return Err(invalid(
+                    "resource checkpoint disagrees with frozen descriptor",
+                ));
+            }
+            context.check(content_bytes).map_err(|e| {
+                Error::new(
+                    if context.check(0).is_err() {
+                        Code::Cancelled
+                    } else {
+                        Code::BudgetExceeded
+                    },
+                    "reauthorize scene resource",
+                    e.to_string(),
+                )
+            })?;
+            Ok(content_bytes)
+        })
+    }
     /// Async plans may override scheduling while retaining the same authorized query.
     /// The default never retries or sleeps and delegates to the synchronous contract.
     fn catalog_async<'a>(

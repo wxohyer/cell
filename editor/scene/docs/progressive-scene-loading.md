@@ -45,9 +45,24 @@ macrotask/帧让步。默认 `step` 的 ready future 不能被宣称为浏览器
 
 ## 身份、权限与失败
 
-每批前后核对 ProjectRevision 和完整作者文档；每批实际使用某个资源前重新授权其 content header，
-并与冻结 Catalog 的 blob 身份比较，缓存命中同样执行。重复 checkpoint 字节计入
+每批前后核对 ProjectRevision 和完整作者文档；每批实际使用某个资源前重新授权其精确 content 身份，
+并与冻结 Catalog 的版本、摘要及长度比较，缓存命中同样执行。`SceneSnapshotReadPort::reauthorize_resource`
+默认重新读取完整 content header 并校验；持有同一不可变输入来源的冻结 Reader 可在实际摘要证明后
+复用描述符证明，但每次仍核当前项目、作者游标规则与完整资产组权限，不以缓存命中授予读取权限。
+`SceneSnapshotStats.resource_checkpoints` 记录已接受的精确检查次数，包括零新读取字节的检查。
+重复 checkpoint 实际新读取的字节计入
 `SceneSnapshotStats.authorization_bytes_read`，与完整 descriptor 图的字节限额分开，但仍受总 OperationContext 限制。
+调度／重试 Reader 包装器必须显式转发 `reauthorize_resource` 到内部 Reader，并保留原参数、
+Context 与取消／Busy 规则；仅转发 `read` 会重新落入默认完整 header 路径，丢失内部不可变来源证明。
+完整根作者 checkpoint 仍单独计入相同的授权字节统计，不能把“资源 header 零新读取”写成总授权字节必为零。
+
+Model 完整 metadata 与角色使用索引首次触达时惰性建立，封闭证明持有精确的不可变
+`Arc<AssetDocument>`，后续小批次复用该证明；替换另一个 Arc 不继承旧证明。每个 blob 的摘要、
+角色、长度及 typed 使用范围仍逐项检查。元数据证明不是 Project 权限或 payload 校验的替代；
+Busy 时可保留该不可变证明，但候选 residency、已接受的读取统计与任务游标仍在批次末复核后一次安装。
+`SceneLoadProgress.payload_metadata_validations` 仅报告这次成功批次中新构造的证明数；
+`plan.metadata_proofs_built()` 是诊断用的实际累计成功证明构造数，包含 Busy 批次已做而未发布的工作。
+因此 Busy 恢复后，后续成功批次可以报告 0 次新构造，不能用它单独表示整次加载的实际 metadata 工作。
 
 取消、权限、身份错配、作者/项目改变、Session/预算错误属于 fatal：计划中止且保留上一次已发布快照。
 只有 payload 的 NotFound、校验失败或规范 CPU 内容解码失败标记为该资源 Failed；独立资源继续加载。

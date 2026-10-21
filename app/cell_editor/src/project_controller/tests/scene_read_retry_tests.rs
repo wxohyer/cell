@@ -9,6 +9,171 @@ use scene_editor::{
 };
 use std::cell::{Cell, RefCell};
 
+/// A synthetic exact-checkpoint capability. Full production authority is exercised by the
+/// frozen_scene_busy_tests formal preparation regression; this isolates wrapper forwarding.
+struct ExactCheckpointProbe {
+    requests: RefCell<Vec<(ReadLease, db::BlobId)>>,
+    remaining: Cell<usize>,
+    failure: ProjectSessionErrorCode,
+    cancel: bool,
+}
+impl SceneSnapshotReadPort for ExactCheckpointProbe {
+    fn author<'a>(
+        &'a self,
+        _: ProjectId,
+        _: AssetId,
+        _: cell_project::ProjectRevision,
+        _: u64,
+        _: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneAuthorInput> {
+        unreachable!("checkpoint forwarding must not fall back to author reads")
+    }
+    fn catalog(
+        &self,
+        _: ProjectId,
+        _: cell_project::ProjectRevision,
+    ) -> Result<SceneProjectionCatalog, ProjectSessionPortError> {
+        unreachable!("checkpoint forwarding must not rebuild a catalog")
+    }
+    fn check_generation(
+        &self,
+        _: ProjectId,
+        _: cell_project::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        unreachable!("checkpoint forwarding must retain the exact inner operation")
+    }
+    fn read<'a>(
+        &'a self,
+        _: ProjectId,
+        _: ResourceVersion,
+        _: &'a str,
+        _: u64,
+        _: cell_project::ProjectRevision,
+        _: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneReadBlob> {
+        unreachable!("default header fallback loses the inner immutable checkpoint capability")
+    }
+    fn reauthorize_resource<'a>(
+        &'a self,
+        project: ProjectId,
+        view: ResourceVersion,
+        content: db::BlobId,
+        content_bytes: u64,
+        revision: cell_project::ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, u64> {
+        Box::pin(async move {
+            self.requests.borrow_mut().push((
+                lease(
+                    project,
+                    revision,
+                    Some(view.asset),
+                    Some(view),
+                    content_bytes,
+                    &context,
+                ),
+                content,
+            ));
+            if self.remaining.get() > 0 {
+                self.remaining.set(self.remaining.get() - 1);
+                if self.cancel {
+                    context.cancellation.cancel();
+                }
+                return Err(ProjectSessionPortError::new(
+                    self.failure,
+                    "test exact resource checkpoint",
+                    "checkpoint is not currently granted",
+                ));
+            }
+            Ok(0)
+        })
+    }
+}
+
+#[test]
+fn retry_wrapper_keeps_exact_checkpoint_identity_context_busy_and_cancellation() {
+    use cell_id::IdGeneratorExt;
+    let mut ids = cell_id::SequenceIdGenerator::new(987_654_320);
+    let project = ids.generate();
+    let view = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let content = db::BlobId::for_bytes(b"same frozen descriptor");
+    let revision = cell_project::ProjectRevision::new(9);
+    for (waiting, failure, remaining, cancel, expected, calls) in [
+        (false, ProjectSessionErrorCode::Busy, 2, false, None, 3),
+        (
+            false,
+            ProjectSessionErrorCode::Busy,
+            20,
+            false,
+            Some(ProjectSessionErrorCode::Busy),
+            9,
+        ),
+        (
+            true,
+            ProjectSessionErrorCode::Busy,
+            20,
+            true,
+            Some(ProjectSessionErrorCode::Cancelled),
+            1,
+        ),
+        (
+            true,
+            ProjectSessionErrorCode::PermissionDenied,
+            20,
+            false,
+            Some(ProjectSessionErrorCode::PermissionDenied),
+            1,
+        ),
+    ] {
+        let source = ExactCheckpointProbe {
+            requests: Default::default(),
+            remaining: Cell::new(remaining),
+            failure,
+            cancel,
+        };
+        let context = OperationContext::default()
+            .with_budget(21)
+            .with_priority(cell_storage::OperationPriority::High);
+        let expected_lease = lease(
+            project,
+            revision,
+            Some(view.asset),
+            Some(view),
+            11,
+            &context,
+        );
+        let wrapper = if waiting {
+            RetryingSceneReadPort::await_busy(&source)
+        } else {
+            RetryingSceneReadPort::new(&source)
+        };
+        let result = pollster::block_on(wrapper.reauthorize_resource(
+            project,
+            view,
+            content,
+            11,
+            revision,
+            context.clone(),
+        ));
+        if let Some(code) = expected {
+            assert_eq!(result.unwrap_err().code(), code);
+        } else {
+            assert_eq!(result.unwrap(), 0);
+        }
+        let requests = source.requests.borrow();
+        assert_eq!(requests.len(), calls);
+        assert!(
+            requests
+                .iter()
+                .all(|(actual, digest)| *actual == expected_lease && *digest == content)
+        );
+        assert_eq!(context.cancellation.is_cancelled(), cancel);
+    }
+}
+
 struct PostCursorBusy<'a> {
     inner: &'a dyn cell_project::ProjectSessionQueryPort,
     cursor_reads: Cell<usize>,

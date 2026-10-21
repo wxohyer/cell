@@ -21,6 +21,9 @@ pub struct FrozenResourceReader<'a> {
     pub(crate) catalog: SceneProjectionCatalog,
     pub(crate) versions: BTreeMap<ResourceVersion, FrozenAssetKey>,
     strict_current: bool,
+    authorized_assets: Vec<db::AssetId>,
+    // Proofs are scoped to this immutable input borrow, never authorization or caller flags.
+    verified_descriptors: std::sync::Mutex<std::collections::BTreeSet<ResourceVersion>>,
 }
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, "prepare frozen scene", message)
@@ -152,6 +155,14 @@ impl<'a> FrozenResourceReader<'a> {
             },
             versions,
             strict_current,
+            authorized_assets: input
+                .assets
+                .keys()
+                .map(|key| key.asset)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            verified_descriptors: Default::default(),
         })
     }
     async fn authorize_async(
@@ -172,35 +183,58 @@ impl<'a> FrozenResourceReader<'a> {
         {
             return Err(error(Code::InvalidTarget, "冻结场景项目身份不匹配"));
         }
-        let current = self.session.current_explorer_snapshot()?;
-        if current.project_id != project {
-            return Err(error(Code::InvalidTarget, "运行会话已切换"));
-        }
+        let current = self.session.current_project_revision()?;
         if self.strict_current
-            && (current.generation != revision.value()
-                || self.session.author_cursor()? != self.input.author_cursor)
+            && (current != revision || self.session.author_cursor()? != self.input.author_cursor)
         {
             return Err(error(
                 Code::RevisionConflict,
                 "author resource snapshot changed during read",
             ));
         }
-        let assets = self
-            .input
-            .assets
-            .keys()
-            .map(|k| k.asset)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        self.session.authorize_asset_views(
-            project,
-            &assets,
-            ProjectRevision::new(current.generation),
-        )
+        self.session
+            .authorize_asset_views(project, &self.authorized_assets, current)
     }
 }
 impl SceneSnapshotReadPort for FrozenResourceReader<'_> {
+    fn reauthorize_resource<'a>(
+        &'a self,
+        project: ProjectId,
+        view: ResourceVersion,
+        content: BlobId,
+        content_bytes: u64,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> cell_project::ProjectSessionFuture<'a, u64> {
+        Box::pin(async move {
+            context
+                .check(0)
+                .map_err(|e| error(Code::Cancelled, e.to_string()))?;
+            self.authorize_async(project, revision, &context).await?;
+            let key = self
+                .versions
+                .get(&view)
+                .ok_or_else(|| error(Code::InvalidTarget, "未知冻结投影版本"))?;
+            let source = &self.input.assets[key];
+            if source.fingerprint != content || source.bytes.len() as u64 != content_bytes {
+                return Err(error(Code::InvalidTarget, "冻结资源 checkpoint 身份不匹配"));
+            }
+            let verified = self.verified_descriptors.lock().unwrap().contains(&view);
+            if !verified && BlobId::for_bytes(source.bytes.as_ref()) != content {
+                return Err(error(Code::InvalidTarget, "冻结来源指纹不匹配"));
+            }
+            context
+                .check(0)
+                .map_err(|e| error(Code::Cancelled, e.to_string()))?;
+            self.authorize_async(project, revision, &context).await?;
+            context
+                .check(0)
+                .map_err(|e| error(Code::Cancelled, e.to_string()))?;
+            self.verified_descriptors.lock().unwrap().insert(view);
+            // Existing immutable bytes were qualified; no descriptor bytes were reread/copied.
+            Ok(0)
+        })
+    }
     fn author<'a>(
         &'a self,
         project: ProjectId,
@@ -336,6 +370,9 @@ impl SceneSnapshotReadPort for FrozenResourceReader<'_> {
                 .check(bytes.len() as u64)
                 .map_err(|e| error(Code::BudgetExceeded, e.to_string()))?;
             self.authorize_async(project, revision, &context).await?;
+            if role == "content" {
+                self.verified_descriptors.lock().unwrap().insert(view);
+            }
             Ok(SceneReadBlob {
                 view,
                 role: role.into(),

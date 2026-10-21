@@ -14,6 +14,33 @@ use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
 
 #[test]
+fn narrow_project_revision_tracks_commands_without_author_or_history_changes() {
+    let (_temporary, root) = project_fixture();
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    let query = &session as &dyn ProjectSessionQueryPort;
+    let first = query.current_project_revision().unwrap();
+    let history = session.history_state();
+    assert_eq!(query.current_project_revision().unwrap(), first);
+    assert_eq!(session.history_state(), history);
+    let result = session
+        .execute_command(
+            ProjectCommand::CreateCheckpoint {
+                message: "revision query checkpoint".into(),
+            },
+            "revision query checkpoint",
+        )
+        .unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    let next = query.current_project_revision().unwrap();
+    assert!(next.value() > first.value());
+    assert_eq!(next, session.revision());
+}
+
+#[test]
 fn authoritative_unsaved_query_distinguishes_dirty_from_available_undo() {
     struct Adapter;
     impl cell_project::ProjectDomainAdapter for Adapter {

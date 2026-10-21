@@ -19,6 +19,8 @@ async fn web_project_create_checkpoint_and_reopen_use_one_hybrid_session_contrac
         WebStorageTier::IndexedDbWithOpfsContent
     );
     let project = session.manifest().project_id;
+    let first_revision =
+        cell_project::ProjectSessionQueryPort::current_project_revision(session.as_ref()).unwrap();
 
     let created = session
         .execute_command(
@@ -31,6 +33,12 @@ async fn web_project_create_checkpoint_and_reopen_use_one_hybrid_session_contrac
         .await
         .unwrap();
     assert_eq!(created.status, ProjectCommandStatus::Applied);
+    assert!(
+        cell_project::ProjectSessionQueryPort::current_project_revision(session.as_ref())
+            .unwrap()
+            .value()
+            > first_revision.value()
+    );
 
     let checkpoint = session
         .execute_command(
@@ -223,6 +231,12 @@ async fn browser_prepared_port_preserves_preview_and_returns_busy_without_refcel
     let plan = match Pin::new(&mut preparing).poll(&mut context) {
         Poll::Pending => {
             assert!(ProjectSessionQueryPort::current_catalog(session.as_ref()).is_err());
+            assert_eq!(
+                ProjectSessionQueryPort::current_project_revision(session.as_ref())
+                    .unwrap_err()
+                    .code(),
+                cell_project::ProjectSessionErrorCode::Busy
+            );
             preparing.await.unwrap()
         }
         Poll::Ready(plan) => plan.unwrap(),

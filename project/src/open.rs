@@ -809,6 +809,21 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         Ok(DesktopProjectSession::current_explorer_snapshot(self))
     }
 
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "current project revision",
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "current project revision",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
+        Ok(resource.revision())
+    }
+
     fn current_browser_snapshot(
         &self,
         location: Option<&ProjectEntryRef>,

@@ -22,6 +22,11 @@ schema-only 只取已授权 Adapter schema，不构建完整快照。Desktop/Web
 asset-only API 保持不变。4 MiB 编码策略预算只属于新 Saved 分支；CurrentAuthor 不新增策略
 序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)。
 
+`ProjectSessionQueryPort::current_project_revision` 只读取绑定 Session 的当前发布游标，Native/Web
+不物化 Explorer、正文或目录。Native 锁竞争与 Web 借用竞争明确返回 Busy；Web 已观察到外部
+generation 时拒绝陈旧来源。其它 Provider 保留完整 Explorer 的默认兼容实现，并校验其项目身份。
+该查询不授予权限，也不替代物理 Head 新鲜度、作者游标或具体资产授权。
+
 原 `ProjectCommand::UpdateProjectSettings.settings` 使用局部 whole-settings decoder：
 只接 name/author/description/version/icon/main 完整 map，main required nullable，拒
 duplicate/unknown/missing/sequence。原 ProjectSettings DB/Manifest defaults 和 Serialize

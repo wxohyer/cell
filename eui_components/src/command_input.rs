@@ -2,8 +2,9 @@
 
 use eui::{
     AutoComplete, AutoCompleteOption, AutoCompleteStyle, EventContext, LayoutConstraints,
-    OverlayDescriptor, OverlayDismissReason, Renderer, Theme, UiEvent, UiEventKind, UiEventPhase,
-    UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    OverlayDescriptor, OverlayDismissReason, Renderer, Theme, UiActionKind, UiActionValue, UiEvent,
+    UiEventKind, UiEventPhase, UiFocusNavigation, UiKey, UiSelectionKey, Widget, WidgetId,
+    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Rect, Vec2};
 
@@ -307,6 +308,22 @@ impl Widget for CommandInput {
             return;
         }
         match &event.kind {
+            UiEventKind::FocusNavigation(UiFocusNavigation::Next)
+                if self.auto_complete.is_open() =>
+            {
+                let index = self.auto_complete.highlighted();
+                if let (Some(index), Some(value)) = (index, self.accept_completion()) {
+                    ctx.emit_action_value(
+                        UiActionKind::SelectionChanged,
+                        UiActionValue::Selection {
+                            index,
+                            key: Some(UiSelectionKey::Text(value)),
+                        },
+                    );
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
             UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
             }
             UiEventKind::Text(_) | UiEventKind::Ime(_) => {

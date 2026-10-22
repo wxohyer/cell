@@ -1,11 +1,10 @@
 use eui::widgets::ScrollView;
 use eui::{
-    Checkbox, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
-    DividerOrientation, HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty,
-    InspectorValue, Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover,
-    PopoverStyle, ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text,
-    TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
-    Window, WrapBox,
+    ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider, DividerOrientation,
+    HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty, InspectorValue,
+    Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover, PopoverStyle,
+    ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text, TextStyle, VBox,
+    Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
     ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
@@ -122,11 +121,7 @@ fn build_navigation_native() -> WidgetRef {
 fn build_data_entry_native() -> WidgetRef {
     let mut root = row();
 
-    let mut selection = card("Checkbox / RadioButton");
-    let mut checked = Checkbox::new("显示布局边界");
-    checked.set_checked(true);
-    selection.push(checked);
-    selection.push(Checkbox::new("启用 reduced-motion"));
+    let mut selection = card("RadioButton");
     let mut radio_a = RadioButton::new("Compact");
     radio_a.set_selected(true);
     selection.push(radio_a);

@@ -1458,6 +1458,73 @@ pub(super) fn apply_checkbox_style(
     }
     if let Some(value) = color(element, style, "color")?.flatten() {
         target.normal.label_color = value;
+        target.hover.label_color = value;
+        target.focus.label_color = value;
+        target.pressed.label_color = value;
+        target.selected.label_color = value;
+        target.selected_hover.label_color = value;
+    }
+    if let Some(value) = number(element, style, "box-size")? {
+        if value <= 0. {
+            return Err(build_error(element, "box-size must be positive"));
+        }
+        target.box_size = Vec2::splat(value);
+    }
+    for (name, destination) in [
+        ("border-width", &mut target.border_width),
+        ("focus-ring-width", &mut target.focus_ring_width),
+        ("focus-ring-offset", &mut target.focus_ring_offset),
+        ("check-stroke-width", &mut target.check_stroke_width),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if value < 0. {
+                return Err(build_error(element, format!("{name} must be nonnegative")));
+            }
+            *destination = value;
+        }
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.));
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.normal.background = value;
+        target.hover.background = value;
+        target.focus.background = value;
+        target.pressed.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.normal.border_color = value;
+    }
+    if let Some(value) = color(element, style, "checked-background")?.flatten() {
+        target.selected.background = value;
+        target.selected.border_color = value;
+    }
+    if let Some(value) = color(element, style, "checked-hover-background")?.flatten() {
+        target.selected_hover.background = value;
+        target.selected_hover.border_color = value;
+    }
+    if let Some(value) = color(element, style, "check-color")?.flatten() {
+        target.selected.check_color = value;
+        target.selected_hover.check_color = value;
+    }
+    if let Some(value) = color(element, style, "indeterminate-color")?.flatten() {
+        target.normal.check_color = value;
+        target.hover.check_color = value;
+        target.focus.check_color = value;
+        target.pressed.check_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled.background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-border-color")?.flatten() {
+        target.disabled.border_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled.check_color = value;
+        target.disabled.label_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-ring-color")?.flatten() {
+        target.focus_ring_color = value;
     }
     Ok(())
 }
@@ -2410,6 +2477,22 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "padding",
             "spacing",
             "width",
+            "box-size",
+            "background",
+            "border-color",
+            "border-width",
+            "corner-radius",
+            "checked-background",
+            "checked-hover-background",
+            "check-color",
+            "indeterminate-color",
+            "disabled-background",
+            "disabled-border-color",
+            "disabled-color",
+            "focus-ring-color",
+            "focus-ring-width",
+            "focus-ring-offset",
+            "check-stroke-width",
         ],
         "RadioButton" => &[
             "color",

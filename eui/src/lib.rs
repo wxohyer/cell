@@ -50,6 +50,8 @@ pub use icon_resources::{
     IconPaintStamp, IconRequestCollector, IconResourceContext, IconResourceStats,
     SharedIconRegistry, SharedIconResources,
 };
+/// Device-independent focus traversal exposed to composite UI controls.
+pub use input::UiFocusNavigation;
 mod texture_state;
 pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。

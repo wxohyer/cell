@@ -12,6 +12,8 @@ Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间
 [Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
 
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
+- `Checkbox` 提供独立半选视觉、Space 释放确认、实际字形对齐及受约束长文换行，
+  布尔绑定与组合选择见[Checkbox](docs/checkbox.md)。
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
 - `MathFormula` 复用共享字体图集显示受限 LaTeX 数学公式，支持分式、根式、上下标和两列推导；
   [支持范围与实施验收](docs/math-formula-implementation.md)单列，完整 TeX 与段落行内混排不在本轮范围。

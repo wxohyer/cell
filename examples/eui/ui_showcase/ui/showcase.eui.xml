@@ -233,6 +233,36 @@
 
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DATA ENTRY · 11 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Checkbox · 状态、对齐与组合选择</Label>
+              <Label class="value">点击方框或标签；Tab 聚焦，Space 松开切换一次，Escape 取消按压。Enter 不切换。</Label>
+              <HBox class="demo-row">
+                <Checkbox id="checkbox-demo-basic" text="Checkbox · 点击标签" bind="checkbox.basic"/>
+                <Checkbox id="checkbox-demo-checked" text="Checked · 已选" checked="true"/>
+                <Checkbox id="checkbox-demo-mixed" text="Indeterminate · 半选" indeterminate="true"/>
+                <Checkbox id="checkbox-demo-alignment" text="中文与 English 123"/>
+              </HBox>
+              <HBox class="demo-row">
+                <Checkbox id="checkbox-demo-disabled" text="Disabled · 未选" disabled="true"/>
+                <Checkbox id="checkbox-demo-disabled-checked" text="Disabled · 已选" checked="true" disabled="true"/>
+                <Checkbox id="checkbox-demo-disabled-mixed" text="Disabled · 半选" indeterminate="true" disabled="true"/>
+              </HBox>
+              <Label class="value">受控布尔值 · 两个控件共享同一绑定</Label>
+              <HBox class="demo-row">
+                <Checkbox id="checkbox-demo-controlled" text="Controlled" bind="checkbox.controlled"/>
+                <Checkbox id="checkbox-demo-mirror" text="同步读写" bind="checkbox.controlled"/>
+                <Button id="checkbox-demo-host-check" class="demo-button" text="外部切换选中"/>
+                <Button id="checkbox-demo-host-disabled" class="demo-button" text="禁用／启用 Controlled"/>
+              </HBox>
+              <Label class="value">全选与半选 · 横向／纵向排列使用相同的选项值</Label>
+              <HBox class="demo-row"><Checkbox id="checkbox-demo-all" text="全选水果" indeterminate="true"/><Label class="value-accent" bind="checkbox.summary"/><Button id="checkbox-demo-group-disabled" class="demo-button" text="禁用／启用整组"/></HBox>
+              <HBox class="demo-row">
+                <HBox spacing="8"><Checkbox id="checkbox-demo-apple" text="Apple" bind="checkbox.apple"/><Checkbox id="checkbox-demo-pear" text="Pear" bind="checkbox.pear"/><Checkbox id="checkbox-demo-orange" text="Orange" bind="checkbox.orange"/></HBox>
+                <VBox spacing="8"><Checkbox id="checkbox-demo-column-apple" text="Apple · 纵向" bind="checkbox.apple"/><Checkbox id="checkbox-demo-column-pear" text="Pear · 纵向" bind="checkbox.pear"/><Checkbox id="checkbox-demo-column-orange" text="Orange · 纵向" bind="checkbox.orange"/></VBox>
+              </HBox>
+              <Label class="value">窄宽度与多行标签 · 不溢出、不截掉末行</Label>
+              <SizeBox width="320"><Checkbox id="checkbox-demo-long" text="较长的中文标签与 English text 会根据可用宽度换行，方框与整段文字居中对齐。"/></SizeBox>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">InputNumber · 文本选择与纵向步进</Label>

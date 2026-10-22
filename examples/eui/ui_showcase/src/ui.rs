@@ -1057,7 +1057,6 @@ impl EuiApplication for UiShowcase {
                     enabled: true,
                     actions: [
                         (name: "toggle-console", consume: true, bindings: [(type: "keyboard", key: "Backquote")]),
-                        (name: "accept-console-completion", consume: true, bindings: [(type: "keyboard", key: "Tab")]),
                     ],
                 )],
             )"#,
@@ -1068,11 +1067,6 @@ impl EuiApplication for UiShowcase {
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         if input.just_triggered("toggle-console") {
             self.toggle_console();
-        } else if self.console_open() && input.just_triggered("accept-console-completion") {
-            let completed = self
-                .with_console_drawer_mut(ConsoleDrawer::accept_command_completion)
-                .flatten();
-            let _ = completed;
         } else if self.console_open() && input.ui().cancel_requested() {
             self.set_console_open(false);
         }
@@ -1241,7 +1235,9 @@ impl EuiApplication for UiShowcase {
             }
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
-        let mut changed = bindings_changed || self.pending_model_sync || icon_changed;
+        let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
+        let mut changed =
+            bindings_changed || checkbox_changed || self.pending_model_sync || icon_changed;
         self.pending_model_sync = false;
         if bindings_changed {
             changed |= self.sync_search_route();
@@ -1572,6 +1568,9 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             )),
         ),
     ])
+    .into_iter()
+    .chain(crate::checkbox_demo::initial_model())
+    .collect()
 }
 
 impl ShowcaseIds {
@@ -2507,3 +2506,7 @@ mod formula_tests;
 #[cfg(test)]
 #[path = "plot_tests.rs"]
 mod plot_tests;
+
+#[cfg(test)]
+#[path = "checkbox_demo_tests.rs"]
+mod checkbox_demo_tests;

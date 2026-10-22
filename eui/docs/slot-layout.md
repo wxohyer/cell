@@ -37,6 +37,10 @@ SizeBox、FrameContainer、ApplicationLayerHost、Canvas、ScrollView 和 ImageV
 滚动条改变内容宽度时重新测量。Button、Label、TextInput、Slider、ExternalImage 和
 Typography 的 Slot 排列会改变实际控件矩形及内部内容布置。
 
+SizeBox 的兼容测量路径也先将显式 width／max-width 传给子控件，再取得换行高度，
+避免仅限制宽度的 Checkbox 等内容按父宽度测成单行、最终窄槽中却需要多行。
+显式固定高度仍由调用方决定，内容绘制和裁剪不擅自增大该高度。
+
 未声明 Slot 能力的自定义控件不可接收新容器的显式尺寸或拉伸请求。
 应用应逐个适配并验证实际背景、文字、命中和语义几何，不能只包一层便宣称控件已支持。
 

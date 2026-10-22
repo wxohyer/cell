@@ -46,6 +46,8 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 区间绑定、整段拖动、marks/dots、仅刻度模式、included=false、reverse、disabled、提示控制和
 纵向单值／反向区间。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。圆柄位置不做追赶缓动，
 颜色、尺寸和焦点状态使用主题动画；Tooltip 不参与指针命中或夺取编辑焦点。
+温度示例 `slider-demo-marks` 只显示 0、26、37、100 四个显式刻度点，仍按 1°C 调节；
+`slider-demo-dots` 单独展示每 10 一格的步长圆点，避免把每一度都画成重叠圆圈。
 
 示例 ID 统一使用 `slider-demo-*`；`slider-demo-bound` 与 `slider-demo-input` 共享
 `demo.slider-value`，`slider-demo-range` 与文本读数共享 `demo.slider-range`（`UiValue::Range`）。

@@ -52,6 +52,10 @@ Blueprint 数组类型。源码合同、自动化回归、实际运行和视觉�
 和 `set_tooltip_format(String)`。`SliderMark::new(value, label)` 是数值刻度及其文字标签。
 `included=false` 不填充选区；活跃圆点只对应手柄值。
 
+`marks` 自带对应刻度点；`dots=true` 额外显示每个 step 的圆点。温度刻度等稀疏标签示例
+保持 `step=1` 但不启用 dots，只显示显式 marks，避免把逐度调节误画成密集重叠圆圈。
+Showcase 单独以 `step=10` 展示步长圆点，不改变温度示例逐度调节的能力。
+
 ```xml
 <Slider min="0" max="100" value="35" step="1" bind="settings.level"/>
 <InputNumber min="0" max="100" value="35" step="1" bind="settings.level"/>
@@ -60,8 +64,9 @@ Blueprint 数组类型。源码合同、自动化回归、实际运行和视觉�
         draggable-track="true" bind="settings.interval"/>
 <Slider min="0" max="100" range="true" range-start="20" range-end="80"/>
 
-<Slider min="0" max="100" value="26" step="null" dots="true"
+<Slider min="0" max="100" value="26" step="1"
         marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+<Slider min="0" max="100" value="30" step="10" dots="true"/>
 <Slider min="0" max="100" range="true" value="25,70"
         orientation="vertical" reverse="true" width="90" height="190"/>
 ```

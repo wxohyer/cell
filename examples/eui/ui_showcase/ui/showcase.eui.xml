@@ -260,10 +260,12 @@
               <HBox class="demo-row"><Slider id="slider-demo-range" width="300" height="40" min="0" max="100" range="true" value="20,80" step="1" bind="demo.slider-range"/><Label class="value" bind="demo.slider-range"/></HBox>
               <Label class="value">整段拖动 · 保持跨度</Label>
               <Slider id="slider-demo-track" width="420" height="40" min="0" max="100" range="true" range-start="30" range-end="60" step="1" draggable-track="true"/>
-              <Label class="value">刻度与圆点 · 温度提示</Label>
-              <Slider id="slider-demo-marks" width="420" height="62" min="0" max="100" value="26" step="1" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">刻度标签 · 温度提示</Label>
+              <Slider id="slider-demo-marks" width="420" height="62" min="0" max="100" value="26" step="1" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">步长圆点 · 每 10 一格</Label>
+              <Slider id="slider-demo-dots" width="420" height="40" min="0" max="100" value="30" step="10" dots="true"/>
               <Label class="value">仅刻度可选 · 不填充区间</Label>
-              <Slider id="slider-demo-marks-only" width="420" height="62" min="0" max="100" value="26" step="null" included="false" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Slider id="slider-demo-marks-only" width="420" height="62" min="0" max="100" value="26" step="null" included="false" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
               <Label class="value">反向与禁用</Label>
               <HBox class="demo-row"><Slider id="slider-demo-reverse" width="300" height="40" min="0" max="100" value="65" reverse="true"/><Slider id="slider-demo-disabled" width="300" height="40" min="0" max="100" range="true" value="20,80" disabled="true"/></HBox>
               <Label class="value">提示常显、隐藏与自定义单位</Label>

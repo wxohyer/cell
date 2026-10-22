@@ -1,0 +1,1734 @@
+{
+  "scope": "F1 test-only sparse glyph candidate CPU path; no atlas packing, GPU or production integration claim",
+  "memory_method": "use 5/15/60 resident and pre-hash footprint peak; whole-lifetime time peak includes source SHA after hold and is not glyph-preparation-only",
+  "comparison": "five-process screening with unrelated external GUI competition; not final P95 and not F2 same-entrypoint 70% gate",
+  "groups": [
+    {
+      "name": "corpus-cjk-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 233,
+          "paint_us": 275,
+          "text_prepare_us": 509,
+          "retained_r8_bytes": 10793,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 61,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1833,
+            "rgba_peak": 1224,
+            "path_peak": 5264
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3457528
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 216,
+          "paint_us": 270,
+          "text_prepare_us": 486,
+          "retained_r8_bytes": 10793,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 61,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1833,
+            "rgba_peak": 1224,
+            "path_peak": 5264
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3490296
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 236,
+          "paint_us": 242,
+          "text_prepare_us": 478,
+          "retained_r8_bytes": 10793,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 61,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1833,
+            "rgba_peak": 1224,
+            "path_peak": 5264
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3441144
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 216,
+          "paint_us": 241,
+          "text_prepare_us": 457,
+          "retained_r8_bytes": 10793,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 61,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1833,
+            "rgba_peak": 1224,
+            "path_peak": 5264
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3490296
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 211,
+          "paint_us": 234,
+          "text_prepare_us": 446,
+          "retained_r8_bytes": 10793,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 61,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1833,
+            "rgba_peak": 1224,
+            "path_peak": 5264
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3539448
+        }
+      ],
+      "median": {
+        "measure_us": 216,
+        "paint_us": 242,
+        "text_prepare_us": 478,
+        "retained_r8_bytes": 10793,
+        "measured_heap_bytes": 9728
+      }
+    },
+    {
+      "name": "corpus-cjk-platform",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1196,
+          "paint_us": 2268,
+          "text_prepare_us": 3465,
+          "retained_r8_bytes": 10908,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 85,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1224,
+            "path_peak": 4200
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 4194880
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1202,
+          "paint_us": 1961,
+          "text_prepare_us": 3163,
+          "retained_r8_bytes": 10908,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 85,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1224,
+            "path_peak": 4200
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 4227648
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1135,
+          "paint_us": 1666,
+          "text_prepare_us": 2801,
+          "retained_r8_bytes": 10908,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 85,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1224,
+            "path_peak": 4200
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 4227672
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1068,
+          "paint_us": 2023,
+          "text_prepare_us": 3092,
+          "retained_r8_bytes": 10908,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 85,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1224,
+            "path_peak": 4200
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 4227648
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1068,
+          "paint_us": 1930,
+          "text_prepare_us": 2998,
+          "retained_r8_bytes": 10908,
+          "measured_heap_bytes": 9728,
+          "glyphs": 49,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 85,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 82,
+            "rasterizations": 41
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1224,
+            "path_peak": 4200
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 4227648
+        }
+      ],
+      "median": {
+        "measure_us": 1135,
+        "paint_us": 1961,
+        "text_prepare_us": 3092,
+        "retained_r8_bytes": 10908,
+        "measured_heap_bytes": 9728
+      }
+    },
+    {
+      "name": "measure-1-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 1,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": true,
+          "resident_footprint_bytes": {
+            "5": 2769400,
+            "15": 2769400,
+            "60": 2654712
+          },
+          "resident_peak_footprint_bytes": {
+            "5": 2769400,
+            "15": 2769400,
+            "60": 2769400
+          },
+          "measure_us": 82,
+          "paint_us": 0,
+          "text_prepare_us": 82,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2769400
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 90,
+          "paint_us": 0,
+          "text_prepare_us": 90,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 82,
+          "paint_us": 0,
+          "text_prepare_us": 82,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 89,
+          "paint_us": 0,
+          "text_prepare_us": 89,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2802168
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 82,
+          "paint_us": 0,
+          "text_prepare_us": 83,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2802168
+        }
+      ],
+      "median": {
+        "measure_us": 82,
+        "paint_us": 0,
+        "text_prepare_us": 83,
+        "retained_r8_bytes": 0,
+        "measured_heap_bytes": 768
+      }
+    },
+    {
+      "name": "measure-1000-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 1,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": true,
+          "resident_footprint_bytes": {
+            "5": 6095376,
+            "15": 6095376,
+            "60": 4702736
+          },
+          "resident_peak_footprint_bytes": {
+            "5": 6095376,
+            "15": 6095376,
+            "60": 6095376
+          },
+          "measure_us": 1624,
+          "paint_us": 0,
+          "text_prepare_us": 1624,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1000,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 0,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6095376
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 2060,
+          "paint_us": 0,
+          "text_prepare_us": 2060,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1000,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 0,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6078992
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1688,
+          "paint_us": 0,
+          "text_prepare_us": 1688,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1000,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 0,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6242832
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1774,
+          "paint_us": 0,
+          "text_prepare_us": 1775,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1000,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 0,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6095376
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1601,
+          "paint_us": 0,
+          "text_prepare_us": 1601,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1000,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 0,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6144528
+        }
+      ],
+      "median": {
+        "measure_us": 1688,
+        "paint_us": 0,
+        "text_prepare_us": 1688,
+        "retained_r8_bytes": 0,
+        "measured_heap_bytes": 155472
+      }
+    },
+    {
+      "name": "mixed-dpr2",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 795,
+          "paint_us": 600,
+          "text_prepare_us": 1395,
+          "retained_r8_bytes": 33016,
+          "measured_heap_bytes": 19152,
+          "glyphs": 93,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 122,
+            "shaper_builds": 2,
+            "style_builds": 0,
+            "hint_builds": 2,
+            "outline_draws": 102,
+            "rasterizations": 50
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 5261,
+            "rgba_peak": 4624,
+            "path_peak": 5824
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3867128
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 730,
+          "paint_us": 570,
+          "text_prepare_us": 1301,
+          "retained_r8_bytes": 33016,
+          "measured_heap_bytes": 19152,
+          "glyphs": 93,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 122,
+            "shaper_builds": 2,
+            "style_builds": 0,
+            "hint_builds": 2,
+            "outline_draws": 102,
+            "rasterizations": 50
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 5261,
+            "rgba_peak": 4624,
+            "path_peak": 5824
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3850744
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 734,
+          "paint_us": 598,
+          "text_prepare_us": 1332,
+          "retained_r8_bytes": 33016,
+          "measured_heap_bytes": 19152,
+          "glyphs": 93,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 122,
+            "shaper_builds": 2,
+            "style_builds": 0,
+            "hint_builds": 2,
+            "outline_draws": 102,
+            "rasterizations": 50
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 5261,
+            "rgba_peak": 4624,
+            "path_peak": 5824
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3867128
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 742,
+          "paint_us": 762,
+          "text_prepare_us": 1504,
+          "retained_r8_bytes": 33016,
+          "measured_heap_bytes": 19152,
+          "glyphs": 93,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 122,
+            "shaper_builds": 2,
+            "style_builds": 0,
+            "hint_builds": 2,
+            "outline_draws": 102,
+            "rasterizations": 50
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 5261,
+            "rgba_peak": 4624,
+            "path_peak": 5824
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3817976
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 719,
+          "paint_us": 559,
+          "text_prepare_us": 1279,
+          "retained_r8_bytes": 33016,
+          "measured_heap_bytes": 19152,
+          "glyphs": 93,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 122,
+            "shaper_builds": 2,
+            "style_builds": 0,
+            "hint_builds": 2,
+            "outline_draws": 102,
+            "rasterizations": 50
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 5261,
+            "rgba_peak": 4624,
+            "path_peak": 5824
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3801592
+        }
+      ],
+      "median": {
+        "measure_us": 734,
+        "paint_us": 598,
+        "text_prepare_us": 1332,
+        "retained_r8_bytes": 33016,
+        "measured_heap_bytes": 19152
+      }
+    },
+    {
+      "name": "paint-1-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 89,
+          "paint_us": 132,
+          "text_prepare_us": 222,
+          "retained_r8_bytes": 54,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 7,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2,
+            "rasterizations": 1
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 216,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 83,
+          "paint_us": 22,
+          "text_prepare_us": 105,
+          "retained_r8_bytes": 54,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 7,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2,
+            "rasterizations": 1
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 216,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2851320
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 88,
+          "paint_us": 22,
+          "text_prepare_us": 110,
+          "retained_r8_bytes": 54,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 7,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2,
+            "rasterizations": 1
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 216,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 89,
+          "paint_us": 22,
+          "text_prepare_us": 111,
+          "retained_r8_bytes": 54,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 7,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2,
+            "rasterizations": 1
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 216,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2834936
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 83,
+          "paint_us": 20,
+          "text_prepare_us": 104,
+          "retained_r8_bytes": 54,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 7,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2,
+            "rasterizations": 1
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 216,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        }
+      ],
+      "median": {
+        "measure_us": 88,
+        "paint_us": 22,
+        "text_prepare_us": 110,
+        "retained_r8_bytes": 54,
+        "measured_heap_bytes": 768
+      }
+    },
+    {
+      "name": "paint-100-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 225,
+          "paint_us": 421,
+          "text_prepare_us": 646,
+          "retained_r8_bytes": 26389,
+          "measured_heap_bytes": 19216,
+          "glyphs": 100,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 106,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 200,
+            "rasterizations": 100
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1584,
+            "rgba_peak": 1224,
+            "path_peak": 4872
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3604984
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 235,
+          "paint_us": 422,
+          "text_prepare_us": 658,
+          "retained_r8_bytes": 26389,
+          "measured_heap_bytes": 19216,
+          "glyphs": 100,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 106,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 200,
+            "rasterizations": 100
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1584,
+            "rgba_peak": 1224,
+            "path_peak": 4872
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3703288
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 240,
+          "paint_us": 436,
+          "text_prepare_us": 676,
+          "retained_r8_bytes": 26389,
+          "measured_heap_bytes": 19216,
+          "glyphs": 100,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 106,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 200,
+            "rasterizations": 100
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1584,
+            "rgba_peak": 1224,
+            "path_peak": 4872
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3719672
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 217,
+          "paint_us": 421,
+          "text_prepare_us": 638,
+          "retained_r8_bytes": 26389,
+          "measured_heap_bytes": 19216,
+          "glyphs": 100,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 106,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 200,
+            "rasterizations": 100
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1584,
+            "rgba_peak": 1224,
+            "path_peak": 4872
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3719672
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 209,
+          "paint_us": 419,
+          "text_prepare_us": 628,
+          "retained_r8_bytes": 26389,
+          "measured_heap_bytes": 19216,
+          "glyphs": 100,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 106,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 200,
+            "rasterizations": 100
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 1584,
+            "rgba_peak": 1224,
+            "path_peak": 4872
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 3703288
+        }
+      ],
+      "median": {
+        "measure_us": 225,
+        "paint_us": 421,
+        "text_prepare_us": 646,
+        "retained_r8_bytes": 26389,
+        "measured_heap_bytes": 19216
+      }
+    },
+    {
+      "name": "paint-1000-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 1,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": true,
+          "resident_footprint_bytes": {
+            "5": 6685200,
+            "15": 6685200,
+            "60": 6685200
+          },
+          "resident_peak_footprint_bytes": {
+            "5": 6685200,
+            "15": 6685200,
+            "60": 6685200
+          },
+          "measure_us": 1659,
+          "paint_us": 5212,
+          "text_prepare_us": 6872,
+          "retained_r8_bytes": 293779,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 1296,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6701584
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1889,
+          "paint_us": 5968,
+          "text_prepare_us": 7857,
+          "retained_r8_bytes": 293779,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 1296,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6750736
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1715,
+          "paint_us": 5004,
+          "text_prepare_us": 6720,
+          "retained_r8_bytes": 293779,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 1296,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6701584
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1618,
+          "paint_us": 5201,
+          "text_prepare_us": 6819,
+          "retained_r8_bytes": 293779,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 1296,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6750736
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1623,
+          "paint_us": 5365,
+          "text_prepare_us": 6988,
+          "retained_r8_bytes": 293779,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3409,
+            "rgba_peak": 1296,
+            "path_peak": 10080
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 6701584
+        }
+      ],
+      "median": {
+        "measure_us": 1659,
+        "paint_us": 5212,
+        "text_prepare_us": 6872,
+        "retained_r8_bytes": 293779,
+        "measured_heap_bytes": 155472
+      }
+    },
+    {
+      "name": "paint-1000-platform",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 1,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": true,
+          "resident_footprint_bytes": {
+            "5": 7471632,
+            "15": 7471632,
+            "60": 7143952
+          },
+          "resident_peak_footprint_bytes": {
+            "5": 7471632,
+            "15": 7471632,
+            "60": 7471632
+          },
+          "measure_us": 2839,
+          "paint_us": 49338,
+          "text_prepare_us": 52178,
+          "retained_r8_bytes": 293270,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1014,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1296,
+            "path_peak": 7000
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 7471632
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 3029,
+          "paint_us": 47624,
+          "text_prepare_us": 50654,
+          "retained_r8_bytes": 293270,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1014,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1296,
+            "path_peak": 7000
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 7455296
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 2727,
+          "paint_us": 49940,
+          "text_prepare_us": 52668,
+          "retained_r8_bytes": 293270,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1014,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1296,
+            "path_peak": 7000
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 7520832
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 2726,
+          "paint_us": 37670,
+          "text_prepare_us": 40396,
+          "retained_r8_bytes": 293270,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1014,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1296,
+            "path_peak": 7000
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 7488088
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 2760,
+          "paint_us": 49580,
+          "text_prepare_us": 52341,
+          "retained_r8_bytes": 293270,
+          "measured_heap_bytes": 155472,
+          "glyphs": 1000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 1014,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 2000,
+            "rasterizations": 1000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 0,
+            "rgba_peak": 1296,
+            "path_peak": 7000
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 7520832
+        }
+      ],
+      "median": {
+        "measure_us": 2760,
+        "paint_us": 49338,
+        "text_prepare_us": 52178,
+        "retained_r8_bytes": 293270,
+        "measured_heap_bytes": 155472
+      }
+    },
+    {
+      "name": "paint-5000-bundled",
+      "completed": 5,
+      "workload_successes": 5,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 8527,
+          "paint_us": 29144,
+          "text_prepare_us": 37671,
+          "retained_r8_bytes": 1460932,
+          "measured_heap_bytes": 1194320,
+          "glyphs": 5000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 5006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 10000,
+            "rasterizations": 5000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3538,
+            "rgba_peak": 1296,
+            "path_peak": 10416
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 20136464
+        },
+        {
+          "index": 1,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 8697,
+          "paint_us": 28696,
+          "text_prepare_us": 37393,
+          "retained_r8_bytes": 1460932,
+          "measured_heap_bytes": 1194320,
+          "glyphs": 5000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 5006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 10000,
+            "rasterizations": 5000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3538,
+            "rgba_peak": 1296,
+            "path_peak": 10416
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 20070952
+        },
+        {
+          "index": 2,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 8516,
+          "paint_us": 28708,
+          "text_prepare_us": 37224,
+          "retained_r8_bytes": 1460932,
+          "measured_heap_bytes": 1194320,
+          "glyphs": 5000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 5006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 10000,
+            "rasterizations": 5000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3538,
+            "rgba_peak": 1296,
+            "path_peak": 10416
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 20136464
+        },
+        {
+          "index": 3,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 8470,
+          "paint_us": 28761,
+          "text_prepare_us": 37231,
+          "retained_r8_bytes": 1460932,
+          "measured_heap_bytes": 1194320,
+          "glyphs": 5000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 5006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 10000,
+            "rasterizations": 5000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3538,
+            "rgba_peak": 1296,
+            "path_peak": 10416
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 20169232
+        },
+        {
+          "index": 4,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 8499,
+          "paint_us": 28504,
+          "text_prepare_us": 37003,
+          "retained_r8_bytes": 1460932,
+          "measured_heap_bytes": 1194320,
+          "glyphs": 5000,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 5006,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 10000,
+            "rasterizations": 5000
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 3538,
+            "rgba_peak": 1296,
+            "path_peak": 10416
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 20070952
+        }
+      ],
+      "median": {
+        "measure_us": 8516,
+        "paint_us": 28708,
+        "text_prepare_us": 37231,
+        "retained_r8_bytes": 1460932,
+        "measured_heap_bytes": 1194320
+      }
+    },
+    {
+      "name": "smoke-cjk1",
+      "completed": 1,
+      "workload_successes": 1,
+      "valid_resident_runs": 0,
+      "rows": [
+        {
+          "index": 0,
+          "success": true,
+          "workload_success": true,
+          "memory_samples_success": false,
+          "resident_footprint_bytes": {},
+          "resident_peak_footprint_bytes": {},
+          "measure_us": 1542,
+          "paint_us": 0,
+          "text_prepare_us": 1543,
+          "retained_r8_bytes": 0,
+          "measured_heap_bytes": 768,
+          "glyphs": 1,
+          "missing_clusters": [],
+          "compatibility_clusters": [],
+          "counters": {
+            "source_accesses": 6,
+            "shaper_builds": 1,
+            "style_builds": 0,
+            "hint_builds": 1,
+            "outline_draws": 1,
+            "rasterizations": 0
+          },
+          "max_scratch": {
+            "draw_scratch_peak": 193,
+            "rgba_peak": 0,
+            "path_peak": 392
+          },
+          "whole_lifetime_peak_including_post_hold_hash_bytes": 2818552
+        }
+      ],
+      "median": {
+        "measure_us": 1542,
+        "paint_us": 0,
+        "text_prepare_us": 1543,
+        "retained_r8_bytes": 0,
+        "measured_heap_bytes": 768
+      }
+    }
+  ]
+}

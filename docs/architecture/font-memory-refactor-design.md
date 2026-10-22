@@ -1,6 +1,6 @@
 # 字体启动内存重构：源码审查与详细设计
 
-状态：**用户已于 2026-10-22 批准，分阶段实施中**。
+状态：**用户已于 2026-10-22 批准；F0/F1 后按用户要求暂停，生产切换尚未进行**。
 审查工作区为 `/Volumes/App/worktrees/bb2b/Cell`，源码基线
 `8815d26b7998223a3bd21d9d0c7a54a20d3d7d02`（detached HEAD，开始时工作区干净）。
 本文记录源码审查、已批准设计与[施工方案](../development/font-memory-refactor-plan.md)。

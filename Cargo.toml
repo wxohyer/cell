@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["vendor/wgpu"]
+exclude = ["vendor/wgpu", "vendor/harfrust"]
 members = [
     "id",
     "icons",
@@ -133,6 +133,9 @@ crc32fast = "1.5.1"
 env_logger = "0.11.11"
 flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
 fontdue = "0.8.0"
+skrifa = { version = "=0.44.0", default-features = false, features = ["std", "autohint_shaping"] }
+harfrust = { version = "=0.12.0", default-features = false, features = ["std"] }
+vello_cpu = { version = "=0.1.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 ttf-parser = { version = "0.20.0", default-features = false }
 unicode-segmentation = "1.13.3"
 lru = { version = "0.18.4", default-features = false }
@@ -266,3 +269,5 @@ opt-level = 3
 # Upstream source and the narrow patch are recorded in vendor/wgpu/CELL-PATCH.md.
 [patch.crates-io]
 wgpu = { path = "vendor/wgpu" }
+# Narrow shaping budget/status adapter; see vendor/harfrust/CELL-PATCH.md.
+harfrust = { path = "vendor/harfrust" }

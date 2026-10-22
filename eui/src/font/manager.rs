@@ -580,6 +580,16 @@ impl FontManager {
         self.cache.acquire(source)
     }
 
+    #[cfg(test)]
+    pub(super) fn candidate_source(&self, id: FontId) -> Result<Arc<FaceData>, FontLoadError> {
+        self.database
+            .data(id)
+            .cloned()
+            .ok_or(FontLoadError::Invalid(
+                "font identity is not registered in this atlas",
+            ))
+    }
+
     /// Process-wide parsed-outline cache only; the counts exclude glyph atlas and layout bytes.
     pub fn parsed_font_cache_stats(&self) -> FontCacheStats {
         self.cache.stats()

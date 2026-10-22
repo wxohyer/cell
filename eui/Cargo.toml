@@ -26,6 +26,12 @@ web-time = { workspace = true }
 fontdb = { workspace = true }
 
 [dev-dependencies]
+skrifa = { workspace = true }
+harfrust = { workspace = true }
+vello_cpu = { workspace = true }
+sha2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
 [[bench]]

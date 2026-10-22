@@ -1,0 +1,42 @@
+[
+  {
+    "file": "math-bundled-1x.png",
+    "sha256": "257bf9a71765626767c5f96d06dae78fa0156aff5130f7ce81f544dbe9d5811a",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "math-bundled-2x.png",
+    "sha256": "c4baf06a0c281ab25cd811a52862d0a46e6db34af2d67c3d9073a3503233c8ed",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "math-platform-1x.png",
+    "sha256": "257bf9a71765626767c5f96d06dae78fa0156aff5130f7ce81f544dbe9d5811a",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "math-platform-2x.png",
+    "sha256": "c4baf06a0c281ab25cd811a52862d0a46e6db34af2d67c3d9073a3503233c8ed",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "mixed-bundled-1x.png",
+    "sha256": "f17f6c1aefcce76b5363365d3c9ef50b290b896a89d3f78320ffcfbf7843f276",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "mixed-bundled-2x.png",
+    "sha256": "23bf05c2da9fcfd43693723668b466352faead6b0ff9f66564dd1fc4f23a0996",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "mixed-platform-1x.png",
+    "sha256": "bb16bf53e21e073dd91348260d6b26b13b3699373a1679dd29c4b42fed7ca28a",
+    "same_pixels_as_manually_reviewed_r2": true
+  },
+  {
+    "file": "mixed-platform-2x.png",
+    "sha256": "bcfb1fa23c72f3c7b6775844f7964b412a44a628e5fdb79946508595391d3438",
+    "same_pixels_as_manually_reviewed_r2": true
+  }
+]

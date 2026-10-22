@@ -1,0 +1,14 @@
+[
+  {
+    "path": "vendor/harfrust/src/hb/face.rs",
+    "before_sha256": "26740ca64dbb3095fe140ab8ea61f4eae9cf2a17295eaf4fd32bb6a51e985018",
+    "after_sha256": "fea4664244c5c42eca911ff8b017ce2518b4b89bc4a4b0c090c6041630120b29",
+    "scope": "upstream documentation trailing spaces or noncompiled packaged file blank EOF; no executable logic changed"
+  },
+  {
+    "path": "vendor/harfrust/src/hb/p",
+    "before_sha256": "4f1034c9161c4bd32b26ebd49a8abc58564de21e2f1d8721e9432d58ad3303de",
+    "after_sha256": "3025f3fec23859098971f643f36923c04d5ab8779f2c6413a446e3ec07ff7607",
+    "scope": "upstream documentation trailing spaces or noncompiled packaged file blank EOF; no executable logic changed"
+  }
+]

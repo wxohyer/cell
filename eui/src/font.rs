@@ -16,8 +16,14 @@ use thiserror::Error;
 
 use crate::image::TextureDirtyRegion;
 
+#[cfg(test)]
+mod backend;
 mod cache;
+#[cfg(test)]
+mod candidate_tests;
 mod data;
+#[cfg(test)]
+mod layout;
 mod manager;
 mod system;
 mod text_geometry;

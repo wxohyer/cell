@@ -1110,7 +1110,13 @@ impl Widget for InputNumber {
             let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
             if self.dragging {
-                ctx.set_cursor_icon(crate::CursorIcon::NsResize);
+                // Down owns the pointer immediately, but remains a click until
+                // vertical movement reaches the existing whole-step threshold.
+                ctx.set_cursor_icon(if self.drag_moved {
+                    crate::CursorIcon::NsResize
+                } else {
+                    crate::CursorIcon::Default
+                });
             } else if matches!(&event.kind, crate::UiEventKind::Pointer(p) if p.kind == crate::PointerEventKind::Up)
             {
                 ctx.set_cursor_icon(crate::CursorIcon::Default);

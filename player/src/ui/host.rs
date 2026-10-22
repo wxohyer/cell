@@ -889,7 +889,7 @@ impl RuntimeUiHost {
                     .value
                     .as_ref()
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
-                let value = from_ui_value(value.clone());
+                let value = from_ui_value(value.clone())?;
                 let value = value
                     .cast_to(&parameter.ty)
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
@@ -1241,12 +1241,15 @@ impl RuntimeUiHost {
         }
     }
 }
-fn from_ui_value(value: UiValue) -> Value {
-    match value {
+fn from_ui_value(value: UiValue) -> Result<Value> {
+    Ok(match value {
         UiValue::Text(v) => Value::Str(v),
         UiValue::Number(v) => Value::Float(v),
         UiValue::Bool(v) => Value::Bool(v),
-    }
+        // Blueprint arrays require an explicit declared TypeKey. A range cannot
+        // be coerced to a scalar or an invented array identity by the UI Host.
+        UiValue::Range { .. } => return Err(RuntimeUiHostError::InvalidValue),
+    })
 }
 fn to_ui_value(value: &Value) -> Result<UiValue> {
     Ok(match value {
@@ -1798,7 +1801,7 @@ impl HostDispatcher for RuntimeUiHost {
                         .driver
                         .get_value(node)
                         .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?,
-                ),
+                )?,
                 _ => return Err(RuntimeUiHostError::Unsupported),
             };
             Ok(HostValues::from([("value".into(), value)]))

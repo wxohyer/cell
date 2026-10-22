@@ -753,7 +753,7 @@ impl CellEditor {
             let target=RuntimeObjectRef::from_ui(node.object)?;
             let parent=node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
             let actions=if blocked||!node.visible||!node.enabled||self.runtime_overlay_blocks_target(node.bounds,node.clip,offset) {vec![]}else {node.actions.into_iter().map(automation_action).collect::<Vec<_>>()};
-            let value=if node.sensitive {Value::Null}else {match node.value {Some(eui::UiValue::Text(text))=>json!({"kind":"text","value":text}),Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),None=>Value::Null}};
+            let value=if node.sensitive {Value::Null}else {match node.value {Some(eui::UiValue::Text(text))=>json!({"kind":"text","value":text}),Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),Some(eui::UiValue::Range{start,end})=>json!({"kind":"range","start":start,"end":end}),None=>Value::Null}};
             Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,"tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible&&live.surface_visible,"enabled":node.enabled,"focused":node.focused,"bounds":{"x":node.bounds.min.x,"y":node.bounds.min.y,"width":node.bounds.width(),"height":node.bounds.height()},"clip":{"x":node.clip.min.x,"y":node.clip.min.y,"width":node.clip.width(),"height":node.clip.height()},"actions":actions}))
         }).collect::<Result<Vec<_>,BridgeError>>()?;
         Ok(

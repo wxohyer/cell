@@ -2550,7 +2550,11 @@ impl EditorDocuments {
         else {
             return None;
         };
-        let result = if action.source == ids.timeline && action.kind == UiActionKind::ValueChanged {
+        let result = if action.source == ids.timeline
+            && matches!(
+                action.kind,
+                UiActionKind::ValueChanged | UiActionKind::EditCancelled
+            ) {
             let UiActionValue::Number(value) = action.value else {
                 return None;
             };

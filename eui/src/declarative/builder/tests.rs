@@ -1086,7 +1086,10 @@ fn declarative_slider_applies_its_declared_step_disabled_and_theme_contract() {
         .widget(id)
         .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
         .unwrap();
-    assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
+    assert_eq!(
+        slider.style().fill_color,
+        crate::SliderStyle::from_theme(&Theme::light()).fill_color
+    );
 }
 
 #[test]

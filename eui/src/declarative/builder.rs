@@ -83,6 +83,7 @@ pub enum BindingProperty {
 pub enum UiValue {
     Text(String),
     Number(f64),
+    Range { start: f64, end: f64 },
     Bool(bool),
 }
 
@@ -93,6 +94,7 @@ impl UiValue {
             Self::Number(value) if value.fract().abs() <= f64::EPSILON => format!("{value:.0}"),
             Self::Number(value) => value.to_string(),
             Self::Bool(value) => value.to_string(),
+            Self::Range { start, end } => format!("[{start}, {end}]"),
         }
     }
 
@@ -100,7 +102,7 @@ impl UiValue {
         match self {
             Self::Number(value) => Some(*value),
             Self::Text(value) => value.parse().ok(),
-            Self::Bool(_) => None,
+            Self::Bool(_) | Self::Range { .. } => None,
         }
     }
 
@@ -109,6 +111,7 @@ impl UiValue {
             Self::Bool(value) => Some(*value),
             Self::Text(value) => value.parse().ok(),
             Self::Number(value) => Some(*value != 0.0),
+            Self::Range { .. } => None,
         }
     }
 }
@@ -1346,6 +1349,31 @@ fn number(
 ) -> Result<Option<f32>, DeclarativeError> {
     property(element, style, name)
         .map(|value| parse_number(value, element, name))
+        .transpose()
+}
+
+// Numeric author values must not pass through layout's f32 parser.
+fn number_f64(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<f64>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| {
+            value
+                .trim()
+                .trim_end_matches("px")
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| {
+                    build_error(
+                        element,
+                        format!("'{name}' must be a finite number, got '{value}'"),
+                    )
+                })
+        })
         .transpose()
 }
 

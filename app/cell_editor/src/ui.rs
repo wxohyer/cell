@@ -71,6 +71,9 @@ mod debugger;
 mod debugger_host;
 #[path = "ui/effects.rs"]
 mod effects;
+#[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
+#[path = "ui/model_trace_host_tests.rs"]
+mod model_trace_host_tests;
 
 #[path = "ui/function_libraries.rs"]
 mod function_libraries;
@@ -3696,6 +3699,11 @@ impl EuiApplication for CellEditor {
     fn service_host_work(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
         let trace_changed = self.editor_documents.retire_recipe_trace_receipts();
+        #[cfg(feature = "pathtrace")]
+        let trace_changed = self
+            .editor_documents
+            .sync_trace_cpu_budget(&mut self.project_controller)
+            || trace_changed;
         #[cfg(not(feature = "pathtrace"))]
         let trace_changed = false;
         let project_changed = self.pump_automation();
@@ -3724,7 +3732,13 @@ impl EuiApplication for CellEditor {
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
-        return self.editor_documents.retire_recipe_trace_receipts();
+        {
+            let retired = self.editor_documents.retire_recipe_trace_receipts();
+            return self
+                .editor_documents
+                .sync_trace_cpu_budget(&mut self.project_controller)
+                || retired;
+        }
         #[cfg(not(feature = "pathtrace"))]
         false
     }
@@ -4179,6 +4193,13 @@ impl EuiApplication for CellEditor {
         // process_frame has handled the current device-independent actions.
         if let Some(outcome) = self.project_controller.poll_async_without_publication() {
             self.apply_project_outcome(outcome);
+        }
+        #[cfg(feature = "pathtrace")]
+        {
+            self.editor_documents
+                .sync_trace_cpu_budget(&mut self.project_controller);
+            self.editor_documents
+                .service_model_trace_views(&mut self.declarative, &mut self.project_controller);
         }
         if self.material_overlay.inspector_pending {
             self.sync_material_author();

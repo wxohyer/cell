@@ -1,5 +1,9 @@
 //! CPU structural/lifecycle tests use the formal bridge/prepare, not App or Arena.
 use super::*;
+
+pub(crate) fn producer_paused(preview: &TraceRecipePreview) -> bool {
+    preview.paused
+}
 use crate::{
     material_preview::geometry,
     render_recipe_data::{RecipePreviewBaseline, RecipePreviewEnvironmentKey},

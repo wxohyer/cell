@@ -1,0 +1,86 @@
+{
+  "time_utc": "2026-10-22T06:07:58.734579+00:00",
+  "baseline": {
+    "cwd": "/Volumes/App/worktrees/da29/Cell",
+    "head": "d93d0d27424ec2c3d445587f5e372936b083e2e3",
+    "merge_head": "8815d26b7998223a3bd21d9d0c7a54a20d3d7d02",
+    "unresolved_conflict_paths": [],
+    "state": "pre-merge-commit merged index/worktree"
+  },
+  "runs": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "model_trace_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp",
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/merge-main-model-trace-tests.log",
+      "log_sha256": "64fa6d9c87b616c981347a707a0a9e6f0c1890cbc9940d863d3764c71a7d659c",
+      "results": [
+        "test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 1685 filtered out; finished in 17.42s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "entrypoint",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp",
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/merge-main-entrypoint-tests.log",
+      "log_sha256": "c3b3863c0e0a94a8fcb1ccdf67c9f3000ad717038a6d7d69583ee0ffbb8a5569",
+      "results": [
+        "test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 1687 filtered out; finished in 1.65s"
+      ]
+    }
+  ],
+  "source_sha256": {
+    "app/cell_editor/src/project_controller/entrypoints.rs": "8ffacdbad801cf842aa9c7e9ac41230eaf340caed3793683753939adacb44d80",
+    "app/cell_editor/src/project_controller/tests/entrypoints_tests.rs": "6c6fe766bfe102ad2a7e88f379e349cf1623c7435fb2a3dcdafafe21709cc1f6",
+    "app/cell_editor/src/project_controller/model_trace_preview_tests.rs": "6d6c8cdae5464d466bddad24c9e392bcd9f7d2ddd4e608bdb46fa2c04cb8858d",
+    "app/cell_editor/src/project_controller/model_trace_preview.rs": "6915838d7f9808d1f247d6520707982ce91871cc15eaf9c4e59fa31393ec1dce",
+    "app/cell_editor/src/project_controller.rs": "1eec4bfb34c4e068ea858d295bbfcc1475cf8eed211d9f3034fdb5137af82cdb",
+    "app/cell_editor/src/ui.rs": "dd9d841757170183c1b8b32bd7379eadde70c0d3508332e3258503e16da0953b",
+    "app/cell_editor/src/editor_documents.rs": "4d4981e015e5fe1ae0b50af2bf1d5dcd32481b792616831a4580ff17b0ea699b",
+    "app/cell_editor/src/ui/model_trace_host_tests.rs": "84d57c61b6b0bca540eba55e0345c8a46d4e6e71f639db668a93b464a6cc527f",
+    "frontend/asset_preview/src/model_document.rs": "ce806f249a5de97dfbb41ef2042d9647f2a3624aa2ee457f42a80b6e036f3c43",
+    "frontend/asset_preview/src/model_document_trace.rs": "5c9ead80be4175b1ed41711d5b3138d739627581abe78d8713b17d4dc7de7025"
+  },
+  "test_binary_sha256": "132849418113f637af5302d4e7bbcbe93b87d9e07d5e0b84b85aa591d2f9ebcd",
+  "review": "No blocking issue. Background exact read/save receipt guard retained; idle menu eligibility uses main cached Ready item projection. Actual execution retains live selected resource resolution and shared Command. Post-read metadata assertion changed to zero consistently with cache contract. Three main menu projection tests passed, including stale enabled projection with rejected live execution and unchanged history.",
+  "limits": [
+    "Real Engine CPU ignored test not run.",
+    "Native entrypoint fixture ignored.",
+    "No full workspace, actual Native launch or visual verification performed on merged tree.",
+    "Independent QA did not edit source, operate CUA, commit or merge refs. Root owns merge completion."
+  ],
+  "build_target_released": true,
+  "test_binary_path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target/debug/deps/cell_editor-af934223226046d8"
+}

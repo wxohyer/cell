@@ -1,0 +1,15 @@
+
+running 10 tests
+test render_recipe_input::tests::actual_project_black_builtin_and_texture_inputs_keep_author_and_warm_prefilter ... ok
+test render_recipe_input::tests::actual_project_cache_does_not_bypass_revoked_asset_view_permission ... ok
+test render_recipe_input::tests::actual_project_floating_dirty_dependency_unavailable_but_explicit_pin_is_preserved ... ok
+test render_recipe_input::tests::actual_project_legal_author_camera_and_intensity_capability_do_not_rewrite ... ok
+test render_recipe_input::tests::actual_project_mid_read_change_cancel_and_foreign_session_cache_never_reuse ... ok
+test render_recipe_input::tests::actual_project_small_candidate_fast_path_is_authorized_without_io_hash_decode_or_refilter ... ok
+test render_recipe_input::tests::actual_project_unbound_wrong_pin_stale_author_pr_cursor_cancel_budget_and_roles_reject ... ok
+test render_recipe_input::tests::fixed_read_caps_never_borrow_trace_limits ... ok
+test render_recipe_input::tests::model_view_candidate_uses_true_model_baseline_without_recipe_or_history_write ... ok
+test render_recipe_input::tests::model_view_source_overlap_deduplicates_exact_arcs_but_not_equal_hash_allocations ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 1658 filtered out; finished in 102.36s
+

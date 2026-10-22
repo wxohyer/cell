@@ -1,0 +1,40 @@
+{
+  "baseline": "d0dc2bda35c468c37e15bebf6f8bded2aef4a0b2",
+  "source_hashes": {
+    "app/cell_editor/src/project_controller/model_trace_preview.rs": "e6d92409d424237d60462443f140c710a9b5372d",
+    "app/cell_editor/src/project_controller/model_trace_preview_tests.rs": "3b9cbabfa322628a312d6dab2cf49301ae4a4292",
+    "app/cell_editor/src/render_recipe_input.rs": "285021e8a85cd0c54d10eca25962a537914f71dc",
+    "app/cell_editor/src/trace_recipe_input.rs": "48bbdb40b4f364da8a57de36f7d37486284b537d",
+    "render/src/pathtrace/prepare.rs": "bc405b33d4183f327f2083342031064f0c61c262",
+    "render/src/pathtrace/prepare/memory.rs": "ac6d353e10c1829bffe7a25f398338f8f2ea88e8",
+    "render/src/pathtrace/prepare/interactive_textures.rs": "78dd09281780b23dc7f1918b6d026dc57e9ec9b9",
+    "render/src/pathtrace/model_bridge.rs": "fcb95fc820298d13aebe185f6ea3acb63044c9b1",
+    "three_d/src/animation.rs": "ddd03a031e6c5cbded831d2adf365ebe8a9454a3",
+    "frontend/asset_preview/src/model_preview/pose.rs": "fbe11575c0e21fb73f0faa1b4c466a037c43cad4"
+  },
+  "passed": {
+    "host": {
+      "log": "isolated-host-ownership.log",
+      "result": "4 passed, 1 ignored; includes released Host owner not charged twice"
+    },
+    "resolver": {
+      "log": "isolated-resolver-ownership-final.log",
+      "result": "10 passed; exact Arc dedup and foreign equal-hash allocations remain separate"
+    }
+  },
+  "engine_unverified": {
+    "actual_import": "isolated-engine-cpu-final-idle.log",
+    "result": "120 s fixture import timeout before Trace factory; not a budget verdict",
+    "retained_project": "isolated-engine-cpu-retained-ownership.log",
+    "retained_result": "10 s legacy open helper timeout before Trace factory",
+    "prior_actual": "isolated-engine-cpu-tangents-final.log",
+    "prior_result": "Before phantom old charge fix: generic CPU 512 MiB admission rejection. First/second pose unknown. Latest production has quantitative error but no actual engine factory verdict yet."
+  },
+  "settings": {
+    "original": "isolated-settings-gui.log: 12 pass,2 fail,1 ignored",
+    "failed_individual_rerun": "isolated-settings-failed-rerun.log: 2/2 passed",
+    "final": "isolated-settings-gui-final-idle.log: 7 pass,7 fail,1 ignored; pending publication/Busy/RevisionConflict; parent/settings agent handling test fixture controls"
+  },
+  "limits": "CPU512MiB/storage128MiB/texels8388608 unchanged; geometry400000 bounded. Model-only interactive textures <=256 purpose-aware RGBA8. Original Recipe full resolution. Skin unsupported.",
+  "native": "Parent owns final Native runtime/visual evidence; no success claimed by Host agent."
+}

@@ -1,0 +1,3850 @@
+{
+  "checkout": "/Volumes/App/worktrees/da29/Cell",
+  "head": {
+    "exit_code": 0,
+    "output": "d0dc2bda35c468c37e15bebf6f8bded2aef4a0b2",
+    "error": ""
+  },
+  "status": {
+    "exit_code": 0,
+    "output": "M README.md\n M app/cell_editor/Cargo.toml\n M app/cell_editor/README.md\n M app/cell_editor/src/automation/schema.rs\n M app/cell_editor/src/editor_documents.rs\n M app/cell_editor/src/preview_project_port.rs\n M app/cell_editor/src/project_controller.rs\n M app/cell_editor/src/project_controller/automation_port.rs\n M app/cell_editor/src/project_controller/entrypoints.rs\n M app/cell_editor/src/project_controller/read_tasks.rs\n M app/cell_editor/src/project_controller/tests/mod.rs\n M app/cell_editor/src/render_recipe_input.rs\n M app/cell_editor/src/render_recipe_input_tests.rs\n M app/cell_editor/src/trace_recipe_input.rs\n M app/cell_editor/src/ui/project_settings.rs\n M app/cell_editor/src/ui/project_settings/actions.rs\n M app/cell_editor/src/ui/project_settings/view.rs\n M app/cell_editor/src/ui/project_settings_tests.rs\n M app/cell_editor/ui/project-settings.eui.xml\n M app/cell_editor_cli/src/local.rs\n M db/README.md\n M db/src/project_layout.rs\n M db/src/project_settings.rs\n M db/src/resource_repository.rs\n M docs/development/model-previewer.md\n M docs/development/path-tracing-current-status.md\n M frontend/asset_preview/README.md\n M frontend/asset_preview/src/document.rs\n M frontend/asset_preview/src/model_data.rs\n M frontend/asset_preview/src/model_document.rs\n M frontend/asset_preview/src/model_preview/pose.rs\n M frontend/asset_preview/src/project_port.rs\n M frontend/asset_preview/src/render_recipe_document.rs\n M project/README.md\n M project/src/command.rs\n M project/src/diff.rs\n M project/src/session_settings_save_tests.rs\n M project/src/settings.rs\n M project/src/settings_tests.rs\n M render/README.md\n M render/docs/path-tracing.md\n M render/src/pathtrace/model_bridge.rs\n M render/src/pathtrace/model_bridge_tests.rs\n M render/src/pathtrace/prepare.rs\n M render/src/pathtrace/prepare/memory.rs\n M three_d/src/animation.rs\n?? app/cell_editor/src/project_controller/model_trace_preview.rs\n?? app/cell_editor/src/project_controller/model_trace_preview_tests.rs\n?? docs/development/evidence/project-model-pathtrace-2026-10-21/\n?? docs/development/project-model-pathtrace-2026-10-21.md\n?? frontend/asset_preview/src/model_document_trace.rs\n?? frontend/asset_preview/src/model_document_trace_tests.rs\n?? render/src/pathtrace/model_bridge_interactive_texture_tests.rs\n?? render/src/pathtrace/prepare/derived_tangent_tests.rs\n?? render/src/pathtrace/prepare/interactive_textures.rs\n?? render/src/pathtrace/prepare/mesh_admission_tests.rs",
+    "error": ""
+  },
+  "rust": {
+    "exit_code": 0,
+    "output": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "error": ""
+  },
+  "cargo": {
+    "exit_code": 0,
+    "output": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "error": ""
+  },
+  "targets": {
+    "exit_code": 0,
+    "output": "aarch64-apple-darwin\nwasm32-unknown-unknown",
+    "error": ""
+  },
+  "locked_metadata": {
+    "exit_code": 0,
+    "error": ""
+  },
+  "tools": {
+    "git-lfs": "/opt/homebrew/bin/git-lfs",
+    "trunk": "/Users/wcr/.cargo/bin/trunk",
+    "wasm-bindgen-test-runner": null,
+    "chromedriver": null,
+    "cargo-audit": null
+  },
+  "gpu_runtime": "not probed; requires a separate runtime test",
+  "browser_runtime": "not probed; runner availability is not a browser test",
+  "lfs": {
+    "files": [
+      {
+        "path": "app/cell_editor/assets/web-splash-cosmic-ark-v6.png",
+        "materialized": true
+      },
+      {
+        "path": "app/cell_editor/assets/web-splash-cosmic-ark-v7.png",
+        "materialized": true
+      },
+      {
+        "path": "app/cell_editor/fixtures/four-stroke-engine.glb",
+        "materialized": true
+      },
+      {
+        "path": "app/cell_editor/fixtures/import-checker.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_diagonal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_horizontal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_radial.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_sunset.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_vertical.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_button_round_rect_filled.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_button_round_rect_outline.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_circle_fill_stroke_20.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_circle_stroke_20.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_diagonal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_edge_glow.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_edge_shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_horizontal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_radial.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_soft_line.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_vertical.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_slider_track.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/raytrace/tests/fixtures/rt6/specularColorTexture-png16-original.glb",
+        "materialized": true
+      },
+      {
+        "path": "arena/raytrace/tests/fixtures/rt6/specularTexture-png16-original.glb",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/overview.png",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/size-state-qa.png",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/svg-icons.zip",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/blueprint-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/inspector-proposals-from-current-ui-m6.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/scene-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/scene-material-bindings-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/scene-viewport-tools-v2.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1/compact-overflow.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1/context-first.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/titlebar-editor-toolbar-v1/transport-first.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/ui-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v2.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v3.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v4.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v5.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v6.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v7.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-project-settings/project-settings-basic-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-project-settings/project-settings-entry-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-lights-camera/blender-reference.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-lights-camera/cascading-creation-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-lights-camera/grouped-creation-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-lights-camera/search-creation-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-parametric-modeling/icon-sheet.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-parametric-modeling/visual-1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-parametric-modeling/visual-2.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-scene-parametric-modeling/visual-3.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-environment.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-lighting.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-material-presets.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-material.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-output.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-pathtrace.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-stage.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/raytrace-workbench/reference/dropmesh-trace-settings.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/anisotropy-recipe-raster-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/anisotropy-recipe-trace-64spp-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/sheen-recipe-raster-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/sheen-recipe-trace-64spp-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/subsurface-recipe-raster-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/advanced-materials-2026-10-11/subsurface-recipe-trace-64spp-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/anisotropic-metal-2026-10-11/cell-cycles-plane-comparison.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/anisotropic-metal-2026-10-11/raster-pixel-grid.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/baseline-residue-cleanup/project-settings-read-only.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/baseline-residue-cleanup/ui-titlebar-logic.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-disconnect-fusion-2026-09-27/disconnect-cursor.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-disconnect-fusion-2026-09-27/disconnect-detail.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-disconnect-fusion-2026-09-27/fusion-detail.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-disconnect-fusion-2026-09-27/sdf-fusion.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-pan/fit_200_visible.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-pan/mouse_drag_fit_200_visible.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/blueprint-pan/one_to_one_local.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-ancestor.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-back.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-keyboard.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-click.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-final-dark.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-keyboard.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-light.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m0/blueprint-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m0/scene-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m0/ui-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m5-host/scene-display-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m6/blueprint-inspector-m6.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m6/scene-inspector-m6.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m6/ui-inspector-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-m6/ui-inspector-m6.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-p0-2026-09-26/blueprint-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-p0-2026-09-26/scene-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-p0-2026-09-26/ui-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-p0-2026-09-26/ui-inspector-current.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-p2-2026-09-26/display-expanded.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/blueprint-inspector-declarative.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/effect-binding-declarative.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/effect-binding-scrolled-declarative.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/ui-inspector-declarative.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/web-blueprint-after-clock-fix.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-modularization-progress-2026-09-26/web-project-reopened-after-clock-fix.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-review-remediation-2026-09-27/effect-dialog.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-review-remediation-2026-09-27/scene-controls.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/cell-editor-review-remediation-2026-09-27/ui-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/01-first-frame.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/02-project-name.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/03-old-pointer-no-create.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/04-filtered-card-enter.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/05-password-configuration.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/06-project-saved-styles.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/07-old-preview-paste-no-insert.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/08-runtime-mask-keys.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/09-reopen-project-list.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/10-reopened-configuration-styles.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/11-mouse-palette-four-creates-saved.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/12-latest-preview-paste-not-inserted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/13-latest-preview-single-key-focus.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/14-latest-preview-standard-paste.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/15-fixed-preview-inline-paste.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/16-fixed-style-save.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/17-fixed-reopen-layout.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/18-fixed-reopen-author-styles.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/19-reopened-preview-paste.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/20-clean-save-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/21-clean-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/22-clean-save-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/23-no-op-harness-glue-error.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/editor-authoring-stage8-web-20260928/24-no-op-web-pass.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-a.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-d.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-e.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-q.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-s.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-fixed-w.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-paused-q.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-paused.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-reopened.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-fly-resumed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-mesh-paste-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-mesh-reopened.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-no-camera-preview.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-orbit-after.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-orbit-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-a.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-d.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-e.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-q.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-s.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-fixed-w.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-q-before-fix-baseline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/native-planar-q-before-fix.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-fly-after.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-fly-author-after-stop.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-fly-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-fly-inspector.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-no-camera-preview.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-after.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-author-after-stop.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-inspector.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-paused-after.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-orbit-paused-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-planar-after.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-planar-author-after-stop.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-planar-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-planar-inspector.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-reopen-main-camera.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-reopen-mesh.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-reopen-orbit-controller.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-reopen-preview.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/format-baseline-camera-2026-10-04/web-reopen-project-picker.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-aniso-final-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-aniso-raster-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-aniso-trace-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-cloth-final-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-cloth-raster-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-cloth-resize-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-cloth-trace-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-project-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-sss-final-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-sss-raster-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/full-acceptance-closure-2026-10-11/web-sss-trace-observed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-catalog-dark.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-collapse-preserved.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-list-selected.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-menu-light.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-scene-ui-tiles.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-catalog-32-light.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-catalog-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-editor-menu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-editor-project.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-menu-dark.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-menu-light.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-cache-repeat.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-category-filter.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dark-catalog.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dpr-1-25-emulated.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dpr-1-emulated.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-drag-preview.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-light-original-svg.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-missing-fallback.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-rejected-replacement.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-search-copy.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-workbench-move.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/delete.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/rename-inspector.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-fixture-final.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-presentation-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-stale-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-copy.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-final-route.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-first-frame.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-move.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-rename.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-zoom.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/external-conflict.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/native-dialog-create.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/native-dialog-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/readonly-browse.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-draft-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/second-writer-rejected.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-resume.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-stale-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/material-quality-closure-2026-10-11/native-reopen-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/material-quality-closure-2026-10-11/sss-before-new-reference.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-accumulation-precision-2026-10-12/visual/cornell-compact4-256-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-accumulation-precision-2026-10-12/visual/instances-compact4-256-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-accumulation-precision-2026-10-12/visual/materials-compact4-256-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-accumulation-precision-2026-10-12/visual/rover-compact4-256-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s1/Compact4-large-normal.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s2/dynamic-admission-compact4.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/native-reopened-trace.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/native-reopened.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/native-trace-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/native-width-restored.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/web-camera-reopened.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/web-reopened-trace.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/web-reopened.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/web-trace-complete.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s3/web-width-restored.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s4/Compact4-beauty-decimal-tiny.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-audit-fixes-2026-10-18/s4/Compact4-beauty-reference.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-closeout-2026-10-12/mask/cutout-sphere.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-closeout-2026-10-12/mask/native-mask-reopened.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-closeout-2026-10-12/mask/original-failure.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-closeout-2026-10-12/mask/web-mask-reopened.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-01-coat-author.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-02-recipe-author.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-03-tracing.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-04-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-05-restarted-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-06-hdr-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-07-hdr-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-09-cold-reopen-trace.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s1/native-10-cold-coat.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-native-after-02-after-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-native-after-03-cold-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-native-before-01-unsupported-original-hdr.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-native-before-02-preview-before-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-visual-after-seed143-linear-clamp-srgb.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s2/s2-visual-before-seed143-linear-clamp-srgb.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Compact4-directional-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Compact4-directional-shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Compact4-mirror.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Extended8-directional-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Extended8-directional-shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-before-capture-Extended8-mirror.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Compact4-directional-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Compact4-directional-shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Compact4-mirror.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Extended8-directional-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Extended8-directional-shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s3/s3-v2-job-capture-Extended8-mirror.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-center-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-center-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-mid-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-mid-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-outside-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Compact4-outside-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-center-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-center-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-mid-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-mid-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-outside-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-after-job-capture-Extended8-outside-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-center-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-center-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-mid-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-mid-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-outside-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Compact4-outside-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-center-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-center-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-mid-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-mid-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-outside-point.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-before-capture-Extended8-outside-spot.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-after-03-spot-after-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-after-05-s1-final-recovered.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-after-06-hdr-final-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-after-10-final-left-open.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-before-02-camera.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-four-fixes-2026-10-20/s4/s4-native-before-03-before-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/cli-cornell-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-cornell-export.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-cornell-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-first-responsive.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-output-before-fix.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-split-after-stretch.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-native-startup-2026-10-06/native-trace-after-stretch.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/cornell.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/materials.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/rover.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-current-matrix-2026-10-12/cornell-256spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-current-matrix-2026-10-12/instances-256spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-current-matrix-2026-10-12/materials-256spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-current-matrix-2026-10-12/rover-256spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/cornell.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/materials.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/rover.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-entry-2026-10-12/cornell-16spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-history-recovery-2026-10-12/cornell-reconstructed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-history-recovery-2026-10-12/materials-reconstructed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-history-recovery-2026-10-12/rover-reconstructed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-math-compatibility-2026-10-12/sheen-raster-03-studio-true.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-math-compatibility-2026-10-12/subsurface-raster-03-neutral.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-math-compatibility-2026-10-12/subsurface-raster-03-restored.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-math-compatibility-2026-10-12/subsurface-raster-03-subsurface.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/cornell.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/materials.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/rover-cold.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt0-time-window-2026-10-12/cornell-timed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2a-2026-10-05/native-stage.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2a-2026-10-05/native-studio.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2b-2026-10-05/native-background-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2b-2026-10-05/native-exr.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2b-2026-10-05/native-source-orthographic.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2c-2026-10-05/native-raster-contact.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2e-2026-10-06/grounded-rover-16spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2f-2026-10-06/rover-transparent-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt2f-2026-10-06/rover-white-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3a-2026-10-06/after-16-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3a-2026-10-06/after-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3a-2026-10-06/before-16-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3a-2026-10-06/before-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3b-2026-10-06/off-16-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3b-2026-10-06/off-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3b-2026-10-06/on-16-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3b-2026-10-06/on-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3c-2026-10-06/after-16.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3c-2026-10-06/after-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3c-2026-10-06/before-16.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3c-2026-10-06/before-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/fixture-0.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/fixture-1024.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/fixture-2048.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/fixture-512.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/rover-512.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3d-2026-10-06/source-camera.glb",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3e-2026-10-06/cell-common-260-denoised.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3e-2026-10-06/cell-common-260-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3e-2026-10-06/dropmesh-common-260-aces.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3e-2026-10-06/dropmesh-common-260-denoised-aces.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3e-2026-10-06/dropmesh-common-260-raw-aces.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3f-2026-10-06/cornell-baseline-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3f-2026-10-06/cornell-candidate-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3f-2026-10-06/rover-baseline-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3f-2026-10-06/rover-candidate-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/cli-sobol-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/cornell-counter-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/cornell-dynamic-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/cornell-sobol-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/native-sobol-export.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/native-sobol-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/native-sobol-ready.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/rover-counter-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/rover-dynamic-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3g-2026-10-06/rover-sobol-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/filtered.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/final-restored-ui.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/fitted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/linear-270-oidn.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/linear-270.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/linear.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/native-fitted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/native-linear-export.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/native-linear-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/native-linear.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/source-camera-common-270-denoised-linear.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/source-camera-common-270-raw-linear.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/source-camera-linear-270-denoised-ui.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3h-2026-10-06/source-camera-linear-270-ui.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/gentle-filtered-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/gentle-original-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/gentle-point-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/moderate-filtered-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/moderate-original-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/moderate-point-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/steep-filtered-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/steep-original-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3i-2026-10-06/steep-point-ev-2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/black.hdr",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout-base-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout-mip-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout.glb",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/opaque-endpoint-base-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/opaque-endpoint-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/opaque-endpoint-mip-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3j-2026-10-06/opaque-endpoint.glb",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3k-2026-10-06/common-oidn.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3k-2026-10-06/common-raw.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3k-2026-10-06/receiver.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3l-2026-10-06/before-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3l-2026-10-06/candidate-64-81.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3l-2026-10-06/smooth-common-64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/final-completed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/final-paused-reset.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/fixed-after-export.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/fixed-completed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/fixed-paused-after-idle.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/fixed-paused.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-filters-enabled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-image-m31.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-linear.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-output-before.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-replay-m31.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt3m-2026-10-07/native-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4a-2026-10-07/cornell-16spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4a-2026-10-07/instances-16spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4a-2026-10-07/rover-16spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/cornell-median.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/cornell-sah.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/instances-median.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/instances-sah.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/native-rover-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/rover-median.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4d-2026-10-07/rover-sah.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4h-2026-10-07/native-compact-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4h-2026-10-07/native-extended-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4h-2026-10-07/native-extended-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4h-2026-10-07/native-extended8.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4i-2026-10-07/cache-extended8.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4i-2026-10-07/native-rover-compact-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4i-2026-10-07/native-rover-extended-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4i-2026-10-07/native-rover-extended.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4i-2026-10-07/rover-cache-extended8.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4j-2026-10-07/cornell-compact4-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4j-2026-10-07/cornell-extended8-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4j-2026-10-07/rover-compact4-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4j-2026-10-07/rover-extended8-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4k-2026-10-07/native-initial.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4k-2026-10-07/native-navigation-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4k-2026-10-07/native-split.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4k-2026-10-07/native-step-3.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4l-2026-10-07/compact-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4l-2026-10-07/extended-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4m-2026-10-07/replay.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4n-2026-10-07/replay.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4o-2026-10-07/replay.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-rt4p-pose/pose.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g1/Compact4-beauty-decimal-tiny.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g1/Compact4-beauty-reference.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g2/Compact4-depth2-decimal-tiny.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g2/Compact4-depth2-reference.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/ScaleReference.glb",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/ScaleTiny.glb",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/native-tiny-complete.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/native-tiny-reopened-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/native-tiny-reopened-sealed.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-scale-fix-2026-10-18/g3/qa-agent-native.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e1/Compact4-blocker0-depth1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e1/Compact4-blocker1-depth1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e2/Compact4-blocker0-depth1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e2/Compact4-blocker1-depth1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e3/qa-native-wide-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e3/qa-native-wide.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e5/qa-native-final-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/pathtrace-shadow-endpoint-2026-10-18/e5/qa-native-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/project-settings-v1-2026-10-02/basic.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/project-settings-v1-2026-10-02/entry.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-area-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-camera-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-light-create-menu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-light-submenu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-point-light-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-spot-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-lights-camera-ui-render-2026-10-03/cell-scene-sun-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-bezier-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-cube-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-curve-menu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-grid-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-mesh-menu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-nurbs-circle-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-parametric-modeling-2026-10-03/cell-parametric-torus-inspector.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/scene-preview-camera-2026-10-04/parametric-runtime.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/solid-glass-2026-10-11/cell-cycles-glass.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/subsurface-scattering-2026-10-11/cell-cycles-matrix.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/subsurface-scattering-2026-10-11/raster-comparison.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/transform-inspector-2026-09-28/transform-panel.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/ui-inspector-slot-2026-09-27/inspector-slots.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/ui-inspector-slot-refinement-2026-09-27/compact.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/ui-inspector-slot-refinement-2026-09-27/expanded.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/first-aniso-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/first-cloth-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/first-sss-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/unobserved-cancel-return.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/unobserved-cloth64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/unobserved-preparing.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/unobserved-return-aniso64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-material-lifecycle-2026-10-12/unobserved-sss-final64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/cold-observed-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/final-clean-browser-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/final-observed-64spp.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/final-unobserved-first64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/final-unobserved-idle64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/resize-direct-first-black.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/resize-final-cdp-first.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/web-resize-cold-closure-2026-10-12/resize-next-presented64.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/wgpu-upgrade-2026-10-04/cornell.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/cold-mount-button-zero.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/fresh-corrected-six-events.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/fresh-six-clicks-actual-console.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/qualified-seven-zero-top.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r06/qualified-six-events.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/native-r11/noauthor-output-stable-selected0.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r10/fresh-original-and-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r10/qualified-seven-zero.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/cold-mount-button-zero.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/fresh-output-stable-selected.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/qualified-output-stable-selected.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v1/revoke-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/web-r11-v2/noauthor-output-stable-copy0.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/native-audit-v4.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/native-default.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/native-paused.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/native-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/web-audit-v4.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/web-cold-defaults.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/web-default.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/web-paused.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-diagnostic-task-2026-10-16/web-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/native/native-cold-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/native/native-cold-r01/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/native/native-r03/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/native/native-r03/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/actual-scene-running-1.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/cold-actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/cold-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/cold-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/original-candidate/web/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/web/main-equivalent/cold-runtime.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/web/main-equivalent/cold-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/web/main-equivalent/cold-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-animator-c3d-2026-10-17/web/main-equivalent/first-runtime.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/native/native-cold-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/native/native-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/history/host-context-failure.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/history/imported.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/history/ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/cold-grant-reset.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/cold-host-success.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/cold-project-identity.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/cold-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/host-success.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/latest-composition-feedback/package-granted.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/main-r2/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/main-r2/cold-actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/main-r2/cold-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/web/main-r2/cold-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/native/native-cold-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/native/native-r02/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-r02-actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-r02-before-click.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-r02-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-r02-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-server-disconnected.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/cold-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/candidate/web/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/cold-actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/cold-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/cold-ungranted-refusal.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/revoke-before-input.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/write-grant-revoked.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/write-revoke-refused.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-external-public-number-c3c-2026-10-17/web/main-r2/write-revoke-stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m1a-2026-10-13/native-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m1a-2026-10-13/web-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2-2026-10-13/web-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/native-earlier.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/native-latest-no-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/native-latest.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/web-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/web-latest.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m2a-2026-10-14/web-no-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3a-2026-10-14/native-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3a-2026-10-14/web-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/native-author-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/native-cold-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-author-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-cold-author.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-cold-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-cold-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-cold-project-picker.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m3d-2026-10-14/web-project-before-close.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4a-2026-10-14/native-m4a-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4c2b-2026-10-15/typed-web-scoped-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d2-2026-10-15/web-author-frozen-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-cancel-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-cold-reopen-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-samples-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-settings-before-confirm.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-settings-open.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/native-typed-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/web-cold-reopen-needs-grant.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/web-cold-reopen-output.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/web-import-needs-grant.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/web-typed-output.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/web-typed-settings-draft.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/native-constructor-before-confirm.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/native-constructor-cold-reopen-caption.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/native-constructor-ui-running.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5-f22-2026-10-15/chrome/web-ladder-first.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5-f22-2026-10-15/chrome/web-warm50-gunzip.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/native/native-clean-cache-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/native/native-release-import-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/native/native-release-import-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/web/web-network-offline-first.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/compatible/upgrade-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/compatible/upgrade-output-history.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/compatible/upgrade-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/compatible/upgrade-review.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/missing-recovery/native-missing-handler-run-reject-fresh.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/missing-recovery/native-missing-handler-run-reject.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/missing-recovery/native-missing-restore-review.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/missing-recovery/native-missing-restored-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/missing-recovery/native-missing-restored-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/web/final-build-needs-grant.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/web/final-build-output.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/native-bridge-capture-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/native-mode-confirmed-mouse.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/native-mode-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/native-mode-saved-baseline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/native-mode-undone.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/web-capture-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/web-mode-guard-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-candidate/web-wired-mode-guard.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-cold-reopen-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-cold-reopened.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-escape-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-escape-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-mode-guard-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-reopen-needs-new-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/gui-final-candidate/web-final-wired-mode-guard.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-ax-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-ax-confirm-guard.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-escape-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-inspector-baseline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-mode-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/native-background-final-v3/native-bg3-final-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-final-v3/web-bg3-final-cold-reopen-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-final-v3/web-bg3-final-cold-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-final-v3/web-bg3-final-new-session-granted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-final-v3/web-bg3-final-new-session-ungranted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-cold-reopen-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-cold-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-escape-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-escape-draft.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-mode-guard-cancelled.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-new-session-granted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-new-session-ungranted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-function-library-m6a-2026-10-15/web-background-v2/web-background-wired-mode-guard.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-inspector-bridge-2026-10-16/native-final-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-inspector-bridge-2026-10-16/web-cold-reopen.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-inspector-bridge-2026-10-16/web-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/native/coldfix-r02/cold-mount0-selected-Copy-stable.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/native/coldfix-r02/first-mount0-Output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/native/final/A-B-selected-Copy.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/copyfix-r03/mount0-selected-Copy-stable.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/A-mount0-Output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-cold-regrant-required.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-cold0-selected-copy-stable.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-granted0-Output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-save-nochanges.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-selected-project-id.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/guardfix-r02/B-ungranted-rejected.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-merged-scope-e5a-2026-10-18/web/original-A/A-two-events-Output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-faults/missing/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-faults/retained-console-expanded-r01.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-recovery-author/r01/renamed-ui.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-recovery-author/r01/restored-ui.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-release-runtime/r02/buffer/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-release-runtime/r02/scalar/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-release-runtime/r02/typed/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/cold/buffer/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/cold/scalar/console.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/cold/typed/console-after-stop.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/first/buffer/console.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/first/scalar/console.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/native-runtime/first/typed/console.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/baseline-main-set-saved.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/cold-reopen-actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/cold-reopen-exact-package-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/cold-reopen-project-picker.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/cold-reopen-stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/current-author-input-and-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/initial-global-run-no-main.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-buffer-runtime/stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/baseline-main-set-saved.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/cold-reopen-actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/cold-reopen-exact-package-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/cold-reopen-stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/exact-package-granted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/initial-global-run-no-main.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-scalar-runtime/stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/cold-reopen-actual-run-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/cold-reopen-exact-package-needs-grant.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/cold-reopen-project-picker.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/cold-reopen-stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/exact-package-granted.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-process-c3a-2026-10-17/web-typed-runtime/stopped-save-no-changes.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-cold-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-cold-r01/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-r01/actual-run-output.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/selected/native/native-r01/stopped-saved.jpeg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/history/native-v1-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/history/web-v1-paused-read-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/history/web-v1-revoked-fault.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/native-v3/native-v3-binding-after-navigation.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/native-v3/native-v3-cold-binding-a.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/native-v3/native-v3-running.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-binding-a.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-cold-binding-a.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-cold-delay-two.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-redo-a.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-running.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-scene-animator-2026-10-16/web-v3/web-v3-saved-before-cold.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/cold-negative-code.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/input3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/input4-output9.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r06/negative-code.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r3-unaccepted/first-negative-deadline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/native-r3-unaccepted/single-negative-control-expired-business.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r08-first-negative-deadline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/cold-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/cold1-system-timeout.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/connected-propagate-rejected.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/final-author-negative.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/input3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/input4-output9.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-business-d4-2026-10-17/web-r10/revoke-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/cold3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/control-debug-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r03/debug-third-step-deadline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/native-r06/input3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/cold-first-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/final-author3.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-complete-paused.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-output7-visible.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step2.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-four-step3.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/high-level-single-debug-paused.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/ordinary-control.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/web-r10/actual/ordinary-first-deadline.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/chrome3/summary.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/history/r2-Web-timeout/first-run-timeout.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/history/r2-Web-timeout/quiet-run3-timeout.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-cold3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-edited4-output9.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-first7-output.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/native/native-revoked-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-cold3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-first7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-input4-output9.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/native/native-revoked-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/blur-confirmed4-one-edit.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/cold3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/delayed-unconfirmed-draft4.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/explicit-draft4-escape3.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/first3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/input4-output9.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/reset0-one-control-output1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/reset0-quiet-browser-trap.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/revoked-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-final/web/same3-noop-clean.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/chrome3/summary.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/reset0-one-control-output1.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/reset0-quiet-browser-trap.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-sync-number-d3-2026-10-17/r3/actual-partial/web-first3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/native-v1/native-positive.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/native-v1/native-read-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/native-v1/native-write-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-cold-graph.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-cold-positive.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-cold-project-identity.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-positive.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-read-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-public-number-2026-10-17/web-v1/web-write-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-cold-run.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-draft.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-read-write.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-v2-picker.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-v2-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/native-v2-values.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-binding-cleared.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-cold-author.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-cold-run.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-draft.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-read-write-stable.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-cold-author.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-initial-run.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-picker.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-read-write.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-revoked-fault-view.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-revoked.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-stopped-author.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-ui-value-2026-10-16/web-v2-stopped.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/browser--actual-chrome--summary.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/first-run-admission-expired.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/first-run-stopped-console.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r3-unaccepted/single-control-instance-setup-expired.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/cold-project-id.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/cold3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/first3-browser-trap.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/revoked-denied.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/r4/single-control3-output7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-fifo-cancel-2026-10-12/all-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-fifo-cancel-2026-10-12/idle-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-fifo-cancel-2026-10-12/middle-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-fifo-cancel-2026-10-12/pending-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-multi-fifo-2026-10-12/ascending-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-multi-fifo-2026-10-12/descending-output-final-01.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/evidence/web-shared-promise-queue-2026-10-12/normal-runtime-sss64.png",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/inter/Inter-Regular.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/inter/Inter-SemiBold.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/simsun.ttf",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-baked.png",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-font-atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-image-atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-1024.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-128.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-180.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-192.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-64.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark.ico",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-1024.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-128.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-180.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-192.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-64.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light.ico",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/web/apple-touch-icon.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/web/favicon.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/packs/test/assets/bitmap.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/packs/test/assets/mask.png",
+        "materialized": true
+      }
+    ],
+    "failures": []
+  }
+}

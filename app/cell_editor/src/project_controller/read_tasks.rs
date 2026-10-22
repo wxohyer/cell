@@ -174,6 +174,10 @@ impl super::ProjectController {
         {
             return true;
         }
+        #[cfg(feature = "pathtrace")]
+        if self.model_traces.read_in_flight() {
+            return true;
+        }
         self.model_previews.read_in_flight()
             || self.author_material_previews.read_in_flight()
             || self.material_draft_previews.read_in_flight()
@@ -185,6 +189,8 @@ impl super::ProjectController {
     pub(super) fn cancel_background_reads(&self) {
         #[cfg(feature = "pathtrace")]
         self.recipe_traces.cancel_work();
+        #[cfg(feature = "pathtrace")]
+        self.model_traces.cancel_work();
         self.model_previews.cancel_read();
         self.recipe_previews.cancel_read();
         self.author_material_previews.cancel_read();
@@ -208,6 +214,10 @@ impl super::ProjectController {
             || self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
         {
+            return false;
+        }
+        #[cfg(feature = "pathtrace")]
+        if self.model_traces.read_in_flight() {
             return false;
         }
         let others = (lane == ReadLane::DraftMaterial

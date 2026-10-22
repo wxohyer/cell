@@ -1,0 +1,6 @@
+
+running 1 test
+test pathtrace::prepare::source_identity_tests::source_triangle_ordinals_keep_filtered_gaps_and_payload_through_bvh_ordering ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 546 filtered out; finished in 0.04s
+

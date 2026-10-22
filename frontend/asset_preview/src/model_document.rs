@@ -19,7 +19,13 @@ use math::{Rect, Vec2};
 use render::three_d::StudioEnvironment;
 use std::sync::Arc;
 
+#[cfg(feature = "pathtrace")]
+#[path = "model_document_trace.rs"]
+mod trace;
+
 pub struct ModelDocument {
+    #[cfg(feature = "pathtrace")]
+    trace: trace::ModelTrace,
     pub viewport: WidgetId,
     pub toolbar: WidgetId,
     image: ExternalImageId,
@@ -87,6 +93,8 @@ impl ModelDocument {
             commands.push((button.id(), key));
             row.push(button);
         }
+        #[cfg(feature = "pathtrace")]
+        let trace = trace::ModelTrace::mount(&mut row);
         let light = picker(
             &[
                 ("0", "灯光 · 关闭"),
@@ -165,6 +173,8 @@ impl ModelDocument {
         (
             Box::new(dock),
             Self {
+                #[cfg(feature = "pathtrace")]
+                trace,
                 viewport: viewport_id,
                 toolbar: toolbar_id,
                 image,
@@ -208,6 +218,11 @@ impl ModelDocument {
         self.active = active;
         if !active {
             self.playback.pause();
+            #[cfg(feature = "pathtrace")]
+            {
+                self.trace.view.producer.set_paused(true);
+                self.trace.view.withdraw();
+            }
             return;
         }
         controller.request_model_preview(asset);
@@ -219,6 +234,18 @@ impl ModelDocument {
             .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
         {
             self.render_error = None;
+        }
+        #[cfg(feature = "pathtrace")]
+        if self
+            .data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
+        {
+            self.trace.source_changed();
+            if data.is_some() {
+                self.preview.fit_requested = true;
+            }
         }
         self.data = data;
         let (versions, options) = match self.data.as_deref() {
@@ -306,6 +333,15 @@ impl ModelDocument {
             )
         };
         self.set_message(ui, message);
+        #[cfg(feature = "pathtrace")]
+        self.sync_model_trace(ui, controller, asset);
+        #[cfg(not(feature = "pathtrace"))]
+        if matches!(controller.model_trace_enabled(), Ok(Some(true))) {
+            self.set_message(
+                ui,
+                "项目已开启光追；当前应用未包含光追功能，正在使用光栅预览".into(),
+            );
+        }
     }
 
     fn apply_settings(&mut self) {
@@ -405,12 +441,18 @@ impl ModelDocument {
         if !self.active {
             return false;
         }
+        #[cfg(feature = "pathtrace")]
+        if self.model_trace_action(ui, controller, asset, action) {
+            return true;
+        }
         if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
             let size = ui
                 .runtime()
                 .scene()
                 .with_widget(self.viewport, |w| w.bounds().size())
                 .unwrap_or(Vec2::splat(1.));
+            #[cfg(feature = "pathtrace")]
+            let camera_intent = matches!(nav.intent(), ViewportIntent::Orbit(d) | ViewportIntent::Pan(d) | ViewportIntent::Zoom(d) if d != Vec2::ZERO);
             let result = match nav.intent() {
                 ViewportIntent::Orbit(d) => self.preview.orbit.rotate(d),
                 ViewportIntent::Pan(d) => self.preview.orbit.pan(d, size),
@@ -419,6 +461,19 @@ impl ModelDocument {
             };
             if let Err(error) = result {
                 self.set_message(ui, error.to_string());
+            }
+            #[cfg(feature = "pathtrace")]
+            {
+                if !camera_intent {
+                    return true;
+                }
+                self.trace.invalidate_view();
+                // Ordinary Raster navigation encodes the orbit directly; the document
+                // dispatcher intentionally skips its read sync. Trace needs a new
+                // immutable camera candidate through the same Host boundary here.
+                if self.trace.view.enabled {
+                    self.sync_model_trace(ui, controller, asset);
+                }
             }
             return true;
         }
@@ -537,10 +592,16 @@ impl ModelDocument {
         }
         self.apply_settings();
         self.update_playback_widgets(ui);
+        #[cfg(feature = "pathtrace")]
+        self.trace.invalidate_view();
         true
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        #[cfg(feature = "pathtrace")]
+        if self.encode_model_trace(ui, frame) {
+            return;
+        }
         if !self.active || self.render_error.is_some() {
             return;
         }
@@ -567,6 +628,8 @@ impl ModelDocument {
             ModelPreviewData::Gaussian(cloud) => (ModelPreviewSource::Gaussian(cloud), None),
             ModelPreviewData::Effect(_) | ModelPreviewData::Prefab(_) => return,
         };
+        #[cfg(feature = "pathtrace")]
+        let fitting = self.preview.fit_requested;
         if let Err(error) = self
             .preview
             .encode(frame, self.image, bounds, Some(source), animation)
@@ -575,6 +638,10 @@ impl ModelDocument {
             self.render_error = Some(error);
             self.playback.pause();
             self.feedback_pending = true;
+        }
+        #[cfg(feature = "pathtrace")]
+        if fitting && !self.preview.fit_requested {
+            self.notify_raster_fit_completed();
         }
     }
     fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {
@@ -594,6 +661,11 @@ impl ModelDocument {
     pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
         if self.feedback_pending {
             self.feedback_pending = false;
+            #[cfg(feature = "pathtrace")]
+            if self.trace.view.enabled {
+                self.set_message(ui, self.model_trace_status());
+                return;
+            }
             if let Some(error) = &self.render_error {
                 self.set_message(ui, format!("模型预览失败：{error}"));
             }
@@ -601,21 +673,65 @@ impl ModelDocument {
     }
     pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();
+        #[cfg(feature = "pathtrace")]
+        {
+            // Surface availability withdraws scheduler demand; it does not
+            // change the user's sampling pause policy across the next frame.
+            self.trace.view.withdraw();
+        }
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        #[cfg(feature = "pathtrace")]
+        if !self.active {
+            return self.trace.view.frame_demand(false);
+        }
         if !self.active || self.render_error.is_some() {
             return Default::default();
         }
-        eui_winit::FrameDemand {
+        #[cfg(feature = "pathtrace")]
+        if self.trace.resume_after_playback && !self.playback.playing {
+            return eui_winit::FrameDemand {
+                cpu_preparation_pending: true,
+                ..Default::default()
+            };
+        }
+        #[cfg(feature = "pathtrace")]
+        if self.trace.resync_after_fit {
+            return eui_winit::FrameDemand {
+                cpu_preparation_pending: true,
+                ..Default::default()
+            };
+        }
+        #[cfg(feature = "pathtrace")]
+        if self.trace.view.enabled && !self.preview.fit_requested {
+            return self.trace.view.frame_demand(self.active);
+        }
+        let demand = eui_winit::FrameDemand {
             cpu_preparation_pending: self.preview.cpu_preparation_pending(),
             budget_deferred: self.preview.budget_deferred(),
             ..Default::default()
+        };
+        #[cfg(feature = "pathtrace")]
+        {
+            let mut demand = demand;
+            // Playing animation or an explicit Raster switch must still drain
+            // submitted Trace work; false forbids hidden sampling/preparation.
+            demand.merge(self.trace.view.frame_demand(false));
+            demand
+        }
+        #[cfg(not(feature = "pathtrace"))]
+        {
+            demand
         }
     }
     pub fn image(&self) -> ExternalImageId {
         self.image
     }
     pub fn feedback_pending(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        if self.trace_host_sync_pending() {
+            return true;
+        }
         self.feedback_pending
     }
     pub fn is_playing(&self) -> bool {

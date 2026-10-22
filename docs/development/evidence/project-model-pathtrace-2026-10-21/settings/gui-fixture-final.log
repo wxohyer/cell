@@ -1,0 +1,529 @@
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+warning: unnecessary parentheses around `if` condition
+   --> blueprint_function/src/task.rs:623:20
+    |
+623 |         }) && !(if (self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+    |                    ^
+624 |             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"])
+    |                                                                                  ^
+    |
+    = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+    |
+623 ~         }) && !(if self.spec.as_ref().unwrap().capabilities == ["ui.public_property.read"]
+624 ~             || self.spec.as_ref().unwrap().capabilities == ["animator.get_phase"]
+    |
+
+warning: `cell_blueprint_function` (lib) generated 1 warning (run `cargo fix --lib -p cell_blueprint_function` to apply 1 suggestion)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u32>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint/src/library_sync.rs:162:14
+    |
+162 |             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+162 -             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+162 +             .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<u32>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint/src/library_sync.rs:248:14
+    |
+248 |             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |              ^^^^^^^^^^^^
+    |
+help: replace the use of the deprecated method
+    |
+248 -             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+248 +             .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+    |
+
+warning: `blueprint` (lib) generated 2 warnings (run `cargo fix --lib -p blueprint` to apply 2 suggestions)
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> blueprint_function_wasm/src/process/mod.rs:815:14
+    |
+815 |             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+815 -             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+815 +             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |
+
+warning: function `restore_code` is never used
+   --> blueprint_function_wasm/src/sync_policy.rs:881:4
+    |
+881 | fn restore_code(
+    |    ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cell_blueprint_function_wasm` (lib) generated 2 warnings (run `cargo fix --lib -p cell_blueprint_function_wasm` to apply 1 suggestion)
+   Compiling cell_player v0.1.0 (/Volumes/App/worktrees/da29/Cell/player)
+warning: unused import: `Widget`
+ --> frontend/blueprint/src/author_members.rs:8:36
+  |
+8 |     UiActionValue, UiSelectionKey, Widget, WidgetRef,
+  |                                    ^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `blueprint_editor_frontend` (lib) generated 1 warning
+warning: unused import: `BTreeSet`
+ --> player/src/scene/test_support.rs:9:34
+  |
+9 | use std::collections::{BTreeMap, BTreeSet};
+  |                                  ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> player/src/application_runtime_host/function_tasks/native.rs:302:14
+    |
+302 |             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+302 -             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+302 +             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+    |
+
+warning: type `BlueprintPlan` is more private than the item `blueprint_children::<impl application_runtime_host::ApplicationRuntimeHost>::enqueue_blueprint`
+  --> player/src/application_runtime_host/blueprint.rs:36:5
+   |
+36 |     pub fn enqueue_blueprint(&mut self, plan: BlueprintPlan) -> Result<(), String> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ method `blueprint_children::<impl application_runtime_host::ApplicationRuntimeHost>::enqueue_blueprint` is reachable at visibility `pub`
+   |
+note: but type `BlueprintPlan` is only usable at visibility `pub(crate)`
+  --> player/src/application_runtime_host/blueprint.rs:12:1
+   |
+12 | pub(crate) struct BlueprintPlan {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[warn(private_interfaces)]` on by default
+
+warning: associated function `new` is never used
+  --> player/src/application_runtime_host/function_tasks/native.rs:99:12
+   |
+98 | impl Backend {
+   | ------------ associated function in this implementation
+99 |     pub fn new() -> Result<Self, LibraryCallError> {
+   |            ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `scalar_retention_slots_for_test` is never used
+   --> player/src/application_runtime_host/function_tasks/native.rs:294:8
+    |
+294 | pub fn scalar_retention_slots_for_test() -> usize {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `is_running` is never used
+   --> player/src/application_runtime_host/function_tasks/native.rs:371:20
+    |
+360 |         impl $task {
+    |         ---------- method in this implementation
+...
+371 |             pub fn is_running(&self) -> bool {
+    |                    ^^^^^^^^^^
+...
+382 | task!(Task, Output);
+    | ------------------- in this macro invocation
+    |
+    = note: this warning originates in the macro `task` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: methods `is_running` and `is_finished` are never used
+   --> player/src/application_runtime_host/function_tasks/native.rs:371:20
+    |
+360 |         impl $task {
+    |         ---------- methods in this implementation
+...
+371 |             pub fn is_running(&self) -> bool {
+    |                    ^^^^^^^^^^
+...
+375 |             pub fn is_finished(&self) -> bool {
+    |                    ^^^^^^^^^^^
+...
+383 | task!(TypedTask, TypedOutput);
+    | ----------------------------- in this macro invocation
+    |
+    = note: this warning originates in the macro `task` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: methods `is_running` and `is_finished` are never used
+   --> player/src/application_runtime_host/function_tasks/native.rs:371:20
+    |
+360 |         impl $task {
+    |         ---------- methods in this implementation
+...
+371 |             pub fn is_running(&self) -> bool {
+    |                    ^^^^^^^^^^
+...
+375 |             pub fn is_finished(&self) -> bool {
+    |                    ^^^^^^^^^^^
+...
+384 | task!(BufferTask, BufferOutput);
+    | ------------------------------- in this macro invocation
+    |
+    = note: this warning originates in the macro `task` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: methods `is_running` and `is_frozen` are never used
+  --> player/src/application_runtime_host/function_tasks/buffer.rs:52:12
+   |
+25 | impl BufferPending {
+   | ------------------ methods in this implementation
+...
+52 |     pub fn is_running(&self) -> bool {
+   |            ^^^^^^^^^^
+...
+56 |     pub fn is_frozen(&self) -> bool {
+   |            ^^^^^^^^^
+
+warning: methods `is_staged` and `is_running` are never used
+  --> player/src/application_runtime_host/function_tasks/typed.rs:29:12
+   |
+21 | impl TypedPending {
+   | ----------------- methods in this implementation
+...
+29 |     pub fn is_staged(&self) -> bool {
+   |            ^^^^^^^^^
+...
+33 |     pub fn is_running(&self) -> bool {
+   |            ^^^^^^^^^^
+
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/effect_runtime)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/scene_view)
+warning: unused import: `SourceModelOwner`
+  --> frontend/scene_view/src/scene_preview.rs:15:37
+   |
+15 |     OrbitCamera, SceneRenderSource, SourceModelOwner, StaticEnvironment, StaticSceneLimits,
+   |                                     ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cell_player` (lib) generated 10 warnings (run `cargo fix --lib -p cell_player` to apply 2 suggestions)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/ui)
+warning: `scene_view` (lib) generated 1 warning (run `cargo fix --lib -p scene_view` to apply 1 suggestion)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/da29/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/da29/Cell/app/cell_editor)
+warning: unused import: `RunEntryKind`
+ --> app/cell_editor/src/application_runtime_host.rs:5:37
+  |
+5 |     run_compile::{PreparedRunInput, RunEntryKind},
+  |                                     ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `supports_function_release_profile`
+  --> app/cell_editor/src/application_runtime_host.rs:12:57
+   |
+12 |     SceneAnimatorAccessSnapshot, UiValueAccessSnapshot, supports_function_release_profile,
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `ProjectStoreProvider`
+   --> app/cell_editor/src/author_run_service.rs:167:9
+    |
+167 |         ProjectStoreProvider,
+    |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `catalog_from_frozen`
+  --> app/cell_editor/src/frozen_function_input.rs:72:40
+   |
+72 | pub(crate) use cell_publish::catalog::{catalog_from_frozen, package_source};
+   |                                        ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `cell_player::functions::PlatformCode`
+ --> app/cell_editor/src/frozen_sync_input.rs:2:16
+  |
+2 | pub(crate) use cell_player::functions::PlatformCode;
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `CompiledProgram` and `SourceOwner`
+  --> app/cell_editor/src/run_compile.rs:11:17
+   |
+11 | use blueprint::{CompiledProgram, ObjectKind, ResourceKind, ResourceVersion, SourceOwner};
+   |                 ^^^^^^^^^^^^^^^                                             ^^^^^^^^^^^
+
+warning: unused import: `VecDeque`
+  --> app/cell_editor/src/run_input.rs:11:29
+   |
+11 |     collections::{BTreeMap, VecDeque},
+   |                             ^^^^^^^^
+
+warning: unused import: `cell_project::*`
+  --> app/cell_editor/src/run_input_tests.rs:10:5
+   |
+10 | use cell_project::*;
+   |     ^^^^^^^^^^^^^^^
+
+warning: unused import: `FrozenRunInput`
+ --> app/cell_editor/src/run_release.rs:4:24
+  |
+4 | use crate::run_input::{FrozenRunInput, RunInputLimits, RunReadPolicy};
+  |                        ^^^^^^^^^^^^^^
+
+warning: unused import: `cell_project::SavedResourcePackageExport`
+ --> app/cell_editor/src/run_release.rs:8:5
+  |
+8 | use cell_project::SavedResourcePackageExport;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `NamespacedIdGenerator`
+ --> app/cell_editor/src/runtime_scene_host.rs:8:31
+  |
+8 | use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+  |                               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `BTreeSet` and `VecDeque`
+  --> app/cell_editor/src/runtime_scene_host.rs:15:34
+   |
+15 | use std::collections::{BTreeMap, BTreeSet, VecDeque};
+   |                                  ^^^^^^^^  ^^^^^^^^
+
+warning: unused import: `asset::*`
+  --> app/cell_editor/src/runtime_scene_host/library_animator/tests.rs:16:5
+   |
+16 |     asset::*,
+   |     ^^^^^^^^
+
+warning: unused import: `std::collections::VecDeque`
+  --> app/cell_editor/src/runtime_ui_host.rs:24:5
+   |
+24 | use std::collections::VecDeque;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `ProjectCommandStatus`
+  --> app/cell_editor/src/ui/library_external_animator_tests.rs:16:36
+   |
+16 | use cell_project::{ProjectCommand, ProjectCommandStatus};
+   |                                    ^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+   --> app/cell_editor/src/automation/function_package_engine.rs:592:22
+    |
+592 |                     .fetch_update(
+    |                      ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+592 -                     .fetch_update(
+592 +                     .try_update(
+    |
+
+warning: use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+    --> app/cell_editor/src/automation/engine.rs:2878:18
+     |
+2878 |                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
+     |                  ^^^^^^^^^^^^
+     |
+help: replace the use of the deprecated method
+     |
+2878 -                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
+2878 +                 .try_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
+     |
+
+warning: unused variable: `handle`
+   --> app/cell_editor/src/automation/import_engine.rs:951:13
+    |
+951 |         let handle = prepare(&mut app, &session, path.clone());
+    |             ^^^^^^ help: if this is intentional, prefix it with an underscore: `_handle`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `other`
+   --> app/cell_editor/src/ui/library_external_animator_tests.rs:872:9
+    |
+872 |     let other=graph.nodes.iter().find(|node| node.id!=read && matches!(&node.property,blueprint_editor::NodeProperty::LibraryCall(c...
+    |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_other`
+
+warning: field `0` is never read
+  --> app/cell_editor/src/automation/import_engine.rs:13:14
+   |
+13 |     Applying(String),
+   |     -------- ^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `ImportStatus` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+13 -     Applying(String),
+13 +     Applying(()),
+   |
+
+warning: methods `package_export_work_pending`, `package_export_verifications_for_test`, and `package_export_observation_for_test` are never used
+   --> app/cell_editor/src/project_controller/resource_packages.rs:689:19
+    |
+605 | impl ProjectController {
+    | ---------------------- methods in this implementation
+...
+689 |     pub(crate) fn package_export_work_pending(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+693 |     pub(crate) fn package_export_verifications_for_test(&self) -> Option<usize> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+699 |     pub(crate) fn package_export_observation_for_test(&self) -> String {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `Resources` is never constructed
+  --> app/cell_editor/src/resource_package_picker.rs:25:5
+   |
+24 | enum ExportKind {
+   |      ---------- variant in this enum
+25 |     Resources,
+   |     ^^^^^^^^^
+   |
+   = note: `ExportKind` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: methods `extension`, `file_name`, and `label` are never used
+  --> app/cell_editor/src/resource_package_picker.rs:29:8
+   |
+28 | impl ExportKind {
+   | --------------- methods in this implementation
+29 |     fn extension(self) -> &'static str {
+   |        ^^^^^^^^^
+...
+35 |     fn file_name(self) -> &'static str {
+   |        ^^^^^^^^^
+...
+41 |     fn label(self) -> &'static str {
+   |        ^^^^^
+
+warning: methods `save` and `save_as` are never used
+   --> app/cell_editor/src/resource_package_picker.rs:147:12
+    |
+ 68 | impl ResourcePackagePicker {
+    | -------------------------- methods in this implementation
+...
+147 |     pub fn save(&self, bytes: Vec<u8>) {
+    |            ^^^^
+...
+264 |     fn save_as(&self, bytes: Vec<u8>, kind: ExportKind) {
+    |        ^^^^^^^
+
+warning: field `first_read` is never read
+   --> app/cell_editor/src/ui/library_external_number_tests.rs:167:5
+    |
+160 | struct Fixture {
+    |        ------- field in this struct
+...
+167 |     first_read: NodeId,
+    |     ^^^^^^^^^^
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 26 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 19 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13m 25s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target/debug/deps/cell_editor-fe47a8b3dc977929)
+
+running 15 tests
+test ui::project_settings::tests::capture_project_settings_tabs_gpu ... ignored, requires a real GPU; captures the live Workbench settings tab
+test ui::project_settings::tests::external_project_json_refresh_preserves_draft_on_conflict_then_imports_explicitly ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-8761-7432-9dbb-1fa570ca687a"), AssetId("asset:01a15c0c-8ec9-78d0-937d-ed8785b7dc7c"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-8761-7432-9dbb-1fa570ca687a"), AssetId("asset:01a15c0c-8ec9-78d0-937d-ed8785b7dc7c"), 2, Some(Definition { definition: DefinitionId("bpdefinition:6ab7d0c1-1e97-5ded-8f7f-9fc47ca99ac4"), graph: GraphId("bpgraph:a20b7b92-3185-5823-bf08-ea96cab52096") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project session prepare session edit failed (ExternalConflict): external project changes require resolution: Conflict { paths: ["project.json"] }；输入已保留，请刷新核对 draft=Some("本页草稿")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("外部文件名称")
+ok
+test ui::project_settings::tests::metadata_busy_retry_preserves_successful_phase_and_original_revision ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-9602-7530-94b1-6fe9978bdf60"), AssetId("asset:01a15c0c-9760-7c73-bee9-7554f234449b"), 1, None) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+ok
+test ui::project_settings::tests::project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-9a8e-75a2-a96f-da9614aa02e3"), AssetId("asset:01a15c0c-9be8-7830-8e47-63c863efe76f"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-9a8e-75a2-a96f-da9614aa02e3"), AssetId("asset:01a15c0c-9be8-7830-8e47-63c863efe76f"), 2, Some(Definition { definition: DefinitionId("bpdefinition:25d653e7-b4cc-56fe-baae-cdc2db6cf3a8"), graph: GraphId("bpgraph:471628fa-912d-5fd7-bd50-6ef018b2b155") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("四冲程课件")
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-9a8e-75a2-a96f-da9614aa02e3"), AssetId("asset:01a15c0c-9be8-7830-8e47-63c863efe76f"), 3, Some(Definition { definition: DefinitionId("bpdefinition:25d653e7-b4cc-56fe-baae-cdc2db6cf3a8"), graph: GraphId("bpgraph:471628fa-912d-5fd7-bd50-6ef018b2b155") })) code=Unsupported operation=session author image
+ok
+test ui::project_settings::tests::readonly_project_settings_are_queryable_but_cannot_apply_main ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-a4a0-7030-8332-00c4eaa31e4f"), AssetId("asset:01a15c0c-a60c-7721-aa1a-f7867a92de41"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-a4a0-7030-8332-00c4eaa31e4f"), AssetId("asset:01a15c0c-a60c-7721-aa1a-f7867a92de41"), 2, Some(Definition { definition: DefinitionId("bpdefinition:4e7325c6-bf99-5811-8fd6-3f65e9f33598"), graph: GraphId("bpgraph:fc06071a-f189-55d4-af17-47c910973fce") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+ok
+test ui::project_settings::tests::recent_project_settings_cancel_and_discard_preserve_frozen_navigation_target ... settings read/write: open=true stale=false status=已读取 project.json draft=Some("CleanOld")
+ok
+test ui::project_settings::tests::recent_project_settings_cancel_and_save_preserve_frozen_navigation_target ... settings read/write: open=true stale=false status=已读取 project.json draft=Some("CleanOld")
+ok
+test ui::project_settings::tests::repeated_external_changes_require_a_fresh_query_and_a_new_explicit_acceptance ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-be0e-7cb3-8aa0-0dc412e72216"), AssetId("asset:01a15c0c-bf89-78b0-a120-df99d4e27640"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-be0e-7cb3-8aa0-0dc412e72216"), AssetId("asset:01a15c0c-bf89-78b0-a120-df99d4e27640"), 2, Some(Definition { definition: DefinitionId("bpdefinition:fd3073fb-82d6-56c2-965c-b5040ce98009"), graph: GraphId("bpgraph:e3594ceb-c1fd-57a3-a1a5-5539978fbcdf") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project.json changed after the settings form was loaded；输入已保留，请刷新核对 draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("第二次外部修改")
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-cc6f-7240-a91a-4d69e994391e"), AssetId("asset:01a15c0c-cee1-7802-a018-eeada9e73dd6"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-cc6f-7240-a91a-4d69e994391e"), AssetId("asset:01a15c0c-cee1-7802-a018-eeada9e73dd6"), 2, Some(Definition { definition: DefinitionId("bpdefinition:a734c60b-f46b-5cf6-9c13-80114e4e746f"), graph: GraphId("bpgraph:e22a3971-4c81-5a32-9d6a-71067b3ee044") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project.json changed after the settings form was loaded；输入已保留，请刷新核对 draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("第二次外部修改")
+ok
+test ui::project_settings::tests::settings_and_explicit_run_targets_reject_real_unconfirmed_text_draft ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-d928-72d2-a152-3b752757d992"), AssetId("asset:01a15c0c-dacf-71f3-b7ff-b9edd833b703"), 1, None) code=Unsupported operation=session author image
+ok
+test ui::project_settings::tests::settings_cancel_old_source_and_stale_revision_cannot_change_main ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-ee3f-70e3-9231-9b1b4438b135"), AssetId("asset:01a15c0c-ef91-7e01-bac2-74f1208a5628"), 1, None) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project session prepare session edit failed (RevisionConflict): review cursor changed；输入已保留，请刷新核对 draft=Some("blueprint")
+ok
+test ui::project_settings::tests::settings_gui_unpublished_main_and_stale_full_cursor_reject_keep_draft ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-f4d6-7483-b25d-99af6eac3b73"), AssetId("asset:01a15c0c-f61c-7422-b49e-c6ff863aa1e9"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-f4d6-7483-b25d-99af6eac3b73"), AssetId("asset:01a15c0c-f61c-7422-b49e-c6ff863aa1e9"), 2, Some(Definition { definition: DefinitionId("bpdefinition:4b6e965a-8132-59d3-b72a-c5dbda6f4bf0"), graph: GraphId("bpgraph:882c2b79-c26f-556c-a5a9-ea676474f014") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project session prepare session save failed (InvalidTarget): Settings main targets an unpublished asset; publish that asset explicitly first；输入已保留，请刷新核对 draft=Some("blueprint")
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-fbd0-7930-9b60-e5aacdf16e76"), AssetId("asset:01a15c0c-fd14-7523-a02d-f3d6ff4fda34"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0c-fbd0-7930-9b60-e5aacdf16e76"), AssetId("asset:01a15c0c-fd14-7523-a02d-f3d6ff4fda34"), 2, Some(Definition { definition: DefinitionId("bpdefinition:8e17dc5f-ce62-55b8-ad91-7f5e4c8d6277"), graph: GraphId("bpgraph:52a12e91-ccf8-5d02-a2cb-0bd403efade8") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=true status=project session prepare session edit failed (RevisionConflict): review cursor changed；输入已保留，请刷新核对 draft=Some("Keep stale GUI draft")
+ok
+test ui::project_settings::tests::settings_picker_confirms_three_main_types_once_without_saving_dirty_author ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-0154-7fa3-bdc5-3347b650fdcd"), AssetId("asset:01a15c0d-02bb-7790-b764-8b609fb5943b"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-0154-7fa3-bdc5-3347b650fdcd"), AssetId("asset:01a15c0d-02bb-7790-b764-8b609fb5943b"), 2, Some(Definition { definition: DefinitionId("bpdefinition:968cb18d-d648-57b3-85da-013365f8afe1"), graph: GraphId("bpgraph:0c1dd842-c32d-585f-9cbd-72f79981c6a5") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+ok
+test ui::project_settings::tests::settings_reject_pending_author_and_discard_a_cancelled_late_query ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-0fb2-7eb0-8f25-f5cfa06543c8"), AssetId("asset:01a15c0d-1116-77e3-a1a1-48264559ce29"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=defer_qualification key=(ProjectId("project:01a15c0d-0fb2-7eb0-8f25-f5cfa06543c8"), AssetId("asset:01a15c0d-1116-77e3-a1a1-48264559ce29"), 1, Some(Definition { definition: DefinitionId("bpdefinition:092422b8-a2f5-5f86-9bf4-673d0c5e9962"), graph: GraphId("bpgraph:521da377-ef1e-5278-b68c-591c02695668") })) attempts=0
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+ok
+test ui::project_settings::tests::settings_scoped_gui_keeps_graph_ui_pending_catalog_and_real_published_main ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-152c-7440-90f2-a55efed0bb93"), AssetId("asset:01a15c0d-168f-7253-9a02-b327aabb985b"), 1, None) code=Unsupported operation=session author image
+R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-152c-7440-90f2-a55efed0bb93"), AssetId("asset:01a15c0d-168f-7253-9a02-b327aabb985b"), 2, Some(Definition { definition: DefinitionId("bpdefinition:e154292d-63d8-5a3e-90f4-7c3ac0450c54"), graph: GraphId("bpgraph:577387cc-324c-5b8e-b463-db507afcaaf0") })) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("Scoped GUI settings")
+ok
+test ui::project_settings::tests::settings_tab_preserves_scene_when_switching_and_clean_background_does_not_block_preview ... R7_BLUEPRINT_READ stage=ClosingImage key=(ProjectId("project:01a15c0d-2010-7560-8d75-a26f3a4dfcfe"), AssetId("asset:01a15c0d-2176-70e1-935d-27213f3ba69e"), 1, None) code=Unsupported operation=session author image
+settings read/write: open=true stale=false status=已读取 project.json draft=Some("blueprint")
+ok
+
+test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 1653 filtered out; finished in 48.42s
+

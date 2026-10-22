@@ -4,6 +4,13 @@ use db::ProjectId;
 use scene_editor::AssetResourceSnapshot;
 use std::sync::Arc;
 
+/// View-only paused pose identity. The Host resolves the clip from authorized Model data.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModelTracePose {
+    pub clip: Option<ResourceVersion>,
+    pub time: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ModelPreviewAnimation {
     pub version: ResourceVersion,

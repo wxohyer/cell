@@ -1,0 +1,351 @@
+{
+  "project": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell",
+  "count": 31,
+  "mip_shapes": {
+    "[[512, 512]]": 31
+  },
+  "declared_bytes": 32505856,
+  "textures": [
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0000.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0001.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0002.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0003.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0004.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0005.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0006.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0007.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0008.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0009.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0010.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0011.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0012.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0013.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0014.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0015.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0016.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0017.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0018.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0019.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0020.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0021.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0022.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0023.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0024.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0025.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0026.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0027.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0028.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0029.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/ModelTraceAcceptance.cell/Content/import-01a15b99d01775e2a0230414ebe97bce/resource-0030.celltexture",
+      "mips": [
+        [
+          512,
+          512
+        ]
+      ],
+      "format": "rgba8_unorm",
+      "bytes": 1048576
+    }
+  ]
+}

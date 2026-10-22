@@ -1,0 +1,10 @@
+
+running 5 tests
+test pathtrace::prepare::memory::tests::texture_cache_bound_includes_the_typed_certificate_without_changing_limits ... ok
+test pathtrace::prepare::memory::tests::bvh_capacity_bound_is_checked_and_independent_of_split_balance ... ok
+test pathtrace::prepare::memory::tests::preparation_preflight_checked_layout_rejects_overflow_without_allocating ... ok
+test pathtrace::prepare::memory::tests::preparation_preflight_preserves_cancel_empty_and_count_check_order ... ok
+test pathtrace::prepare::memory::tests::preparation_preflight_matches_actual_estimator_vector_capacities ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 542 filtered out; finished in 0.05s
+

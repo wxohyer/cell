@@ -21,7 +21,7 @@ mod view;
 
 const MAX_CHOICES: usize = 8192;
 thread_local! {
-    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings", 2,
+    static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings", 3,
         include_str!("../../ui/project-settings.eui.xml"), include_str!("../../ui/project-settings.eui.css"))
         .expect("valid project settings template");
     static CONFIRM: ParsedTemplate = ParsedTemplate::parse("cell-editor", "project-settings-confirm", 1,
@@ -46,12 +46,14 @@ struct Snapshot {
 struct FormIds {
     navigation: WidgetId,
     pages: WidgetId,
+    scroll: WidgetId,
     heading: WidgetId,
     subheading: WidgetId,
     name: WidgetId,
     author: WidgetId,
     description: WidgetId,
     version: WidgetId,
+    raytracing_enabled: WidgetId,
     icon: WidgetId,
     icon_preview: WidgetId,
     project_name: WidgetId,

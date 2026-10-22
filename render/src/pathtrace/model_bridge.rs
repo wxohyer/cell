@@ -120,7 +120,32 @@ pub struct ModelTraceInput {
     texture_sources: Vec<ResourceVersion>,
     checked_references: Vec<(AssetRef, ResourceVersion)>,
 }
+pub use super::prepare::interactive_textures::InteractiveTextureEstimate;
 impl ModelTraceInput {
+    pub fn estimate_interactive_textures(
+        &self,
+        max_edge: u32,
+    ) -> TraceResult<InteractiveTextureEstimate> {
+        super::prepare::interactive_textures::estimate(&self.scene, max_edge)
+    }
+    pub fn derive_interactive_textures(
+        mut self,
+        max_edge: u32,
+        additional_allowance_bytes: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> TraceResult<Self> {
+        let indices = super::prepare::interactive_textures::derive(
+            &mut self.scene,
+            max_edge,
+            additional_allowance_bytes,
+            cancelled,
+        )?;
+        self.texture_sources = indices
+            .into_iter()
+            .map(|i| self.texture_sources[i])
+            .collect();
+        Ok(self)
+    }
     /// Compose authored analytic lights on this owned derived scene. Host admits
     /// the extra output/scratch forecast while the complete old model is live.
     pub fn compose_recipe_lighting(

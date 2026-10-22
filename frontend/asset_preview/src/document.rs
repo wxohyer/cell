@@ -4,6 +4,8 @@ use db::AssetId;
 use editor_ui_shared::EditorKind;
 use eui::{DeclarativeUi, UiAction, WidgetId, WidgetRef};
 use eui_components::ImageViewportAction;
+#[cfg(feature = "pathtrace")]
+use std::sync::Arc;
 
 use crate::{
     asset_document::AssetDocument, effect_document::EffectDocument,
@@ -107,6 +109,65 @@ impl PreviewDocument {
             Self::Material(view) => view.encode(ui, frame),
             Self::Model(view) => view.encode(ui, frame),
             Self::Prefab(view) => view.encode(ui, frame),
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn set_trace_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        match self {
+            Self::Model(v) => v.set_host_waker(wake),
+            Self::RenderRecipe(v) => v.set_host_waker(wake),
+            _ => {}
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn trace_external_cpu_upper_bytes(&self) -> u64 {
+        match self {
+            Self::Model(v) => v.trace_external_cpu_upper_bytes(),
+            Self::RenderRecipe(v) => v.trace_external_cpu_upper_bytes(),
+            _ => 0,
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn model_trace_retained_inputs(
+        &self,
+    ) -> Vec<Arc<crate::trace_recipe_data::TraceRecipePreviewData>> {
+        match self {
+            Self::Model(v) => v.model_trace_retained_inputs(),
+            _ => Vec::new(),
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn request_model_trace_budget_sync(&mut self) {
+        if let Self::Model(v) = self {
+            v.request_trace_budget_sync();
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn service_model_trace_view(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        port: &mut impl PreviewProjectPort,
+        asset: AssetId,
+    ) -> bool {
+        match self {
+            Self::Model(v) => v.service_trace_view(ui, port, asset),
+            _ => false,
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn set_trace_other_document_cpu_upper_bytes(&mut self, bytes: u64) {
+        match self {
+            Self::Model(v) => v.set_trace_other_document_cpu_upper_bytes(bytes),
+            Self::RenderRecipe(v) => v.set_trace_other_document_cpu_upper_bytes(bytes),
+            _ => {}
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn retire_trace_after_host_poll(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Model(v) => v.retire_trace_after_host_poll(),
+            Self::RenderRecipe(v) => v.retire_trace_after_host_poll(),
+            _ => Ok(false),
         }
     }
     pub fn suspend_gpu_preparation(&mut self) {

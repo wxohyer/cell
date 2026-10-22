@@ -65,7 +65,10 @@ cargo test --locked --workspace --all-targets
 桌面与 Web 目标的当前入口和验证方式见
 [开发指南](docs/development/desktop-and-web.md)。
 
-应用默认使用光栅；可选 `pathtrace` 提供 RenderRecipe 光追预览与 Native 单配方出图。
+应用默认使用光栅；Editor 默认构建包含 `pathtrace`，项目设置“开启光追”默认为关闭。
+保存开启后，Model 浏览器可光追静态网格和暂停的节点动画；播放时使用光栅。
+本轮范围及验证见[项目与模型光追接入](docs/development/project-model-pathtrace-2026-10-21.md)。
+`pathtrace` 同时提供 RenderRecipe 光追预览与 Native 单配方出图。
 当前入口和材质限制见[可选光追基础版支持表](docs/development/path-tracing-closeout-plan-2026-10-12.md)，
 本版交付与Native/Web实际验收见[收尾记录](docs/development/path-tracing-closeout-status-2026-10-12.md)，
 使用方式见[配方作者编辑](app/cell_editor/README.md#渲染配方作者编辑)与[无窗口配方命令](app/cell_editor/docs/render-recipe-cli.md)。

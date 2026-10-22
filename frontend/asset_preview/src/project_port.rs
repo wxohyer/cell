@@ -7,6 +7,43 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
+    /// Authorized project setting. None means transiently unavailable; never an enable grant.
+    fn model_trace_enabled(&mut self) -> Result<Option<bool>, String> {
+        Ok(Some(false))
+    }
+    #[cfg(feature = "pathtrace")]
+    fn request_model_trace_preview(
+        &mut self,
+        _asset: AssetId,
+        _parameters: &cell_3d::render_recipe::RenderRecipeParameters,
+        _pose: &crate::model_data::ModelTracePose,
+        _generation: u64,
+    ) -> bool {
+        false
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_model_trace_preview(&mut self, _asset: AssetId) {}
+    #[cfg(feature = "pathtrace")]
+    fn model_trace_preview_data(
+        &self,
+        _asset: AssetId,
+    ) -> Option<Arc<crate::trace_recipe_data::TraceRecipePreviewData>> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn model_trace_preview_error(&self, _asset: AssetId) -> Option<&str> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_model_trace_external_cpu_bytes(&mut self, _bytes: u64) {}
+    #[cfg(feature = "pathtrace")]
+    fn set_model_trace_cpu_residency(
+        &mut self,
+        bytes: u64,
+        _inputs: &[Arc<crate::trace_recipe_data::TraceRecipePreviewData>],
+    ) {
+        self.set_model_trace_external_cpu_bytes(bytes);
+    }
     fn retry_effect_author(&mut self, _asset: AssetId) -> Result<(), String> {
         Err("当前 Host 未提供 Effect 作者读取".into())
     }

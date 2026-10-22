@@ -248,6 +248,54 @@ impl AnimationClip {
         Ok(())
     }
 
+    /// Apply a sampled node pose to a caller-owned disposable Model descriptor.
+    /// Targets and samples are validated before any transform changes. Author Models
+    /// remain immutable when callers clone their descriptor before invoking this helper.
+    pub fn apply_model_pose(
+        &self,
+        model: &mut crate::asset::ModelAsset,
+        time: f64,
+    ) -> Result<(), AnimationError> {
+        let nodes = model
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (&node.id, index))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if self
+            .tracks
+            .iter()
+            .any(|track| !nodes.contains_key(&track.node))
+        {
+            return Err(AnimationError::InvalidClip);
+        }
+        let samples = self.sample(time, |id| {
+            let transform = model.nodes[nodes[id]].transform;
+            SceneTransform {
+                translation: transform.translation,
+                rotation: transform.rotation,
+                scale: transform.scale,
+            }
+        })?;
+        let transforms = samples
+            .into_iter()
+            .map(|sample| {
+                (
+                    nodes[&sample.node],
+                    crate::asset::Transform {
+                        translation: sample.transform.translation,
+                        rotation: sample.transform.rotation,
+                        scale: sample.transform.scale,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        for (index, transform) in transforms {
+            model.nodes[index].transform = transform;
+        }
+        Ok(())
+    }
+
     pub fn sample(
         &self,
         time: f64,

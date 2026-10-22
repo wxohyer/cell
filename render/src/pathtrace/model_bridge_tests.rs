@@ -845,3 +845,6 @@ fn public_texture_metadata_forecast_counts_chunks_and_checks_cancel_before_gette
     assert_eq!(source.geometry_reads.get(), 0);
     assert_eq!(source.mip_reads.get(), 0);
 }
+
+#[path = "model_bridge_interactive_texture_tests.rs"]
+mod interactive_texture_tests;

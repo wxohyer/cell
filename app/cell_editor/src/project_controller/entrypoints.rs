@@ -24,6 +24,11 @@ impl ProjectController {
     }
 
     pub fn can_set_main_entrypoint(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
+        // Do not compete with an exact resource-read/save receipt. Otherwise
+        // menu eligibility uses only the cached projection below.
+        if self.background_read_in_flight() || self.session_save_pending() {
+            return false;
+        }
         if !self.can_modify_project() || self.model.state != ProjectExplorerState::Ready {
             return false;
         }

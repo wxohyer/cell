@@ -71,12 +71,14 @@ impl CellEditor {
         let ids = FormIds {
             navigation: id("settings-navigation")?,
             pages: id("settings-pages")?,
+            scroll: id("settings-scroll")?,
             heading: id("settings-heading")?,
             subheading: id("settings-subheading")?,
             name: id("settings-name")?,
             author: id("settings-author")?,
             description: id("settings-description")?,
             version: id("settings-version")?,
+            raytracing_enabled: id("settings-raytracing-enabled")?,
             icon: id("settings-icon")?,
             icon_preview: id("settings-icon-preview")?,
             project_name: id("settings-project-name")?,
@@ -164,6 +166,15 @@ impl CellEditor {
         ] {
             input(&mut self.declarative, id, value.clone());
         }
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(ids.raytracing_enabled, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::Checkbox>()
+                    .unwrap()
+                    .set_checked(draft.raytracing_enabled);
+            });
         let mut options = vec![SelectOption::new("none", "未设置主入口")];
         if let Some(snapshot) = &self.project_settings.snapshot {
             options.extend(snapshot.assets.iter().map(|asset| {
@@ -263,6 +274,15 @@ impl CellEditor {
                         .set_enabled(editable);
                 });
         }
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(ids.raytracing_enabled, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::Checkbox>()
+                    .unwrap()
+                    .set_enabled(editable);
+            });
         enabled(
             &mut self.declarative,
             ids.apply,
@@ -398,6 +418,18 @@ impl CellEditor {
         let Some(ids) = self.project_settings.form else {
             return;
         };
+        let changed = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.pages, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::TabView>()
+                    .unwrap()
+                    .active_key()
+                    != Some(key)
+            })
+            .unwrap_or(false);
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -416,6 +448,19 @@ impl CellEditor {
                     .unwrap()
                     .set_active_key(key);
             });
+        if changed {
+            // Both pages share one viewport. A long basic form must not leave the
+            // shorter entry page scrolled past its first controls after navigation.
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(ids.scroll, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::widgets::ScrollView>()
+                        .unwrap()
+                        .set_scroll_offset(Vec2::ZERO);
+                });
+        }
         text(
             &mut self.declarative,
             ids.heading,

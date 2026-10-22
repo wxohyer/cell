@@ -81,6 +81,9 @@ pub struct ProjectManifest {
     pub version: String,
     #[serde(default = "crate::project_settings::default_project_icon")]
     pub icon: String,
+    /// Enables path tracing in project model previews. Missing on older projects means off.
+    #[serde(default)]
+    pub raytracing_enabled: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -102,6 +105,7 @@ impl ProjectManifest {
             description: String::new(),
             version: String::new(),
             icon: crate::project_settings::default_project_icon(),
+            raytracing_enabled: false,
             created_at: now,
             updated_at: now,
             entrypoints: BTreeMap::new(),
@@ -121,6 +125,7 @@ impl ProjectManifest {
             description: self.description.clone(),
             version: self.version.clone(),
             icon: self.icon.clone(),
+            raytracing_enabled: self.raytracing_enabled,
             main: self.entrypoints.get("main").copied(),
         }
     }
@@ -131,6 +136,7 @@ impl ProjectManifest {
         self.description.clone_from(&settings.description);
         self.version.clone_from(&settings.version);
         self.icon.clone_from(&settings.icon);
+        self.raytracing_enabled = settings.raytracing_enabled;
         match settings.main {
             Some(asset) => {
                 self.entrypoints.insert("main".into(), asset);

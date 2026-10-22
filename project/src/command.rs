@@ -114,12 +114,20 @@ where
     D: serde::Deserializer<'de>,
 {
     use serde::de::{Error, MapAccess, Visitor};
-    const FIELDS: &[&str] = &["name", "author", "description", "version", "icon", "main"];
+    const FIELDS: &[&str] = &[
+        "name",
+        "author",
+        "description",
+        "version",
+        "icon",
+        "raytracing_enabled",
+        "main",
+    ];
     struct WholeSettings;
     impl<'de> Visitor<'de> for WholeSettings {
         type Value = db::ProjectSettings;
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a map containing all six project settings fields")
+            formatter.write_str("a map containing all seven project settings fields")
         }
         fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
         where
@@ -128,6 +136,7 @@ where
             let (mut name, mut author, mut description, mut version, mut icon) =
                 (None, None, None, None, None);
             let mut main: Option<Option<AssetId>> = None;
+            let mut raytracing_enabled = None;
             macro_rules! field {
                 ($value:ident, $key:literal) => {{
                     if $value.is_some() {
@@ -144,6 +153,7 @@ where
                     "version" => field!(version, "version"),
                     "icon" => field!(icon, "icon"),
                     "main" => field!(main, "main"),
+                    "raytracing_enabled" => field!(raytracing_enabled, "raytracing_enabled"),
                     _ => return Err(A::Error::unknown_field(&key, FIELDS)),
                 }
             }
@@ -153,6 +163,8 @@ where
                 description: description.ok_or_else(|| A::Error::missing_field("description"))?,
                 version: version.ok_or_else(|| A::Error::missing_field("version"))?,
                 icon: icon.ok_or_else(|| A::Error::missing_field("icon"))?,
+                raytracing_enabled: raytracing_enabled
+                    .ok_or_else(|| A::Error::missing_field("raytracing_enabled"))?,
                 main: main.ok_or_else(|| A::Error::missing_field("main"))?,
             })
         }
@@ -180,6 +192,7 @@ mod settings_command_codec_tests {
                 description: "Description".into(),
                 version: "1".into(),
                 icon: "book".into(),
+                raytracing_enabled: true,
                 main,
             };
             let original = ProjectCommand::UpdateProjectSettings {
@@ -194,10 +207,18 @@ mod settings_command_codec_tests {
             // Command field customization must not change DB serialization order/values.
             let db_serialized = serde_json::to_string(&settings).unwrap();
             assert!(serialized.contains(&format!("\"settings\":{db_serialized}")));
-            assert!(db_serialized.starts_with("{\"name\":\"Title\",\"author\":\"Author\",\"description\":\"Description\",\"version\":\"1\",\"icon\":\"book\",\"main\":"));
+            assert!(db_serialized.starts_with("{\"name\":\"Title\",\"author\":\"Author\",\"description\":\"Description\",\"version\":\"1\",\"icon\":\"book\",\"raytracing_enabled\":true,\"main\":"));
         }
-        let settings = json!({"name":"Title","author":"","description":"","version":"","icon":"cube","main":null});
-        for field in ["name", "author", "description", "version", "icon", "main"] {
+        let settings = json!({"name":"Title","author":"","description":"","version":"","icon":"cube","raytracing_enabled":false,"main":null});
+        for field in [
+            "name",
+            "author",
+            "description",
+            "version",
+            "icon",
+            "raytracing_enabled",
+            "main",
+        ] {
             let mut missing = settings.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(

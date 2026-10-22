@@ -65,6 +65,7 @@ pub use refit::{
     InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
     InstanceRefitStatistics,
 };
+pub(super) mod interactive_textures;
 #[cfg(test)]
 mod material_layers_tests;
 mod solid_planes;
@@ -442,13 +443,50 @@ impl PreparedScene {
     }
 }
 
-const MAX_TRIANGLES: usize = 200_000;
+// 400k × the current 288-byte GpuTriangle fits the unchanged 128 MiB binding
+// ceiling. CPU/record/texel/device admission still independently bounds each scene.
+const MAX_TRIANGLES: usize = 400_000;
 const MAX_INSTANCES: usize = 65_536;
 pub(super) const MAX_TEXELS: usize = 8_388_608;
 const MAX_LIGHTS: usize = 200_000;
 const MAX_ANALYTIC_LIGHTS: usize = 256;
 const MAX_STORAGE_BYTES: usize = 128 * 1024 * 1024;
 pub(super) const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
+
+#[cfg(test)]
+#[path = "prepare/mesh_admission_tests.rs"]
+mod mesh_admission_tests;
+
+/// Keep forecast and packing on the same filtered-prefix + current-raw rule.
+/// Different source triangles are never simplified or dropped to meet this limit.
+fn admit_mesh_triangles(
+    name: &str,
+    positions: usize,
+    indices: usize,
+    previous_filtered: usize,
+) -> TraceResult<usize> {
+    if positions == 0 {
+        return Err(format!("mesh {name} has no vertex positions"));
+    }
+    if indices == 0 {
+        return Err(format!("mesh {name} has no triangle indices"));
+    }
+    if indices % 3 != 0 {
+        return Err(format!(
+            "mesh {name} index count {indices} is not divisible by 3"
+        ));
+    }
+    let raw = indices / 3;
+    let requested = previous_filtered
+        .checked_add(raw)
+        .ok_or_else(|| format!("mesh {name} triangle count overflow"))?;
+    if requested > MAX_TRIANGLES {
+        return Err(format!(
+            "mesh {name} triangle admission: previous_filtered={previous_filtered}, this_raw={raw}, requested={requested}, limit={MAX_TRIANGLES}"
+        ));
+    }
+    Ok(raw)
+}
 
 #[cfg(test)]
 pub(in crate::pathtrace) fn estimate_controlled(
@@ -575,7 +613,7 @@ fn prepare_inner(
         bounds_min: [0.; 3],
         bounds_max: [0.; 3],
         diagnostics: {
-            let mut values = memory::reserved(scene.diagnostics.len() + 3)?;
+            let mut values = memory::reserved(scene.diagnostics.len() + 4)?;
             for value in &scene.diagnostics {
                 check()?;
                 values.push(value.clone());
@@ -772,20 +810,39 @@ fn prepare_inner(
     );
     let mut mesh_ranges = memory::reserved(scene.meshes.len())?;
     let mut degenerate_triangles = 0usize;
+    let mut tangent_fallback_triangles = 0usize;
     for (mesh_ordinal, mesh) in scene.meshes.iter().enumerate() {
         check()?;
         let g = &mesh.geometry;
-        let n = g.positions.len();
-        if n == 0
-            || g.indices.is_empty()
-            || g.indices.len() % 3 != 0
-            || g.indices.len() / 3 + out.triangles.len() > MAX_TRIANGLES
-        {
-            return Err(format!(
-                "empty, non-triangle or oversized mesh {}",
-                mesh.name
-            ));
+        let mut normal_uv = None;
+        if g.tangents.is_none() {
+            for instance in scene.instances.iter().filter(|i| i.mesh == mesh_ordinal) {
+                check()?;
+                let material = scene
+                    .materials
+                    .get(instance.material)
+                    .ok_or("instance references missing material")?;
+                if let Some(binding) = &material.maps[2] {
+                    let uv = binding.uv_set as usize;
+                    if normal_uv.is_some_and(|previous| previous != uv) {
+                        return Err(
+                            "mesh without authored tangents uses conflicting normal-map UV sets"
+                                .into(),
+                        );
+                    }
+                    if g.normals.is_none() {
+                        return Err("normal mapping requires vertex normals".into());
+                    }
+                    if uv >= g.texcoords.len() {
+                        return Err(format!("missing UV{uv} for {}", material.name));
+                    }
+                    normal_uv = Some(uv);
+                }
+            }
         }
+
+        let n = g.positions.len();
+        admit_mesh_triangles(&mesh.name, n, g.indices.len(), out.triangles.len())?;
         if g.joints.is_some() || g.weights.is_some() {
             return Err("skinned geometry requires an explicit frozen-pose bake".into());
         }
@@ -918,6 +975,15 @@ fn prepare_inner(
                     dst[(set % 2) * 2 + 1] = uv[1];
                 }
             }
+            if let Some(uv_set) = normal_uv {
+                let uv = ix.map(|index| g.texcoords[uv_set][index as usize]);
+                let normals = std::array::from_fn(|j| {
+                    [tri.normals[j][0], tri.normals[j][1], tri.normals[j][2]]
+                });
+                let (tangents, fallback) = derive_triangle_tangents(p, uv, normals);
+                tri.tangents = tangents;
+                tangent_fallback_triangles += usize::from(fallback);
+            }
             // Keep the source address before filtering/reordering. Gaps from
             // zero-area source primitives must not renumber Alpha random keys.
             tri.normals[0][3] = raw_ordinal as f32;
@@ -929,6 +995,9 @@ fn prepare_inner(
         out.diagnostics.push(format!(
             "Filtered {degenerate_triangles} strictly zero-area triangles (repeated/collinear positions); finite nonzero triangles are retained. Source geometry is unchanged."
         ));
+    }
+    if tangent_fallback_triangles > 0 {
+        out.diagnostics.push(format!("Derived normal-map tangents use a deterministic orthogonal frame for {tangent_fallback_triangles} triangles with degenerate UV derivatives; source geometry and normal maps are unchanged."));
     }
     // Choose one fixed origin from the author scene, never from the observing camera.
     let mut min = [f64::INFINITY; 3];
@@ -974,11 +1043,8 @@ fn prepare_inner(
                     binding.uv_set, material.name
                 ));
             }
-            if role == 2 && (g.tangents.is_none() || g.normals.is_none()) {
-                return Err(
-                    "normal mapping requires authored tangents and normals in this first version"
-                        .into(),
-                );
+            if role == 2 && g.normals.is_none() {
+                return Err("normal mapping requires vertex normals".into());
             }
         }
         let (world, gpu) = pack_instance_transform(
@@ -1404,6 +1470,71 @@ fn pack_light(light: &TraceLight, origin: [f64; 3]) -> TraceResult<GpuLight> {
 pub(crate) fn v4(v: [f32; 3], w: f32) -> [f32; 4] {
     [v[0], v[1], v[2], w]
 }
+/// A local per-triangle UV derivative frame. Corner normals remain smooth;
+/// triangle-local frames preserve mirrored UV seams without splitting source vertices.
+fn derive_triangle_tangents(
+    p: [[f32; 3]; 3],
+    uv: [[f32; 2]; 3],
+    normals: [[f32; 3]; 3],
+) -> ([[f32; 4]; 3], bool) {
+    let edge: [[f64; 3]; 2] = std::array::from_fn(|j| {
+        std::array::from_fn(|k| f64::from(p[j + 1][k]) - f64::from(p[0][k]))
+    });
+    let duv: [[f64; 2]; 2] = std::array::from_fn(|j| {
+        std::array::from_fn(|k| f64::from(uv[j + 1][k]) - f64::from(uv[0][k]))
+    });
+    let determinant = duv[0][0] * duv[1][1] - duv[0][1] * duv[1][0];
+    let mut fallback = false;
+    let result = normals.map(|normal| {
+        let mut n = normal.map(f64::from);
+        let normal_length = n.iter().map(|v| v * v).sum::<f64>().sqrt();
+        for v in &mut n {
+            *v /= normal_length;
+        }
+        let (t, b) = if determinant != 0. && determinant.is_finite() {
+            (
+                std::array::from_fn::<_, 3, _>(|k| {
+                    (edge[0][k] * duv[1][1] - edge[1][k] * duv[0][1]) / determinant
+                }),
+                std::array::from_fn::<_, 3, _>(|k| {
+                    (edge[1][k] * duv[0][0] - edge[0][k] * duv[1][0]) / determinant
+                }),
+            )
+        } else {
+            ([0.; 3], [0.; 3])
+        };
+        let raw_length = t.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let projection = (0..3).map(|k| t[k] * n[k]).sum::<f64>();
+        let mut t = std::array::from_fn::<_, 3, _>(|k| t[k] - n[k] * projection);
+        let length = t.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if length <= raw_length * 1e-12 || !length.is_finite() {
+            fallback = true;
+            let axis = if normal[0].abs() < 0.8 {
+                [1., 0., 0.]
+            } else {
+                [0., 1., 0.]
+            };
+            let t = unit(cross(axis, normal));
+            [t[0], t[1], t[2], 1.]
+        } else {
+            for v in &mut t {
+                *v /= length;
+            }
+            let cross = [
+                n[1] * t[2] - n[2] * t[1],
+                n[2] * t[0] - n[0] * t[2],
+                n[0] * t[1] - n[1] * t[0],
+            ];
+            let handedness = if (0..3).map(|k| cross[k] * b[k]).sum::<f64>() < 0. {
+                -1.
+            } else {
+                1.
+            };
+            [t[0] as f32, t[1] as f32, t[2] as f32, handedness]
+        }
+    });
+    (result, fallback)
+}
 pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -1550,3 +1681,7 @@ fn inverse_affine(m: Matrix4) -> TraceResult<(Matrix4, f64)> {
     }
     Ok((out, det))
 }
+
+#[cfg(test)]
+#[path = "prepare/derived_tangent_tests.rs"]
+mod derived_tangent_tests;

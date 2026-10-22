@@ -28,9 +28,10 @@ generation 时拒绝陈旧来源。其它 Provider 保留完整 Explorer 的默�
 该查询不授予权限，也不替代物理 Head 新鲜度、作者游标或具体资产授权。
 
 原 `ProjectCommand::UpdateProjectSettings.settings` 使用局部 whole-settings decoder：
-只接 name/author/description/version/icon/main 完整 map，main required nullable，拒
-duplicate/unknown/missing/sequence。原 ProjectSettings DB/Manifest defaults 和 Serialize
-顺序/值不变；这是原 Command 字段校验，不是新持久格式。调用方须保原 SettingsView 的
+只接 name/author/description/version/icon/raytracing_enabled/main 完整 map，main required nullable，拒
+duplicate/unknown/missing/sequence。`raytracing_enabled` 是必填布尔命令字段，避免 whole-settings 替换时遗漏并意外关闭光追。
+持久 ProjectSettings/Metadata/Manifest 在旧项目缺少该字段时默认 false；当前 Manifest 与 Catalog
+均保持原格式版本。该值随原 ProjectSettingsChanged Diff、Undo/Redo 和 Settings 保存重开链发布。调用方须保原 SettingsView 的
 manifest_hash/context/PR，经 prepare/Apply 接受作者事务，正式保存发布与接受分离；本阶段用
 显式 Settings save 接入，
 不能自动刷新 hash 或以缺 main 隐式清空入口。C5b 接入与定向证据见

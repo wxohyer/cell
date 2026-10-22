@@ -48,6 +48,47 @@ impl PreviewProjectPort for ProjectController {
     }
 
     #[cfg(feature = "pathtrace")]
+    fn model_trace_enabled(&mut self) -> Result<Option<bool>, String> {
+        ProjectController::model_trace_enabled(self)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn request_model_trace_preview(
+        &mut self,
+        asset: AssetId,
+        parameters: &cell_3d::render_recipe::RenderRecipeParameters,
+        pose: &asset_preview::model_data::ModelTracePose,
+        generation: u64,
+    ) -> bool {
+        ProjectController::request_model_trace_preview(self, asset, parameters, pose, generation)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_model_trace_preview(&mut self, asset: AssetId) {
+        ProjectController::clear_model_trace_preview(self, asset);
+    }
+    #[cfg(feature = "pathtrace")]
+    fn model_trace_preview_data(
+        &self,
+        asset: AssetId,
+    ) -> Option<Arc<asset_preview::trace_recipe_data::TraceRecipePreviewData>> {
+        ProjectController::model_trace_preview_data(self, asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn model_trace_preview_error(&self, asset: AssetId) -> Option<&str> {
+        ProjectController::model_trace_preview_error(self, asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_model_trace_external_cpu_bytes(&mut self, bytes: u64) {
+        ProjectController::set_model_trace_external_cpu_bytes(self, bytes);
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_model_trace_cpu_residency(
+        &mut self,
+        bytes: u64,
+        inputs: &[Arc<asset_preview::trace_recipe_data::TraceRecipePreviewData>],
+    ) {
+        ProjectController::set_model_trace_cpu_residency(self, bytes, inputs);
+    }
+    #[cfg(feature = "pathtrace")]
     fn request_render_recipe_trace_preview(&mut self, asset: AssetId) -> bool {
         self.request_trace_recipe_preview(asset)
     }

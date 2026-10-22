@@ -252,9 +252,13 @@ Controller 通过现有冻结读取接入有界 CPU 派生任务，安装前重�
 保留配方页的 CPU 上界并排空隐藏页回执，GPU 编码与提交复用共享 Host 帧。
 这些路径不写作品，实际 Native/Web 渲染、交互和性能仍分别验收。
 
-应用默认使用光栅，`pathtrace` 默认关闭。当前正式 GUI 光追入口为 RenderRecipe 预览，
-仅执行 Denoise Off；GUI 尚未接入 OIDN 与完整文件输出。普通 Model／Material／Scene 视口的
-光追、正式 Compare、Trace 缩略图／批量和 Bake 仍属后续范围。
+Editor 默认构建包含 `pathtrace`；项目设置“开启光追”默认关闭，旧项目保持光栅。
+保存开启后，模型浏览器在动画未播放时启动 Mesh 光追，并提供光栅切换、暂停、取消和重新启动。
+带节点动画的模型按当前片段与暂停时间取样；播放时切光栅，暂停后重新光追。
+模型预览相机与显示参数是临时视图状态，不创建 RenderRecipe 或作者 Scene。
+RenderRecipe 与 Model GUI 均仅执行 Denoise Off；GUI 尚未接入 OIDN 与完整文件输出。
+动画播放期间与高斯仍使用光栅；蒙皮暂停姿态暂不支持。Material／Scene 光追、正式 Compare、Trace 缩略图／批量和 Bake 仍属后续范围。
+设置保存、来源资格、取消与预算合同见[模型预览器](../../docs/development/model-previewer.md#项目光追选项)。
 逐材质支持域、光栅近似与入口限制见[当前支持表与收尾计划](../../docs/development/path-tracing-closeout-plan-2026-10-12.md)。
 
 Recipe 预览安装与取图均重新授权冻结的 Recipe／完整依赖资源集合；小参数派生复用同一

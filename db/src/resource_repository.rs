@@ -564,6 +564,7 @@ pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> 
             description: metadata.description.clone(),
             version: metadata.version.clone(),
             icon: metadata.icon.clone(),
+            raytracing_enabled: metadata.raytracing_enabled,
             main: None,
         }
         .validate()

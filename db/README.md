@@ -10,6 +10,9 @@ Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1，�
 错误身份、缺失必填字段和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
 资源修订、Blob ID、Checkpoint 和事务 generation 继续使用各自语义。
 
+项目设置 `raytracing_enabled` 默认为 false；旧 Manifest 与 Catalog metadata 缺少字段时按关闭读取。
+该布尔值由 ProjectSettings 及其 metadata/manifest 映射承载，随原项目设置事务持久化。
+
 ## 公共入口
 
 - `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest`：创建、只读解析和校验 `.cell` 目录。

@@ -2,7 +2,7 @@
 //! It owns presentation geometry and an input fence, never an author document or VM.
 use crate::blueprint_messages::BlueprintMessages;
 use eui::{Widget, WidgetId, WidgetRef};
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 
 pub(crate) struct UiTestLayer {
     id: WidgetId,
@@ -14,6 +14,7 @@ pub(crate) struct UiTestLayer {
     body: Rect,
     console: Option<Rect>,
     focus_roots: Vec<WidgetId>,
+    theme: eui::Theme,
     dirty: bool,
 }
 
@@ -30,6 +31,7 @@ impl UiTestLayer {
             body: empty,
             console: None,
             focus_roots: Vec::new(),
+            theme: eui::Theme::default(),
             dirty: true,
         }
     }
@@ -53,17 +55,17 @@ impl UiTestLayer {
         sequence: u64,
     ) -> WidgetId {
         self.close();
-        let mut window = eui::Window::new(format!("测试界面 · {title}"));
+        let mut window = eui::Window::with_style(title, preview_window_style(&self.theme));
+        window.set_subtitle("测试界面");
+        window.set_title_icon(Some(cell_icons::builtin::editor::DESKTOP));
         window.set_min_size(Vec2::new(260., 180.));
         let area = self.body.size();
-        let size = Vec2::new(
-            (area.x * 0.72).clamp(260., 900.),
-            (area.y * 0.8).clamp(180., 640.),
-        );
+        let size = Vec2::new((area.x * 0.92).max(260.), (area.y * 0.9).max(180.));
         window.set_size(size);
         window.set_position(Vec2::new((area.x - size.x).max(0.), (area.y - size.y).max(0.)) * 0.5);
         window.set_constrain_to_parent(true);
         window.set_closable(true);
+        window.set_maximizable(true);
         window.set_collapsible(false);
         window.set_resizable(true);
         window.set_horizontal_scroll(false);
@@ -303,7 +305,9 @@ impl Widget for UiTestLayer {
         self.visit_children_mut(visit);
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.theme = *theme;
         if let Some(window) = &mut self.window {
+            *window.style_mut() = preview_window_style(theme);
             window.apply_theme(theme);
         }
         self.screen.apply_theme(theme);
@@ -335,4 +339,30 @@ impl Widget for UiTestLayer {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+/// Compact presentation belongs to the editor's transient preview, not every EUI window.
+fn preview_window_style(theme: &eui::Theme) -> eui::WindowStyle {
+    let mut style = eui::WindowStyle::from_theme(theme);
+    style.background = theme.palette.surface;
+    style.corner_radii = CornerRadii::same(8.);
+    style.title_bar_corner_radii = CornerRadii::new(8., 8., 0., 0.);
+    style.title_bar_height = 36.;
+    style.title_font_size = 14.;
+    style.subtitle_font_size = 12.;
+    style.subtitle_text_color = theme.palette.muted;
+    style.padding = Vec2::new(10., 0.);
+    style.content_padding = Some(Vec2::splat(1.));
+    style.button_size = Vec2::new(28., 26.);
+    style.button_spacing = 4.;
+    style.button_corner_radii = CornerRadii::same(5.);
+    style.button_icon_line_width = 1.25;
+    style.transparent_idle_chrome = true;
+    style.shadow = Some(eui::Shadow {
+        offset: Vec2::new(0., 8.),
+        spread: 0.,
+        blur: 20.,
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+    });
+    style
 }

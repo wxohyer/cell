@@ -31,6 +31,14 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
+## Checkbox
+
+`Data Entry` 页的首张卡片展示 Checkbox 基础三态、禁用三态、中英标签对齐、长文换行、
+共享布尔绑定、外部选中／禁用控制，以及全选、半选、横纵排列、整组禁用。
+示例 ID 为 `checkbox-demo-*`。两组布局共享三个选项值，主框 checked／indeterminate
+由同一批选项派生；不维护另一套选择状态。Tab 聚焦，Space 松开切换一次，Enter 不切换。
+对应接口和范围见[Checkbox 合同](../../../eui/docs/checkbox.md)。
+
 ## InputNumber
 
 `Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大
@@ -46,6 +54,8 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 区间绑定、整段拖动、marks/dots、仅刻度模式、included=false、reverse、disabled、提示控制和
 纵向单值／反向区间。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。圆柄位置不做追赶缓动，
 颜色、尺寸和焦点状态使用主题动画；Tooltip 不参与指针命中或夺取编辑焦点。
+温度示例 `slider-demo-marks` 只显示 0、26、37、100 四个显式刻度点，仍按 1°C 调节；
+`slider-demo-dots` 单独展示每 10 一格的步长圆点，避免把每一度都画成重叠圆圈。
 
 示例 ID 统一使用 `slider-demo-*`；`slider-demo-bound` 与 `slider-demo-input` 共享
 `demo.slider-value`，`slider-demo-range` 与文本读数共享 `demo.slider-range`（`UiValue::Range`）。

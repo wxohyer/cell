@@ -8,11 +8,13 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
     widget::{
-        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
-        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
+        CheckedState, EventContext, EventState, LayoutConstraints, SemanticsRole, UiEvent,
+        UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation,
+        WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
 };
 use crate::{
+    font::{FontRequest, FontRole, TextLayoutOptions},
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
@@ -34,6 +36,8 @@ pub struct Checkbox {
     id: WidgetId,
     label: String,
     checked: bool,
+    indeterminate: bool,
+    keyboard_pressed: bool,
     enabled: bool,
     interaction: PressableState,
     bounds: Rect,
@@ -42,6 +46,7 @@ pub struct Checkbox {
     style: CheckboxStyle,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
+    mixed_motion: SelectionMotion,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -66,6 +71,8 @@ impl Checkbox {
             id: Uuid::new_v4(),
             label,
             checked: false,
+            indeterminate: false,
+            keyboard_pressed: false,
             enabled: true,
             interaction: PressableState::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -74,6 +81,7 @@ impl Checkbox {
             style,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
+            mixed_motion: SelectionMotion::default(),
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -101,9 +109,57 @@ impl Checkbox {
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
             self.checked = checked;
-            self.selection_motion.snap_to(checked);
+            self.selection_motion
+                .snap_to(checked && !self.indeterminate);
             self.dirty = true;
         }
+    }
+
+    /// A visual mixed state independent of the stored checked value.
+    pub fn is_indeterminate(&self) -> bool {
+        self.indeterminate
+    }
+
+    /// Programmatic state changes never emit user actions.
+    pub fn set_indeterminate(&mut self, indeterminate: bool) {
+        if self.indeterminate != indeterminate {
+            self.indeterminate = indeterminate;
+            self.selection_motion
+                .snap_to(self.checked && !indeterminate);
+            self.mixed_motion.snap_to(indeterminate);
+            self.dirty = true;
+        }
+    }
+
+    fn activate(&mut self) -> CheckboxEvent {
+        self.indeterminate = false;
+        self.mixed_motion.snap_to(false);
+        self.checked = !self.checked;
+        self.dirty = true;
+        CheckboxEvent::Changed(self.checked)
+    }
+
+    fn cancel_press(&mut self, ctx: &mut EventContext<'_>) {
+        if self.keyboard_pressed || self.interaction.pressed() {
+            self.keyboard_pressed = false;
+            let focused = self.interaction.focused();
+            let focus_visible = self.interaction.focus_visible();
+            let hovered = self.interaction.hovered();
+            self.interaction.reset();
+            self.interaction.set_focused(focused, focus_visible);
+            self.interaction.set_hovered_value(hovered);
+            ctx.release_pointer();
+            self.dirty = true;
+            ctx.request_paint();
+        }
+    }
+
+    fn activation_update(&mut self) -> WidgetUpdate {
+        self.activate();
+        WidgetUpdate::default().with_action(
+            super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(self.checked)),
+        )
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -116,6 +172,7 @@ impl Checkbox {
             self.dirty = true;
         }
         if !enabled {
+            self.keyboard_pressed = false;
             self.dirty |= self.interaction.reset();
             self.interaction_motion.snap_to(false, false, false);
         }
@@ -133,12 +190,49 @@ impl Checkbox {
         &mut self.style
     }
 
-    fn measure_label(&self) -> Vec2 {
-        if self.label.is_empty() {
-            Vec2::ZERO
+    fn label_width(&self, width: f32) -> Option<f32> {
+        width.is_finite().then(|| {
+            (width - self.style.padding.x * 2.0 - self.style.box_size.x - self.style.spacing)
+                .max(1.0)
+        })
+    }
+
+    fn measure_label(&self, width: Option<f32>) -> Vec2 {
+        estimate_text_size_with_options(
+            &self.label,
+            self.style.font_size,
+            &FontRequest::role(FontRole::Ui),
+            TextLayoutOptions {
+                max_width: width,
+                ..TextLayoutOptions::default()
+            },
+        )
+    }
+
+    fn measured_size(&self, width: f32) -> Vec2 {
+        let label_size = self.measure_label(self.label_width(width));
+        let spacing = if self.label.is_empty() {
+            0.0
         } else {
-            estimate_text_size(&self.label, self.style.font_size)
-        }
+            self.style.spacing
+        };
+        let natural_width =
+            (self.style.padding.x * 2.0 + self.style.box_size.x + spacing + label_size.x)
+                .max(self.style.min_size.x);
+        // Retain the width used for wrapping. Shrink-wrapping to the longest
+        // rendered line could wrap it a second time during final arrangement.
+        let measured_width = if let Some(available) = self.label_width(width)
+            && self.measure_label(None).x > available
+        {
+            width.max(self.style.min_size.x)
+        } else {
+            natural_width
+        };
+        Vec2::new(
+            measured_width,
+            (self.style.box_size.y.max(label_size.y) + self.style.padding.y * 2.0)
+                .max(self.style.min_size.y),
+        )
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> CheckboxEvent {
@@ -159,9 +253,7 @@ impl Checkbox {
         );
         self.dirty |= before != after;
         if response == PressableResponse::Activated {
-            self.checked = !self.checked;
-            self.dirty = true;
-            CheckboxEvent::Changed(self.checked)
+            self.activate()
         } else {
             CheckboxEvent::None
         }
@@ -184,7 +276,7 @@ impl Checkbox {
             self.dirty = true;
         }
 
-        let label_size = self.measure_label();
+        let label_size = self.measure_label(self.label_width(self.bounds.width()));
         let text_x = self.box_rect.max.x
             + if label_size.x > 0.0 {
                 self.style.spacing
@@ -203,15 +295,18 @@ impl Checkbox {
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         let interaction_changed = self.interaction_motion.update(
             self.enabled && self.interaction.hovered(),
-            self.enabled && self.interaction.pressed(),
+            self.enabled && (self.interaction.pressed() || self.keyboard_pressed),
             self.enabled && self.interaction.focus_visible(),
             delta_seconds,
             theme,
         );
-        let selection_changed = self
-            .selection_motion
-            .update(self.checked, delta_seconds, theme);
-        if interaction_changed || selection_changed {
+        let selection_changed =
+            self.selection_motion
+                .update(self.checked && !self.indeterminate, delta_seconds, theme);
+        let mixed_changed = self
+            .mixed_motion
+            .update(self.indeterminate, delta_seconds, theme);
+        if interaction_changed || selection_changed || mixed_changed {
             self.dirty = true;
         }
     }
@@ -241,8 +336,14 @@ impl Widget for Checkbox {
         Ok(WidgetSemantics {
             role: SemanticsRole::CheckBox,
             label: Some(budget.copy_text(&self.label)?),
-            actions: vec![crate::SemanticsActionKind::Activate],
-            checked: Some(if self.checked {
+            actions: if self.enabled {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
+            checked: Some(if self.indeterminate {
+                CheckedState::Mixed
+            } else if self.checked {
                 CheckedState::True
             } else {
                 CheckedState::False
@@ -255,19 +356,129 @@ impl Widget for Checkbox {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if self
-            .interaction
-            .handle_event(self.bounds, self.enabled, ctx, event)
-            == PressableResponse::Activated
-        {
-            self.checked = !self.checked;
-            self.dirty = true;
-            ctx.request_paint();
-            ctx.emit_action_value(
-                UiActionKind::ValueChanged,
-                UiActionValue::Bool(self.checked),
-            );
+        if ctx.phase() != UiEventPhase::Target {
+            return;
         }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            let inside = pointer.position.x >= self.bounds.min.x
+                && pointer.position.x <= self.bounds.max.x
+                && pointer.position.y >= self.bounds.min.y
+                && pointer.position.y <= self.bounds.max.y;
+            let active = self.enabled
+                && inside
+                && !matches!(
+                    pointer.kind,
+                    super::widget::PointerEventKind::Leave
+                        | super::widget::PointerEventKind::Cancel
+                );
+            ctx.set_cursor_icon(if active {
+                crate::CursorIcon::Pointer
+            } else {
+                crate::CursorIcon::Default
+            });
+        }
+        if !self.enabled {
+            self.keyboard_pressed = false;
+            self.interaction
+                .handle_event(self.bounds, false, ctx, event);
+            return;
+        }
+        // Space is committed on release. Keeping this local avoids changing the
+        // keyboard semantics of other widgets sharing PressableState.
+        match &event.kind {
+            UiEventKind::Key(key) if key.key == UiKey::Space => {
+                if ctx.is_semantic_activation() {
+                    let update = self.activation_update();
+                    ctx.apply_widget_update(update);
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                } else if self.interaction.focused() || ctx.is_focused() {
+                    if !self.keyboard_pressed {
+                        self.keyboard_pressed = true;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Space,
+                pressed: false,
+                ..
+            } => {
+                if self.keyboard_pressed {
+                    self.keyboard_pressed = false;
+                    self.dirty = true;
+                    if self.interaction.focused() || ctx.is_focused() {
+                        let update = self.activation_update();
+                        ctx.apply_widget_update(update);
+                    }
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Enter => {
+                if ctx.is_semantic_activation() {
+                    let update = self.activation_update();
+                    ctx.apply_widget_update(update);
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Escape => {
+                if self.keyboard_pressed || self.interaction.pressed() {
+                    self.cancel_press(ctx);
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out => {
+                self.cancel_press(ctx);
+                self.dirty = true;
+            }
+            UiEventKind::Pointer(pointer)
+                if pointer.kind == super::widget::PointerEventKind::Cancel =>
+            {
+                self.keyboard_pressed = false;
+                self.dirty = true;
+            }
+            _ => {}
+        }
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        let response = self.interaction.handle_event(self.bounds, true, ctx, event);
+        self.dirty |= before
+            != (
+                self.interaction.hovered(),
+                self.interaction.focus_visible(),
+                self.interaction.pressed(),
+            );
+        if response == PressableResponse::Activated {
+            let update = self.activation_update();
+            ctx.apply_widget_update(update);
+            ctx.request_paint();
+        }
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
+            return None;
+        }
+        if !self.enabled {
+            return Some(WidgetUpdate::default());
+        }
+        self.keyboard_pressed = false;
+        Some(self.activation_update())
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
@@ -276,16 +487,11 @@ impl Widget for Checkbox {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let label_size = self.measure_label();
-        let mut width = self.style.padding.x * 2.0 + self.style.box_size.x;
-        if label_size.x > 0.0 {
-            width += self.style.spacing + label_size.x;
-        }
-        width = width.max(self.style.min_size.x);
+        self.measured_size(f32::INFINITY)
+    }
 
-        let content_height = self.style.box_size.y.max(label_size.y);
-        let height = (content_height + self.style.padding.y * 2.0).max(self.style.min_size.y);
-        Vec2::new(width, height)
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.measured_size(constraints.max.x))
     }
 
     fn layout_support(&self) -> crate::layout::LayoutSupport {
@@ -300,9 +506,9 @@ impl Widget for Checkbox {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let preferred = self.preferred_size();
-        let width = preferred.x.min(max_size.x.max(preferred.x));
-        let height = preferred.y.min(max_size.y.max(preferred.y));
+        let size = self.measure(LayoutConstraints::loose(max_size));
+        let width = size.x;
+        let height = size.y;
         let min = origin;
         let max = Vec2::new(origin.x + width, origin.y + height);
         let new_bounds = Rect::from_min_max(min, max);
@@ -319,7 +525,7 @@ impl Widget for Checkbox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let visual = if !self.enabled {
+        let mut visual = if !self.enabled {
             self.style.disabled
         } else {
             let pointer = CheckboxVisual::lerp(
@@ -334,6 +540,30 @@ impl Widget for Checkbox {
             CheckboxVisual::lerp(pointer, self.style.focus, self.interaction_motion.focus())
         };
 
+        let selection = self.selection_motion.value();
+        if self.enabled && !self.indeterminate {
+            let selected = CheckboxVisual::lerp(
+                self.style.selected,
+                self.style.selected_hover,
+                self.interaction_motion.hover(),
+            );
+            visual = CheckboxVisual::lerp(visual, selected, selection);
+        }
+        let focus = self.interaction_motion.focus();
+        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
+            let offset =
+                Vec2::splat(self.style.focus_ring_offset + self.style.focus_ring_width * 0.5);
+            renderer.draw_rounded_rect_aa(
+                Rect::from_min_max(self.box_rect.min - offset, self.box_rect.max + offset),
+                self.style.corner_radii,
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, focus),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
+        renderer.push_clip(self.bounds);
         let stroke = StrokeStyle::new(visual.border_color, self.style.border_width);
         if self.style.shadow.is_some() {
             renderer.draw_rounded_rect_with_shadow(
@@ -352,8 +582,20 @@ impl Widget for Checkbox {
             );
         }
 
-        let selection = self.selection_motion.value();
-        if selection > 0.0 {
+        if self.indeterminate {
+            let inset = Vec2::new(self.box_rect.width() * 0.25, self.box_rect.height() * 0.25);
+            let color = if self.enabled {
+                self.style.normal.check_color
+            } else {
+                self.style.disabled.check_color
+            };
+            renderer.draw_rounded_rect_aa(
+                Rect::from_min_max(self.box_rect.min + inset, self.box_rect.max - inset),
+                CornerRadii::same(1.0),
+                Some(color),
+                None,
+            );
+        } else if selection > 0.0 {
             let check_color = multiply_alpha(visual.check_color, selection);
             let inset = self
                 .style
@@ -393,14 +635,34 @@ impl Widget for Checkbox {
         }
 
         if !self.label.is_empty() {
-            renderer.draw_text(
-                self.text_origin,
+            let mut layout = renderer.layout_text_with_request(
                 &self.label,
-                visual.label_color,
                 self.style.font_size,
-                None,
+                self.text_origin,
+                self.label_width(self.bounds.width()),
+                &FontRequest::role(FontRole::Ui),
             );
+            // Center actual ink, rather than guessed font-size or line metrics.
+            // The full text remains in semantics when a fixed slot clips it.
+            if let Some(first) = layout.glyphs.first() {
+                let mut min_y = first.rect.min.y;
+                let mut max_y = first.rect.max.y;
+                for glyph in &layout.glyphs {
+                    min_y = min_y.min(glyph.rect.min.y);
+                    max_y = max_y.max(glyph.rect.max.y);
+                }
+                let dy = (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5;
+                for glyph in &mut layout.glyphs {
+                    glyph.rect.min.y += dy;
+                    glyph.rect.max.y += dy;
+                }
+                layout.origin.y += dy;
+                layout.bounds.min.y += dy;
+                layout.bounds.max.y += dy;
+            }
+            let _ = renderer.draw_text_layout(&layout, visual.label_color);
         }
+        renderer.pop_clip();
     }
 
     fn is_dirty(&self) -> bool {
@@ -423,7 +685,9 @@ impl Widget for Checkbox {
     }
 
     fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active() || self.selection_motion.is_active()
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || self.mixed_motion.is_active()
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -483,6 +747,11 @@ pub struct CheckboxStyle {
     pub focus: CheckboxVisual,
     pub pressed: CheckboxVisual,
     pub disabled: CheckboxVisual,
+    pub selected: CheckboxVisual,
+    pub selected_hover: CheckboxVisual,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_offset: f32,
     pub border_width: f32,
     pub padding: Vec2,
     pub spacing: f32,
@@ -500,7 +769,7 @@ pub struct CheckboxStyle {
 impl CheckboxStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
-        let metrics = theme.metrics;
+
         Self {
             normal: CheckboxVisual::new(
                 palette.field,
@@ -527,16 +796,31 @@ impl CheckboxStyle {
                 palette.muted,
                 palette.muted,
             ),
+            selected: CheckboxVisual::new(
+                palette.accent,
+                palette.accent,
+                Color32::white(),
+                palette.text,
+            ),
+            selected_hover: CheckboxVisual::new(
+                lerp_color(palette.accent, Color32::white(), 0.15),
+                lerp_color(palette.accent, Color32::white(), 0.15),
+                Color32::white(),
+                palette.text,
+            ),
+            focus_ring_color: multiply_alpha(palette.accent, 0.35),
+            focus_ring_width: 2.0,
+            focus_ring_offset: 2.0,
             border_width: 1.0,
-            padding: Vec2::new(4.0, 4.0),
-            spacing: metrics.spacing,
-            font_size: 15.0,
+            padding: Vec2::new(0.0, 3.0),
+            spacing: 8.0,
+            font_size: 14.0,
             box_size: Vec2::splat(16.0),
             check_inset: 3.0,
-            min_size: Vec2::new(72.0, metrics.control_height_compact),
+            min_size: Vec2::new(16.0, 22.0),
             corner_radii: CornerRadii::same(4.0),
             shadow: None,
-            draw_check_fill: true,
+            draw_check_fill: false,
             draw_checkmark: true,
             check_stroke_width: 2.0,
         }
@@ -567,17 +851,11 @@ impl Checkbox {
 
 impl CheckboxStyle {
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
-        self.border_width == other.border_width
-            && self.padding == other.padding
+        self.padding == other.padding
             && self.spacing == other.spacing
             && self.font_size == other.font_size
             && self.box_size == other.box_size
-            && self.check_inset == other.check_inset
             && self.min_size == other.min_size
-            && self.corner_radii == other.corner_radii
-            && self.draw_check_fill == other.draw_check_fill
-            && self.draw_checkmark == other.draw_checkmark
-            && self.check_stroke_width == other.check_stroke_width
     }
 }
 

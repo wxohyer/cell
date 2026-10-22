@@ -153,6 +153,21 @@ impl SizeBox {
         requested.clamp(lower, upper).min(available)
     }
 
+    // Both compatibility measurement and arrangement must ask a wrapping child
+    // for height using the width that this wrapper will actually assign.
+    fn child_measure_max(&self, mut available: Vec2) -> Vec2 {
+        if self.width.is_some() || self.max_width.is_some() {
+            available.x = Self::resolve_dimension(
+                self.max_width.unwrap_or(available.x),
+                self.width,
+                self.min_width,
+                self.max_width,
+                available.x,
+            );
+        }
+        available
+    }
+
     // Slot limits apply to the content box. Unlike the legacy resolver they may
     // require a child larger than the allocated outer box; the wrapper itself
     // still honors its parent's final rectangle.
@@ -209,11 +224,12 @@ impl Widget for SizeBox {
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         let content_constraints = constraints.deflate(self.padding);
+        let child_max = self.child_measure_max(content_constraints.max);
         let child_pref = self
             .child
             .as_ref()
             .filter(|child| child.visibility().participates_in_layout())
-            .map(|child| child.measure(LayoutConstraints::loose(content_constraints.max)))
+            .map(|child| child.measure(LayoutConstraints::loose(child_max)))
             .unwrap_or(Vec2::ZERO);
         let width = Self::resolve_dimension(
             child_pref.x,
@@ -246,7 +262,7 @@ impl Widget for SizeBox {
             .child
             .as_ref()
             .filter(|child| child.visibility().participates_in_layout())
-            .map(|child| child.measure(LayoutConstraints::loose(available)))
+            .map(|child| child.measure(LayoutConstraints::loose(self.child_measure_max(available))))
             .unwrap_or(Vec2::ZERO);
         let width = Self::resolve_dimension(
             child_pref.x,

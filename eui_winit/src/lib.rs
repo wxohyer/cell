@@ -3964,6 +3964,7 @@ fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
         CursorIcon::Default | CursorIcon::Hidden => WinitCursorIcon::Default,
+        CursorIcon::Pointer => WinitCursorIcon::Pointer,
         CursorIcon::Grabbing => WinitCursorIcon::Grabbing,
         CursorIcon::Crosshair => WinitCursorIcon::Crosshair,
         CursorIcon::EwResize => WinitCursorIcon::EwResize,
@@ -4010,6 +4011,10 @@ mod tests {
 
     #[test]
     fn blueprint_drag_cursor_maps_to_native_grabbing() {
+        assert_eq!(
+            super::map_cursor(eui::CursorIcon::Pointer),
+            super::WinitCursorIcon::Pointer
+        );
         assert_eq!(
             super::map_cursor(eui::CursorIcon::Grabbing),
             super::WinitCursorIcon::Grabbing

@@ -6,10 +6,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     cursor::CursorIcon,
-    widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
-        estimate_text_size,
-    },
+    widget::{EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate},
 };
 use crate::frame::Shadow;
 use crate::layout::Panel;
@@ -17,18 +14,28 @@ use crate::motion::MotionTheme;
 use crate::renderer::{Renderer, StrokeStyle};
 use crate::style::Theme;
 
+// Formal library keys, without forcing the optional builtin SVG package on base EUI.
+const MAXIMIZE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fullscreen");
+const RESTORE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fit-view");
+const CLOSE_ICON: crate::IconRef = crate::IconRef::from_static("cell/actions/close");
+
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
 #[derive(Clone, Debug, Default)]
 pub struct WindowEvent {
     pub moved: bool,
     pub resized: bool,
     pub collapsed: Option<bool>,
+    pub maximized: Option<bool>,
     pub closed: bool,
 }
 
 impl WindowEvent {
     pub fn is_empty(&self) -> bool {
-        !self.moved && !self.resized && self.collapsed.is_none() && !self.closed
+        !self.moved
+            && !self.resized
+            && self.collapsed.is_none()
+            && self.maximized.is_none()
+            && !self.closed
     }
 }
 
@@ -69,6 +76,8 @@ impl ResizeEdges {
 pub struct Window {
     id: WidgetId,
     title: String,
+    subtitle: String,
+    title_icon: Option<crate::IconRef>,
     style: WindowStyle,
     content: Panel,
     position: Vec2,
@@ -79,6 +88,10 @@ pub struct Window {
     collapsed: bool,
     title_bar: bool,
     closable: bool,
+    maximizable: bool,
+    maximized: bool,
+    normal_geometry: Option<(Vec2, Vec2)>,
+    has_parent_layout: bool,
     collapsible: bool,
     resizable: bool,
     constrain_to_parent: bool,
@@ -88,15 +101,21 @@ pub struct Window {
     title_bar_bounds: Rect,
     collapse_button_bounds: Rect,
     close_button_bounds: Rect,
+    maximize_button_bounds: Rect,
+    maximize_button_id: WidgetId,
+    close_button_id: WidgetId,
     resize_handle_bounds: Rect,
     content_bounds: Rect,
-    title_text_origin: Vec2,
+    title_text_bounds: Rect,
+    title_icon_bounds: Rect,
     parent_origin: Vec2,
     parent_bounds: Rect,
     collapse_hovered: bool,
     collapse_pressed: bool,
     close_hovered: bool,
     close_pressed: bool,
+    maximize_hovered: bool,
+    maximize_pressed: bool,
     resize_hovered: bool,
     hover_edges: ResizeEdges,
     dragging: bool,
@@ -132,6 +151,8 @@ impl Window {
         let mut window = Self {
             id: Uuid::new_v4(),
             title,
+            subtitle: String::new(),
+            title_icon: None,
             style,
             content,
             position: Vec2::ZERO,
@@ -142,6 +163,10 @@ impl Window {
             collapsed: false,
             title_bar: true,
             closable: true,
+            maximizable: false,
+            maximized: false,
+            normal_geometry: None,
+            has_parent_layout: false,
             collapsible: true,
             resizable: true,
             constrain_to_parent: false,
@@ -151,15 +176,21 @@ impl Window {
             title_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             collapse_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             close_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            maximize_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            maximize_button_id: Uuid::new_v4(),
+            close_button_id: Uuid::new_v4(),
             resize_handle_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            title_text_origin: Vec2::ZERO,
+            title_text_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            title_icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             parent_origin: Vec2::ZERO,
             parent_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             collapse_hovered: false,
             collapse_pressed: false,
             close_hovered: false,
             close_pressed: false,
+            maximize_hovered: false,
+            maximize_pressed: false,
             resize_hovered: false,
             hover_edges: ResizeEdges::default(),
             dragging: false,
@@ -193,6 +224,96 @@ impl Window {
         }
     }
 
+    pub fn subtitle(&self) -> &str {
+        &self.subtitle
+    }
+
+    pub fn set_subtitle(&mut self, subtitle: impl Into<String>) {
+        let subtitle = subtitle.into();
+        if self.subtitle != subtitle {
+            self.subtitle = subtitle;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_title_icon(&mut self, icon: Option<crate::IconRef>) {
+        if self.title_icon != icon {
+            self.title_icon = icon;
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    /// Opt in to a title-bar maximize/restore control. Other windows retain their chrome.
+    pub fn set_maximizable(&mut self, enabled: bool) {
+        if self.maximizable != enabled {
+            if !enabled {
+                self.set_maximized(false);
+            }
+            self.maximizable = enabled;
+            self.maximize_pressed = false;
+            self.maximize_hovered = false;
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        self.maximized
+    }
+
+    /// Maximize within the most recently arranged host, without replacing content.
+    /// This may be called before the first layout; geometry resolves during layout.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        if !self.maximizable || self.maximized == maximized {
+            return;
+        }
+        self.maximized = maximized;
+        self.dragging = false;
+        self.resizing = false;
+        self.resize_edges = ResizeEdges::default();
+        self.hover_edges = ResizeEdges::default();
+        self.resize_hovered = false;
+        if maximized {
+            self.normal_geometry = Some((self.position, self.size));
+            self.collapsed = false;
+            if self.has_parent_layout {
+                self.position = Vec2::ZERO;
+                self.size = nonnegative_size(self.parent_bounds.size());
+            }
+        } else if let Some((position, size)) = self.normal_geometry.take() {
+            self.position = position;
+            self.size = size;
+            if self.has_parent_layout {
+                self.clamp_geometry_to_parent();
+            }
+        }
+        self.recalculate_bounds();
+        self.dirty = true;
+    }
+
+    pub fn maximize_button_bounds(&self) -> Rect {
+        self.maximize_button_bounds
+    }
+
+    fn clamp_geometry_to_parent(&mut self) {
+        let available = nonnegative_size(self.parent_bounds.size());
+        self.size = Vec2::new(
+            self.size.x.min(available.x).max(0.),
+            self.size.y.min(available.y).max(0.),
+        );
+        let height = if self.collapsed {
+            self.style.title_bar_height.min(available.y)
+        } else {
+            self.size.y
+        };
+        self.position.x = self
+            .position
+            .x
+            .clamp(0., (available.x - self.size.x).max(0.));
+        self.position.y = self.position.y.clamp(0., (available.y - height).max(0.));
+    }
+
     pub fn style(&self) -> &WindowStyle {
         &self.style
     }
@@ -204,6 +325,12 @@ impl Window {
     }
 
     pub fn set_position(&mut self, position: Vec2) {
+        if self.maximized {
+            if let Some((normal_position, _)) = &mut self.normal_geometry {
+                *normal_position = position;
+            }
+            return;
+        }
         if (self.position - position).length_squared() > f32::EPSILON {
             self.position = position;
             self.world_position = self.parent_origin + self.position;
@@ -217,6 +344,12 @@ impl Window {
     }
 
     pub fn set_size(&mut self, size: Vec2) {
+        if self.maximized {
+            if let Some((_, normal_size)) = &mut self.normal_geometry {
+                *normal_size = Vec2::new(size.x.max(self.min_size.x), size.y.max(self.min_size.y));
+            }
+            return;
+        }
         let mut new_size = Vec2::new(size.x.max(self.min_size.x), size.y.max(self.min_size.y));
         if (self.size - new_size).length_squared() > f32::EPSILON {
             if self.constrain_to_parent {
@@ -236,7 +369,8 @@ impl Window {
 
     pub fn set_min_size(&mut self, min_size: Vec2) {
         self.min_size = min_size;
-        self.set_size(self.size);
+        let normal_size = self.normal_geometry.map_or(self.size, |(_, size)| size);
+        self.set_size(normal_size);
     }
 
     pub fn is_open(&self) -> bool {
@@ -255,6 +389,9 @@ impl Window {
     }
 
     pub fn set_collapsed(&mut self, collapsed: bool) {
+        if self.maximized && collapsed {
+            return;
+        }
         if self.collapsed != collapsed {
             self.collapsed = collapsed;
             self.recalculate_bounds();
@@ -276,6 +413,8 @@ impl Window {
     pub fn set_closable(&mut self, closable: bool) {
         if self.closable != closable {
             self.closable = closable;
+            self.close_pressed = false;
+            self.recalculate_bounds();
             self.dirty = true;
         }
     }
@@ -353,7 +492,7 @@ impl Window {
     }
 
     fn hit_test_resize(&self, position: Vec2) -> ResizeEdges {
-        if !self.resizable || self.collapsed {
+        if !self.resizable || self.collapsed || self.maximized {
             return ResizeEdges::default();
         }
         if !rect_contains(self.bounds, position) {
@@ -558,36 +697,64 @@ impl Window {
                 Rect::from_min_max(self.title_bar_bounds.max, self.title_bar_bounds.max);
         }
 
-        if self.resizable && !self.collapsed {
+        if self.resizable && !self.collapsed && !self.maximized {
             let size = Vec2::splat(self.style.resize_handle_size);
             self.resize_handle_bounds = Rect::from_min_max(self.bounds.max - size, self.bounds.max);
         } else {
             self.resize_handle_bounds = Rect::from_min_max(self.bounds.max, self.bounds.max);
         }
 
-        let text_left = if self.title_bar && self.collapsible {
+        if self.title_bar && self.maximizable {
+            let size = self.style.button_size;
+            let right = if self.closable {
+                self.close_button_bounds.min.x - self.style.button_spacing
+            } else {
+                self.title_bar_bounds.max.x - self.style.padding.x
+            };
+            let min = Vec2::new(
+                right - size.x,
+                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.) * 0.5,
+            );
+            self.maximize_button_bounds = Rect::from_min_max(min, min + size);
+        } else {
+            self.maximize_button_bounds =
+                Rect::from_min_max(self.title_bar_bounds.max, self.title_bar_bounds.max);
+        }
+
+        let mut text_left = if self.title_bar && self.collapsible {
             self.collapse_button_bounds.max.x + self.style.button_spacing
         } else {
             self.title_bar_bounds.min.x + self.style.padding.x
         };
-        let text_right = if self.title_bar && self.closable {
+        let text_right = if self.title_bar && self.maximizable {
+            self.maximize_button_bounds.min.x - self.style.button_spacing
+        } else if self.title_bar && self.closable {
             self.close_button_bounds.min.x - self.style.button_spacing
         } else {
             self.title_bar_bounds.max.x - self.style.padding.x
         };
-        let text_width = (text_right - text_left).max(0.0);
-        let text_height = estimate_text_size(&self.title, self.style.title_font_size).y;
-        self.title_text_origin = Vec2::new(
-            text_left,
-            self.title_bar_bounds.min.y
-                + (self.style.title_bar_height - text_height).max(0.0) * 0.5,
-        );
-        if text_width <= 0.0 {
-            self.title_text_origin.x = self.title_bar_bounds.min.x + self.style.padding.x;
+        if self.title_icon.is_some() {
+            let min = Vec2::new(
+                text_left,
+                self.title_bar_bounds.min.y + (self.style.title_bar_height - 16.) * 0.5,
+            );
+            self.title_icon_bounds = if min.x + 16. <= text_right {
+                Rect::from_min_max(min, min + Vec2::splat(16.))
+            } else {
+                Rect::from_min_max(min, min)
+            };
+            text_left += 24.;
+        } else {
+            self.title_icon_bounds =
+                Rect::from_min_max(self.title_bar_bounds.min, self.title_bar_bounds.min);
         }
+        self.title_text_bounds = Rect::from_min_max(
+            Vec2::new(text_left, self.title_bar_bounds.min.y),
+            Vec2::new(text_right.max(text_left), self.title_bar_bounds.max.y),
+        );
 
         if self.open && !self.collapsed {
-            let padding = self.style.padding;
+            let padding = self.style.content_padding.unwrap_or(self.style.padding);
             let top = if self.title_bar {
                 self.title_bar_bounds.max.y
             } else {
@@ -595,7 +762,8 @@ impl Window {
             };
             let min = Vec2::new(self.bounds.min.x + padding.x, top + padding.y);
             let max = Vec2::new(self.bounds.max.x - padding.x, self.bounds.max.y - padding.y);
-            self.content_bounds = Rect::from_min_max(min, max);
+            self.content_bounds =
+                Rect::from_min_max(min, Vec2::new(max.x.max(min.x), max.y.max(min.y)));
         } else {
             self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
         }
@@ -603,12 +771,19 @@ impl Window {
 
     pub fn update_interaction(&mut self, interaction: EventState) -> WindowEvent {
         let mut event = WindowEvent::default();
+        let previous_hover = (
+            self.collapse_hovered,
+            self.close_hovered,
+            self.maximize_hovered,
+        );
         if !self.open {
             self.dragging = false;
             self.resizing = false;
             self.pointer_down = false;
             self.collapse_pressed = false;
             self.close_pressed = false;
+            self.maximize_pressed = false;
+            self.maximize_hovered = false;
             self.collapse_hovered = false;
             self.close_hovered = false;
             self.resize_hovered = false;
@@ -627,11 +802,15 @@ impl Window {
         }
 
         let just_pressed = pointer_pressed && !self.pointer_down;
-        let just_released = pointer_released || (!pointer_pressed && self.pointer_down);
-        self.pointer_down = pointer_pressed;
+        let just_released = pointer_released
+            || (pointer_position.is_some() && !pointer_pressed && self.pointer_down);
+        if pointer_position.is_some() {
+            self.pointer_down = pointer_pressed;
+        }
 
         self.collapse_hovered = false;
         self.close_hovered = false;
+        self.maximize_hovered = false;
         if !self.resizing {
             self.resize_hovered = false;
             self.hover_edges = ResizeEdges::default();
@@ -655,10 +834,13 @@ impl Window {
             let in_close = self.title_bar
                 && self.closable
                 && rect_contains(self.close_button_bounds, position);
+            let in_maximize = self.title_bar
+                && self.maximizable
+                && rect_contains(self.maximize_button_bounds, position);
             let mut resize_edges = ResizeEdges::default();
-            if self.resizable && !self.collapsed {
+            if self.resizable && !self.collapsed && !self.maximized {
                 resize_edges = self.hit_test_resize(position);
-                if in_collapse || in_close {
+                if in_collapse || in_close || in_maximize {
                     resize_edges = ResizeEdges::default();
                 }
             }
@@ -666,6 +848,7 @@ impl Window {
 
             self.collapse_hovered = in_collapse;
             self.close_hovered = in_close;
+            self.maximize_hovered = in_maximize;
             self.resize_hovered = in_resize;
             if !self.resizing {
                 self.hover_edges = if in_resize {
@@ -691,6 +874,25 @@ impl Window {
                 }
             }
 
+            if self.maximizable {
+                if just_pressed && in_maximize {
+                    self.maximize_pressed = true;
+                    self.dirty = true;
+                }
+                if self.maximize_pressed && just_released {
+                    if in_maximize {
+                        let old_position = self.position;
+                        let old_size = self.size;
+                        self.set_maximized(!self.maximized);
+                        event.maximized = Some(self.maximized);
+                        event.moved = old_position != self.position;
+                        event.resized = old_size != self.size;
+                    }
+                    self.maximize_pressed = false;
+                    self.dirty = true;
+                }
+            }
+
             if self.closable {
                 if just_pressed && in_close {
                     self.close_pressed = true;
@@ -709,10 +911,12 @@ impl Window {
             }
 
             if self.title_bar
+                && !self.maximized
                 && just_pressed
                 && in_title_bar
                 && !in_collapse
                 && !in_close
+                && !in_maximize
                 && !in_resize
             {
                 self.dragging = true;
@@ -743,7 +947,7 @@ impl Window {
                 }
             }
 
-            if self.resizable {
+            if self.resizable && !self.maximized {
                 if just_pressed && in_resize {
                     self.resizing = true;
                     self.resize_edges = resize_edges;
@@ -764,6 +968,7 @@ impl Window {
         }
 
         if just_released {
+            self.maximize_pressed = false;
             self.dragging = false;
             self.resizing = false;
             self.resize_edges = ResizeEdges::default();
@@ -800,12 +1005,21 @@ impl Window {
         if !self.collapsed && !self.open {
             self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
         }
+        if previous_hover
+            != (
+                self.collapse_hovered,
+                self.close_hovered,
+                self.maximize_hovered,
+            )
+        {
+            self.dirty = true;
+        }
 
         event
     }
 
     pub fn cursor_icon(&self) -> Option<CursorIcon> {
-        if !self.open || self.collapsed || !self.resizable {
+        if !self.open || self.collapsed || !self.resizable || self.maximized {
             return None;
         }
 
@@ -820,6 +1034,47 @@ impl Window {
         None
     }
 
+    fn update_from_window_event(&self, event: WindowEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            cursor_icon: self.cursor_icon(),
+            // Routed events must request the child arrangement before this frame
+            // is painted and mark_clean retires the retained dirty bit. Bounds
+            // alone update the window chrome, not its hosted runtime viewport.
+            layout_requested: event.moved
+                || event.resized
+                || event.collapsed.is_some()
+                || event.maximized.is_some()
+                || event.closed,
+            ..WidgetUpdate::default()
+        };
+        if event.moved {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Moved));
+        }
+        if event.resized {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized));
+        }
+        if let Some(collapsed) = event.collapsed {
+            output.actions.push(UiAction::new(
+                self.id,
+                if collapsed {
+                    UiActionKind::Collapsed
+                } else {
+                    UiActionKind::Expanded
+                },
+            ));
+        }
+        if event.closed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Closed));
+        }
+        output
+    }
+
     fn render_title_bar(&self, renderer: &mut Renderer) {
         let radii = if self.collapsed {
             self.style.corner_radii
@@ -832,6 +1087,18 @@ impl Window {
             Some(self.style.title_bar_color),
             None,
         );
+
+        if self.style.transparent_idle_chrome && self.style.border_width > 0. && !self.collapsed {
+            let y = self.title_bar_bounds.max.y - self.style.border_width * 0.5;
+            renderer.draw_polyline(
+                &[
+                    Vec2::new(self.title_bar_bounds.min.x, y),
+                    Vec2::new(self.title_bar_bounds.max.x, y),
+                ],
+                StrokeStyle::new(self.style.border_color, self.style.border_width),
+                false,
+            );
+        }
 
         if self.collapsible {
             let fill = if self.collapse_pressed {
@@ -874,60 +1141,100 @@ impl Window {
             );
         }
 
-        if self.closable {
-            let fill = if self.close_pressed {
-                self.style.button_pressed_color
-            } else if self.close_hovered {
-                self.style.button_hover_color
-            } else {
-                self.style.button_idle_color
-            };
-            let border = if self.style.border_width > f32::EPSILON {
-                Some(StrokeStyle::new(
-                    self.style.border_color,
-                    self.style.border_width.min(1.0),
-                ))
-            } else {
-                None
-            };
-            renderer.draw_rounded_rect(
-                self.close_button_bounds,
-                self.style.button_corner_radii,
-                Some(fill),
-                border,
+        if self.maximizable {
+            self.render_chrome_button(
+                renderer,
+                self.maximize_button_bounds,
+                self.maximize_hovered,
+                self.maximize_pressed,
+                &if self.maximized {
+                    RESTORE_ICON
+                } else {
+                    MAXIMIZE_ICON
+                },
             );
-            let inset = {
-                let min_side = self
-                    .close_button_bounds
-                    .width()
-                    .min(self.close_button_bounds.height());
-                (min_side * 0.35).max(self.style.button_icon_line_width * 0.5)
-            };
+        }
+        if self.closable {
+            self.render_chrome_button(
+                renderer,
+                self.close_button_bounds,
+                self.close_hovered,
+                self.close_pressed,
+                &CLOSE_ICON,
+            );
+        }
+        if self.title_text_bounds.width() > 0. {
+            renderer.push_clip(self.title_text_bounds);
+            let center_y = (self.title_bar_bounds.min.y + self.title_bar_bounds.max.y) * 0.5;
+            let title = renderer.layout_text(
+                &self.title,
+                self.style.title_font_size,
+                Vec2::new(self.title_text_bounds.min.x, 0.),
+                None,
+            );
+            draw_centered_title(renderer, &title, center_y, self.style.title_text_color);
+            if !self.subtitle.is_empty() {
+                let x = self.title_text_bounds.min.x + title.bounds.width() + 8.;
+                if x < self.title_text_bounds.max.x {
+                    let subtitle = renderer.layout_text(
+                        &self.subtitle,
+                        self.style.subtitle_font_size,
+                        Vec2::new(x, 0.),
+                        None,
+                    );
+                    draw_centered_title(
+                        renderer,
+                        &subtitle,
+                        center_y,
+                        self.style.subtitle_text_color,
+                    );
+                }
+            }
+            renderer.pop_clip();
+        }
+        if let Some(icon) = &self.title_icon {
+            renderer.push_clip(self.title_bar_bounds);
+            renderer.draw_icon(icon, self.title_icon_bounds, self.style.button_icon_color);
+            renderer.pop_clip();
+        }
+    }
+
+    fn render_chrome_button(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rect,
+        hovered: bool,
+        pressed: bool,
+        icon: &crate::IconRef,
+    ) {
+        let fill = if pressed {
+            self.style.button_pressed_color
+        } else if hovered {
+            self.style.button_hover_color
+        } else {
+            self.style.button_idle_color
+        };
+        if !self.style.transparent_idle_chrome || hovered || pressed {
+            let border = (self.style.border_width > f32::EPSILON).then(|| {
+                StrokeStyle::new(self.style.border_color, self.style.border_width.min(1.))
+            });
+            renderer.draw_rounded_rect(bounds, self.style.button_corner_radii, Some(fill), border);
+        }
+        if *icon == CLOSE_ICON && !self.style.transparent_idle_chrome {
+            // Legacy windows do not require an icon registry; keep their original X.
+            let inset = (bounds.width().min(bounds.height()) * 0.35)
+                .max(self.style.button_icon_line_width * 0.5);
+            let a = bounds.min + Vec2::splat(inset);
+            let b = bounds.max - Vec2::splat(inset);
             let stroke = StrokeStyle::new(
                 self.style.button_icon_color,
                 self.style.button_icon_line_width,
             );
-            let top_left = Vec2::new(
-                self.close_button_bounds.min.x + inset,
-                self.close_button_bounds.min.y + inset,
-            );
-            let bottom_right = Vec2::new(
-                self.close_button_bounds.max.x - inset,
-                self.close_button_bounds.max.y - inset,
-            );
-            let top_right = Vec2::new(bottom_right.x, top_left.y);
-            let bottom_left = Vec2::new(top_left.x, bottom_right.y);
-            renderer.draw_polyline(&[top_left, bottom_right], stroke, false);
-            renderer.draw_polyline(&[top_right, bottom_left], stroke, false);
+            renderer.draw_polyline(&[a, b], stroke, false);
+            renderer.draw_polyline(&[Vec2::new(b.x, a.y), Vec2::new(a.x, b.y)], stroke, false);
+        } else {
+            renderer.draw_icon(icon, icon_rect(bounds), self.style.button_icon_color);
         }
-
-        renderer.draw_text(
-            self.title_text_origin,
-            &self.title,
-            self.style.title_text_color,
-            self.style.title_font_size,
-            Some(self.title_bar_bounds.width()),
-        );
     }
 }
 
@@ -945,30 +1252,153 @@ impl Widget for Window {
         }
     }
 
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Dialog,
+            label: Some(budget.copy_text(&self.title)?),
+            expanded: Some(!self.collapsed),
+            ..Default::default()
+        })
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if !self.open || !self.title_bar {
+            return Vec::new();
+        }
+        let mut children = Vec::with_capacity(2);
+        for (id, bounds, label, enabled) in [
+            (
+                self.maximize_button_id,
+                self.maximize_button_bounds,
+                if self.maximized {
+                    "还原"
+                } else {
+                    "最大化"
+                },
+                self.maximizable,
+            ),
+            (
+                self.close_button_id,
+                self.close_button_bounds,
+                "关闭",
+                self.closable,
+            ),
+        ] {
+            if enabled {
+                children.push(crate::SemanticsNode {
+                    id,
+                    owner: self.id,
+                    bounds,
+                    enabled: true,
+                    clips_children: false,
+                    focused: false,
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Button,
+                        label: Some(label.into()),
+                        actions: vec![crate::SemanticsActionKind::Activate],
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                });
+            }
+        }
+        children
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if !self.open || !self.title_bar || *action != crate::SemanticsAction::Activate {
+            return None;
+        }
+        let mut event = WindowEvent::default();
+        if target == self.maximize_button_id && self.maximizable {
+            let before_position = self.position;
+            let before_size = self.size;
+            self.set_maximized(!self.maximized);
+            event.maximized = Some(self.maximized);
+            event.resized = self.size != before_size;
+            event.moved = self.position != before_position;
+        } else if target == self.close_button_id && self.closable {
+            self.set_open(false);
+            self.dragging = false;
+            self.resizing = false;
+            self.maximize_pressed = false;
+            self.close_pressed = false;
+            event.closed = true;
+        } else {
+            return None;
+        }
+        Some(self.update_from_window_event(event))
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if !self.open || !self.title_bar {
+            return;
+        }
+        if let Some(icon) = &self.title_icon {
+            collector.request(icon, self.title_icon_bounds);
+        }
+        if self.maximizable {
+            let icon = if self.maximized {
+                RESTORE_ICON
+            } else {
+                MAXIMIZE_ICON
+            };
+            collector.request(&icon, icon_rect(self.maximize_button_bounds));
+        }
+        if self.closable && self.style.transparent_idle_chrome {
+            collector.request(&CLOSE_ICON, icon_rect(self.close_button_bounds));
+        }
+    }
+
     fn handle_event(
         &mut self,
         ctx: &mut super::widget::EventContext<'_>,
         event: &super::widget::UiEvent,
     ) {
         use super::widget::{PointerEventKind, UiEventKind, UiEventPhase};
-        if let UiEventKind::Pointer(pointer) = &event.kind
-            && pointer.kind == PointerEventKind::Leave
-            && (self.dragging || self.resizing || self.close_pressed || self.collapse_pressed)
-        {
-            // Leave updates the hover path; it does not retire pointer capture.
-            // An outward resize leaves the old bounds before the captured Move
-            // updates them. Normalizing Leave to pointer=None would infer a
-            // release and silently end this still-held gesture.
+        // A child control owns its own event; bubbling must not arm window chrome.
+        if ctx.phase() != UiEventPhase::Target || ctx.target() != self.id {
             return;
         }
-        if ctx.phase() == UiEventPhase::Target
-            && let UiEventKind::Pointer(pointer) = &event.kind
-        {
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            if pointer.kind == PointerEventKind::Leave
+                && (self.dragging
+                    || self.resizing
+                    || self.close_pressed
+                    || self.collapse_pressed
+                    || self.maximize_pressed)
+            {
+                return;
+            }
             match pointer.kind {
                 PointerEventKind::Down => ctx.capture_pointer(),
-                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Up => ctx.release_pointer(),
+                PointerEventKind::Cancel => {
+                    self.dragging = false;
+                    self.resizing = false;
+                    self.pointer_down = false;
+                    self.collapse_pressed = false;
+                    self.close_pressed = false;
+                    self.maximize_pressed = false;
+                    self.maximize_hovered = false;
+                    self.resize_hovered = false;
+                    self.hover_edges = ResizeEdges::default();
+                    self.resize_edges = ResizeEdges::default();
+                    self.dirty = true;
+                    ctx.release_pointer();
+                    return;
+                }
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
+        } else {
+            return;
         }
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
@@ -985,43 +1415,7 @@ impl Widget for Window {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = Window::update_interaction(self, interaction);
-        let mut output = WidgetUpdate {
-            cursor_icon: self.cursor_icon(),
-            // Routed events must request the child arrangement before this frame
-            // is painted and mark_clean retires the retained dirty bit. Bounds
-            // alone update the window chrome, not its hosted runtime viewport.
-            layout_requested: event.moved
-                || event.resized
-                || event.collapsed.is_some()
-                || event.closed,
-            ..WidgetUpdate::default()
-        };
-        if event.moved {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Moved));
-        }
-        if event.resized {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Resized));
-        }
-        if let Some(collapsed) = event.collapsed {
-            output.actions.push(UiAction::new(
-                self.id,
-                if collapsed {
-                    UiActionKind::Collapsed
-                } else {
-                    UiActionKind::Expanded
-                },
-            ));
-        }
-        if event.closed {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Closed));
-        }
-        output
+        self.update_from_window_event(event)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -1051,29 +1445,13 @@ impl Widget for Window {
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
         );
 
-        if self.constrain_to_parent {
-            // A smaller host must keep the title bar and close affordance reachable,
-            // even when its viewport is smaller than this window's normal minimum.
-            self.size = Vec2::new(
-                self.size.x.min(max_size.x.max(0.)),
-                self.size.y.min(max_size.y.max(0.)),
-            );
-            let parent_min = self.parent_bounds.min;
-            let parent_max = self.parent_bounds.max;
-            let actual_height = if self.collapsed {
-                self.style.title_bar_height
-            } else {
-                self.size.y
-            };
-            let mut world = self.parent_origin + self.position;
-            let max_x = (parent_max.x - self.size.x).max(parent_min.x);
-            let max_y = (parent_max.y - actual_height).max(parent_min.y);
-            world.x = world.x.clamp(parent_min.x, max_x);
-            world.y = world.y.clamp(parent_min.y, max_y);
-            self.world_position = world;
-            self.position = self.world_position - self.parent_origin;
-        } else {
-            self.world_position = self.parent_origin + self.position;
+        self.has_parent_layout = true;
+        if self.maximized {
+            self.position = Vec2::ZERO;
+            self.size = nonnegative_size(max_size);
+        } else if self.constrain_to_parent {
+            // Host sizes smaller than min_size still keep all chrome reachable.
+            self.clamp_geometry_to_parent();
         }
 
         self.recalculate_bounds();
@@ -1211,6 +1589,15 @@ impl Widget for Window {
         Some(self.content_bounds())
     }
 
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        // Compact content padding lets children reach the resize grip. Reserve
+        // only real window chrome before descendant hit testing; content clicks
+        // must keep their normal Target and may never arm a window gesture.
+        self.open
+            && (self.hit_test_resize(position).any()
+                || (self.title_bar && rect_contains(self.title_bar_bounds, position)))
+    }
+
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = WindowStyle::from_theme(theme);
@@ -1238,9 +1625,15 @@ pub struct WindowStyle {
     pub title_bar_color: Color32,
     pub title_text_color: Color32,
     pub title_font_size: f32,
+    pub subtitle_font_size: f32,
+    pub subtitle_text_color: Color32,
     pub title_bar_height: f32,
     pub title_bar_corner_radii: CornerRadii,
     pub padding: Vec2,
+    /// None retains legacy shared title/content padding.
+    pub content_padding: Option<Vec2>,
+    /// Draw button chrome only while hovered or pressed.
+    pub transparent_idle_chrome: bool,
     pub button_size: Vec2,
     pub button_spacing: f32,
     pub button_idle_color: Color32,
@@ -1277,6 +1670,8 @@ impl WindowStyle {
             title_bar_color: palette.surface,
             title_text_color: palette.text,
             title_font_size: theme.typography.text.font_size,
+            subtitle_font_size: 12.,
+            subtitle_text_color: palette.muted,
             title_bar_height: 32.0,
             title_bar_corner_radii: CornerRadii::new(
                 theme.metrics.overlay_corner_radius,
@@ -1285,6 +1680,8 @@ impl WindowStyle {
                 0.0,
             ),
             padding: Vec2::new(12.0, 10.0),
+            content_padding: None,
+            transparent_idle_chrome: false,
             button_size: Vec2::new(24.0, 24.0),
             button_spacing: 6.0,
             button_idle_color: palette.surface,
@@ -1298,6 +1695,40 @@ impl WindowStyle {
             resize_edge_size: 6.0,
         }
     }
+}
+
+fn nonnegative_size(size: Vec2) -> Vec2 {
+    Vec2::new(size.x.max(0.), size.y.max(0.))
+}
+
+fn icon_rect(bounds: Rect) -> Rect {
+    let size = Vec2::splat(16.0_f32.min(bounds.width()).min(bounds.height()).max(0.));
+    let min = (bounds.min + bounds.max - size) * 0.5;
+    Rect::from_min_max(min, min + size)
+}
+
+fn draw_centered_title(
+    renderer: &mut Renderer,
+    layout: &crate::font::TextLayout,
+    center_y: f32,
+    color: Color32,
+) {
+    let ink = layout
+        .glyphs
+        .iter()
+        .fold(None::<(f32, f32)>, |bounds, glyph| {
+            Some(match bounds {
+                Some((top, bottom)) => (top.min(glyph.rect.min.y), bottom.max(glyph.rect.max.y)),
+                None => (glyph.rect.min.y, glyph.rect.max.y),
+            })
+        });
+    let text_center = ink.map_or(
+        (layout.bounds.min.y + layout.bounds.max.y) * 0.5,
+        |(top, bottom)| (top + bottom) * 0.5,
+    );
+    let translated =
+        crate::font::translate_text_layout(layout, Vec2::new(0., center_y - text_center));
+    let _ = renderer.draw_text_layout(&translated, color);
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {

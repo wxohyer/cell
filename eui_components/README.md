@@ -102,6 +102,9 @@
 动画阶段复用 Portal mesh 平移，并通过 viewport bottom inset 保留 22 px 状态栏。它不显示
 遮罩，指针只在抽屉矩形内被阻断。命令栏使用 `CommandInput`，应用通过
 `set_command_suggestions` 更新候选，并可通过 `accept_command_completion` 接受当前补全。
+Tab 补全由有焦点的 CommandInput 在候选展开时处理，并保留输入焦点；无可接受候选时
+Tab 正常前移，Shift+Tab 正常后移。应用不应注册永久消费 Tab 的全局补全快捷键，
+否则控制台关闭时也会阻断其他控件的键盘导航。
 应用负责把
 `cell_console::ConsoleLine` 转换成 `LogEntry`，并在打开时把焦点交给命令输入框。
 

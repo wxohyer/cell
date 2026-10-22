@@ -5362,6 +5362,7 @@ dependencies = [
  "math",
  "serde_json",
  "wasm-bindgen",
+ "winit",
 ]
 
 [[package]]

@@ -865,6 +865,7 @@ impl Builder<'_> {
     ) -> Result<Checkbox, DeclarativeError> {
         let mut control = Checkbox::new(element_text(element));
         control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_indeterminate(bool_property(element, style, "indeterminate")?.unwrap_or(false));
         control.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
         if has_any_property(
             element,
@@ -875,16 +876,23 @@ impl Builder<'_> {
                 "padding",
                 "spacing",
                 "font-size",
-                "secondary-font-size",
-                "icon-size",
-                "icon-gap",
-                "trailing-gap",
                 "color",
-                "secondary-color",
-                "badge-background",
-                "badge-color",
-                "badge-font-size",
-                "badge-padding",
+                "box-size",
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "checked-background",
+                "checked-hover-background",
+                "check-color",
+                "indeterminate-color",
+                "disabled-background",
+                "disabled-border-color",
+                "disabled-color",
+                "focus-ring-color",
+                "focus-ring-width",
+                "focus-ring-offset",
+                "check-stroke-width",
             ],
         ) {
             styles::apply_checkbox_style(element, style, control.style_mut())?;

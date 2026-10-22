@@ -824,7 +824,7 @@ impl WidgetFactoryRegistry {
             Some(Checked),
             Some(checkbox_binding()),
             build_checkbox,
-            &["text", "checked", "disabled", "bind"],
+            &["text", "checked", "indeterminate", "disabled", "bind"],
             &[ValueChanged],
             NoChildren
         );

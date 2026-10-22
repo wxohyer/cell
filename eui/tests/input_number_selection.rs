@@ -686,8 +686,81 @@ fn arrow_decimal_steps_confirm_each_discrete_step_without_enter_reconfirmation()
 }
 
 #[test]
-fn spinner_capture_keeps_vertical_resize_cursor_outside_and_resets_after_release_or_escape() {
-    for cancel in [false, true] {
+fn spinner_cursor_waits_for_vertical_step_then_stays_active_until_release_or_escape() {
+    for (sensitivity, direction, cancel) in [
+        (8.0, -1.0, false),
+        (8.0, 1.0, true),
+        (12.0, -1.0, true),
+        (12.0, 1.0, false),
+    ] {
+        let (mut runtime, id, _) = setup(12.0);
+        mutate(&mut runtime, id, |w| {
+            w.style_mut().drag_sensitivity = sensitivity
+        });
+        let bounds = runtime.scene().with_widget(id, |w| w.bounds()).unwrap();
+        let origin = Vec2::new(bounds.max.x - 10.0, bounds.min.y + 8.0);
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        let down = flush(&mut runtime, &mut collector);
+        assert_eq!(down.cursor_icon, Some(CursorIcon::Default));
+        assert_eq!(lifecycle_count(&down, id, UiActionKind::EditStarted), 1);
+        for offset in [
+            Vec2::new(0.0, direction * (sensitivity - 1.0)),
+            Vec2::new(100.0, 0.0),
+        ] {
+            collector.pointer_moved(origin + offset);
+            let pending = flush(&mut runtime, &mut collector);
+            assert_eq!(pending.cursor_icon, Some(CursorIcon::Default));
+            assert!(changed(&pending, id).is_empty());
+        }
+        collector.pointer_moved(origin + Vec2::new(100.0, direction * sensitivity));
+        let dragged = flush(&mut runtime, &mut collector);
+        assert_eq!(dragged.cursor_icon, Some(CursorIcon::NsResize));
+        assert_eq!(
+            inspect(&runtime, id, InputNumber::value),
+            12.0 - f64::from(direction)
+        );
+        collector.pointer_moved(origin);
+        assert_eq!(
+            flush(&mut runtime, &mut collector).cursor_icon,
+            Some(CursorIcon::NsResize)
+        );
+        assert_eq!(inspect(&runtime, id, InputNumber::value), 12.0);
+        if cancel {
+            collector.key_input(UiInputKey::Escape, true, false);
+        } else {
+            collector.primary_released();
+        }
+        let finished = flush(&mut runtime, &mut collector);
+        assert_eq!(finished.cursor_icon, Some(CursorIcon::Default));
+        assert_eq!(
+            inspect(&runtime, id, InputNumber::value),
+            12.0,
+            "drag release must not add a click step"
+        );
+        assert_eq!(
+            lifecycle_count(
+                &finished,
+                id,
+                if cancel {
+                    UiActionKind::EditCancelled
+                } else {
+                    UiActionKind::EditConfirmed
+                }
+            ),
+            1
+        );
+        if cancel {
+            collector.primary_released();
+            assert!(changed(&flush(&mut runtime, &mut collector), id).is_empty());
+        }
+    }
+}
+
+#[test]
+fn spinner_subthreshold_jitter_releases_as_one_click_with_default_cursor() {
+    for direction in [-1.0, 1.0] {
         let (mut runtime, id, _) = setup(12.0);
         let bounds = runtime.scene().with_widget(id, |w| w.bounds()).unwrap();
         let origin = Vec2::new(bounds.max.x - 10.0, bounds.min.y + 8.0);
@@ -696,34 +769,23 @@ fn spinner_capture_keeps_vertical_resize_cursor_outside_and_resets_after_release
         collector.primary_pressed();
         assert_eq!(
             flush(&mut runtime, &mut collector).cursor_icon,
-            Some(CursorIcon::NsResize)
+            Some(CursorIcon::Default)
         );
-        collector.pointer_moved(origin + Vec2::new(100.0, -24.0));
-        assert_eq!(
-            flush(&mut runtime, &mut collector).cursor_icon,
-            Some(CursorIcon::NsResize)
-        );
-        if cancel {
-            collector.key_input(UiInputKey::Escape, true, false);
-        } else {
-            collector.primary_released();
-        }
+        collector.pointer_moved(origin + Vec2::new(0.0, direction * 3.0));
         assert_eq!(
             flush(&mut runtime, &mut collector).cursor_icon,
             Some(CursorIcon::Default)
         );
-        if cancel {
-            collector.primary_released();
-            flush(&mut runtime, &mut collector);
-        }
-        collector.pointer_moved(bounds.min + Vec2::new(12.0, 12.0));
-        collector.primary_pressed();
-        collector.pointer_moved(bounds.min + Vec2::new(35.0, 12.0));
+        collector.pointer_moved(origin);
         collector.primary_released();
-        assert_ne!(
-            flush(&mut runtime, &mut collector).cursor_icon,
-            Some(CursorIcon::NsResize)
+        let released = flush(&mut runtime, &mut collector);
+        assert_eq!(released.cursor_icon, Some(CursorIcon::Default));
+        assert_eq!(inspect(&runtime, id, InputNumber::value), 13.0);
+        assert_eq!(
+            lifecycle_count(&released, id, UiActionKind::EditConfirmed),
+            1
         );
+        assert!(flush(&mut runtime, &mut collector).actions.is_empty());
     }
 }
 

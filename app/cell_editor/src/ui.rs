@@ -121,6 +121,8 @@ mod material_overlay;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/material_overlay_tests.rs"]
 mod material_overlay_tests;
+#[path = "ui/plot_author.rs"]
+mod plot_author;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
 mod recent_projects;
@@ -320,6 +322,7 @@ pub struct CellEditor {
     #[cfg(feature = "memory-first-authoring")]
     recovery_reconciliation: recovery_integration::RecoveryReconciliation,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
+    plot_author: plot_author::PlotAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
@@ -688,6 +691,7 @@ impl CellEditor {
             #[cfg(feature = "memory-first-authoring")]
             recovery_reconciliation: Default::default(),
             ui_resource_author: Default::default(),
+            plot_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
             structure_editor: None,
@@ -1462,6 +1466,38 @@ impl CellEditor {
                     self.project_controller.ui_select_node(node);
                     self.project_controller.ui_set_property(&property, value)
                 }
+                UiAuthorAction::SetPlotCurve {
+                    revision,
+                    catalog_token,
+                    curve,
+                } if valid(curve.target, revision) => {
+                    if let Some(token) = catalog_token {
+                        match self.plot_author.valid_context(token) {
+                            Some(context) => self
+                                .project_controller
+                                .ui_set_plot_curve_from_context(context, curve),
+                            None => crate::scene_ui::status("函数目录来源已变化，请重新读取"),
+                        }
+                    } else {
+                        self.project_controller.ui_set_plot_curve(curve)
+                    }
+                }
+                UiAuthorAction::RemovePlotCurve {
+                    node,
+                    revision,
+                    series,
+                } if valid(node, revision) => {
+                    self.project_controller.ui_remove_plot_curve(node, series)
+                }
+                UiAuthorAction::ReloadPlotCatalog { node, revision } if valid(node, revision) => {
+                    match self.plot_author.reload() {
+                        Ok(()) => {
+                            self.author_views.clear_plot_function_catalog();
+                            crate::scene_ui::status("正在重新读取函数目录…")
+                        }
+                        Err(error) => crate::scene_ui::status(&error),
+                    }
+                }
                 UiAuthorAction::SetSlot {
                     node,
                     revision,
@@ -1532,6 +1568,56 @@ impl CellEditor {
             }
         }
         None
+    }
+
+    /// Current active tool attachment; retained Widget lookup also finds hidden docks.
+    pub(super) fn tool_view_visible(&self, key: &str) -> bool {
+        let Some((region, host_id, container)) = self.tool_view_owner(key) else {
+            return false;
+        };
+        let scene = self.declarative.runtime().scene();
+        let region_visible = scene
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::Workbench>()
+                    .unwrap();
+                if workbench.has_exclusive_body() {
+                    return workbench.exclusive_auxiliary_region() == Some(region);
+                }
+                if workbench.editor_maximized() {
+                    return false;
+                }
+                let state = workbench.layout_state();
+                if state.panel_maximized {
+                    return region == WorkbenchRegion::Panel;
+                }
+                match region {
+                    WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                    WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                    WorkbenchRegion::Panel => state.panel_visible,
+                    _ => false,
+                }
+            })
+            .unwrap_or(false);
+        region_visible
+            && scene
+                .with_widget(host_id, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.active_key() == Some(container.as_str())
+                        && (host.view_count(&container) == Some(1)
+                            || host.view_expanded(&container, key) == Some(true))
+                })
+                .unwrap_or(false)
+    }
+
+    pub(super) fn sync_run_output(&mut self) -> bool {
+        let visible = self.tool_view_visible("run-output");
+        self.run_output
+            .sync_for_visibility(&mut self.declarative, visible)
     }
 
     fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
@@ -3547,6 +3633,9 @@ impl EuiApplication for CellEditor {
         self.run_output.set_waker(wake.clone());
         self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
+        self.plot_author
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         let runtime_wake = self
             .application_run_ui
             .bind_runtime_progress_waker(wake.clone());
@@ -3636,9 +3725,10 @@ impl EuiApplication for CellEditor {
             || breakpoints_changed
             || breakpoint_canvas_changed
             || trace_changed
-            || (self.application_run_ui.diagnostic_output_run.is_some()
-                && self.run_output.library_progress_frame_due())
-            || self.run_output.library_ui_access_frame_due()
+            || (self.tool_view_visible("run-output")
+                && ((self.application_run_ui.diagnostic_output_run.is_some()
+                    && self.run_output.library_progress_frame_due())
+                    || self.run_output.library_ui_access_frame_due()))
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
@@ -3803,8 +3893,11 @@ impl EuiApplication for CellEditor {
             || self.debugger_ui.needs_frame()
             || self.behavior_reuse.needs_frame()
             || self.recovery_prompt_needs_frame()
-            || self.run_output.needs_frame()
+            || self
+                .run_output
+                .needs_frame_for_visibility(self.tool_view_visible("run-output"))
             || self.ui_resource_author.needs_frame()
+            || self.plot_author.needs_frame()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
@@ -3940,8 +4033,9 @@ impl EuiApplication for CellEditor {
         self.poll_function_libraries();
         self.poll_behavior_reuse();
         self.poll_blueprint_declarations();
-        self.run_output.sync(&mut self.declarative);
+        self.sync_run_output();
         self.poll_ui_resource_author();
+        self.poll_plot_author();
         // Retire completed author forms before freezing the gate for this input frame.
         self.application_run_ui.gate = self.current_live_gate();
         let focused = input
@@ -4509,7 +4603,7 @@ impl EuiApplication for CellEditor {
                         workbench.chrome_mut().status_left = status
                     });
                 }
-                self.run_output.sync(&mut self.declarative);
+                self.sync_run_output();
                 changed = true;
                 continue;
             }
@@ -5079,6 +5173,9 @@ impl EuiApplication for CellEditor {
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
         changed |= self.sync_editor_titlebar();
+        // Actions can reveal a dock or restore it after Stop. Publish its newest
+        // accepted presentation before this frame is rendered, without another input.
+        changed |= self.sync_run_output();
         let mut mesh_changed = changed || frame.mesh_changed;
         let mut mesh = if changed {
             self.declarative.apply_bindings();
@@ -5169,6 +5266,7 @@ impl CellEditor {
                     self.project_controller.import_resource_package(selected)
                 }
                 Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Saved(true)) => {
                     crate::scene_ui::status(if cfg!(target_arch = "wasm32") {
                         "已请求浏览器下载资源包"
@@ -5176,6 +5274,7 @@ impl CellEditor {
                         "资源包已保存到项目外"
                     })
                 }
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
                 #[cfg(not(target_arch = "wasm32"))]
                 Ok(PackageFileResult::ResourceSelected(selected)) => self
@@ -5185,6 +5284,7 @@ impl CellEditor {
                 Ok(PackageFileResult::RuntimeSelected(selected)) => self
                     .project_controller
                     .select_runtime_export_output(selected),
+                #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
                     if cfg!(target_arch = "wasm32") {
                         "已请求浏览器下载 .cellapp 已发布项目"
@@ -5348,3 +5448,7 @@ mod debug_execution_p6_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/run_output_visibility_tests.rs"]
+mod run_output_visibility_tests;

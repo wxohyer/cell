@@ -88,6 +88,16 @@ Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨�
 深度快照的复制、resize 重叠和提交保活由 Scene view 负责，Effect 资源仍由 prepared 租约保活。
 没有新增独立 queue submit。Bloom、体积与透明物体的全局交织排序尚不支持。
 
+## 体积无贡献计算回归
+
+体积积分保留作者步数、原阈值、噪声/光学参数和采样位置，仅在原调用者不再消费结果时
+跳过重复计算。零 intensity 仍保留吸收，远场 soot 与 flow-only 点火的 detail 依赖仍计算。
+原始 WGSL 与真实 HDR 像素回归入口见
+[零贡献参考夹具](../tests/fixtures/volume-zero-work-v1/README.md)。原生 GPU 矩阵不是全部
+作者输入、视角或平台的普遍位等价；实际课件全尺寸存在极少量量化边界差异，定量范围、
+完整冲程对照与当前实机门状态见
+[内燃机性能记录](../../docs/development/engine-runtime-performance-2026-10-21.md)。
+
 ## 预算和释放
 
 默认同次准备最多 8 实例、16,384 粒子、32 表面，每实例另限 4,096 粒子、4 表面。

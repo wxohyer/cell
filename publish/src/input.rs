@@ -7,7 +7,7 @@ use cell_project::{
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId, ProjectId};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 
@@ -126,6 +126,278 @@ fn saved_metadata(
         saved_revision: record.current_revision,
     })
 }
+async fn check_current_revision(
+    session: &dyn ProjectSessionPort,
+    project: ProjectId,
+    expected: ProjectRevision,
+    context: &OperationContext,
+    message: &'static str,
+) -> Result<(), ProjectSessionPortError> {
+    if session.manifest().project_id != project {
+        return Err(error(
+            ProjectSessionErrorCode::InvalidTarget,
+            "运行会话项目身份已变化",
+        ));
+    }
+    let current = read_with_backoff(context, || {
+        std::future::ready(session.current_project_revision())
+    })
+    .await?;
+    if current != expected {
+        return Err(error(ProjectSessionErrorCode::RevisionConflict, message));
+    }
+    Ok(())
+}
+
+// Sender-side batch sizing only, not new Run closure or Provider policy limits.
+const FRONTIER_BATCH_ITEMS: usize = 128;
+const FRONTIER_BATCH_ENCODED_BYTES: usize = 1024 * 1024;
+const FRONTIER_BATCH_POLICY_WORK: usize = 16_384;
+
+fn encoded_size_within(value: &impl serde::Serialize, limit: usize) -> Option<usize> {
+    struct Counter {
+        bytes: usize,
+        limit: usize,
+    }
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.bytes = self
+                .bytes
+                .checked_add(bytes.len())
+                .filter(|size| *size <= self.limit)
+                .ok_or_else(|| std::io::Error::other("sender batch size"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter { bytes: 0, limit };
+    serde_json::to_writer(&mut counter, value).ok()?;
+    Some(counter.bytes)
+}
+
+async fn read_metadata_singles(
+    session: &dyn ProjectSessionPort,
+    project: ProjectId,
+    expected: ProjectRevision,
+    requested: &[AssetId],
+    context: &OperationContext,
+) -> Result<Vec<cell_project::AuthorizedAssetEntry>, ProjectSessionPortError> {
+    let mut response = Vec::with_capacity(requested.len());
+    for asset in requested {
+        response.push(
+            read_with_backoff(context, || {
+                session.read_asset_metadata(project, *asset, expected)
+            })
+            .await?,
+        );
+    }
+    Ok(response)
+}
+
+/// Group only actual frontier IDs. JSON sizes are counted without retaining any
+/// serialized Vec. Large policies/individual records use original single reads
+/// before any batch is dispatched; a batch BudgetExceeded always remains terminal.
+async fn read_frontier_metadata(
+    session: &dyn ProjectSessionPort,
+    project: ProjectId,
+    expected: ProjectRevision,
+    catalog: &db::ResourceCatalog,
+    requested: Vec<AssetId>,
+    context: &OperationContext,
+) -> Result<BTreeSet<AssetId>, ProjectSessionPortError> {
+    if requested.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let policy_rules = catalog.policies.rules().count().max(1);
+    let policy_group = FRONTIER_BATCH_POLICY_WORK / policy_rules;
+    let policy_fits = policy_group != 0
+        && encoded_size_within(&catalog.policies, FRONTIER_BATCH_ENCODED_BYTES).is_some();
+    let group_limit = if policy_fits {
+        policy_group.min(FRONTIER_BATCH_ITEMS)
+    } else {
+        FRONTIER_BATCH_ITEMS
+    };
+    let mut result = BTreeSet::new();
+    let mut group = Vec::with_capacity(group_limit);
+    let mut group_bytes = 0usize;
+    for asset in requested {
+        context
+            .check(0)
+            .map_err(|cause| error(ProjectSessionErrorCode::Cancelled, cause.to_string()))?;
+        // Do not return existence information from the trusted Catalog before the
+        // Provider authorizes the requested ID. Unknown IDs take its single path.
+        let estimated = catalog.assets.get(&asset).and_then(|record| {
+            let kind_len = match &record.kind {
+                AssetKind::Custom(kind) => kind.len(),
+                _ => 32,
+            };
+            let raw = record
+                .display_name
+                .len()
+                .checked_add(record.path.as_str().len())?
+                .checked_add(kind_len)?;
+            if raw > FRONTIER_BATCH_ENCODED_BYTES {
+                return None;
+            }
+            let entry = cell_project::AuthorizedAssetEntry {
+                asset,
+                kind: record.kind.clone(),
+                display_name: record.display_name.clone(),
+                relative_path: record.path.clone(),
+                saved_revision: record.current_revision,
+            };
+            encoded_size_within(&entry, FRONTIER_BATCH_ENCODED_BYTES)
+        });
+        let flush = estimated.is_none()
+            || group.len() == group_limit
+            || estimated.is_some_and(|bytes| {
+                group_bytes.saturating_add(bytes) > FRONTIER_BATCH_ENCODED_BYTES
+            });
+        if flush && !group.is_empty() {
+            let verified = read_metadata_group(
+                session,
+                project,
+                expected,
+                catalog,
+                std::mem::take(&mut group),
+                policy_fits,
+                context,
+            )
+            .await?;
+            result.extend(verified);
+            group_bytes = 0;
+        }
+        if let Some(bytes) = estimated {
+            group.push(asset);
+            group_bytes += bytes;
+        } else {
+            result.extend(
+                read_metadata_group(
+                    session,
+                    project,
+                    expected,
+                    catalog,
+                    vec![asset],
+                    false,
+                    context,
+                )
+                .await?,
+            );
+        }
+    }
+    if !group.is_empty() {
+        result.extend(
+            read_metadata_group(
+                session,
+                project,
+                expected,
+                catalog,
+                group,
+                policy_fits,
+                context,
+            )
+            .await?,
+        );
+    }
+    Ok(result)
+}
+
+/// Verify one sender-sized group through the original Provider. Each exact reply
+/// is compared then discarded; retained IDs never authorize subsequent body reads.
+async fn read_metadata_group(
+    session: &dyn ProjectSessionPort,
+    project: ProjectId,
+    expected: ProjectRevision,
+    catalog: &db::ResourceCatalog,
+    requested: Vec<AssetId>,
+    use_batch: bool,
+    context: &OperationContext,
+) -> Result<BTreeSet<AssetId>, ProjectSessionPortError> {
+    if requested.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    check_current_revision(
+        session,
+        project,
+        expected,
+        context,
+        "运行元数据读取前项目版本已变化",
+    )
+    .await?;
+    let response = if use_batch {
+        match read_with_backoff(context, || {
+            session.read_asset_metadata_batch(project, requested.clone(), expected)
+        })
+        .await
+        {
+            Ok(response) => response,
+            Err(cause) if cause.code() == ProjectSessionErrorCode::Unsupported => {
+                read_metadata_singles(session, project, expected, &requested, context).await?
+            }
+            Err(cause) => return Err(cause),
+        }
+    } else {
+        // Chosen before dispatch from conservative sender-side sizing. This is
+        // not a retry/fallback after a Provider has rejected an aggregate budget.
+        read_metadata_singles(session, project, expected, &requested, context).await?
+    };
+    check_current_revision(
+        session,
+        project,
+        expected,
+        context,
+        "运行元数据读取期间项目版本已变化",
+    )
+    .await?;
+    let wanted: BTreeSet<_> = requested.iter().copied().collect();
+    if wanted.len() != requested.len() || response.len() != requested.len() {
+        return Err(error(
+            ProjectSessionErrorCode::InvalidTarget,
+            "运行元数据组身份数量不匹配",
+        ));
+    }
+    let mut result = BTreeSet::new();
+    for entry in response {
+        if !wanted.contains(&entry.asset) {
+            return Err(error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "运行元数据组返回了未请求的资产",
+            ));
+        }
+        let original = catalog.assets.get(&entry.asset).ok_or_else(|| {
+            error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "运行元数据组资产不属于冻结目录",
+            )
+        })?;
+        if entry.kind != original.kind
+            || entry.display_name != original.display_name
+            || entry.relative_path != original.path
+            || entry.saved_revision != original.current_revision
+        {
+            return Err(error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "运行元数据组与原目录身份或内容不一致",
+            ));
+        }
+        if !result.insert(entry.asset) {
+            return Err(error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "运行元数据组包含重复资产",
+            ));
+        }
+    }
+    if result.len() != wanted.len() {
+        return Err(error(
+            ProjectSessionErrorCode::InvalidTarget,
+            "运行元数据组缺少请求的资产",
+        ));
+    }
+    Ok(result)
+}
+
 pub async fn resolve_main(
     session: &dyn ProjectSessionPort,
     expected: ProjectRevision,
@@ -224,45 +496,84 @@ pub async fn resolve_asset(
     } else {
         read_with_backoff(&context, || std::future::ready(session.current_catalog())).await?
     };
-    let current = read_with_backoff(&context, || {
-        std::future::ready(session.current_explorer_snapshot())
-    })
+    check_current_revision(
+        session,
+        project,
+        expected,
+        &context,
+        "运行读取开始时项目版本已变化",
+    )
     .await?;
-    if current.project_id != project
-        || current.generation != expected.value()
-        || catalog.project_id != project
-    {
+    if catalog.project_id != project {
         return Err(error(
             ProjectSessionErrorCode::RevisionConflict,
-            "运行读取开始时项目版本已变化",
+            "运行目录项目身份不匹配",
         ));
     }
-    let root_meta = if policy == RunReadPolicy::SavedPublished {
-        saved_metadata(&catalog, root)?
-    } else {
-        read_with_backoff(&context, || {
-            session.read_asset_metadata(project, root, expected)
-        })
-        .await?
-    };
     let root_key = FrozenAssetKey {
         asset: root,
         pinned: if policy == RunReadPolicy::SavedPublished {
-            Some(root_meta.saved_revision.ok_or_else(|| {
-                error(ProjectSessionErrorCode::InvalidRequest, "发布入口尚未保存")
-            })?)
+            Some(
+                saved_metadata(&catalog, root)?
+                    .saved_revision
+                    .ok_or_else(|| {
+                        error(ProjectSessionErrorCode::InvalidRequest, "发布入口尚未保存")
+                    })?,
+            )
         } else {
             None
         },
     };
     let mut pending = VecDeque::from([(root_key, None, 0usize)]);
-    let mut assets = BTreeMap::new();
+    let mut assets: BTreeMap<FrozenAssetKey, FrozenRunAsset> = BTreeMap::new();
     let mut floating = BTreeMap::from([(root, root_key)]);
     let mut total = 0u64;
     let mut edges = 0usize;
     let mut blob_count = 0usize;
     let mut blob_metadata_bytes = 0u64;
+    let mut frontier_remaining = 0usize;
+    let mut frontier_metadata = BTreeSet::new();
     while let Some((key, required_kind, depth)) = pending.pop_front() {
+        if frontier_remaining == 0 {
+            context
+                .check(total)
+                .map_err(|e| error(ProjectSessionErrorCode::Cancelled, e.to_string()))?;
+            frontier_remaining = pending.len() + 1;
+            let mut new_keys = BTreeSet::new();
+            let mut requested = BTreeSet::new();
+            for (queued_key, queued_depth) in std::iter::once((&key, depth))
+                .chain(pending.iter().map(|(key, _, depth)| (key, *depth)))
+            {
+                if assets.contains_key(queued_key) || !new_keys.insert(*queued_key) {
+                    continue;
+                }
+                if queued_depth > limits.depth
+                    || assets.len().saturating_add(new_keys.len()) > limits.assets
+                {
+                    return Err(error(
+                        ProjectSessionErrorCode::BudgetExceeded,
+                        "运行依赖闭包超出预算",
+                    ));
+                }
+                requested.insert(queued_key.asset);
+            }
+            frontier_metadata = if policy == RunReadPolicy::ConfirmedAuthor {
+                read_frontier_metadata(
+                    session,
+                    project,
+                    expected,
+                    &catalog,
+                    requested.into_iter().collect(),
+                    &context,
+                )
+                .await?
+            } else {
+                BTreeSet::new()
+            };
+        }
+        // References discovered below remain behind this original BFS frontier.
+        // Each exact key still follows the existing validation and budget path.
+        frontier_remaining -= 1;
         context
             .check(total)
             .map_err(|e| error(ProjectSessionErrorCode::Cancelled, e.to_string()))?;
@@ -288,10 +599,15 @@ pub async fn resolve_asset(
         let metadata = if policy == RunReadPolicy::SavedPublished {
             saved_metadata(&catalog, key.asset)?
         } else {
-            read_with_backoff(&context, || {
-                session.read_asset_metadata(project, key.asset, expected)
-            })
-            .await?
+            if !frontier_metadata.contains(&key.asset) {
+                return Err(error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "当前运行元数据组缺少资产",
+                ));
+            }
+            // The exact fields were compared to this captured record by the
+            // group reader. Retain IDs only, not a second frontier of strings.
+            saved_metadata(&catalog, key.asset)?
         };
         if required_kind
             .as_ref()
@@ -489,16 +805,14 @@ pub async fn resolve_asset(
             },
         );
     }
-    let current = read_with_backoff(&context, || {
-        std::future::ready(session.current_explorer_snapshot())
-    })
+    check_current_revision(
+        session,
+        project,
+        expected,
+        &context,
+        "运行读取期间项目已变化，候选已丢弃",
+    )
     .await?;
-    if current.project_id != project || current.generation != expected.value() {
-        return Err(error(
-            ProjectSessionErrorCode::RevisionConflict,
-            "运行读取期间项目已变化，候选已丢弃",
-        ));
-    }
     if read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?
         != author_cursor
     {

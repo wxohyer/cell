@@ -102,6 +102,12 @@ impl LibraryTaskProgressView {
                     .projected_at
                     .is_none_or(|last| now.duration_since(last) >= PROJECTION_INTERVAL))
     }
+    /// The first visible frame catches up to the latest accepted snapshot. Only the
+    /// disposable display throttle is reset; Run/grant filtering remains in `set`.
+    pub(super) fn project_on_reveal(&mut self, now: Instant) -> bool {
+        self.projected_at = None;
+        self.project(now)
+    }
     pub(super) fn project(&mut self, now: Instant) -> bool {
         if !self.pending
             || self
@@ -348,5 +354,24 @@ mod tests {
         view.take_controls_changed();
         view.stop();
         assert!(view.frame_due(now + Duration::from_millis(1)));
+    }
+    #[test]
+    fn reveal_projects_latest_accepted_progress_immediately_then_restores_numeric_throttle() {
+        let run = cell_id::SystemIdGenerator.generate();
+        let now = Instant::now();
+        let mut view = LibraryTaskProgressView::default();
+        view.begin(run);
+        view.set(Some(snapshot(run, 1)));
+        assert!(view.project(now));
+        view.take_controls_changed();
+        view.set(Some(snapshot(run, 2)));
+        assert!(!view.project(now + Duration::from_millis(1)));
+        assert!(view.project_on_reveal(now + Duration::from_millis(1)));
+        assert_eq!(view.shown().unwrap().generation, 2);
+        view.take_controls_changed();
+        view.set(Some(snapshot(run, 3)));
+        assert!(!view.project(now + Duration::from_millis(2)));
+        assert!(view.project(now + Duration::from_millis(101)));
+        assert_eq!(view.shown().unwrap().generation, 3);
     }
 }

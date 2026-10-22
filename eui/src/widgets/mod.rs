@@ -27,6 +27,7 @@ pub mod inspector;
 mod inspector_composite;
 pub mod label;
 pub mod list;
+pub mod math_formula;
 pub mod menu;
 pub mod message;
 pub mod modal;
@@ -100,6 +101,10 @@ pub use inspector::{
 };
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use math_formula::{
+    MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
+    MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
+};
 pub use menu::{
     Menu, MenuEntry, MenuError, MenuEvent, MenuMode, MenuStyle, NavigationMenuGroup,
     NavigationMenuItem, NavigationSubMenu,
@@ -125,7 +130,10 @@ pub use segmented::{
     SegmentedStyle,
 };
 pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
-pub use slider::{Slider, SliderResponse, SliderStyle};
+pub use slider::{
+    Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
+    SliderTooltipVisibility,
+};
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};

@@ -333,7 +333,9 @@ impl EffectDocument {
                 }
                 _ => return false,
             }
-        } else if action.kind == UiActionKind::ValueChanged {
+        } else if action.kind == UiActionKind::ValueChanged
+            || action.source == self.timeline && action.kind == UiActionKind::EditCancelled
+        {
             if action.source == self.timeline {
                 let UiActionValue::Number(value) = action.value else {
                     return false;

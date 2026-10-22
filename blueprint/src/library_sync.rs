@@ -159,7 +159,7 @@ impl LibrarySyncMeter {
     fn step(&self) -> Result<(), LibraryCallError> {
         sync_gate!(self, "step.1")?;
         self.slice_used
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(1).filter(|used| *used <= self.slice_limit)
             })
             .map_err(|_| {
@@ -245,7 +245,7 @@ impl LibrarySyncMeter {
         }
         self.step()?;
         self.used
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(1).filter(|used| *used <= 1_000_000)
             })
             .map_err(|_| {

@@ -80,6 +80,8 @@
           <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
           <Button class="nav-button" text="图标资源" on-click="nav-icons"/>
           <Button class="nav-button" text="二维图形" on-click="nav-vectors"/>
+          <Button class="nav-button" text="数学公式" on-click="nav-formulas"/>
+          <Button class="nav-button" text="函数绘图" on-click="nav-plots"/>
           <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">
@@ -133,7 +135,8 @@
       </Frame>
     </Right>
     <Center>
-      <Panel id="showcase-content-host" class="content-host">
+      <AnchorPanel id="showcase-content-host" padding="0">
+        <SizeBox padding="0" slot-width="100%" slot-height="100%">
         <TabView id="page-tabs" class="page-tabs" selected="0" tab-bar="hidden">
           <Tab title="Overview"><Panel class="page-scroll"><VBox class="page">
             <Frame class="hero"><VBox class="hero-content">
@@ -231,6 +234,43 @@
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DATA ENTRY · 11 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">InputNumber · 文本选择与纵向步进</Label>
+              <Label class="value">点击数字定位光标，拖选或全选后重输；悬停右侧按钮，单击或按住上下拖动调数。</Label>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">整数 · step 1</Label><InputNumber id="number-demo-integer" class="number-input" value="42" step="1" format="#" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">负小数 · step 0.1</Label><InputNumber id="number-demo-negative" class="number-input" value="-12.75" step="0.1" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">保留起点 · 0.15 + 0.1</Label><InputNumber id="number-demo-offset" class="number-input" value="0.15" step="0.1" format="roundtrip" spinner-width="22"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">边界 [-1, 1] · step 0.25</Label><InputNumber id="number-demo-bounded" class="number-input" value="0.5" min="-1" max="1" step="0.25" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">前缀与单位不参与编辑</Label><InputNumber id="number-demo-affixes" class="number-input" value="12.345" step="0.1" prefix="X" suffix=" m" format="roundtrip" spinner-width="22"/></VBox>
+                <VBox spacing="6"><Label class="value">只读 · 可选择与复制</Label><InputNumber id="number-demo-readonly" class="number-input" value="-9.5" read-only="true" format="roundtrip" spinner-width="22"/></VBox>
+              </HBox>
+              <HBox class="demo-row"><VBox spacing="6"><Label class="value">隐藏按钮 · 仅编辑文本</Label><InputNumber id="number-demo-text-only" class="number-input" value="123.45" step="0.1" format="roundtrip" spinner-width="0"/></VBox><Label class="value">按钮每纵向拖动 8 px 调整一个完整步长；Escape 撤销，Enter 或移出焦点确认文本。</Label></HBox>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Slider · 数值与区间</Label>
+              <Label class="value">拖动圆柄选择，悬停或聚焦查看数值；双圆柄选择区间，Escape 撤销当前拖动。</Label>
+              <Label class="value">与 InputNumber 双向绑定</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-bound" width="300" height="40" min="0" max="100" value="35" step="1" bind="demo.slider-value"/><InputNumber id="slider-demo-input" class="number-input" min="0" max="100" step="1" value="35" bind="demo.slider-value"/></HBox>
+              <Label class="value">连续值与步长 5</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-continuous" width="300" height="40" min="0" max="100" value="34.5"/><Slider id="slider-demo-step" width="300" height="40" min="0" max="100" value="35" step="5"/></HBox>
+              <Label class="value">双端区间 · typed Range 双向绑定</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-range" width="300" height="40" min="0" max="100" range="true" value="20,80" step="1" bind="demo.slider-range"/><Label class="value" bind="demo.slider-range"/></HBox>
+              <Label class="value">整段拖动 · 保持跨度</Label>
+              <Slider id="slider-demo-track" width="420" height="40" min="0" max="100" range="true" range-start="30" range-end="60" step="1" draggable-track="true"/>
+              <Label class="value">刻度与圆点 · 温度提示</Label>
+              <Slider id="slider-demo-marks" width="420" height="62" min="0" max="100" value="26" step="1" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">仅刻度可选 · 不填充区间</Label>
+              <Slider id="slider-demo-marks-only" width="420" height="62" min="0" max="100" value="26" step="null" included="false" dots="true" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+              <Label class="value">反向与禁用</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-reverse" width="300" height="40" min="0" max="100" value="65" reverse="true"/><Slider id="slider-demo-disabled" width="300" height="40" min="0" max="100" range="true" value="20,80" disabled="true"/></HBox>
+              <Label class="value">提示常显、隐藏与自定义单位</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-tooltip-always" width="300" height="56" min="0" max="100" value="40" tooltip="always" tooltip-format="{}%"/><Slider id="slider-demo-tooltip-hidden" width="300" height="56" min="0" max="100" value="60" tooltip="false"/></HBox>
+              <Label class="value">纵向单值与反向区间</Label>
+              <HBox class="demo-row"><Slider id="slider-demo-vertical" width="90" height="190" min="0" max="100" value="30" orientation="vertical" marks="0:0;50:50;100:100"/><Slider id="slider-demo-vertical-range" width="100" height="190" min="0" max="100" range="true" value="25,70" orientation="vertical" reverse="true" draggable-track="true"/></HBox>
+            </VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 
@@ -333,9 +373,103 @@
               </OverlayPanel>
             </VBox></Frame>
           </VBox></ScrollView></Tab>
+          <Tab title="数学公式"><ScrollView id="formula-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page formula-page">
+            <Label class="eyebrow">MATHEMATICS · QUADRATIC FUNCTIONS</Label>
+            <Label class="hero-title small-title">数学公式 · 二次函数实验室</Label>
+            <Typography variant="paragraph" class="formula-intro">修改 LaTeX 源码，即时观察分式、根式、上下标和推导。下面十个案例保留源码与真实公式显示。</Typography>
+            <Frame class="preview-card" slot-width="100%"><VBox class="formula-script-reference">
+              <Label class="card-title">上下标排版基准 · 与浏览器数学排版对照</Label>
+              <MathFormula id="formula-script-reference" font-size="28" text="x^2\quad x_1\quad x_i^2\quad (x-h)^2\quad f^2\quad y_1"/>
+            </VBox></Frame>
+            <Frame class="preview-card" slot-width="100%"><VBox class="preview-content">
+              <Label class="page-title">实时公式预览</Label>
+              <TextInput id="formula-source-input" class="formula-source-input" slot-width="100%" slot-height="76px" multiline="true" bind="formula.source" placeholder="输入 LaTeX 数学内容"/>
+              <WrapBox class="formula-controls">
+                <Button class="formula-button" text="14 px" on-click="formula-small"/>
+                <Button class="formula-button" text="24 px" on-click="formula-medium"/>
+                <Button class="formula-button" text="40 px" on-click="formula-large"/>
+                <Button class="formula-button" text="Text 紧凑" on-click="formula-text"/>
+                <Button class="formula-button" text="Display 展示" on-click="formula-display"/>
+                <Button class="formula-button" text="载入推导" on-click="formula-aligned"/>
+                <Button class="formula-button" text="错误示例" on-click="formula-error"/>
+                <Button class="formula-button" text="恢复求根公式" on-click="formula-recover"/>
+              </WrapBox>
+              <ScrollView id="formula-preview-scroll" class="formula-preview-scroll" horizontal-scroll="true" vertical-scroll="true" slot-width="100%" slot-height="160px">
+                <MathFormula id="formula-live-preview" font-size="24" bind="formula.source" semantics-label="实时编辑的二次函数公式"/>
+              </ScrollView>
+              <Typography id="formula-live-status" variant="paragraph" class="formula-status" bind="formula.status"/>
+              <Typography variant="paragraph" class="formula-note">直接输入数学内容，无需外层美元符号。错误输入清除旧公式；恢复按钮重新显示求根公式。字号和样式按钮只改变实时预览。</Typography>
+            </VBox></Frame>
+            <Label class="page-title">二次函数公式案例 · 10 例</Label>
+            <UniformGridPanel class="formula-gallery" columns="2" slot-width="100%">
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">01 · 一般式</Label>
+                <Typography variant="paragraph" class="formula-source">y=ax^2+bx+c</Typography>
+                <MathFormula id="formula-case-general" class="formula-example" text="y=ax^2+bx+c" semantics-label="01 · 一般式"/>
+                <MathFormula font-size="14" text="a\ne0"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">02 · 顶点式</Label>
+                <Typography variant="paragraph" class="formula-source">y=a(x-h)^2+k</Typography>
+                <MathFormula id="formula-case-vertex" class="formula-example" text="y=a(x-h)^2+k" semantics-label="02 · 顶点式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">03 · 交点式</Label>
+                <Typography variant="paragraph" class="formula-source">y=a(x-r_1)(x-r_2)</Typography>
+                <MathFormula id="formula-case-factored" class="formula-example" text="y=a(x-r_1)(x-r_2)" semantics-label="03 · 交点式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">04 · 对称轴</Label>
+                <Typography variant="paragraph" class="formula-source">x=-\frac{b}{2a}</Typography>
+                <MathFormula id="formula-case-axis" class="formula-example" text="x=-\frac{b}{2a}" semantics-label="04 · 对称轴"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">05 · 顶点坐标</Label>
+                <Typography variant="paragraph" class="formula-source">V=\left(-\frac{b}{2a},\frac{4ac-b^2}{4a}\right)</Typography>
+                <MathFormula id="formula-case-vertex-point" class="formula-example" text="V=\left(-\frac{b}{2a},\frac{4ac-b^2}{4a}\right)" semantics-label="05 · 顶点坐标"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">06 · 判别式</Label>
+                <Typography variant="paragraph" class="formula-source">\Delta=b^2-4ac</Typography>
+                <MathFormula id="formula-case-discriminant" class="formula-example" text="\Delta=b^2-4ac" semantics-label="06 · 判别式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">07 · 求根公式</Label>
+                <Typography variant="paragraph" class="formula-source">x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}</Typography>
+                <MathFormula id="formula-case-roots" class="formula-example" text="x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}" semantics-label="07 · 求根公式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">08 · 配方与三种形式</Label>
+                <Typography variant="paragraph" class="formula-source">\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}</Typography>
+                <MathFormula id="formula-case-complete-square" class="formula-example" text="\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}" semantics-label="08 · 配方与三种形式"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">09 · 分段函数</Label>
+                <Typography variant="paragraph" class="formula-source">f(x)=\begin{cases}x^2&amp;x\geq0\\-x^2&amp;x&lt;0\end{cases}</Typography>
+                <MathFormula id="formula-case-cases" class="formula-example" text="f(x)=\begin{cases}x^2&amp;x\geq0\\-x^2&amp;x&lt;0\end{cases}" semantics-label="09 · 分段函数"/>
+              </VBox></Frame>
+              <Frame class="preview-card"><VBox class="formula-case-content">
+                <Label class="card-title">10 · 嵌套结构</Label>
+                <Typography variant="paragraph" class="formula-source">\frac{1}{1+\frac{1}{x}}+\sqrt{1+\sqrt{x}}</Typography>
+                <MathFormula id="formula-case-nested" class="formula-example" text="\frac{1}{1+\frac{1}{x}}+\sqrt{1+\sqrt{x}}" semantics-label="10 · 嵌套结构"/>
+              </VBox></Frame>
+            </UniformGridPanel>
+          </VBox></ScrollView></Tab>
+          <Tab title="函数绘图"><ScrollView id="plot-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page">
+            <Label class="eyebrow">PLOT · REUSABLE FUNCTION WIDGET</Label>
+            <Label class="hero-title small-title">通用函数绘图</Label>
+            <Typography variant="paragraph">独立 Plot：点列、三角、指数、对数、倒数、分段函数共用同一 Widget。拖动平移、滚轮缩放，Page Up/Down 缩放，Home 复位。</Typography>
+            <WrapBox class="formula-controls"><Button class="formula-button" text="sin(x)" on-click="plot-sin"/><Button class="formula-button" text="exp(x)" on-click="plot-exp"/><Button class="formula-button" text="1/x" on-click="plot-reciprocal"/><Button class="formula-button" text="ln(x)" on-click="plot-ln"/><Button class="formula-button" text="sqrt(x)" on-click="plot-sqrt"/><Button class="formula-button" text="分段函数" on-click="plot-piecewise"/><Button class="formula-button" text="静态点列" on-click="plot-points"/></WrapBox>
+            <WrapBox class="formula-controls"><Button class="formula-button" text="复位视图" on-click="plot-reset"/><Button class="formula-button" text="适配当前数据" on-click="plot-fit"/><Button class="formula-button" text="双轴导航" on-click="plot-both"/><Button class="formula-button" text="仅 X 轴" on-click="plot-x"/><Button class="formula-button" text="仅 Y 轴" on-click="plot-y"/><Button class="formula-button" text="锁定导航" on-click="plot-locked"/><Button class="formula-button" text="单位等比例" on-click="plot-equal"/><Button class="formula-button" text="刻度在坐标轴" on-click="plot-ticks-axes"/><Button class="formula-button" text="刻度在边框" on-click="plot-ticks-frame"/></WrapBox>
+            <WrapBox class="formula-controls"><Button class="formula-button" text="三式同图" on-click="plot-quadratic-three"/><Button class="formula-button" text="二次函数·两根" on-click="plot-quadratic-two"/><Button class="formula-button" text="重根" on-click="plot-quadratic-double"/><Button class="formula-button" text="无实根" on-click="plot-quadratic-none"/><Button class="formula-button" text="开口向下" on-click="plot-quadratic-down"/><Button class="formula-button" text="退化为一次函数" on-click="plot-quadratic-line"/></WrapBox>
+            <ScrollView slot-width="100%" slot-height="72px" horizontal-scroll="true" vertical-scroll="false"><MathFormula id="plot-formula" font-size="26">y=\mathrm{sin}(x)</MathFormula></ScrollView>
+            <Plot id="plot-preview" slot-width="100%" slot-height="440px"/>
+            <Typography variant="paragraph">函数只在更新阶段按预算采样；绘制只读缓存。倒数与分段函数保留断点，未知定义域留空。此页通过公开 Rust API 设置函数，不依赖蓝图或项目。</Typography>
+          </VBox></ScrollView></Tab>
         </TabView>
+        </SizeBox>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
-      </Panel>
+      </AnchorPanel>
     </Center>
   </DockPanel>
 </SizeBox>

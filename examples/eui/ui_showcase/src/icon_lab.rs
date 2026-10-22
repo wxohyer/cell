@@ -97,6 +97,8 @@ pub struct IconLab {
     selected: Option<IconRef>,
     search: TextInput,
     category: Select,
+    menu_gallery: Button,
+    function_gallery: Button,
     size_buttons: Vec<(IconSize, Button)>,
     catalog: Vec<CatalogItem>,
     visible: Vec<usize>,
@@ -254,6 +256,10 @@ impl IconLab {
             selected: Some(SAVE),
             search,
             category,
+            menu_gallery: Button::new("菜单图标")
+                .with_icon_ref(cell_icons::builtin::menu::GRID_2X2),
+            function_gallery: Button::new("函数与变量")
+                .with_icon_ref(cell_icons::builtin::editor::FUNCTION),
             size_buttons: SIZES
                 .into_iter()
                 .map(|s| (s, Button::new(format!("{} px", s.pixels()))))
@@ -374,6 +380,30 @@ impl IconLab {
                 continue;
             }
             if action.kind == UiActionKind::Activated {
+                if action.source == self.function_gallery.id() {
+                    self.search.set_text("函数图标组");
+                    self.category.set_value(Some(""));
+                    self.filter_catalog();
+                    self.set_size(IconSize::Lg);
+                    self.select(Some(cell_icons::builtin::editor::FUNCTION));
+                    self.set_status(
+                        "B 方案 · 函数、纯函数、异步函数、实例变量；纯函数菱形使用 ƒ。",
+                    );
+                    handled = true;
+                    continue;
+                }
+                if action.source == self.menu_gallery.id() {
+                    self.search.set_text("");
+                    self.category.set_value(Some("menu"));
+                    self.filter_catalog();
+                    self.set_size(IconSize::Lg);
+                    self.select(Some(cell_icons::builtin::menu::GRID_2X2));
+                    self.set_status(
+                        "菜单图标 · 9 个正式资源；切换 16/20/24/32 px，点击名称查看和复制引用。",
+                    );
+                    handled = true;
+                    continue;
+                }
                 if let Some(size) = self
                     .size_buttons
                     .iter()
@@ -819,6 +849,8 @@ impl IconLab {
         }
         *self.refresh.style_mut() = base;
         *self.repeat.style_mut() = base;
+        *self.menu_gallery.style_mut() = base;
+        *self.function_gallery.style_mut() = base;
     }
 
     fn columns(width: f32) -> usize {
@@ -836,6 +868,8 @@ impl IconLab {
         }
         visitor(&self.search);
         visitor(&self.category);
+        visitor(&self.menu_gallery);
+        visitor(&self.function_gallery);
         for (_, b) in &self.size_buttons {
             visitor(b);
         }
@@ -867,6 +901,8 @@ impl IconLab {
         }
         visitor(&mut self.search);
         visitor(&mut self.category);
+        visitor(&mut self.menu_gallery);
+        visitor(&mut self.function_gallery);
         for (_, b) in &mut self.size_buttons {
             visitor(b);
         }
@@ -938,6 +974,8 @@ impl Widget for IconLab {
         for (index, (_, b)) in self.size_buttons.iter_mut().enumerate() {
             place(b, x + index as f32 * 76.0, y, 68.0, 30.0);
         }
+        place(&mut self.menu_gallery, x + 320.0, y, 140.0, 30.0);
+        place(&mut self.function_gallery, x + 472.0, y, 148.0, 30.0);
         y += 40.0;
         place(&mut self.labels[CATALOG], x, y, w, 24.0);
         y += 26.0;
@@ -1825,5 +1863,191 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+    #[test]
+    fn menu_gallery_button_filters_nine_real_icons_and_keeps_size_selection_and_copy_actions() {
+        let mut lab = lab();
+        lab.search.set_text("no-such-icon-before-menu-gallery");
+        lab.filter_catalog();
+        assert!(lab.visible.is_empty());
+        let lab_id = lab.id();
+        let quick = lab.menu_gallery.id();
+        let viewport = Vec2::new(1200., 1000.);
+        let mut scene = UiScene::new(lab);
+        click_scene_button(&mut scene, viewport, lab_id, quick);
+        scene
+            .with_widget(lab_id, |widget| {
+                let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                assert!(lab.search.text().is_empty());
+                assert_eq!(lab.category.value(), Some("menu"));
+                assert_eq!(lab.visible.len(), 9);
+                assert!(lab.visible.iter().all(|index| {
+                    lab.catalog[*index]
+                        .descriptor
+                        .key
+                        .as_str()
+                        .starts_with("cell/menu/")
+                }));
+                assert_eq!(lab.size, IconSize::Lg);
+                assert_eq!(lab.size.pixels(), 24);
+                assert_eq!(
+                    lab.selected.as_ref(),
+                    Some(&cell_icons::builtin::menu::GRID_2X2)
+                );
+            })
+            .unwrap();
+        let long_key = cell_icons::builtin::menu::MAGNIFYING_GLASS_CHART;
+        let catalog_button = scene
+            .with_widget(lab_id, |widget| {
+                let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                lab.catalog
+                    .iter()
+                    .find(|item| item.descriptor.key.as_str() == long_key.as_str())
+                    .unwrap()
+                    .button
+                    .id()
+            })
+            .unwrap();
+        click_scene_button(&mut scene, viewport, lab_id, catalog_button);
+        for size in SIZES {
+            let button = scene
+                .with_widget(lab_id, |widget| {
+                    let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                    lab.size_buttons
+                        .iter()
+                        .find(|(value, _)| *value == size)
+                        .unwrap()
+                        .1
+                        .id()
+                })
+                .unwrap();
+            click_scene_button(&mut scene, viewport, lab_id, button);
+            scene
+                .with_widget(lab_id, |widget| {
+                    let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                    assert_eq!(lab.visible.len(), 9);
+                    assert_eq!(lab.size, size);
+                    assert_eq!(lab.selected.as_ref(), Some(&long_key));
+                    assert!(
+                        lab.labels[KEY].text().contains(long_key.as_str()),
+                        "details must show the complete key rather than the shortened catalog label"
+                    );
+                })
+                .unwrap();
+            for index in 0..3 {
+                let copy = scene
+                    .with_widget(lab_id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<IconLab>()
+                            .unwrap()
+                            .copy_buttons[index]
+                            .id()
+                    })
+                    .unwrap();
+                click_scene_button(&mut scene, viewport, lab_id, copy);
+                scene.with_widget_mut(lab_id, |widget| {
+                    let lab = widget.as_any_mut().downcast_mut::<IconLab>().unwrap();
+                    let expected = match index {
+                        0 => long_key.to_string(),
+                        1 => format!("Icon::from_ref(IconRef::from_static(\"{long_key}\")).size(IconSize::{size:?})"),
+                        _ => format!("<Icon icon-ref=\"{long_key}\" size=\"{}\" />", size.pixels()),
+                    };
+                    assert_eq!(lab.take_copy_text(), Some(expected));
+                    assert!(lab.take_copy_text().is_none(), "the host clipboard request is consumed exactly once");
+                }).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn function_gallery_filters_four_canonical_icons_and_copies_real_size_selections() {
+        use cell_icons::builtin::editor as icons;
+        let expected = [
+            icons::FUNCTION,
+            icons::FUNCTION_PURE,
+            icons::FUNCTION_ASYNC,
+            icons::INSTANCE_VARIABLE,
+        ];
+        let mut lab = lab();
+        lab.search.set_text("not-a-function-icon");
+        lab.category.set_value(Some("menu"));
+        lab.filter_catalog();
+        assert!(lab.visible.is_empty());
+        let lab_id = lab.id();
+        let button = lab.function_gallery.id();
+        let viewport = Vec2::new(1200., 1000.);
+        let mut scene = UiScene::new(lab);
+        click_scene_button(&mut scene, viewport, lab_id, button);
+        scene
+            .with_widget(lab_id, |widget| {
+                let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                assert_eq!(lab.visible.len(), 4);
+                let actual: BTreeSet<_> = lab
+                    .visible
+                    .iter()
+                    .map(|index| lab.catalog[*index].descriptor.key.clone())
+                    .collect();
+                assert_eq!(actual, expected.iter().cloned().collect());
+                assert_eq!(lab.size, IconSize::Lg);
+                assert_eq!(lab.selected.as_ref(), Some(&icons::FUNCTION));
+                assert_eq!(lab.category.value(), Some(""));
+            })
+            .unwrap();
+        for (key, size) in expected.into_iter().zip(SIZES) {
+            let select = scene
+                .with_widget(lab_id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<IconLab>()
+                        .unwrap()
+                        .catalog
+                        .iter()
+                        .find(|item| item.descriptor.key == key)
+                        .unwrap()
+                        .button
+                        .id()
+                })
+                .unwrap();
+            click_scene_button(&mut scene, viewport, lab_id, select);
+            let resize = scene
+                .with_widget(lab_id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<IconLab>()
+                        .unwrap()
+                        .size_buttons
+                        .iter()
+                        .find(|(candidate, _)| *candidate == size)
+                        .unwrap()
+                        .1
+                        .id()
+                })
+                .unwrap();
+            click_scene_button(&mut scene, viewport, lab_id, resize);
+            let copy = scene
+                .with_widget(lab_id, |widget| {
+                    let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                    assert_eq!(lab.visible.len(), 4);
+                    assert_eq!(lab.size, size);
+                    assert_eq!(lab.selected.as_ref(), Some(&key));
+                    assert!(lab.labels[KEY].text().contains(key.as_str()));
+                    lab.copy_buttons[2].id()
+                })
+                .unwrap();
+            click_scene_button(&mut scene, viewport, lab_id, copy);
+            scene
+                .with_widget_mut(lab_id, |widget| {
+                    let lab = widget.as_any_mut().downcast_mut::<IconLab>().unwrap();
+                    assert_eq!(
+                        lab.take_copy_text(),
+                        Some(format!(
+                            "<Icon icon-ref=\"{key}\" size=\"{}\" />",
+                            size.pixels()
+                        ))
+                    );
+                    assert!(lab.take_copy_text().is_none());
+                })
+                .unwrap();
+        }
     }
 }

@@ -157,6 +157,9 @@ impl ProjectSessionQueryPort for Port {
             false,
         ))
     }
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        Ok(self.revision())
+    }
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
         Ok(self.authority.borrow().state().catalog.clone())
     }

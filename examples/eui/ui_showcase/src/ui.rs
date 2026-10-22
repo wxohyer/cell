@@ -212,6 +212,7 @@ impl UiShowcase {
                     .unwrap_or_else(|| "Unresolved".into()),
             ),
         );
+        crate::plot_lab::execute(&mut declarative, "plot-sin");
         let ids = ShowcaseIds::from_output(declarative.output())
             .expect("showcase document is missing required ids");
         let console_ids = declarative
@@ -616,7 +617,7 @@ impl UiShowcase {
             .get("filters.query")
             .and_then(|value| match value {
                 UiValue::Text(value) => Some(value.trim().to_lowercase()),
-                UiValue::Number(_) | UiValue::Bool(_) => None,
+                UiValue::Number(_) | UiValue::Bool(_) | UiValue::Range { .. } => None,
             })
             .unwrap_or_default();
         if query == self.last_search_query {
@@ -765,6 +766,8 @@ impl UiShowcase {
             "nav-icons" => self.navigate(10, "图标资源"),
             "nav-vectors" => self.navigate(11, "二维图形"),
             "nav-slot-layout" => self.navigate(12, "Slot · 自适应布局"),
+            "nav-formulas" => self.navigate(13, "数学公式"),
+            "nav-plots" => self.navigate(14, "函数绘图"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -909,7 +912,10 @@ impl UiShowcase {
                 self.set_status("Window::Opened · 可拖动、缩放、折叠和关闭");
                 changed
             }
-            _ => false,
+            _ => {
+                crate::plot_lab::execute(&mut self.declarative, command)
+                    || crate::formula_lab::execute(&mut self.declarative, command)
+            }
         }
     }
 
@@ -1017,6 +1023,8 @@ impl EuiApplication for UiShowcase {
                 "icons" => Some((10, "图标资源")),
                 "vectors" => Some((11, "二维图形")),
                 "slot-layout" => Some((12, "Slot · 自适应布局")),
+                "formulas" => Some((13, "数学公式")),
+                "plots" => Some((14, "函数绘图")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1189,6 +1197,7 @@ impl EuiApplication for UiShowcase {
                         root.set_height(Some(size.y));
                     }
                 });
+            crate::formula_lab::sync_status(&mut self.declarative);
             self.declarative.apply_bindings();
             return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
         }
@@ -1330,19 +1339,34 @@ impl EuiApplication for UiShowcase {
 
         changed |= self.pending_model_sync;
         self.pending_model_sync = false;
-        let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let mut mesh_changed = changed || frame.mesh_changed;
+        let mut mesh = if changed {
             self.declarative.apply_bindings();
             self.declarative.runtime_mut().render(size)
         } else {
             frame.mesh
         };
+        if crate::formula_lab::sync_status(&mut self.declarative) {
+            self.declarative.apply_bindings();
+            mesh = self.declarative.runtime_mut().render(size);
+            mesh_changed = true;
+        }
         FrameOutput::new(mesh, mesh_changed)
     }
 }
 
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
+        (
+            14,
+            "函数绘图",
+            &["plot", "plots", "绘图", "曲线", "sin", "指数"],
+        ),
+        (
+            13,
+            "数学公式",
+            &["formulas", "formula", "latex", "数学公式", "二次函数"],
+        ),
         (10, "图标资源", &["icons", "图标", "图标资源"]),
         (11, "二维图形", &["vectors", "vector", "二维图形", "矢量"]),
         (12, "Slot · 自适应布局", &["slot", "锚点", "自适应布局"]),
@@ -1478,6 +1502,11 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
 fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("filters.query".into(), UiValue::Text(String::new())),
+        (
+            "formula.source".into(),
+            UiValue::Text(crate::formula_lab::DEFAULT_SOURCE.into()),
+        ),
+        ("formula.status".into(), UiValue::Text("待排版".into())),
         ("demo.name".into(), UiValue::Text("Print String".into())),
         ("demo.component".into(), UiValue::Text(String::new())),
         ("demo.count".into(), UiValue::Number(42.0)),
@@ -1485,6 +1514,14 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.date".into(), UiValue::Text("2026-08-18".into())),
         ("demo.enabled".into(), UiValue::Bool(true)),
         ("demo.progress".into(), UiValue::Number(62.0)),
+        ("demo.slider-value".into(), UiValue::Number(35.0)),
+        (
+            "demo.slider-range".into(),
+            UiValue::Range {
+                start: 20.0,
+                end: 80.0,
+            },
+        ),
         ("layout.item-count".into(), UiValue::Text("6 items".into())),
         (
             "runtime.appearance".into(),
@@ -1672,7 +1709,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 13);
+        assert_eq!(page_count, 15);
         let inspector_id = showcase
             .declarative
             .output()
@@ -2314,4 +2351,154 @@ mod tests {
                 .unwrap_or(false)
         );
     }
+    #[test]
+    fn data_entry_slider_bindings_keep_live_leases_and_cancel_the_shared_model() {
+        use input::{UiInputCollector, UiInputKey};
+        let mut app = UiShowcase::build();
+        assert!(app.navigate(4, "Data Entry"));
+        let size = Vec2::new(1600.0, 4000.0);
+        let mut input = UiInputCollector::default();
+        let drive = |app: &mut UiShowcase, input: &mut UiInputCollector| {
+            let frame = EuiApplication::update(app, &input.next_frame_with_delta(None, 0.0), size);
+            EuiApplication::process_frame(app, frame.clone(), size);
+            frame
+        };
+        drive(&mut app, &mut input);
+        let scalar = app.declarative.output().id("slider-demo-bound").unwrap();
+        let number = app.declarative.output().id("slider-demo-input").unwrap();
+        let range = app.declarative.output().id("slider-demo-range").unwrap();
+        let point = |app: &UiShowcase, id, fraction| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    let slider = w.as_any().downcast_ref::<eui::Slider>().unwrap();
+                    let b = w.bounds();
+                    Vec2::new(
+                        b.min.x
+                            + slider.style().padding.x
+                            + (b.width() - 2.0 * slider.style().padding.x) * fraction,
+                        (b.min.y + b.max.y) * 0.5,
+                    )
+                })
+                .unwrap()
+        };
+        let bounds = |app: &UiShowcase, id| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.bounds())
+                .unwrap()
+        };
+        let original_bounds = [bounds(&app, scalar), bounds(&app, number)];
+        input.pointer_moved(point(&app, scalar, 0.35));
+        input.primary_pressed();
+        let begin = drive(&mut app, &mut input);
+        assert_eq!(
+            begin
+                .actions
+                .iter()
+                .filter(|a| a.source == scalar && a.kind == UiActionKind::EditStarted)
+                .count(),
+            1
+        );
+        for fraction in [0.45, 0.55] {
+            input.pointer_moved(point(&app, scalar, fraction));
+            let moved = drive(&mut app, &mut input);
+            let expected = f64::from((fraction * 100.0).round());
+            assert_eq!(
+                app.declarative.view_model()["demo.slider-value"],
+                UiValue::Number(expected)
+            );
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(number, |w| w
+                        .as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .unwrap()
+                        .value())
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                app.declarative.output().id("slider-demo-input"),
+                Some(number)
+            );
+            assert_eq!(
+                [bounds(&app, scalar), bounds(&app, number)],
+                original_bounds
+            );
+            assert_eq!(
+                moved.timings.layout_passes, 0,
+                "scalar binding updates should stay paint-only"
+            );
+            assert!(!moved.actions.iter().any(|a| a.source == scalar
+                && matches!(
+                    a.kind,
+                    UiActionKind::EditStarted | UiActionKind::EditCancelled
+                )));
+        }
+        input.key_input(UiInputKey::Escape, true, false);
+        drive(&mut app, &mut input);
+        assert_eq!(
+            app.declarative.view_model()["demo.slider-value"],
+            UiValue::Number(35.0)
+        );
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(number, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value())
+                .unwrap(),
+            35.0
+        );
+        input.primary_released();
+        drive(&mut app, &mut input);
+        input.pointer_moved(point(&app, range, 0.2));
+        input.primary_pressed();
+        drive(&mut app, &mut input);
+        for fraction in [0.3, 0.4] {
+            input.pointer_moved(point(&app, range, fraction));
+            let moved = drive(&mut app, &mut input);
+            assert_eq!(
+                app.declarative.view_model()["demo.slider-range"],
+                UiValue::Range {
+                    start: f64::from((fraction * 100.0).round()),
+                    end: 80.0
+                }
+            );
+            assert_eq!(
+                app.declarative.output().id("slider-demo-range"),
+                Some(range)
+            );
+            assert!(!moved.actions.iter().any(|a| a.source == range
+                && matches!(
+                    a.kind,
+                    UiActionKind::EditStarted | UiActionKind::EditCancelled
+                )));
+        }
+        input.key_input(UiInputKey::Escape, true, false);
+        drive(&mut app, &mut input);
+        assert_eq!(
+            app.declarative.view_model()["demo.slider-range"],
+            UiValue::Range {
+                start: 20.0,
+                end: 80.0
+            }
+        );
+    }
 }
+
+#[cfg(test)]
+#[path = "formula_tests.rs"]
+mod formula_tests;
+
+#[cfg(test)]
+#[path = "plot_tests.rs"]
+mod plot_tests;

@@ -490,6 +490,11 @@ fn validate_layout_relations(
                 descriptors,
                 Clone::clone,
             )?;
+            for curve in &doc.plot_curves {
+                curve
+                    .validate_definition(&source.definition)
+                    .map_err(invalid)?;
+            }
             blueprint_editor::behavior::validate_behavior_parts(
                 &source.definition,
                 &attachment.slot,
@@ -630,7 +635,7 @@ fn validate_layout_relations(
                         .validate_public_slot_contents(
                             id,
                             &contents,
-                            &eui::WidgetFactoryRegistry::default(),
+                            &cell_ui_eui::author_registry(),
                         )
                         .map_err(adapter_error)?;
                 }

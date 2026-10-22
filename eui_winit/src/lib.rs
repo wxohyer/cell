@@ -359,11 +359,14 @@ fn drain_external_image_retirements(
     app.retire_external_images(images);
 }
 
-/// A GPU frame acquired by the host, before the UI composition pass.
+/// A GPU frame being prepared by the host, before UI composition.
+/// Web surface acquisition follows preparation; Native acquires before producers.
 ///
 /// Producers write display-transformed premultiplied color into registered
 /// external image targets. They append commands here; the host submits the
 /// shared encoder once after UI composition and then presents the surface.
+/// Encoding does not guarantee submission: surface acquisition or final resource
+/// admission can still fail. Producers must retire unsubmitted encoder work.
 /// This callback is never invoked for accessibility-only UI updates.
 /// Resources belong to this window's device; recreate them if it changes.
 pub struct UiGpuFrame<'a> {
@@ -497,8 +500,10 @@ pub trait EuiApplication: 'static {
     /// Submitted work and window-independent jobs continue to retire/advance normally.
     fn gpu_surface_unavailable(&mut self) {}
 
-    /// Encodes application-owned GPU images before the UI pass. Called only
-    /// after successfully acquiring a drawable surface texture.
+    /// Encodes application-owned GPU images after complete UI preparation and
+    /// initial admission, before the UI pass. Native first acquires a drawable;
+    /// Web acquires after preparation. Encoding is not submission; a transient
+    /// Web acquisition failure still submits admitted offscreen work for retirement.
     fn encode_gpu_frame(&mut self, _frame: &mut UiGpuFrame<'_>) {}
 
     fn gpu_frame_resource_limits(&self) -> FrameResourceLimits {
@@ -2555,6 +2560,7 @@ impl DeferredSurfaceConfiguration {
     fn pending(&self) -> bool {
         self.target.is_some()
     }
+    #[cfg(test)]
     fn needs_complete_frame(&self) -> bool {
         self.frame_pending
     }
@@ -3350,6 +3356,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn drain_retired_images(&mut self) {
+        // Completion polling also reaches this method without rendering. Leave
+        // the application's retirement queue intact while its replacement UI
+        // is unprepared: the old presented mesh can still reference these IDs.
+        // A terminal font failure suspends composition and permits cleanup.
+        if !self.has_uploaded_mesh && self.ui_font_preparation.can_render() {
+            return;
+        }
         let before = log::log_enabled!(target: "cell_load_metrics", log::Level::Debug)
             .then(|| self.renderer.external_images().stats());
         drain_external_image_retirements(&mut self.app, self.renderer.external_images_mut());
@@ -3502,14 +3515,28 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
-        // Control work may have stopped the producer after the last poll. Drain
-        // before a new producer and even before the font-failure early return.
-        self.drain_retired_images();
         if !self.ui_font_preparation.can_render() {
+            // Font failure suspends composition entirely, so retired application
+            // images no longer need to be retained for another old-UI frame.
+            self.drain_retired_images();
             return Err(HostRenderError::Font);
         }
         self.gpu_submission_deferred = false;
         self.resource_ready_pending = false;
+        if let Err(error) =
+            host_ui_frame_admission(self.has_uploaded_mesh, self.renderer.resource_error())
+        {
+            // CPU paint can switch a Blueprint from a baked GPU layer to CPU
+            // nodes during a drag. If that outer mesh was not prepared, running
+            // its producers would rewrite the old mesh's external images with
+            // the new layer plan (missing or double-painted nodes). Keep the
+            // last presented surface and its registry unchanged until the
+            // existing preparation retry admits a complete replacement.
+            self.defer_gpu_submission(error);
+            return Err(HostRenderError::Resources(error));
+        }
+        // Consume view retirements only with their matching prepared UI mesh.
+        self.drain_retired_images();
         if let Some(error) = host_submission_admission(self.bootstrap.context.device_resources()) {
             // Do not enter producers (including newly opened offscreen UI views) while the
             // domain is already full. Keep the rejected frame and retry after real retirement.
@@ -3523,25 +3550,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             resource_budget
                 .protect_scheduler_upload((resource_budget.limits().upload_bytes / 2).max(4))
                 .expect("host scheduler share never exceeds the configured allowance");
-        }
-        #[cfg(target_arch = "wasm32")]
-        if self.deferred_surface_configuration.needs_complete_frame() && !self.has_uploaded_mesh {
-            let error = self.renderer.resource_error().unwrap_or(
-                render::core::resource_budget::ResourceBudgetError::LimitExceeded(
-                    "pending surface requires complete UI preparation",
-                ),
-            );
-            self.gpu_submission_deferred = matches!(
-                error,
-                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
-                    | render::core::resource_budget::ResourceBudgetError::Busy
-            ) && self
-                .bootstrap
-                .context
-                .device_resources()
-                .has_pending_frames();
-            self.arm_resource_completion_wake();
-            return Err(HostRenderError::Resources(error));
         }
         // Retry the retained screen uniform before producers or UI composition.
         // This may itself submit one upload; the subsequent capacity preflight
@@ -3589,30 +3597,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::debug!(target: "cell_host_trace", "window={:?} UI debug preparation rejected: {error}", self.window.id());
             return Err(HostRenderError::Resources(error));
         }
-        #[cfg(target_arch = "wasm32")]
-        if let Some(size) = self.deferred_surface_configuration.take_ready(
-            self.has_uploaded_mesh,
-            self.viewport_preparation.target.is_none(),
-            true,
-        ) {
-            // ResizeObserver/ScaleChanged callbacks only record a request. Clear
-            // the Web bitmap within this admitted render, immediately before acquire.
-            resize_surface(&mut self.bootstrap, size);
-        }
         let context = &self.bootstrap.context;
-        let surface = context.surface().expect("EUI host requires a surface");
-        let output = match surface.get_current_texture() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let output = match context
+            .surface()
+            .expect("EUI host requires a surface")
+            .get_current_texture()
+        {
             CurrentSurfaceTexture::Success(texture)
             | CurrentSurfaceTexture::Suboptimal(texture) => texture,
             error => {
-                log::debug!(target: "cell_host_trace", "window={:?} acquire result={:?}", self.window.id(), error);
                 self.app.gpu_surface_unavailable();
                 return Err(HostRenderError::Surface(error));
             }
         };
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder =
             context
                 .device()
@@ -3630,7 +3628,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             images: self.renderer.external_images_mut(),
             resources: &mut resource_budget,
             logical_size: self.logical_size,
-            physical_size: (output.texture.width(), output.texture.height()),
+            physical_size: (self.physical_size.width, self.physical_size.height),
             scale_factor: self.window.scale_factor() as f32,
         });
         if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
@@ -3727,8 +3725,48 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer
             .pin_frame(&mut pins)
             .map_err(HostRenderError::Resources)?;
-        self.renderer
-            .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
+        // Producers and the shared upload pump can consume submission slots.
+        // Check again before acquiring a Web swapchain texture: WebGPU presents
+        // acquired textures automatically, even if we later abandon the frame.
+        // An early acquire followed by backpressure can flash a cleared canvas.
+        if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
+            self.defer_gpu_submission(error);
+            return Err(HostRenderError::Resources(error));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(size) = self.deferred_surface_configuration.take_ready(
+            self.has_uploaded_mesh,
+            self.viewport_preparation.target.is_none(),
+            true,
+        ) {
+            // ResizeObserver/ScaleChanged callbacks only record a request. Clear
+            // the Web bitmap within this admitted render, immediately before acquire.
+            resize_surface(&mut self.bootstrap, size);
+        }
+        let context = &self.bootstrap.context;
+        #[cfg(target_arch = "wasm32")]
+        let (output, surface_error) = match context
+            .surface()
+            .expect("EUI host requires a surface")
+            .get_current_texture()
+        {
+            CurrentSurfaceTexture::Success(texture)
+            | CurrentSurfaceTexture::Suboptimal(texture) => (Some(texture), None),
+            error => (None, Some(error)),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let output = Some(output);
+        if let Some(output) = &output {
+            let view = output
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            self.renderer
+                .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
+        }
+        // Web surface acquisition can fail after producers encoded real work.
+        // Submit the admitted offscreen commands even without a drawable, then
+        // install their usual retirement signals below. Dropping that encoder
+        // would mark valid Pathtrace batches abandoned on a transient surface loss.
         if let Err(error) = context
             .device_resources()
             .submit_tracked(encoder.finish(), pins)
@@ -3761,12 +3799,19 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             });
         }
         self.readback_was_pending |= self.submitted_readback_pending();
-        context.queue().present(output);
+        if let Some(output) = output {
+            context.queue().present(output);
+        }
+        self.upload_completion_generation = completed_generation;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(error) = surface_error {
+            self.app.gpu_surface_unavailable();
+            return Err(HostRenderError::Surface(error));
+        }
         self.complete_font_recovery();
         if input_trace::InputTrace::enabled() {
             log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
         }
-        self.upload_completion_generation = completed_generation;
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {
             frame_interval_ms: self.current_frame_interval_ms,
@@ -3776,6 +3821,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         self.app.observe_host_frame(stats);
         Ok(stats)
+    }
+}
+
+fn host_ui_frame_admission(
+    ui_prepared: bool,
+    preparation_error: Option<render::core::resource_budget::ResourceBudgetError>,
+) -> Result<(), render::core::resource_budget::ResourceBudgetError> {
+    use render::core::resource_budget::ResourceBudgetError;
+    if ui_prepared {
+        Ok(())
+    } else {
+        Err(
+            preparation_error.unwrap_or(ResourceBudgetError::LimitExceeded(
+                "surface requires complete UI preparation",
+            )),
+        )
     }
 }
 

@@ -376,32 +376,66 @@ impl ModelAsset {
 /// validation within that primitive still visits every matching stream and chunk.
 pub(super) struct ModelBlobUses<'a> {
     model: &'a ModelAsset,
-    primitives: BTreeMap<&'a str, Vec<&'a MeshPrimitive>>,
+    index: std::borrow::Cow<'a, ModelBlobUseIndex>,
+}
+
+/// Owned positions into an already validated immutable Model. No references or raw addresses
+/// survive across progressive loading batches.
+#[derive(Clone)]
+pub(super) struct ModelBlobUseIndex {
+    primitives: BTreeMap<String, Vec<(usize, usize)>>,
+}
+
+impl ModelBlobUseIndex {
+    pub(super) fn new(model: &ModelAsset) -> Self {
+        let mut primitives: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        for (mesh_index, mesh) in model.meshes.iter().enumerate() {
+            for (primitive_index, primitive) in mesh.primitives.iter().enumerate() {
+                let roles: BTreeSet<_> = primitive
+                    .stream_uses()
+                    .into_iter()
+                    .flat_map(|(stream, _)| stream.chunks.iter().map(|chunk| chunk.role.as_str()))
+                    .collect();
+                for role in roles {
+                    primitives
+                        .entry(role.to_owned())
+                        .or_default()
+                        .push((mesh_index, primitive_index));
+                }
+            }
+        }
+        Self { primitives }
+    }
 }
 
 impl<'a> ModelBlobUses<'a> {
     pub(super) fn new(model: &'a ModelAsset) -> Self {
-        let mut primitives: BTreeMap<&str, Vec<&MeshPrimitive>> = BTreeMap::new();
-        for primitive in model.meshes.iter().flat_map(|mesh| &mesh.primitives) {
-            let roles: BTreeSet<_> = primitive
-                .stream_uses()
-                .into_iter()
-                .flat_map(|(stream, _)| stream.chunks.iter().map(|chunk| chunk.role.as_str()))
-                .collect();
-            for role in roles {
-                primitives.entry(role).or_default().push(primitive);
-            }
+        Self {
+            model,
+            index: std::borrow::Cow::Owned(ModelBlobUseIndex::new(model)),
         }
-        Self { model, primitives }
+    }
+
+    pub(super) fn with_index(model: &'a ModelAsset, index: &'a ModelBlobUseIndex) -> Self {
+        Self {
+            model,
+            index: std::borrow::Cow::Borrowed(index),
+        }
     }
 
     pub(super) fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
         let primitives = self
+            .index
             .primitives
             .get(role)
             .ok_or(AssetError::Invalid("unknown blob role"))?;
-        self.model
-            .validate_blob_uses(primitives.iter().copied(), role, bytes)
+        self.model.validate_blob_uses(
+            primitives
+                .iter()
+                .map(|&(mesh, primitive)| &self.model.meshes[mesh].primitives[primitive]),
+            role,
+            bytes,
+        )
     }
 }
 

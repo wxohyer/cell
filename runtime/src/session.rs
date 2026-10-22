@@ -57,6 +57,8 @@ pub(crate) struct ObjectRecord {
 }
 
 pub struct RunSession {
+    pub(crate) numeric_batches: crate::numeric_batch::NumericBatches,
+    pub(crate) numeric_inflight_reservation: usize,
     pub(crate) library_animator_tasks: crate::library_animator_tasks::AnimatorTasks,
     pub(crate) library_observations: crate::library_observations::LibraryObservations,
     pub(crate) debug: crate::debug::RuntimeDebug,
@@ -142,6 +144,8 @@ impl RunSession {
             ));
         }
         Ok(Self {
+            numeric_batches: Default::default(),
+            numeric_inflight_reservation: 0,
             library_observations: Default::default(),
             library_animator_tasks: Default::default(),
             bytes,
@@ -717,16 +721,13 @@ impl RunSession {
                 _ => 0,
             })
             .fold(0usize, usize::saturating_add);
-        let completed_bytes = self
-            .scheduler
-            .completed
-            .iter()
-            .map(|completion| crate::events::values_bytes(&completion.values).unwrap_or(usize::MAX))
-            .fold(0usize, usize::saturating_add);
+        let completed_bytes = self.scheduler.completed.payload_bytes();
         let bytes = self.bytes.stats();
 
         self.events
             .bytes
+            .saturating_add(self.numeric_batches.bytes())
+            .saturating_add(self.numeric_inflight_reservation)
             .saturating_add(self.library_types.bytes)
             .saturating_add(self.library_observations.bytes())
             .saturating_add(bytes.resident_bytes)

@@ -1,10 +1,26 @@
 //! Canonical immutable CPU-to-render resource adapter.
 use cell_3d::{asset::*, projection::*};
 use cell_resources::scene::SceneRuntimeSnapshot as SceneResourceSnapshot;
-use render::three_d::{SceneRenderSource, SourceModelOwner};
+use render::three_d::{
+    SceneRenderSource, SourceMaterialOwner, SourceModelOwner, SourceTextureOwner,
+};
 use std::sync::Arc;
 pub struct SnapshotSource<'a>(pub &'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
+    fn material_owner(&self, version: ResourceVersion) -> Option<SourceMaterialOwner> {
+        self.0
+            .materials
+            .get(&version)
+            .cloned()
+            .map(SourceMaterialOwner::Plain)
+    }
+    fn texture_owner(&self, version: ResourceVersion) -> Option<SourceTextureOwner> {
+        self.0
+            .textures
+            .get(&version)
+            .cloned()
+            .map(SourceTextureOwner::Plain)
+    }
     fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
         self.0
             .resources

@@ -1,6 +1,9 @@
 //! UI author projections. The controller exclusively owns document transactions.
 #[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
+#[cfg(test)]
+mod plot_binding_tests;
+mod plot_bindings;
 #[path = "author_view/preview_semantics.rs"]
 pub(super) mod preview_semantics;
 #[path = "ui_widget_palette.rs"]
@@ -32,6 +35,20 @@ use ui_editor::{
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum UiAuthorAction {
+    SetPlotCurve {
+        revision: u64,
+        catalog_token: Option<u64>,
+        curve: ui_editor::plot_authoring::PlotCurveBinding,
+    },
+    RemovePlotCurve {
+        node: UiNodeId,
+        revision: u64,
+        series: ui_editor::plot_authoring::PlotSeriesId,
+    },
+    ReloadPlotCatalog {
+        node: UiNodeId,
+        revision: u64,
+    },
     Select(Option<UiNodeId>),
     SelectMany {
         primary: Option<UiNodeId>,
@@ -230,6 +247,9 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
     false
 }
 pub(super) struct State {
+    plot_draft: Option<ui_editor::plot_authoring::PlotBindingDraft>,
+    plot_catalog: Option<(u64, Arc<ui_editor::plot_authoring::PlotFunctionCatalog>)>,
+    plot_catalog_error: Option<String>,
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
     author_target_generation: u64,
@@ -389,10 +409,13 @@ impl UiAuthorViews {
         })
     }
     pub fn new() -> Self {
-        let registry = WidgetFactoryRegistry::new();
+        let registry = ui_editor::layout_document::author_registry();
         let palette = ui_editor::layout_document::author_widget_tags(&registry);
         Self {
             state: Rc::new(RefCell::new(State {
+                plot_draft: None,
+                plot_catalog: None,
+                plot_catalog_error: None,
                 document: None,
                 revision: 0,
                 author_target_generation: 0,
@@ -616,13 +639,7 @@ impl UiAuthorViews {
             revision: s.revision,
             selected,
             selected_nodes: s.selected_nodes.clone(),
-            fields: project_inspector_fields_with_registry(
-                document,
-                s.selected,
-                &s.selected_nodes,
-                s.preset_keep_rect,
-                &s.registry,
-            ),
+            fields: state_inspector_fields(&s),
             events: if s.selected_nodes.len() > 1 || s.surface != UiAuthorSurface::Layout {
                 Vec::new()
             } else {
@@ -646,6 +663,68 @@ impl UiAuthorViews {
         self.state.borrow_mut().inspector_title_widget = id;
     }
 
+    /// A read projection issued by the App's current Project query lease.
+    pub fn set_plot_function_catalog(
+        &self,
+        revision: u64,
+        token: u64,
+        catalog: Arc<ui_editor::plot_authoring::PlotFunctionCatalog>,
+    ) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.revision != revision
+            || state.selected != Some(catalog.target)
+            || !state
+                .document
+                .as_ref()
+                .and_then(|d| d.attachment.as_ref())
+                .is_some_and(|a| {
+                    a.slot_id == catalog.behavior_slot
+                        && a.source.definition_id() == catalog.definition
+                })
+        {
+            return false;
+        }
+        if state
+            .plot_catalog
+            .as_ref()
+            .is_some_and(|(old, value)| *old == token && **value == *catalog)
+        {
+            return true;
+        }
+        state.plot_catalog = Some((token, catalog));
+        state.plot_catalog_error = None;
+        state.plot_draft = None;
+        state.epoch = state.epoch.wrapping_add(1);
+        true
+    }
+    pub fn clear_plot_function_catalog(&self) {
+        let mut state = self.state.borrow_mut();
+        let catalog = state.plot_catalog.take();
+        let error = state.plot_catalog_error.take();
+        if catalog.is_some() || error.is_some() {
+            state.plot_draft = None;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+    pub fn has_plot_function_catalog(&self, token: u64) -> bool {
+        let state = self.state.borrow();
+        state
+            .plot_catalog
+            .as_ref()
+            .is_some_and(|(current, catalog)| {
+                *current == token && state.selected == Some(catalog.target)
+            })
+    }
+    pub fn set_plot_catalog_error(&self, error: String) {
+        let mut state = self.state.borrow_mut();
+        if state.plot_catalog_error.as_ref() != Some(&error) {
+            state.plot_catalog = None;
+            state.plot_draft = None;
+            state.plot_catalog_error = Some(error);
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
     pub fn submit_inspector_field(
         &self,
         lease: UiInspectorLease,
@@ -660,21 +739,22 @@ impl UiAuthorViews {
             || s.mode != UiAuthorMode::Design
             || s.read_only
             || s.busy
-            || s.document.as_ref().is_none_or(|document| {
-                !project_inspector_fields_with_registry(
-                    document,
-                    s.selected,
-                    &s.selected_nodes,
-                    s.preset_keep_rect,
-                    &s.registry,
-                )
-                .iter()
-                .any(|field| field.key == field_key)
+            || s.document.as_ref().is_none_or(|_| {
+                !state_inspector_fields(&s)
+                    .iter()
+                    .any(|field| field.key == field_key)
             })
         {
             return Ok(false);
         }
         let action = match field_key {
+            key if key.starts_with("plot.") => {
+                let action = plot_bindings::submit(&mut s, key, value)?;
+                if let Some(action) = action {
+                    s.actions.push(action);
+                }
+                return Ok(true);
+            }
             "anchor.preset_mode" => {
                 s.preset_keep_rect = !s.preset_keep_rect;
                 s.epoch = s.epoch.wrapping_add(1);
@@ -1179,6 +1259,9 @@ impl UiAuthorViews {
             return;
         }
         s.author_target_generation = s.author_target_generation.wrapping_add(1);
+        s.plot_draft = None;
+        s.plot_catalog = None;
+        s.plot_catalog_error = None;
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
         s.pan_inertia.cancel();
@@ -1521,7 +1604,7 @@ pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
         "ScrollView" => builtin::widgets::SCROLL_VIEW,
         "VBox" | "VerticalBox" => builtin::widgets::VBOX,
         "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
-        "Label" | "Text" | "Typography" => builtin::widgets::LABEL,
+        "Label" | "Text" | "Typography" | "MathFormula" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
         "TextInput" => builtin::widgets::TEXT_INPUT,
         "InputNumber" => builtin::widgets::INPUT_NUMBER,
@@ -2191,6 +2274,20 @@ fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, String> {
         revision: s.revision,
         reset_layout: true,
     })
+}
+fn state_inspector_fields(s: &State) -> Vec<UiInspectorFieldSpec> {
+    let Some(document) = s.document.as_ref() else {
+        return vec![];
+    };
+    let mut fields = project_inspector_fields_with_registry(
+        document,
+        s.selected,
+        &s.selected_nodes,
+        s.preset_keep_rect,
+        &s.registry,
+    );
+    fields.extend(plot_bindings::fields(s));
+    fields
 }
 fn inspector_fields(s: &State) -> Vec<(String, String)> {
     let Some(document) = s.document.as_ref() else {
@@ -5348,7 +5445,9 @@ mod tests {
         let root = views.state.borrow().document.as_ref().unwrap().root;
         assert_eq!(
             views.state.borrow().palette,
-            ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new())
+            ui_editor::layout_document::author_widget_tags(
+                &ui_editor::layout_document::author_registry()
+            )
         );
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Palette, views.state.clone()));
         // First card below search and first Collapse heading.

@@ -1,4 +1,7 @@
 //! Shared immutable Rust function registration. No author document writes.
+pub mod mathematics;
+pub mod plot_types;
+pub mod polynomials;
 use blueprint::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind, NamedValues};
 use cell_blueprint_function::*;
 use std::{
@@ -174,6 +177,9 @@ pub fn catalog() -> &'static [cell_blueprint_function::LibraryCatalogEntry] {
         [
             registered(),
             numeric::registered(),
+            mathematics::registered(),
+            polynomials::registered(),
+            plot_types::registered(),
             diagnostic::registered(),
             ui_value::registered(),
             scene_animator::registered(),
@@ -210,6 +216,9 @@ fn registered_for(
     [
         registered(),
         numeric::registered(),
+        mathematics::registered(),
+        polynomials::registered(),
+        plot_types::registered(),
         diagnostic::registered(),
         ui_value::registered(),
         scene_animator::registered(),
@@ -278,6 +287,9 @@ pub fn invoke(
     arguments: NamedValues,
 ) -> Result<NamedValues, LibraryCallError> {
     authorize(frozen, binding)?;
+    if binding.reference().identity.library.id == blueprint::plot_protocol::LIBRARY_ID {
+        return invoke_plot_types(binding, &arguments);
+    }
     let mut inputs = BTreeMap::new();
     for (id, value) in arguments {
         let port = binding
@@ -320,6 +332,53 @@ pub fn invoke(
             ))
         })
         .collect()
+}
+/// Typed candidates cross the existing bounded projection codec and the actual
+/// SDK typed adapter. The source is the frozen, code-owned Plot contract; the
+/// VM still validates/adopts every returned value against its receiving table.
+fn invoke_plot_types(
+    binding: &CompiledLibraryCall,
+    arguments: &NamedValues,
+) -> Result<NamedValues, LibraryCallError> {
+    let source = binding
+        .type_source()
+        .ok_or_else(|| unavailable("Plot typed source missing"))?;
+    if source != &blueprint::plot_protocol::source() {
+        return Err(unavailable(
+            "Plot typed source differs from trusted contract",
+        ));
+    }
+    static TABLE: OnceLock<blueprint::TypeTable> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        blueprint::compile_library_type_table(
+            &blueprint::plot_protocol::source(),
+            &plot_types::registered().spec().types,
+        )
+        .expect("trusted Plot library table")
+    });
+    let limits = blueprint::LibraryProjectionLimits {
+        bytes: 1024 * 1024,
+        nodes: 4096,
+        depth: 16,
+        string_bytes: 32768,
+    };
+    let (inputs, parameters) = binding.project_task_arguments(table, arguments, limits)?;
+    let outputs = plot_types::registered()
+        .invoke_typed_exact(
+            binding.reference(),
+            typed::CallArguments { inputs, parameters },
+            typed::DataLimits {
+                value_bytes: 1024 * 1024,
+                total_bytes: 1024 * 1024,
+                nodes: 4096,
+                depth: 16,
+                string_bytes: 32768,
+                ..Default::default()
+            },
+        )
+        .map_err(sdk_error)?
+        .into_values();
+    binding.project_outputs(table, &outputs, limits)
 }
 pub fn sdk_error(error: NodeError) -> LibraryCallError {
     let kind = match error.kind() {
@@ -451,6 +510,9 @@ mod tests {
         assert_eq!(
             catalog().len(),
             6 + numeric::registered().spec().functions.len()
+                + mathematics::registered().spec().functions.len()
+                + polynomials::registered().spec().functions.len()
+                + plot_types::registered().spec().functions.len()
                 + diagnostic::registered().spec().functions.len()
                 + ui_value::registered().spec().functions.len()
                 + scene_animator::registered().spec().functions.len()

@@ -38,15 +38,22 @@ pub use crate::widgets::{
     RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
     SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
     Select, SelectEvent, SelectOption, SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh,
-    SizeBox, Slider, SliderResponse, SliderStyle, Switch, SwitchEvent, SwitchStyle,
-    TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView, Text, TextEditState, TextInput,
-    TextInputEvent, TextInputStyle, TextStyle, TimePicker, TimePickerEvent, TimePickerStyle,
-    TimeValue, TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState,
-    TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
-    TypographyEllipsis, TypographyStyle, TypographyTone, TypographyVariant, UiAction, UiActionKind,
-    UiActionValue, UiCommand, UiCommandEvent, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
-    UiFocusEvent, UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey, UiKeyEvent, UiScene,
-    UiSelectionKey, UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetId,
-    WidgetInvalidation, WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility,
-    Window, WindowEvent, WindowStyle, WrapBox,
+    SizeBox, Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
+    SliderTooltipVisibility, Switch, SwitchEvent, SwitchStyle, TabBarVisibility, TabEvent, TabId,
+    TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle,
+    TextStyle, TimePicker, TimePickerEvent, TimePickerStyle, TimeValue, TreeNode, TreeNodeIcon,
+    TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle, Typography,
+    TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
+    TypographyStyle, TypographyTone, TypographyVariant, UiAction, UiActionKind, UiActionValue,
+    UiCommand, UiCommandEvent, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
+    UiFocusEventKind, UiFrame, UiImeEvent, UiInput, UiKey, UiKeyEvent, UiScene, UiSelectionKey,
+    UiTextEvent, UiWheelEvent, UniformGridPanel, VBox, Widget, WidgetId, WidgetInvalidation,
+    WidgetRef, WidgetSemantics, WidgetState, WidgetUpdate, WidgetVisibility, Window, WindowEvent,
+    WindowStyle, WrapBox,
+};
+
+pub use crate::formula::MathStyle;
+pub use crate::widgets::math_formula::{
+    MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,
+    MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
 };

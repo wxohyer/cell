@@ -12,6 +12,7 @@ pub use cell_ui::{
     StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
     StoredLength, StoredSlot,
 };
+pub use cell_ui_eui::author_registry;
 pub use fragment::LayoutFragment;
 pub use slot::{EuiLayoutConvert, EuiSlot, EuiSlotExt, IntoStoredSlot};
 
@@ -42,6 +43,7 @@ pub struct UiContentContainer {
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutDocument {
+    pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
     pub attachment: Option<
         blueprint_definition::BehaviorAttachment<
             crate::behavior::UiBehaviorResource,
@@ -114,6 +116,7 @@ pub type LoweredLayoutDocument =
 impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
+            plot_curves: Vec::new(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             schema_id: UI_SCHEMA_ID.into(),
             attachment: None,
@@ -298,6 +301,8 @@ impl LayoutDocument {
     /// Retire only the mapping into deleted author objects. Declarations, nodes,
     /// handlers, pins and edges retain identity for rebinding and Project Undo.
     fn retire_deleted_behavior_targets(&mut self, removed: &std::collections::BTreeSet<UiNodeId>) {
+        self.plot_curves
+            .retain(|curve| !removed.contains(&curve.target));
         if let Some(attachment) = &mut self.attachment {
             attachment
                 .slot
@@ -595,6 +600,10 @@ impl LayoutDocument {
             .attachment
             .as_ref()
             .is_some_and(|a| a.slot.targets.values().any(|t| ids.contains(&t.node())))
+            || self
+                .plot_curves
+                .iter()
+                .any(|curve| ids.contains(&curve.target))
         {
             return Err(error(
                 "behavior.copy",
@@ -674,6 +683,17 @@ impl LayoutDocument {
                 doc.public_slots.insert(slot.id, slot);
             }
             let root = identities[&source];
+            let curves: Vec<_> = doc
+                .plot_curves
+                .iter()
+                .filter(|curve| identities.contains_key(&curve.target))
+                .cloned()
+                .collect();
+            for mut curve in curves {
+                curve.id = SystemIdGenerator.generate();
+                curve.target = identities[&curve.target];
+                doc.plot_curves.push(curve);
+            }
             let target = &mut doc
                 .nodes
                 .get_mut(&parent)
@@ -838,7 +858,7 @@ pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
         .descriptors()
         .into_iter()
         .filter(|descriptor| {
-            if !descriptor.builtin {
+            if !registry.supports_authoring(&descriptor.tag) {
                 return false;
             }
             let Some(layout) = registry.layout_descriptor(&descriptor.tag) else {

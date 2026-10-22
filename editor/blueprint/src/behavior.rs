@@ -131,8 +131,11 @@ pub fn validate_behavior_parts<R, L>(
 ) -> Result<(), ProjectCommandError> {
     blueprint_definition::validate_behavior_slot(definition, slot, Default::default())
         .map_err(definition_error)?;
-    let specs = crate::program_compiler::host_signatures(&host.host_operation_specs())
-        .map_err(|e| failure(e.to_string()))?;
+    let specs = crate::program_compiler::host_signatures_for_definition(
+        definition,
+        &host.host_operation_specs(),
+    )
+    .map_err(|e| failure(e.to_string()))?;
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
             if let NodeProperty::LibraryCall(call) = &node.property
@@ -2431,10 +2434,10 @@ fn add_widget_getter<R, L>(
         reuse.unwrap_or_else(|| (SystemIdGenerator.generate(), SystemIdGenerator.generate()));
     let query = SystemIdGenerator.generate();
     let mut getter = NodeData::new(query, NodeTemplate::HostQuery);
-    getter.title = if spec.operation == blueprint::HostOperation::UiGetText {
-        "获取文本"
-    } else {
-        "获取值"
+    getter.title = match spec.operation {
+        blueprint::HostOperation::UiGetText => "获取文本",
+        blueprint::HostOperation::UiPlotGetViewport => "获取绘图视图",
+        _ => "获取值",
     }
     .into();
     data.push_node(getter, position.unwrap_or([280., y]));
@@ -2613,7 +2616,9 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if let Some(binding_ref) = binding_ref {
                 if !matches!(
                     spec.operation,
-                    blueprint::HostOperation::UiGetValue | blueprint::HostOperation::UiGetText
+                    blueprint::HostOperation::UiGetValue
+                        | blueprint::HostOperation::UiGetText
+                        | blueprint::HostOperation::UiPlotGetViewport
                 ) || request
                     .arguments
                     .contains_key(&name("behavior.transform_component"))
@@ -2721,7 +2726,9 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if let Some(target) = reference_argument(request, "behavior.target")? {
                 if !matches!(
                     spec.operation,
-                    blueprint::HostOperation::UiGetValue | blueprint::HostOperation::UiGetText
+                    blueprint::HostOperation::UiGetValue
+                        | blueprint::HostOperation::UiGetText
+                        | blueprint::HostOperation::UiPlotGetViewport
                 ) {
                     return Err(failure(
                         "target requires a widget getter or an explicit transform component",
@@ -3643,7 +3650,7 @@ pub fn remap_embedded_behavior<R: Clone, L: Clone>(
 pub fn host_operation_inventory(
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<Vec<SemanticValue>, ProjectCommandError> {
-    crate::program_compiler::host_signatures(specs).map_err(|e| failure(e.to_string()))?;
+    crate::program_compiler::validate_host_catalog(specs).map_err(|e| failure(e.to_string()))?;
     specs
         .iter()
         .map(|spec| {
@@ -3657,13 +3664,16 @@ pub fn host_operation_inventory(
                                     (name("behavior.name"), SemanticValue::Text(p.name.clone())),
                                     (
                                         name("behavior.type"),
-                                        SemanticValue::Text(
-                                            data_type_name(
-                                                crate::program_compiler::author_type(&p.ty)
+                                        SemanticValue::Text(match &p.ty {
+                                            blueprint::ValueType::Typed(key) => {
+                                                format!("Nominal({})", key.id)
+                                            }
+                                            ty => data_type_name(
+                                                crate::program_compiler::author_type(ty)
                                                     .map_err(|e| failure(e.to_string()))?,
                                             )
                                             .into(),
-                                        ),
+                                        }),
                                     ),
                                 ]);
                                 if let Some(kind) = p.object_kind {

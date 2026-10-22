@@ -45,7 +45,9 @@ Lost／Outdated 强制重配置后也使用同一有界 deadline 申请恢复帧
 Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
 
 CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Busy时，Host独立保留恢复需求。
-旧完整界面提交成功仍保留该需求；资源退役后活动窗口只请求一次重绘，准备成功回到空闲。
+最新主 UI 网格准备成功前保留上次已呈现画面，不执行新 GPU producer，也不消费对应的新图像退役，
+避免把旧主网格与新外部图层混合（例如蓝图拖动时从 GPU 缓存切换为 CPU 节点绘制）。
+资源退役后活动窗口只请求一次重绘，完整准备成功再恢复组合并回到空闲。
 遮挡期间保留需求，设备失效清除；没有在途释放来源的固定错误不自动循环重绘。
 
 Host 去重同物理尺寸的 surface resize，避免锁定 wgpu30.0.1 的 WebGPU configure 重设 canvas
@@ -66,6 +68,12 @@ Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的
 queue completion 唤醒，Native 沿既有非阻塞 poll；此延期不增加 continuous redraw。后续唯一共享
 upload pump 仍保留呈现槽，最终 `submit_tracked` 继续执行正式准入。该前置检查是 Host 线程上的
 预算观察，不是跨线程独占 reservation；生产者不能自行 pump／submit 来消耗最后一个呈现槽。
+producer、共享上传 pump 与完整资源 pin 完成后，Host 再检查一次最终提交准入，Web 随后才取得 surface
+texture（Web 的延迟 configure 也在此处执行，Native 保持 producer 前取得 drawable）。WebGPU 会自动呈现已取得的 canvas texture；
+因此不得先取得画布，再因后续资源延期而放弃绘制，否则可能把未绘制的 drawing buffer 呈现为黑／透明帧。
+Web 若在晚取得画布时遇到暂时 surface 错误，仍提交已准入的离屏编码并安装正常退休通知，
+避免将真实 Trace batch 当作未提交作业丢弃；该帧不组合或呈现主 UI。
+本轮修复和实际采样范围见[Web 蓝图拖动完整帧边界](../docs/development/blueprint-web-drag-frame-coherence.md)。
 CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 [src/lib.rs](src/lib.rs) 和 [ui-preparation retry GPU tests](src/ui_preparation_retry_gpu_tests.rs)。
 

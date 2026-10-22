@@ -878,27 +878,6 @@ fn prepare_code(
     })
 }
 
-fn restore_code(
-    original: &[u8],
-    derived: &[u8],
-    source_package: &str,
-    budget: SyncBudget,
-    expected_binding: &str,
-) -> Result<CertifiedCode> {
-    // Re-transform from the original, rather than trusting a supplied rewritten body.
-    let prepared = prepare_code(
-        original,
-        &digest(original),
-        source_package,
-        budget,
-        PolicyMode::Number,
-    )?;
-    if prepared.bytes != derived || prepared.binding_sha256 != expected_binding {
-        return Err(reject("derived transformation/binding differs"));
-    }
-    Ok(prepared)
-}
-
 /// Immutable qualification. Only validation of an original, content-addressed
 /// package can create this value. Derived code is never substituted into it.
 #[derive(Clone)]

@@ -89,9 +89,53 @@ impl SourceModelOwner {
     }
 }
 
+/// Strong immutable lifetime owner, not a caller validation or authorization assertion.
+#[derive(Clone)]
+pub enum SourceMaterialOwner {
+    Plain(std::sync::Arc<MaterialAsset>),
+    Versioned(std::sync::Arc<cell_3d::projection::Versioned<MaterialAsset>>),
+}
+impl SourceMaterialOwner {
+    pub fn document(&self) -> &MaterialAsset {
+        match self {
+            Self::Plain(v) => v,
+            Self::Versioned(v) => &v.document,
+        }
+    }
+    pub(crate) fn matches(&self, version: ResourceVersion, document: &MaterialAsset) -> bool {
+        (!matches!(self, Self::Versioned(v) if v.version != version))
+            && std::ptr::eq(self.document(), document)
+    }
+}
+
+/// Strong immutable lifetime owner, not a caller validation or authorization assertion.
+#[derive(Clone)]
+pub enum SourceTextureOwner {
+    Plain(std::sync::Arc<TextureAsset>),
+    Versioned(std::sync::Arc<cell_3d::projection::Versioned<TextureAsset>>),
+}
+impl SourceTextureOwner {
+    pub fn document(&self) -> &TextureAsset {
+        match self {
+            Self::Plain(v) => v,
+            Self::Versioned(v) => &v.document,
+        }
+    }
+    pub(crate) fn matches(&self, version: ResourceVersion, document: &TextureAsset) -> bool {
+        (!matches!(self, Self::Versioned(v) if v.version != version))
+            && std::ptr::eq(self.document(), document)
+    }
+}
+
 /// A host supplies one authorized, immutable snapshot. A version must always identify the same
 /// document and bytes. References are resolved within that snapshot, never against live heads.
 pub trait SceneRenderSource {
+    fn material_owner(&self, _version: ResourceVersion) -> Option<SourceMaterialOwner> {
+        None
+    }
+    fn texture_owner(&self, _version: ResourceVersion) -> Option<SourceTextureOwner> {
+        None
+    }
     fn model_owner(&self, _version: ResourceVersion) -> Option<SourceModelOwner> {
         None
     }

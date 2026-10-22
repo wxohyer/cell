@@ -69,6 +69,14 @@ python3 scripts/workspace_dependencies.py --check
 `input` 不依赖 `eui`。平台事件先在 `input` 中归一化为 `UiInputFrame`，再由 `eui` 或
 其它消费者读取；窗口循环、剪贴板和 GPU surface 仍由 `eui_winit` 等组合层拥有。
 
+## 正式 UI 控件注册与 Plot
+
+`cell_ui_eui → eui_components`用于作者、发布和Player共享的代码注册表与窄投影。
+Plot保留在独立组件库，math中的采样器不持有函数来源或执行器；运行变量与有界VM工作由
+Player/Runtime编排。基础EUI只增加通用纯作者属性合同，不反向依赖组件或UI领域。
+`cell_ui`只保存稳定绑定身份、声明式元数据和发行DTO，不持有Widget或运行能力。
+这一依赖边的理由同时由workspace-policy登记；不能据此让组件依赖Player/Project。
+
 ## 图标依赖理由
 
 `eui → cell_icons` 用于共享稳定引用、注册校验和 CPU 光栅结果。EUI 的资源上下文负责
@@ -155,3 +163,8 @@ Kira/CPAL/Symphonia 版本集中在 workspace.dependencies，Native/Web 设备�
 `cell_editor → cell_audio` 负责授权快照到设备的绑定、独立试听、运行 Owner 退休及结束事件；
 `cell_3d`/Scene Adapter 只拥有作者配置和作品 Command，Project、Storage、Blueprint VM
 不依赖音频设备。运行器消费已冻结来源，不读取 Inspector 状态。
+
+
+教案作者配方仅通过ui_editor的dev依赖读取Player已注册builtin目录，避免复制数学函数合同；
+生产ui_editor不反向依赖Player。多项式纯计算留在math，Player的functions feature显式启用math
+用于org.cell.polynomial包装；不引入Widget/Project依赖或新的第三方库。

@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-<!-- Copyright 2026 Cell. License: Cell-owned. -->
-  <path d="m12 3 7 9-7 9-7-9 7-9ZM3 12h2m14 0h2M9 10h6m-6 4h6"/>
+<svg preserveAspectRatio="none" overflow="visible" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g>
+<path d="M20 12L12 4L4 12M20 12L12 20L4 12M20 12H22M4 12H2M15 8.5H13.3C12 8.5 11.4 9.2 11.2 10.6L11.035 11.7M11.035 11.7L10.6 14.6C10.4 15.8 9.8 16.5 8.6 16.5H8.8M11.035 11.7H9.5M11.035 11.7H13.9" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" stroke="#DBE5F0"/>
+</g>
 </svg>

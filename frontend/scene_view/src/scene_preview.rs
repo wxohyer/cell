@@ -12,8 +12,8 @@ use math::Rect;
 use math::Vec2;
 use render::gaussian::{GaussianCamera, GaussianRenderer};
 use render::three_d::{
-    OrbitCamera, SceneRenderSource, SourceModelOwner, StaticEnvironment, StaticSceneLimits,
-    StaticSceneRenderer, StaticSceneView, StaticViewLimits,
+    OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
+    StaticSceneView, StaticViewLimits,
 };
 use render::three_d::{SceneHighlight, StaticCamera};
 use scene_editor::{SceneResourceSnapshot, SnapshotPickGeometry};

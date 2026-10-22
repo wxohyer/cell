@@ -8,8 +8,13 @@
 
 ## 当前能力
 
+Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
+[Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
+
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
+- `MathFormula` 复用共享字体图集显示受限 LaTeX 数学公式，支持分式、根式、上下标和两列推导；
+  [支持范围与实施验收](docs/math-formula-implementation.md)单列，完整 TeX 与段落行内混排不在本轮范围。
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
 - `ApplicationLayerHost` 为全屏 Content 和应用级 GlobalOverlays 提供稳定根级 owner；
@@ -173,9 +178,15 @@ Collapse 的展开箭头采用居中的 90° 折线。`CollapseItem` 保留单�
 点击它不会触发折叠；它与 `extra` 文本互斥。
 `arrow-stroke-width` 可独立调整箭头线宽；小箭头保留常规点击区域。Inspector
 使用 10px/1px 样式。InputNumber 支持精确 Slot 排列，以及仅用于显示的 `prefix`、
-`suffix`（例如度数符号）；数字编辑、复制与解析不含前后缀。`spinner-width: 0`
-隐藏步进按钮，键盘及拖动步进保持可用。可选 `drag-snap-to-step="true"` 仅把拖动增量
-吸附到整倍 step；默认连续拖动，文本、程序赋值和归一化保留完整精度。
+`suffix`（例如度数符号）；数字编辑、复制与解析不含前后缀。文本区支持点击定位光标、
+鼠标拖选、全选和替换输入，不承担数值拖动。右侧上下按钮在悬停时淡显，对应半区有放大微动画；
+单击按 `step` 增减，按住按钮纵向拖动时每 8 个逻辑像素调整一个完整 `step`，向上增加、向下减少，
+保留起点的小数部分。`spinner-width: 0` 隐藏按钮并关闭指针调数，文本编辑保持可用。
+旧 `drag-snap-to-step` 属性和 `set_drag_snap_to_step` API 保留解析兼容；无论 `true` 或 `false`，
+按钮拖动均按整步调整，不恢复旧的文本区连续拖动。完整契约见 [InputNumber](docs/input-number.md)。文本、程序赋值和归一化保留完整精度。
+`format="roundtrip"`可显示可回读的完整有限值，极小/极大值使用科学计数法；默认显示最多六位小数，并随更细的 step 扩展（最多十五位）；显式小数格式仍按指定精度显示。
+显示舍入在聚焦时保持稳定；没有实际编辑文本时，Enter 或失焦不会改写内部精度。数值变更不用固定epsilon吞掉微小非零值；非有限文本不会提交到运行值。
+
 
 Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
 Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、
@@ -209,6 +220,9 @@ cargo run --locked -p ui_showcase
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [LaTeX 数学公式 Widget 设计](docs/math-formula-design.md)
+- [数学公式实施与验收](docs/math-formula-implementation.md)
+- [数学公式视觉优化与浏览器对照](docs/math-formula-visual-tuning.md)
 - [密码输入与可编辑外观参数](docs/password-and-author-fields.md)
 - [图标包、规格与资源维护](../icons/README.md)
 - [图标资源注册与准备 ADR](../docs/adr/0025-icon-resources.md)

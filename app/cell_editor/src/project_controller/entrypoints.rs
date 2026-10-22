@@ -24,13 +24,36 @@ impl ProjectController {
     }
 
     pub fn can_set_main_entrypoint(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
-        // Native menus poll this presentation query while resource workers run.
-        // Resolving the selection rebuilds Explorer under the same Session lock;
-        // wait for the exact read/save receipt before checking menu eligibility.
+        // Do not compete with an exact resource-read/save receipt. Otherwise
+        // menu eligibility uses only the cached projection below.
         if self.background_read_in_flight() || self.session_save_pending() {
             return false;
         }
-        self.can_modify_project() && self.selected_entrypoint_asset(entries).is_some()
+        if !self.can_modify_project() || self.model.state != ProjectExplorerState::Ready {
+            return false;
+        }
+        let [entry] = entries else { return false };
+        if entry.source_id != PROJECT_BROWSER_SOURCE_ID
+            || entry.entry_key.parse::<AssetId>().is_err()
+        {
+            return false;
+        }
+        let Some(item) = self
+            .model
+            .items
+            .iter()
+            .find(|item| item.key == entry.entry_key)
+        else {
+            return false;
+        };
+        // Menu eligibility is a disposable display projection, not authorization.
+        // Execution below still resolves the selection against the live Session.
+        main_entrypoint_policy()
+            .allowed_kinds
+            .into_iter()
+            .any(|asset_kind| {
+                eui_project::item_kind(&ProjectEntryKind::Asset { asset_kind }) == item.kind
+            })
     }
 
     pub fn set_selected_main_entrypoint(

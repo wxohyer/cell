@@ -31,6 +31,7 @@ pub struct SceneEffects {
     frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
 }
 struct SceneSample<'a> {
+    projection: Option<SceneProjection>,
     selected: Option<ResourceVersion>,
     time: TimeSample,
     looping: bool,
@@ -129,6 +130,7 @@ impl SceneEffects {
         self.sample_inner(
             snapshot,
             SceneSample {
+                projection: None,
                 selected,
                 time,
                 looping,
@@ -149,6 +151,7 @@ impl SceneEffects {
         self.sample_inner(
             snapshot,
             SceneSample {
+                projection: None,
                 selected: None,
                 time,
                 looping: true,
@@ -173,10 +176,39 @@ impl SceneEffects {
         let projection = candidate.sample_inner(
             snapshot,
             SceneSample {
+                projection: None,
                 selected: None,
                 time,
                 looping: true,
                 fit,
+                draft: None,
+                execution: None,
+                runtime: Some((overrides, animators)),
+            },
+        )?;
+        *self = candidate;
+        Ok(projection)
+    }
+    /// Finish the caller's already checked runtime projection at the same sample.
+    /// The projection is moved, so activation validation and FX assembly share
+    /// exactly one expansion rather than independently traversing the source.
+    pub(crate) fn sample_runtime_from_projection(
+        &mut self,
+        snapshot: &impl SceneSnapshotView,
+        projection: SceneProjection,
+        time: TimeSample,
+        overrides: &RuntimeProjectionOverrides,
+        animators: &BTreeMap<ProjectedComponentId, cell_3d::runtime::AnimatorTime>,
+    ) -> Result<SceneProjection, String> {
+        let mut candidate = self.clone();
+        let projection = candidate.sample_inner(
+            snapshot,
+            SceneSample {
+                projection: Some(projection),
+                selected: None,
+                time,
+                looping: true,
+                fit: false,
                 draft: None,
                 execution: None,
                 runtime: Some((overrides, animators)),
@@ -191,6 +223,7 @@ impl SceneEffects {
         sample: SceneSample<'_>,
     ) -> Result<SceneProjection, String> {
         let SceneSample {
+            projection,
             selected,
             time,
             looping,
@@ -199,7 +232,9 @@ impl SceneEffects {
             execution,
             runtime,
         } = sample;
-        let mut projection = if let Some((overrides, _)) = runtime {
+        let mut projection = if let Some(projection) = projection {
+            projection
+        } else if let Some((overrides, _)) = runtime {
             project_runtime_scene(
                 &snapshot.scene_snapshot().scene,
                 &snapshot.scene_snapshot().resources,

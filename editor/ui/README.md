@@ -27,6 +27,13 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 单内容容器通过 `ui.widget_replace_content` 一次候选替换整棵子树，Undo 恢复完整旧内容。
 `ui.properties_set`、批量布局、删除、复制、重排和重设父级均发布一次完整 Project Diff。
 
+Plot通过共享可信注册表进入Palette和Inspector，默认范围、平移/缩放轴及等比例策略使用正式属性命令。
+版本化`plot_curves`保存稳定系列/目标/附件/函数/端口和系数变量映射；旧文档缺省为空。
+`ui.plot_curve_set/remove`原子更新绑定，语义快照包含完整列表，删除Plot随同退休其绑定。
+Inline曲线源表单仅保留本地Draft，选择所有系数后“连接函数到Plot”才发送一次正式命令。
+完整资源复制重映射UI、系列及实际来源命名空间中的行为身份；携带行为的局部剪贴板仍明确拒绝。
+带曲线绑定的文档暂走完整Blueprint reducer，避免增量快路径绕过跨域签名约束；字号快路径保留完整绑定。
+
 `author_commands::UiAuthorCommandPlan` 纯构造完整引用与语义参数；GUI、Agent、CLI 经
 同一 `ProjectCommand::ApplySemanticAction` 执行。ProjectSession 管理工作副本、修订、权限、
 事务、历史、保存和故障恢复。Editor 不拥有第二份作品或持久化入口。输入与 Draft 契约见
@@ -148,3 +155,17 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 
 因中立 Slot 不依赖 EUI，EUI 值转换现通过 `layout_document::IntoStoredSlot::into_stored`
 以及 `EuiSlotExt` / `EuiLayoutConvert` 扩展 trait 完成；存储枚举及 serde 形状保持。
+
+## 数学公式作者字段
+
+`MathFormula` 是内置 Slot 叶控件，默认源码为 `y=ax^2+bx+c`。公式源码复用 text，
+通过既有 `ui.property_set` / `ui.properties_set` 修改；纯语法与预算校验由 EUI 共用解析器完成，
+无窗口作者提交、保存和冷开不依赖真实字体或 GPU。布局/字形仅是运行派生结果。
+
+属性发现公开数学样式、对齐、字号范围及语义标签长度，GUI 与 Agent/CLI 使用同一合同。
+[实施与验收](../../eui/docs/math-formula-implementation.md)记录 Command、冲突、Undo/Redo 和保存冷开回归。
+
+[抛物线教案配方](examples/parabola_lesson.rs)使用正式Project Command生成带普通Pure函数、
+系数事件、受控Plot和通用函数画廊的可编辑作品；生成物目录与实际版本见
+[Plot阶段记录](../../docs/development/plot-implementation-progress.md)。它只在example/dev依赖中
+读取真实builtin合同目录，生产作者模块不依赖或执行Player。

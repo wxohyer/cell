@@ -4,6 +4,13 @@ use cell_ui::{LayoutBudget, UiLayoutNode};
 type RuntimeUiInstance = super::RuntimeUiInstance<()>;
 
 fn instance(tag: &str) -> (RuntimeUiInstance, UiNodeId) {
+    instance_with_attributes(tag, BTreeMap::new())
+}
+
+fn instance_with_attributes(
+    tag: &str,
+    attributes: BTreeMap<String, String>,
+) -> (RuntimeUiInstance, UiNodeId) {
     let registry = WidgetFactoryRegistry::new();
     let mut node: UiLayoutNode<()> = UiLayoutNode::new(tag);
     if tag == "Slider" {
@@ -14,8 +21,10 @@ fn instance(tag: &str) -> (RuntimeUiInstance, UiNodeId) {
     if tag == "TextInput" {
         node.text = "private seed".into();
     }
+    node.attributes.extend(attributes);
     let id = node.id;
     let document = cell_ui::runtime::UiRuntimeData {
+        plot_curves: vec![],
         root: id,
         nodes: BTreeMap::from([(id, node)]),
         stylesheet: String::new(),
@@ -167,4 +176,183 @@ fn render_refresh_keeps_private_empty_preedit_receipt_until_text_commit() {
         .unwrap();
     assert_eq!(frame.events.len(), 1);
     assert!(driver.get_text(node).unwrap().contains("中文"));
+}
+
+#[test]
+fn formula_runtime_write_validates_before_mutating_model_widget_or_retained_accounting() {
+    let (mut ui, node) = instance("MathFormula");
+    let legal = r"y=\frac{x^2}{2}+1";
+    ui.set_text(node, legal).unwrap();
+    let retained = ui.retained_value_bytes();
+    let widget_id = ui.widget_for(node).unwrap();
+    for invalid in [r"\frac{", r"\unknown", &"x".repeat(8193)] {
+        let error = ui.set_text(node, invalid).unwrap_err();
+        assert_eq!(error.field, "runtime.formula");
+        assert_eq!(ui.get_text(node).unwrap(), legal);
+        assert_eq!(ui.retained_value_bytes(), retained);
+        let displayed = ui
+            .built
+            .scene
+            .with_widget(widget_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::MathFormula>()
+                    .unwrap()
+                    .text()
+                    .unwrap()
+                    .to_string()
+            })
+            .unwrap();
+        assert_eq!(displayed, legal);
+    }
+    let replacement = r"y=\sqrt{x}+2";
+    ui.set_text(node, replacement).unwrap();
+    assert_eq!(ui.get_text(node).unwrap(), replacement);
+    assert!(ui.arrange(Vec2::new(640., 400.)).unwrap().events.is_empty());
+}
+
+#[test]
+fn range_slider_lifecycle_cancellation_restores_typed_model_and_survives_rebuild() {
+    for paused in [false, true] {
+        let (mut ui, node) = instance_with_attributes(
+            "Slider",
+            BTreeMap::from([
+                ("range".into(), "true".into()),
+                ("range-start".into(), "2".into()),
+                ("range-end".into(), "8".into()),
+            ]),
+        );
+        let size = Vec2::new(300.0, 80.0);
+        ui.arrange(size).unwrap();
+        ui.set_input_gate(RuntimeInputGate::Running).unwrap();
+        ui.set_host_focus(true).unwrap();
+        let widget = ui.widget_for(node).unwrap();
+        let point = |ui: &RuntimeUiInstance, fraction: f32| {
+            ui.built
+                .scene
+                .with_widget(widget, |w| {
+                    let slider = w.as_any().downcast_ref::<eui::Slider>().unwrap();
+                    let b = w.bounds();
+                    Vec2::new(
+                        b.min.x
+                            + slider.style().padding.x
+                            + (b.width() - 2.0 * slider.style().padding.x) * fraction,
+                        (b.min.y + b.max.y) * 0.5,
+                    )
+                })
+                .unwrap()
+        };
+        ui.update(
+            size,
+            UiInput {
+                pointer: Some(eui::PointerState {
+                    position: point(&ui, 0.2),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ui.update(
+            size,
+            UiInput {
+                pointer: Some(eui::PointerState {
+                    position: point(&ui, 0.4),
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ui.get_value(node).unwrap(),
+            UiValue::Range {
+                start: 4.0,
+                end: 8.0
+            }
+        );
+        if paused {
+            ui.set_input_gate(RuntimeInputGate::Paused).unwrap();
+            let idle = ui.update(size, UiInput::default()).unwrap();
+            assert!(idle.events.is_empty());
+        } else {
+            ui.set_host_focus(false).unwrap();
+        }
+        assert_eq!(
+            ui.get_value(node).unwrap(),
+            UiValue::Range {
+                start: 2.0,
+                end: 8.0
+            }
+        );
+        ui.rebuild_retaining_state(&WidgetFactoryRegistry::new())
+            .unwrap();
+        assert_eq!(
+            ui.get_value(node).unwrap(),
+            UiValue::Range {
+                start: 2.0,
+                end: 8.0
+            }
+        );
+        assert_eq!(
+            ui.built
+                .scene
+                .with_widget(ui.widget_for(node).unwrap(), |w| w
+                    .as_any()
+                    .downcast_ref::<eui::Slider>()
+                    .unwrap()
+                    .range_values())
+                .unwrap(),
+            Some([2.0, 8.0])
+        );
+    }
+}
+
+#[test]
+fn invalid_typed_ranges_cannot_change_runtime_model_or_widget() {
+    let (mut ui, node) = instance_with_attributes(
+        "Slider",
+        BTreeMap::from([
+            ("range".into(), "true".into()),
+            ("range-start".into(), "2".into()),
+            ("range-end".into(), "8".into()),
+        ]),
+    );
+    for invalid in [
+        UiValue::Range {
+            start: f64::NAN,
+            end: 8.0,
+        },
+        UiValue::Range {
+            start: 2.0,
+            end: f64::INFINITY,
+        },
+        UiValue::Range {
+            start: 8.0,
+            end: 2.0,
+        },
+    ] {
+        assert!(ui.set_value(node, invalid).is_err());
+        assert_eq!(
+            ui.get_value(node).unwrap(),
+            UiValue::Range {
+                start: 2.0,
+                end: 8.0
+            }
+        );
+        assert_eq!(
+            ui.built
+                .scene
+                .with_widget(ui.widget_for(node).unwrap(), |w| w
+                    .as_any()
+                    .downcast_ref::<eui::Slider>()
+                    .unwrap()
+                    .range_values())
+                .unwrap(),
+            Some([2.0, 8.0])
+        );
+    }
 }

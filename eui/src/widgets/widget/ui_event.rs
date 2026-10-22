@@ -79,11 +79,17 @@ pub struct UiCommandEvent {
 pub enum UiEventKind {
     Pointer(PointerEvent),
     Wheel(UiWheelEvent),
+    /// Semantic zoom anchored at a logical-pixel position; factor must be finite and positive.
+    Zoom {
+        position: Vec2,
+        factor: f64,
+    },
     /// Device-independent keyboard-focus traversal, delegated before the outer ring.
     FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),
-    /// Ordered normalized character key edges for registered input adapters.
-    /// Text editing remains on Text/IME; domain use cases must not consume these.
+    /// Ordered normalized character edges and named-key releases for UI adapters.
+    /// Named key-down remains on Key. Text editing remains on Text/IME;
+    /// domain use cases must not consume these low-level UI notifications.
     KeyState {
         key: input::UiInputKey,
         pressed: bool,

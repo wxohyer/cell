@@ -36,7 +36,10 @@ fn drag_origin(app: &CellEditor, id: WidgetId) -> Vec2 {
         .runtime()
         .scene()
         .with_widget(id, |widget| {
-            widget.bounds().min + Vec2::new(20., widget.bounds().height() * 0.5)
+            Vec2::new(
+                widget.bounds().max.x - 10.,
+                widget.bounds().min.y + widget.bounds().height() * 0.25,
+            )
         })
         .unwrap()
 }
@@ -122,7 +125,7 @@ fn pointer_up_then_down_in_one_batch_cannot_replace_the_pending_confirmation() {
         vec![UiActionKind::EditStarted]
     );
     for delta in [8., 16., 24.] {
-        input.pointer_moved(origin + Vec2::new(delta, 0.));
+        input.pointer_moved(origin + Vec2::new(0., -delta));
         let actions = present_scene_input(&mut f.app, &mut input);
         assert!(
             actions
@@ -150,7 +153,7 @@ fn pointer_up_then_down_in_one_batch_cannot_replace_the_pending_confirmation() {
     );
     f.app
         .with_workbench_mut(|w| assert!(w.chrome().status_left.contains("上一段变换正在提交")));
-    input.pointer_moved(origin + Vec2::new(12., 0.));
+    input.pointer_moved(origin + Vec2::new(0., -12.));
     input.primary_released();
     present_scene_input(&mut f.app, &mut input);
     assert_eq!(number(&f.app, id), confirmed);
@@ -194,7 +197,8 @@ fn same_batch_text_segments_keep_the_first_write_and_allow_a_noop_before_a_write
                 .iter()
                 .filter(|kind| **kind == UiActionKind::EditConfirmed)
                 .count(),
-            2
+            // Re-entering the unchanged baseline does not start an author edit segment.
+            if first == 1. { 1 } else { 2 }
         );
         let expected = if first == 1. { 90. } else { first };
         assert_eq!(number(&f.app, id), expected);
@@ -224,7 +228,7 @@ fn escape_or_window_blur_cancels_only_the_live_drag_and_held_move_cannot_restart
         input.pointer_moved(origin);
         input.primary_pressed();
         present_scene_input(&mut f.app, &mut input);
-        input.pointer_moved(origin + Vec2::new(20., 0.));
+        input.pointer_moved(origin + Vec2::new(0., -20.));
         present_scene_input(&mut f.app, &mut input);
         assert_ne!(number(&f.app, id), 1.);
         if window_blur {
@@ -239,7 +243,7 @@ fn escape_or_window_blur_cancels_only_the_live_drag_and_held_move_cannot_restart
             input.focus_gained();
             present_scene_input(&mut f.app, &mut input);
         }
-        input.pointer_moved(origin + Vec2::new(40., 0.));
+        input.pointer_moved(origin + Vec2::new(0., -40.));
         input.primary_released();
         let actions = present_scene_input(&mut f.app, &mut input);
         assert!(lifecycle(&actions, id).is_empty());

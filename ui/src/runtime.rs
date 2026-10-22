@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The strict publication wire is owned by `runtime_codec`, separately from author data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiRuntimeData<R> {
+    pub plot_curves: Vec<crate::plot::PlotCurveBinding>,
     pub root: UiNodeId,
     pub nodes: BTreeMap<UiNodeId, UiLayoutNode<R>>,
     pub stylesheet: String,
@@ -160,6 +161,7 @@ impl<R> UiRuntimeData<R> {
             })
             .collect::<Result<_, E>>()?;
         Ok(UiRuntimeData {
+            plot_curves: self.plot_curves.clone(),
             root: self.root,
             nodes,
             stylesheet: self.stylesheet.clone(),
@@ -189,6 +191,7 @@ mod tests {
             nodes: BTreeMap::from([(root.id, root), (child.id, child)]),
             stylesheet: String::new(),
             public_slots: BTreeMap::new(),
+            plot_curves: vec![],
         }
     }
 

@@ -107,7 +107,7 @@ fn settled_showcase_pointer_motion_reuses_the_final_mesh() {
 }
 
 #[test]
-#[ignore = "explicit 13-page CPU UI walk; set CELL_UI_WALK_OUTPUT for the evidence JSON"]
+#[ignore = "explicit 15-page CPU UI walk; set CELL_UI_WALK_OUTPUT for the evidence JSON"]
 fn all_pages_runtime_performance_walkthrough() {
     let routes = [
         "nav-overview",
@@ -123,6 +123,8 @@ fn all_pages_runtime_performance_walkthrough() {
         "nav-icons",
         "nav-vectors",
         "nav-slot-layout",
+        "nav-formulas",
+        "nav-plots",
     ];
     let mut showcase = UiShowcase::new();
     let mut collector = input::UiInputCollector::default();

@@ -16,3 +16,6 @@ eui = { path = "../../eui" }
 eui_components = { workspace = true }
 math = { path = "../../math" }
 ui_editor = { path = "../../editor/ui" }
+
+[dev-dependencies]
+blueprint_definition = { workspace = true }

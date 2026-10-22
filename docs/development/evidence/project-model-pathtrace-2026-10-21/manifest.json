@@ -1,6 +1,6 @@
 {
   "baseline": "d0dc2bda35c468c37e15bebf6f8bded2aef4a0b2",
-  "status": "R5 scoped Native, CPU, build and static checks passed; source and evidence delivered in enclosing Git commit",
+  "status": "Feature R5 Native gates passed; main8815d26b integration CPU and static gates passed; original Native artifacts remain feature-build evidence",
   "files": {
     "autostart-entrypoint-tests.log": "dfc8fced405590e2a4bde0653c4a5cee0d6415cdc2d80232d09bada6c3ac58be",
     "autostart-independent-qa.json": "18caf25702764cc46f6a0c0d633f352231de3eba0db003820de750d2bc706419",
@@ -89,6 +89,14 @@
     "isolated-tangent-source-identity-tests.log": "15a55250688155546a4f7712b968454649b08d1536bb39cd84eb94b15923e0e4",
     "isolated-tangent-texture-kernel-tests.log": "bee5fecbd3412a42fbc02a4bf59e71e30e96a202ac4b255ae2c23d71e210cad3",
     "isolated-wasm-qualified.log": "d6ada69babab8d6137bbf015e8af4cb514ef1c4304a542ab848408ea2e31fa22",
+    "merge-main-check-receipts.json": "d25162306d0b54b0caac0cd5b5687670b98fac4a01a6dc1d9eb699b0485bc3bd",
+    "merge-main-dependencies.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "merge-main-docs.log": "b7ef130b10f577d00c5d1ba95ae2f9dc01b96324b79a1bc945ec4db48f4bd031",
+    "merge-main-entrypoint-tests.log": "c3b3863c0e0a94a8fcb1ccdf67c9f3000ad717038a6d7d69583ee0ffbb8a5569",
+    "merge-main-environment.log": "ce9abfaefe33084029f6ee7b7d7ef308b4102dfc1220a31c9b5e4fbfd41c1a31",
+    "merge-main-fmt.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "merge-main-independent-qa.json": "e2e3d3223aba4ddc33b0c679ce7073739c773c3d30ec26d3d25e8665bf75a826",
+    "merge-main-model-trace-tests.log": "64fa6d9c87b616c981347a707a0a9e6f0c1890cbc9940d863d3764c71a7d659c",
     "native-final-identity.json": "523375d2288bb79b5599d1c1b41036bc9103694336dd0065938100f12b5a1c55",
     "native-menu-entrypoint-regressions.log": "f9423509692b59413b8f8cbc463f118cf82f418facb57efe82b17913f0d6a8f5",
     "native-menu-host-regressions.log": "f568aa434bc971e1c19845b0879a806c8db864485ca3438a23e856bdcd913124",
@@ -129,6 +137,8 @@
     "native-r5-identity.json",
     "final-native-acceptance.json",
     "r4-independent-qa.json",
-    "r5-independent-qa.json"
+    "r5-independent-qa.json",
+    "merge-main-independent-qa.json",
+    "merge-main-check-receipts.json"
   ]
 }

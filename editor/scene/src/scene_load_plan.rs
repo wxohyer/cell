@@ -25,7 +25,8 @@ impl Default for SceneLoadStepBudget {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneLoadProgress {
     pub processed_objects: usize,
-    /// Full immutable descriptor/use-index proofs built lazily for visited payload resources.
+    /// New immutable descriptor/use-index proofs built in this accepted step. Actual work
+    /// retained across Busy steps is separately observable with `metadata_proofs_built()`.
     pub payload_metadata_validations: usize,
     pub admitted_payload_bytes: u64,
     pub payload_bytes_read: u64,
@@ -70,6 +71,8 @@ pub(super) struct SceneLoadDescriptors {
 pub struct SceneLoadPlan {
     snapshot: SceneResourceSnapshot,
     documents: BTreeMap<ResourceVersion, Arc<AssetDocument>>,
+    validated_documents: BTreeMap<ResourceVersion, Arc<OwnedValidatedAssetDocument>>,
+    metadata_proofs_built: u64,
     tasks: VecDeque<PayloadTask>,
     audio_tasks: VecDeque<AudioPayloadTask>,
     requested_textures: BTreeSet<ResourceVersion>,
@@ -212,6 +215,8 @@ impl SceneLoadPlan {
         Ok(Self {
             snapshot,
             documents: retained_documents,
+            validated_documents: BTreeMap::new(),
+            metadata_proofs_built: 0,
             tasks,
             audio_tasks,
             requested_textures,
@@ -408,6 +413,11 @@ impl SceneLoadPlan {
             .sort_by_key(|task| priorities.get(&task.version).copied().unwrap_or(usize::MAX));
         Ok(())
     }
+    /// Actual successful immutable metadata proof builds, including work in Busy batches that
+    /// were not accepted. This diagnostic work counter is not a residency/author generation.
+    pub fn metadata_proofs_built(&self) -> u64 {
+        self.metadata_proofs_built
+    }
     pub fn snapshot(&self) -> &SceneResourceSnapshot {
         &self.snapshot
     }
@@ -590,16 +600,6 @@ impl SceneLoadPlan {
         };
         let mut tasks = self.tasks.clone();
         let mut audio_tasks = self.audio_tasks.clone();
-        // Stable immutable owners for this batch: popping/requeueing the candidate tasks cannot
-        // invalidate these borrows. Do not validate untouched resources in a small batch.
-        let document_borrows: BTreeMap<_, _> = self
-            .tasks
-            .iter()
-            .map(|task| (task.version, task.document.as_ref()))
-            .collect();
-        let mut validated_documents =
-            BTreeMap::<ResourceVersion, ValidatedAssetDocument<'_>>::new();
-
         let mut loader = Loader {
             port,
             project: candidate.project,
@@ -638,22 +638,27 @@ impl SceneLoadPlan {
             progress.processed_objects += 1;
             progress.admitted_payload_bytes += cost;
             if let Some(block) = block.as_ref() {
-                let validated = match validated_documents.entry(task.version) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                let owner = match self.validated_documents.entry(task.version) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
                     std::collections::btree_map::Entry::Vacant(entry) => {
-                        let document = *document_borrows
-                            .get(&task.version)
-                            .ok_or_else(|| invalid("missing immutable payload descriptor"))?;
-                        let proof = document.validated().map_err(invalid)?;
+                        let proof = Arc::new(
+                            OwnedValidatedAssetDocument::new(task.document.clone())
+                                .map_err(invalid)?,
+                        );
+                        self.metadata_proofs_built =
+                            self.metadata_proofs_built.checked_add(1).ok_or_else(|| {
+                                error(Code::BudgetExceeded, "metadata proof work counter")
+                            })?;
                         progress.payload_metadata_validations += 1;
-                        entry.insert(proof)
+                        entry.insert(proof).clone()
                     }
                 };
+                let validated = owner.scoped();
                 let unique_before = loader.stats.unique_resource_bytes;
                 let result = loader
                     .asset_payload_block(
                         task.version,
-                        validated,
+                        &validated,
                         block,
                         &mut candidate.blocks,
                         previous
@@ -782,8 +787,6 @@ impl SceneLoadPlan {
                 .chain(audio_tasks.iter().map(|task| task.content.len))
                 .min();
         }
-        drop(validated_documents);
-        drop(document_borrows);
         self.snapshot.blocks = candidate.blocks;
         self.snapshot.audios = candidate.audios;
         self.snapshot.prepared = candidate.prepared;
@@ -857,15 +860,9 @@ impl SceneLoadPlan {
         loader: &mut Loader<'_>,
         version: ResourceVersion,
     ) -> Result<(), Error> {
-        let before = loader.stats.descriptor_bytes_read;
-        let old_limit = loader.limits.max_descriptor_bytes;
-        loader.limits.max_descriptor_bytes = u64::MAX;
-        let result = loader
-            .header_from_catalog(version, MAX_DESCRIPTOR_BYTES as u64, &self.catalog)
-            .await;
-        loader.limits.max_descriptor_bytes = old_limit;
-        account_checkpoint(loader, before)?;
-        result.map(|_| ())
+        loader
+            .reauthorize_resource_from_catalog(version, &self.catalog)
+            .await
     }
 }
 fn account_checkpoint(loader: &mut Loader<'_>, before: u64) -> Result<(), Error> {

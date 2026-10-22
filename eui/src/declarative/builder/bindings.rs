@@ -16,6 +16,14 @@ pub(super) fn standard_binding_value_from_action(
             UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
             UiActionValue::Number(value),
         ) => Some(UiValue::Number(*value)),
+        (
+            BindingProperty::Value,
+            UiActionKind::ValueChanged,
+            UiActionValue::Range { start, end },
+        ) => Some(UiValue::Range {
+            start: *start,
+            end: *end,
+        }),
         (BindingProperty::Checked, UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
             Some(UiValue::Bool(*value))
         }
@@ -187,6 +195,41 @@ pub(super) fn apply_text_binding(
         return false;
     }
     widget.set_content(value);
+    true
+}
+
+fn math_formula_binding_needs_apply(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(formula) = widget.as_any().downcast_ref::<crate::MathFormula>() else {
+        return false;
+    };
+    match value {
+        UiValue::Text(source) => !formula.text_matches(source),
+        _ => !formula.invalid_text_type(),
+    }
+}
+
+fn apply_math_formula_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if !math_formula_binding_needs_apply(widget, property, value) {
+        return false;
+    }
+    let Some(formula) = widget.as_any_mut().downcast_mut::<crate::MathFormula>() else {
+        return false;
+    };
+    match value {
+        UiValue::Text(source) => formula.set_text(source),
+        _ => formula.set_invalid_text_type(),
+    }
     true
 }
 
@@ -372,13 +415,29 @@ pub(super) fn apply_slider_binding(
     if property != BindingProperty::Value {
         return false;
     }
-    let Some(value) = value.as_number().map(|value| value as f32) else {
-        return false;
-    };
     let Some(widget) = widget.as_any_mut().downcast_mut::<Slider>() else {
         return false;
     };
-    if (widget.value() - value).abs() <= f32::EPSILON {
+    if let UiValue::Range { start, end } = value {
+        if !start.is_finite() || !end.is_finite() || start > end {
+            return false;
+        }
+        let values = [*start as f32, *end as f32];
+        if widget.range_values().is_none() || !values.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let before = widget.range_values();
+        widget.set_range_values(values);
+        return widget.range_values() != before;
+    }
+    let Some(value) = value
+        .as_number()
+        .map(|value| value as f32)
+        .filter(|v| v.is_finite())
+    else {
+        return false;
+    };
+    if widget.range_values().is_some() || widget.value() == widget.normalize_value(value) {
         return false;
     }
     widget.set_value(value);
@@ -529,6 +588,17 @@ pub(super) fn text_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_text_binding, standard_binding_value_from_action)
 }
 
+pub(super) fn math_formula_binding() -> WidgetBindingAdapter {
+    // Invalid runtime values must consume the new input and clear the previous
+    // formula. A validator would retain the old drawing and misrepresent it as
+    // the new value. The widget owns its diagnostic and recovery state.
+    WidgetBindingAdapter::new_in_place(
+        apply_math_formula_binding,
+        |_, _, _| None,
+        math_formula_binding_needs_apply,
+    )
+}
+
 pub(super) fn typography_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
 }
@@ -581,7 +651,22 @@ pub(super) fn input_number_binding() -> WidgetBindingAdapter {
 }
 
 pub(super) fn slider_binding() -> WidgetBindingAdapter {
-    WidgetBindingAdapter::new(apply_slider_binding, standard_binding_value_from_action)
+    WidgetBindingAdapter::new(apply_slider_binding, slider_binding_value_from_action)
+}
+
+fn slider_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Value && action.kind == crate::UiActionKind::EditCancelled {
+        return match action.value {
+            crate::UiActionValue::Number(value) => Some(UiValue::Number(value)),
+            crate::UiActionValue::Range { start, end } => Some(UiValue::Range { start, end }),
+            _ => None,
+        };
+    }
+    standard_binding_value_from_action(widget, property, action)
 }
 
 pub(super) fn badge_binding() -> WidgetBindingAdapter {

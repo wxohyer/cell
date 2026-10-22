@@ -1239,6 +1239,7 @@ enum PayloadFault {
     None,
     Busy,
     Corrupt,
+    CorruptHeader,
     Missing,
     Denied,
     WrongIdentity,
@@ -1279,7 +1280,13 @@ impl ProjectSessionQueryPort for BatchProbe<'_> {
     ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
         Box::pin(async move {
             if r.role == "content" {
-                return self.session.read_resource_blob(r, c).await;
+                let corrupt = r.asset == self.target
+                    && matches!(self.fault.get(), PayloadFault::CorruptHeader);
+                let mut result = self.session.read_resource_blob(r, c).await?;
+                if corrupt {
+                    result.bytes[0] ^= 1;
+                }
+                return Ok(result);
             }
             self.payload_reads.set(self.payload_reads.get() + 1);
             let fault = if r.asset == self.target {
@@ -1502,6 +1509,114 @@ fn progressive_slow_later_resource_keeps_previously_published_draws_available() 
 }
 
 #[test]
+fn exact_resource_checkpoint_fallback_checks_content_length_project_and_cancel() {
+    use scene_editor::{ProjectSceneReadPort, SceneSnapshotReadPort};
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let catalog = f.session.current_catalog();
+        let view = cell_3d::projection::ResourceVersion {
+            asset: f.model,
+            revision: catalog.assets[&f.model].current_revision.unwrap(),
+        };
+        let content = catalog.revisions[&view.revision]
+            .blobs
+            .iter()
+            .find(|blob| blob.role == "content")
+            .unwrap();
+        let reader = ProjectSceneReadPort::new(&f.session);
+        let project = f.session.manifest().project_id;
+        let revision = f.session.revision();
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    project,
+                    view,
+                    content.blob,
+                    content.len,
+                    revision,
+                    Default::default()
+                )
+                .await
+                .unwrap(),
+            content.len,
+            "providers without an immutable proof retain the original full header read"
+        );
+        assert!(
+            reader
+                .reauthorize_resource(
+                    project,
+                    view,
+                    BlobId::for_bytes(b"different descriptor"),
+                    content.len,
+                    revision,
+                    Default::default()
+                )
+                .await
+                .is_err()
+        );
+        let replaced = batch_probe(&f, f.model, PayloadFault::CorruptHeader);
+        let changed_reader = ProjectSceneReadPort::new(&replaced);
+        assert!(
+            changed_reader
+                .reauthorize_resource(
+                    project,
+                    view,
+                    content.blob,
+                    content.len,
+                    revision,
+                    Default::default()
+                )
+                .await
+                .is_err(),
+            "the same version/hash claim cannot reuse a proof for replacement descriptor bytes"
+        );
+        assert!(
+            reader
+                .reauthorize_resource(
+                    project,
+                    view,
+                    content.blob,
+                    content.len + 1,
+                    revision,
+                    Default::default()
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            reader
+                .reauthorize_resource(
+                    SequenceIdGenerator::new(99_991_100).generate(),
+                    view,
+                    content.blob,
+                    content.len,
+                    revision,
+                    Default::default()
+                )
+                .await
+                .is_err()
+        );
+        let cancelled = OperationContext::default();
+        cancelled.cancellation.cancel();
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    project,
+                    view,
+                    content.blob,
+                    content.len,
+                    revision,
+                    cancelled
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::Cancelled
+        );
+    });
+}
+
+#[test]
 fn progressive_busy_keeps_completed_batches_and_resumes_the_same_pending_resource() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
@@ -1515,12 +1630,18 @@ fn progressive_busy_keeps_completed_batches_and_resumes_the_same_pending_resourc
         }
         let before = plan.snapshot().clone();
         let read_before = probe.payload_reads.get();
+        let metadata_before = plan.metadata_proofs_built();
         for _ in 0..12 {
             let error = plan.step(&probe, one_job(), None).await.unwrap_err();
             assert_eq!(error.code(), Code::Busy);
             assert!(error.provider_message().starts_with("[step]"));
             assert!(plan.fatal_error().is_none());
             assert_eq!(plan.snapshot().stats, before.stats);
+            assert_eq!(
+                plan.metadata_proofs_built(),
+                metadata_before + 1,
+                "immutable metadata work is retained and reported even when the batch is Busy"
+            );
             assert_eq!(
                 plan.snapshot().residency_generation,
                 before.residency_generation
@@ -1641,7 +1762,7 @@ fn progressive_permission_identity_cancel_and_changed_author_poison_without_part
 }
 
 #[test]
-fn progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch() {
+fn progressive_metadata_validation_is_lazy_and_once_per_resource_across_batches() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         add_independent_model(&mut f).await;
@@ -1710,6 +1831,22 @@ fn progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch() {
             "do not eagerly validate both queued models"
         );
         assert!(!step.complete);
+        let mut small_validations = step.payload_metadata_validations;
+        while !small.is_complete() {
+            small_validations += small
+                .step(&port, one_job(), None)
+                .await
+                .unwrap()
+                .payload_metadata_validations;
+        }
+        assert_eq!(
+            small_validations, 2,
+            "each immutable model owner is validated once across one-object batches"
+        );
+        assert_eq!(
+            small.snapshot().ready_projection().draws.len(),
+            original.projection.draws.len()
+        );
         let mut full = describe_plan(&f, &port, OperationContext::default()).await;
         let step = full
             .step(

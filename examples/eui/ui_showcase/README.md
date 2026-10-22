@@ -1,5 +1,9 @@
 # Cell EUI Showcase
 
+`Icons` 页面点击尺寸按钮右侧的“菜单图标”，可集中浏览 `cell/menu/` 的 9 个正式图标：
+四格网格、新建文件夹、星光、类库、插件、闪电、图表搜索、火箭和节点关系图。
+可切换 16/20/24/32px，选择图标查看实际来源、许可、DPI 与尺寸，并复制 key、Rust 或 XML 引用。
+
 `ui_showcase` 是覆盖 [`eui`](../../../eui/README.md) 与
 [`eui_components`](../../../eui_components/README.md) 的独立组件实验室。产品结构来自
 [`design/products/cell-eui-showcase/`](../../../design/products/cell-eui-showcase/README.md)。
@@ -25,7 +29,28 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
 视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
-`diagnostics`、`icons` 和 `vectors`。
+`diagnostics`、`icons`、`vectors` 和 `formulas`。
+
+## InputNumber
+
+`Data Entry` 页的“InputNumber · 文本选择与纵向步进”提供整数、负小数、非整步起点、最小／最大
+边界、前缀与单位、只读及隐藏按钮七组示例。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。
+文本区点击定位光标，鼠标拖选或全选后输入替换值；Enter 或普通焦点转移确认，Escape 撤销。
+右侧按钮悬停淡显，当前上／下半区有放大微动画；单击增减一个 `step`，按住后纵向每 8 个
+逻辑像素调整一个完整步长，向上增加、向下减少。`0.15` 起点以 `0.1` 调整后保留其小数偏移，
+不会先吸附成 `0.2`。隐藏按钮示例只允许文本编辑，鼠标拖动文本只改变选区。
+
+## Slider
+
+`Data Entry` 页的“Slider · 数值与区间”集中展示连续单值、step、InputNumber 双向绑定、typed Range
+区间绑定、整段拖动、marks/dots、仅刻度模式、included=false、reverse、disabled、提示控制和
+纵向单值／反向区间。可用 `UI_SHOWCASE_PAGE=data-entry` 直接打开。圆柄位置不做追赶缓动，
+颜色、尺寸和焦点状态使用主题动画；Tooltip 不参与指针命中或夺取编辑焦点。
+
+示例 ID 统一使用 `slider-demo-*`；`slider-demo-bound` 与 `slider-demo-input` 共享
+`demo.slider-value`，`slider-demo-range` 与文本读数共享 `demo.slider-range`（`UiValue::Range`）。
+区间读数只是展示格式，真实绑定事件保持 typed 数值对。接口、兼容边界与验收项见
+[Slider 合同](../../../eui/docs/slider.md)。本段描述演示入口，不替代 Native/Web 实际验收。
 
 ## Runtime Console
 
@@ -169,3 +194,54 @@ cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrou
 这是固定1600×1000的 Debug CPU `update + process_frame` 诊断，不包含 Host、AX publish、GPU 或窗口；
 不能代替 Native/Web 滚动、焦点、浮层和视觉验收。
 对比、原始生成物和未完成门禁见 [UI 全链路走查](../../../docs/development/evidence/ui-full-audit-2026-10-17/README.md)。
+
+## 数学公式验证页
+
+```bash
+UI_SHOWCASE_PAGE=formulas cargo run --locked -p ui_showcase
+```
+
+也可点击左侧“数学公式”，或在顶部搜索 `latex` / “二次函数”。页面通过正式
+`MathFormula` 声明式工厂显示十组案例：一般式、顶点式、交点式、对称轴、顶点坐标、
+判别式、求根公式、配方推导、分段函数，以及嵌套分式与根式。每例同时展示 LaTeX 源码，
+所有公式复用 Scene 的字体、图集、缩放与绘制。
+
+顶部多行源码输入框通过单向 Text 绑定驱动实时预览；14 / 24 / 40 px、Text / Display
+按钮改变预览排版。载入推导、错误示例和恢复求根公式按钮用于检查切换与错误恢复。
+状态栏读取 Widget 实际准备状态及诊断，非法公式清除旧图。极长公式只在实时预览框内
+横向滚动，标题、源码输入和按钮保持原位；预览内纵向滚动可查看大字号推导，整页纵向
+滚动可查看所有案例。顶部主题切换保留当前源码、字号与数学样式。
+该页仅演示公式显示和应用视图状态，不修改项目作品。
+
+当前支持有界 LaTeX 数学子集，输入不包含外层 `$...$` 或完整 document；能力与限制见
+[MathFormula 设计](../../../eui/docs/math-formula-design.md)。Native 编译、实际窗口操作、
+wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验证。
+
+数学公式视觉版增加28px上下标基准行，便于直接比较普通基底、括号、同时上下标和斜体f。
+默认变量为数学斜体，数字/运算符保持直立；代码与Chrome参考见
+[视觉优化记录](../../../eui/docs/math-formula-visual-tuning.md)。
+
+内容区由 `AnchorPanel` 和百分比 `SizeBox` 将 Dock 分配的完整视口交给 TabView，
+避免自动滚动 Panel 把当前页的自然宽度扩大为整个页面宽度。MathFormula 保留自然尺寸，
+滚动与裁剪由其父 ScrollView 负责；不通过缩小字号或截断公式控制溢出。
+
+## 通用函数绘图
+
+`UI_SHOWCASE_PAGE=plots cargo run --locked -p ui_showcase` 可直接打开“函数绘图”。
+sin、exp、倒数、对数、平方根、分段和静态点列共用 `eui_components::Plot`；
+页面按钮切换数据源、轴策略、等比例、复位及当前数据适配。绘图区支持拖动平移、
+滚轮/捏合缩放、方向键与Page Up/Down。通用组件与[独立示例](../plot/README.md)
+不依赖蓝图或项目；正式蓝图和教案接入按[五阶段记录](../../../docs/development/plot-implementation-progress.md)推进。
+
+绘图页另有六个二次函数案例：三式同图、两实根、重根、无实根、开口向下和退化直线，
+MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同图的三个普通Rust函数独立
+求值；同一数学关系通过实际采样数据核对。长公式仅在自己的横向ScrollView中滚动。
+正式可编辑Blueprint教案与课堂操作见[两课时教案](../../../design/products/cell-parabola-lesson/teaching-guide.md)。
+
+
+“函数绘图”的“刻度在坐标轴/刻度在边框”按钮演示Plot的`tick-placement`显示属性；
+切换不改变函数或视口，也不重新求值。连续导航保留上次完整曲线直到新结果替换，
+更新中有明确标注；函数采样默认弦法向误差0.3逻辑像素并沿用连续AA绘制。
+
+Icons 页面另有“函数与变量”入口，展示已确认的 B 方案四项：函数、纯函数（菱形内 ƒ）、
+异步函数、实例变量。默认 24px，可切换尺寸并复制正式 `cell/editor/` 引用。

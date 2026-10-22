@@ -39,6 +39,23 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "current project revision",
+                "another operation owns the project session",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "current project revision",
+                "external project generation changed",
+            ));
+        }
+        Ok(resource.revision())
+    }
     fn capture_resource_package_source(
         &self,
         project: db::ProjectId,

@@ -20,6 +20,11 @@ flowchart LR
 
 箭头表示编译期依赖方向。
 
+中立作者/发行数据由`cell_ui`持有。`cell_ui_eui`单向依赖`cell_ui`、EUI与
+eui_components，提供唯一共享注册表和投影。Plot在组件库独立实现，数值采样在math，
+它们不依赖Blueprint/Runtime/Player。Player的运行协调通过窄适配器使用Plot；
+作者文档只接受有纯属性验证和精确Slot合同的代码注册控件，不接受任意custom Factory。
+
 ## eui
 
 `eui` 是通用保留式 UI 基础库，负责：

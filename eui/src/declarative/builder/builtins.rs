@@ -877,6 +877,53 @@ impl Builder<'_> {
         Ok(text)
     }
 
+    pub(super) fn build_math_formula(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::MathFormula, DeclarativeError> {
+        let source = element.attribute("text").unwrap_or(&element.text);
+        crate::formula::validate_formula_source(source, crate::formula::FormulaLimits::default())
+            .map_err(|error| build_error(element, format!("invalid formula: {error}")))?;
+        let mut formula = crate::MathFormula::new(source);
+        formula.set_math_style(match element.attribute("math-style").unwrap_or("display") {
+            "display" => crate::MathStyle::Display,
+            "text" => crate::MathStyle::Text,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("math-style must be display or text, got '{value}'"),
+                ));
+            }
+        });
+        if let Some(label) = element.attribute("semantics-label") {
+            if label.len() > crate::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "semantics-label exceeds {} bytes",
+                        crate::MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES
+                    ),
+                ));
+            }
+            formula
+                .set_semantics_label(Some(label.to_owned()))
+                .map_err(|error| {
+                    build_error(element, format!("invalid semantics-label: {error}"))
+                })?;
+        }
+        if has_any_property(
+            element,
+            style,
+            &["color", "font-size", "font-family", "formula-align"],
+        ) {
+            let mut target = formula.style().clone();
+            styles::apply_math_formula_style(element, style, &mut target)?;
+            formula.set_declarative_style(target);
+        }
+        Ok(formula)
+    }
+
     pub(super) fn build_typography(
         &self,
         element: &UiElement,
@@ -1470,8 +1517,8 @@ impl Builder<'_> {
             input.set_drag_snap_to_step(snap);
         }
         input.set_bounds(
-            number(element, style, "min")?.map(f64::from),
-            number(element, style, "max")?.map(f64::from),
+            number_f64(element, style, "min")?,
+            number_f64(element, style, "max")?,
         );
         if bool_attribute(element, "disabled")?.unwrap_or(false) {
             input.set_enabled(false);
@@ -1482,8 +1529,8 @@ impl Builder<'_> {
         if let Some(error) = element.attribute("error") {
             input.set_error(error);
         }
-        if let Some(value) = number(element, style, "step")? {
-            input.set_step(f64::from(value));
+        if let Some(value) = number_f64(element, style, "step")? {
+            input.set_step(value);
         }
         if let Some(format) = element.attribute("format") {
             input.set_format(format);
@@ -1494,8 +1541,8 @@ impl Builder<'_> {
         if let Some(suffix) = element.attribute("suffix") {
             input.set_suffix(suffix);
         }
-        if let Some(value) = number(element, style, "value")? {
-            input.set_value(f64::from(value));
+        if let Some(value) = number_f64(element, style, "value")? {
+            input.set_value(value);
         }
         if has_any_property(
             element,
@@ -2689,27 +2736,178 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Slider, DeclarativeError> {
+        use crate::{SliderMark, SliderOrientation, SliderTooltipVisibility};
         let min = number(element, style, "min")?.unwrap_or(0.0);
+        // Existing XML without max remains a normalized 0..1 slider.
         let max = number(element, style, "max")?.unwrap_or(1.0);
-        let mut slider = Slider::new(min, max);
-        if let Some(value) = number(element, style, "value")? {
-            slider.set_value(value);
+        if max <= min || !(max - min).is_finite() {
+            return Err(build_error(
+                element,
+                "Slider max must be greater than min with a finite span",
+            ));
         }
-        if let Some(step) = number(element, style, "step")? {
-            slider.set_step(Some(step));
+        let mut slider = Slider::new(min, max);
+        let range = bool_property(element, style, "range")?.unwrap_or(false);
+        slider.set_range(range);
+        let vertical = bool_property(element, style, "vertical")?.unwrap_or(false);
+        let orientation = match property(element, style, "orientation") {
+            None if vertical => SliderOrientation::Vertical,
+            None | Some("horizontal") => SliderOrientation::Horizontal,
+            Some("vertical") => SliderOrientation::Vertical,
+            Some(value) => {
+                return Err(build_error(
+                    element,
+                    format!("Slider orientation must be horizontal or vertical, got '{value}'"),
+                ));
+            }
+        };
+        slider.set_orientation(orientation);
+        slider.set_reverse(bool_property(element, style, "reverse")?.unwrap_or(false));
+        slider.set_included(bool_property(element, style, "included")?.unwrap_or(true));
+        let draggable = bool_property(element, style, "draggable-track")?.unwrap_or(false);
+        if draggable && !range {
+            return Err(build_error(
+                element,
+                "Slider draggable-track requires range=true",
+            ));
+        }
+        slider.set_draggable_track(draggable);
+        slider.set_dots(bool_property(element, style, "dots")?.unwrap_or(false));
+        if let Some(raw) = property(element, style, "marks") {
+            if raw.len() > 32_768
+                || raw
+                    .split(';')
+                    .filter(|mark| !mark.trim().is_empty())
+                    .count()
+                    > 128
+            {
+                return Err(build_error(
+                    element,
+                    "Slider marks exceed 128 entries or 32 KiB",
+                ));
+            }
+            let mut marks = Vec::new();
+            let mut values = Vec::new();
+            for entry in raw.split(';').filter(|mark| !mark.trim().is_empty()) {
+                let (value, label) = entry.split_once(':').ok_or_else(|| {
+                    build_error(
+                        element,
+                        "Slider marks must use value:label entries separated by semicolons",
+                    )
+                })?;
+                let value = value
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|value| value.is_finite() && *value >= min && *value <= max)
+                    .ok_or_else(|| {
+                        build_error(
+                            element,
+                            format!("Slider mark '{value}' must be finite and within min..max"),
+                        )
+                    })?;
+                if values.contains(&value) || label.len() > 256 {
+                    return Err(build_error(
+                        element,
+                        "Slider marks require unique values and labels at most 256 bytes",
+                    ));
+                }
+                values.push(value);
+                marks.push(SliderMark::new(value, label.trim()));
+            }
+            slider.set_marks(marks);
+        }
+        match property(element, style, "step") {
+            Some("null") => slider.set_marks_only(true),
+            Some(_) => {
+                let step = number(element, style, "step")?.unwrap();
+                if step <= 0.0 {
+                    return Err(build_error(
+                        element,
+                        "Slider step must be greater than zero or null",
+                    ));
+                }
+                slider.set_step(Some(step));
+            }
+            None => {}
+        }
+        let range_start = number(element, style, "range-start")?;
+        let range_end = number(element, style, "range-end")?;
+        let value = property(element, style, "value");
+        if range {
+            let values = match (range_start, range_end, value) {
+                (Some(start), Some(end), None) => [start, end],
+                (None, None, Some(value)) => {
+                    let parts: Vec<_> = value.split(',').collect();
+                    if parts.len() != 2 {
+                        return Err(build_error(
+                            element,
+                            "Range Slider value must contain exactly two numbers: start,end",
+                        ));
+                    }
+                    let parse = |raw: &str| {
+                        raw.trim()
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| {
+                                build_error(
+                                    element,
+                                    "Range Slider endpoints must be finite numbers",
+                                )
+                            })
+                    };
+                    [parse(parts[0])?, parse(parts[1])?]
+                }
+                (None, None, None) => [min, max],
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Range Slider accepts either range-start and range-end together, or value=start,end",
+                    ));
+                }
+            };
+            if values[0] > values[1] {
+                return Err(build_error(
+                    element,
+                    "Range Slider start must not exceed end",
+                ));
+            }
+            slider.set_range_values(values);
+        } else {
+            if range_start.is_some() || range_end.is_some() {
+                return Err(build_error(
+                    element,
+                    "range-start/range-end require range=true",
+                ));
+            }
+            if let Some(value) = number(element, style, "value")? {
+                slider.set_value(value);
+            }
+        }
+        let tooltip = match property(element, style, "tooltip").unwrap_or("auto") {
+            "auto" => SliderTooltipVisibility::Auto,
+            "always" | "true" => SliderTooltipVisibility::Always,
+            "false" | "hidden" => SliderTooltipVisibility::Hidden,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Slider tooltip must be auto, always or false, got '{value}'"),
+                ));
+            }
+        };
+        slider.set_tooltip_visibility(tooltip);
+        if let Some(format) = property(element, style, "tooltip-format") {
+            if format.len() > 256 {
+                return Err(build_error(
+                    element,
+                    "Slider tooltip-format exceeds 256 bytes",
+                ));
+            }
+            slider.set_tooltip_format(format.to_owned());
         }
         slider.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "track-color",
-                "fill-color",
-                "handle-color",
-            ],
-        ) {
+        if has_any_property(element, style, styles::supported_fields("Slider")) {
             styles::apply_slider_style(element, style, slider.style_mut())?;
         }
         Ok(slider)
@@ -2755,6 +2953,129 @@ mod author_parameter_tests {
     }
 
     #[test]
+    fn input_number_declarations_preserve_f64_values_bounds_and_real_step_actions() {
+        for css in [false, true] {
+            for (base, step, expected, min, max) in [
+                (0.15_f64, 0.1_f64, 0.25_f64, -1.0_f64, 1.0_f64),
+                (2e-18, 1e-18, 3e-18, -1e-17, 1e-17),
+                (1e100, 1e99, 1.1e100, -2e100, 2e100),
+            ] {
+                let props = format!("value=\"{base}\" step=\"{step}\" min=\"{min}\" max=\"{max}\"");
+                let source = if css {
+                    "<InputNumber class=\"precise\"/>".to_owned()
+                } else {
+                    format!("<InputNumber {props}/>")
+                };
+                let styles = if css {
+                    StyleSheet::parse(&format!(
+                        ".precise {{ value: {base}; step: {step}; min: {min}; max: {max}; }}"
+                    ))
+                    .unwrap()
+                } else {
+                    StyleSheet::default()
+                };
+                let mut output = UiDocument::parse(&source)
+                    .unwrap()
+                    .build(&styles, &WidgetFactoryRegistry::new())
+                    .unwrap();
+                let root = output.take_root();
+                let id = root.id();
+                assert_eq!(
+                    root.as_any()
+                        .downcast_ref::<InputNumber>()
+                        .unwrap()
+                        .value()
+                        .to_bits(),
+                    base.to_bits()
+                );
+                let mut runtime = crate::UiRuntime::new(crate::UiScene::from_boxed(root));
+                let size = Vec2::new(260.0, 50.0);
+                runtime.update(size);
+                let point = runtime
+                    .scene()
+                    .with_widget(id, |w| {
+                        Vec2::new(w.bounds().max.x - 10.0, w.bounds().min.y + 8.0)
+                    })
+                    .unwrap();
+                let mut collector = input::UiInputCollector::default();
+                collector.pointer_moved(point);
+                collector.primary_pressed();
+                collector.primary_released();
+                let frame =
+                    runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.0));
+                let actual = runtime
+                    .scene()
+                    .with_widget(id, |w| {
+                        w.as_any().downcast_ref::<InputNumber>().unwrap().value()
+                    })
+                    .unwrap();
+                assert_eq!(
+                    actual.to_bits(),
+                    expected.to_bits(),
+                    "css={css}, base={base}, step={step}"
+                );
+                assert_eq!(
+                    frame
+                        .actions
+                        .iter()
+                        .filter(|a| a.kind == crate::UiActionKind::EditConfirmed)
+                        .count(),
+                    1
+                );
+                runtime.scene_mut().with_widget_mut(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<InputNumber>()
+                        .unwrap()
+                        .set_value(f64::MAX)
+                });
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .with_widget(id, |w| w
+                            .as_any()
+                            .downcast_ref::<InputNumber>()
+                            .unwrap()
+                            .value())
+                        .unwrap()
+                        .to_bits(),
+                    max.to_bits()
+                );
+                runtime.scene_mut().with_widget_mut(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<InputNumber>()
+                        .unwrap()
+                        .set_value(-f64::MAX)
+                });
+                assert_eq!(
+                    runtime
+                        .scene()
+                        .with_widget(id, |w| w
+                            .as_any()
+                            .downcast_ref::<InputNumber>()
+                            .unwrap()
+                            .value())
+                        .unwrap()
+                        .to_bits(),
+                    min.to_bits()
+                );
+            }
+        }
+        for property in ["value", "step", "min", "max"] {
+            for invalid in ["NaN", "inf", "-inf", "1e999"] {
+                assert!(build(&format!("<InputNumber {property}=\"{invalid}\"/>")).is_err());
+                let styles =
+                    StyleSheet::parse(&format!(".precise {{ {property}: {invalid}; }}")).unwrap();
+                assert!(
+                    UiDocument::parse("<InputNumber class=\"precise\"/>")
+                        .unwrap()
+                        .build(&styles, &WidgetFactoryRegistry::new())
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn current_read_only_parameters_and_password_are_real() {
         let registry = WidgetFactoryRegistry::new();
         for tag in ["TextInput", "InputNumber"] {
@@ -2782,10 +3103,10 @@ mod author_parameter_tests {
     }
 
     #[test]
-    fn input_number_drag_snap_is_explicit_optional_and_boolean() {
+    fn input_number_legacy_drag_snap_boolean_keeps_whole_step_behavior() {
         for (attribute, expected) in [
-            ("", false),
-            ("drag-snap-to-step=\"false\"", false),
+            ("", true),
+            ("drag-snap-to-step=\"false\"", true),
             ("drag-snap-to-step=\"true\"", true),
         ] {
             let mut output = build(&format!(

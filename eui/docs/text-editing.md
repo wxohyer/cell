@@ -34,3 +34,9 @@ scale 1、30 次预热、120 次采样，打印 p50/p95；`EUI_BENCH_SAMPLES`、
 --ignored --nocapture`（同一条命令）。测试构建保留旧整表清空策略用于对照；生产构建
 没有运行时策略开关。稳定/接近容量工作集均可命中；纯循环超过容量的工作集仍会抖动，
 LRU 不保证该场景更快。部分条目更新的工作集可保留其它热项，避免整表失效。
+
+## 基线度量
+
+`TextLine` 另外保留同一次 fontdue 布局产生的逻辑 `baseline`、`ascent`、`descent`
+和 `advance_width`。数学布局使用这些数据对齐字形，不从墨迹框或行高估算基线。
+原有 caret、selection 和行边界语义保持；新增 advance 不替换原编辑边界的取整规则。

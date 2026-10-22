@@ -183,7 +183,8 @@ impl Widget for Popconfirm {
             return;
         }
         match &event.kind {
-            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {}
+            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
+            }
             UiEventKind::Pointer(pointer) => match pointer.kind {
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Up => {

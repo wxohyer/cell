@@ -54,7 +54,15 @@ fn runtime_stock_semantic_bool_activate_and_numeric_value_use_canonical_actions(
                 ]
             );
         } else {
-            assert_eq!(frame.actions.len(), 1);
+            assert_eq!(
+                frame.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+                vec![
+                    UiActionKind::EditStarted,
+                    UiActionKind::ValueChanged,
+                    UiActionKind::Completed,
+                    UiActionKind::EditConfirmed
+                ]
+            );
         }
         let changed = frame
             .actions

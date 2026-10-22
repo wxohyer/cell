@@ -21,8 +21,15 @@ use crate::{
 
 #[path = "inspector_color.rs"]
 mod color;
+#[path = "inspector_formula.rs"]
+mod formula;
 
 thread_local! {
+    static FORMULA: ParsedTemplate = ParsedTemplate::parse(
+        "ui", "formula", 1,
+        include_str!("../ui/inspector_formula_row.eui.xml"),
+        &format!("{}\n{}", include_str!("../ui/inspector_row.eui.css"), include_str!("../ui/inspector_formula.eui.css")),
+    ).expect("valid UI formula Inspector template");
     static ATTRIBUTE_COLOR: ParsedTemplate = ParsedTemplate::parse(
         "ui", "attribute-color", 1,
         include_str!("../ui/inspector_color_row.eui.xml"),
@@ -128,6 +135,7 @@ pub struct UiInspectorRows {
     container: WidgetId,
     presentation: Option<InspectorPresentation>,
     color_draft: Option<color::ColorDraft>,
+    formula_draft: Option<formula::FormulaDraft>,
     rows: InspectorRowGroups,
     slot_group: WidgetId,
     padding_group: WidgetId,
@@ -160,6 +168,7 @@ impl UiInspectorRows {
             container,
             presentation: None,
             color_draft: None,
+            formula_draft: None,
             rows: InspectorRowGroups::new(
                 container,
                 id("ui-inspector-slot-rows")?,
@@ -215,6 +224,7 @@ impl UiInspectorRows {
         // path. Stable projections must avoid even no-op mutable Widget visits:
         // UiScene's mutation API conservatively requests a repaint.
         let reusable = self.color_draft.is_none()
+            && self.formula_draft.is_none()
             && self
                 .submitted
                 .values()
@@ -299,6 +309,7 @@ impl UiInspectorRows {
                 let mut factories = eui::WidgetFactoryRegistry::new();
                 eui_components::register_declarative_factories(&mut factories)?;
                 match key.variant.as_str() {
+                    "formula-v1" => FORMULA.with(|row| row.instantiate(&factories, &theme)),
                     "color-v1" => ATTRIBUTE_COLOR.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" if key.field.starts_with("attribute.") => {
                         ATTRIBUTE_CHOICE.with(|row| row.instantiate(&factories, &theme))
@@ -348,6 +359,16 @@ impl UiInspectorRows {
                 && let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field)
             {
                 self.sync_color_row(ui, key, spec, snapshot.editable);
+            }
+        }
+        for key in self
+            .current
+            .clone()
+            .iter()
+            .filter(|key| key.variant == "formula-v1")
+        {
+            if let Some((_, snapshot)) = &snapshot {
+                self.sync_formula_row(ui, key, snapshot.editable);
             }
         }
         for (id, visible) in [
@@ -742,8 +763,10 @@ impl UiInspectorRows {
             }
         }
         self.sync_color_draft(ui, views);
+        self.sync_formula_draft(ui, views);
         if reusable
             && self.color_draft.is_none()
+            && self.formula_draft.is_none()
             && self
                 .submitted
                 .values()
@@ -850,6 +873,19 @@ impl UiInspectorRows {
     /// Focus alone is not a Draft. A dispatched candidate remains Pending/Unknown,
     /// while additional local edits or IME composition are unconfirmed.
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
+        if self.formula_draft.is_some() {
+            return self.formula_has_unconfirmed_draft()
+                || scene.focused_widget().is_some_and(|id| {
+                    scene
+                        .with_widget(id, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui::TextInput>()
+                                .is_some_and(|input| !input.preedit().is_empty())
+                        })
+                        .unwrap_or(false)
+                });
+        }
         if self.color_draft.is_some() {
             // Modal channel inputs have their own candidate baseline. Merely
             // focusing "A = 1" must not compare it with the author's HEX field.
@@ -917,7 +953,7 @@ impl UiInspectorRows {
         views: &UiAuthorViews,
     ) -> bool {
         self.presentation = None;
-        if self.cancel_color_draft(ui) {
+        if self.cancel_formula_draft(ui) || self.cancel_color_draft(ui) {
             return true;
         }
         if ui
@@ -997,6 +1033,7 @@ impl UiInspectorRows {
     pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
         self.presentation = None;
         self.finish_color_dispatch(source, &result);
+        self.finish_formula_dispatch(source, &result);
         let Some(key) = self.rows.owner_for_widget(source) else {
             return;
         };
@@ -1213,6 +1250,15 @@ impl UiInspectorRows {
                 &forwarded
             }
         };
+        let formula_forwarded;
+        let action = match self.handle_formula_action(action, &key, spec, &snapshot, ui) {
+            formula::FormulaAction::Unhandled => action,
+            formula::FormulaAction::Handled => return true,
+            formula::FormulaAction::Confirm(candidate) => {
+                formula_forwarded = candidate;
+                &formula_forwarded
+            }
+        };
         if action.kind == UiActionKind::Activated
             && spec.attribute.is_some()
             && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
@@ -1230,7 +1276,7 @@ impl UiInspectorRows {
         }
         let value = match (&action.kind, &action.value) {
             (UiActionKind::Submitted, UiActionValue::Text(value))
-                if matches!(key.variant.as_str(), "text-v1" | "color-v1") =>
+                if matches!(key.variant.as_str(), "text-v1" | "color-v1" | "formula-v1") =>
             {
                 value.clone()
             }
@@ -1479,6 +1525,7 @@ fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         return "choice-v1";
     }
     match field.editor {
+        UiInspectorEditorKind::Formula => "formula-v1",
         UiInspectorEditorKind::Color => "color-v1",
         UiInspectorEditorKind::Boolean => "boolean-v1",
         UiInspectorEditorKind::Alignment => "alignment-v1",
@@ -1503,6 +1550,13 @@ fn alignment_axis(key: &str) -> AlignmentAxis {
 }
 
 fn choices(field: &UiInspectorFieldSpec) -> Vec<eui::SelectOption> {
+    if !field.choices.is_empty() {
+        return field
+            .choices
+            .iter()
+            .map(|(value, label)| eui::SelectOption::new(value, label))
+            .collect();
+    }
     if let Some(attribute) = &field.attribute {
         return attribute
             .choices
@@ -1846,6 +1900,7 @@ mod tests {
                 label: "宽度".into(),
                 value: "120px".into(),
                 editor: UiInspectorEditorKind::Length,
+                choices: vec![],
                 attribute: None,
                 mixed: false,
             },

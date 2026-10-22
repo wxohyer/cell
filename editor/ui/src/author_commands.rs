@@ -129,6 +129,35 @@ fn name(value: &str) -> SemanticName {
 }
 
 impl UiAuthorCommandPlan {
+    pub fn plot_curve_set(
+        asset: AssetId,
+        curve: cell_ui::plot::PlotCurveBinding,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let value = crate::UiProjectAdapter::plot_curve_value(&curve).map_err(|e| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+        })?;
+        Ok(Self {
+            asset,
+            target: curve.target,
+            operation: "ui.plot_curve_set",
+            arguments: BTreeMap::from([(name("ui.curve"), value)]),
+        })
+    }
+    pub fn plot_curve_remove(
+        asset: AssetId,
+        target: NodeId,
+        series: cell_ui::plot::PlotSeriesId,
+    ) -> Self {
+        Self {
+            asset,
+            target,
+            operation: "ui.plot_curve_remove",
+            arguments: BTreeMap::from([(
+                name("ui.series"),
+                SemanticValue::Text(series.to_string()),
+            )]),
+        }
+    }
     /// Plans one atomic property batch; final builtin/document validation runs in the Adapter.
     pub fn properties_set(
         asset: Option<AssetId>,

@@ -32,6 +32,36 @@ sources in one debug binary. Device creation and projection sampling are outside
 intervals. It measures pending CPU preparation without uploads, command submission or GUI
 presentation; it cannot establish an end-to-end frame rate or first-visible-frame time.
 
+## Material and texture owners
+
+`SourceMaterialOwner` and `SourceTextureOwner` extend the same optional strong-owner contract.
+A cache hit still requires a current source document borrow belonging to the retained immutable
+allocation; `Versioned` owners additionally match the entire requested `ResourceVersion`.
+A token supplied for another document is rejected. Sources that only supply borrowed documents
+retain descriptor validation and physical identity computation on every preparation.
+
+Material CPU preparation also qualifies the seven supported texture roles against the current
+snapshot on every call. Its cache matches the exact resolved versions and `ResourceDemand`;
+changing a floating texture head cannot keep the previous binding. Texture entries retain the
+validated descriptor's physical fingerprint. The physical material signature is reused only
+when complete current texture and sampler physical keys, uniform bytes, demand and blend /
+double-sided flags match. A texture replacement under the same version is revalidated and its
+new physical identity participates in that comparison.
+
+These entries are pruned to the candidate, accepted and pending material/texture versions at
+preparation, just like models. Replacing an owner replaces its entry. A failed candidate may
+retain bounded immutable metadata proofs; it does not publish GPU resources or scene readiness.
+Current source presence, dynamic transforms and section planes, palette budgets and current
+skeleton joint context, primitive UV qualification, device limits and resource admission still
+run through their existing checks. This cache owns no project session, file path or authorization.
+
+`material_metadata_validations`, `material_owner_hits`, `texture_owner_hits` and
+`material_signature_hits` report actual CPU preparation work / hits. Texture descriptor and
+fingerprint counts, and `material_signature_bytes`, only increase when that work is performed;
+these counts are not GPU timings. The streamed preparation tests compare actual rendered pixels
+across warm hits, same-version replacements, floating-head changes and failed candidates, and
+check owner retirement and the borrowed-source fallback.
+
 ## Measured Engine result
 
 On the 199-draw Engine project, the same debug binary's interleaved 60-sample CPU comparison

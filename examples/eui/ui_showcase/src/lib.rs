@@ -3,8 +3,10 @@
 //! The product shell is declarative. Widgets that intentionally remain
 //! Rust-only are integrated through application-level custom factories.
 
+mod formula_lab;
 mod icon_lab;
 mod native;
+mod plot_lab;
 mod ui;
 mod vector_lab;
 

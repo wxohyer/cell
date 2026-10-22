@@ -2,18 +2,21 @@
 use crate::{
     application_run::ApplicationHost,
     output_service::{OutputOrigin, OutputSource},
-    run_compile::{PreparedRunInput, RunEntryKind},
+    run_compile::PreparedRunInput,
     run_input::FrozenRunAsset,
     runtime_ui_host::RuntimeUiHost,
 };
 use blueprint::*;
 pub(crate) use cell_player::application_runtime_host::{
     PublicNumberAccess, PublicNumberAccessSnapshot, SceneAnimatorAccess,
-    SceneAnimatorAccessSnapshot, UiValueAccessSnapshot, supports_function_release_profile,
+    SceneAnimatorAccessSnapshot, UiValueAccessSnapshot,
 };
-use cell_runtime::{HostDispatcher, OwnerKind, RunSession, RunState};
+#[cfg(test)]
+use cell_runtime::{HostDispatcher, RunState};
+use cell_runtime::{OwnerKind, RunSession};
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     ops::{Deref, DerefMut},
     sync::Arc,
 };

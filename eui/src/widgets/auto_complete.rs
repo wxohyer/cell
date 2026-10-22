@@ -664,7 +664,8 @@ impl Widget for AutoComplete {
         }
 
         match &event.kind {
-            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {}
+            UiEventKind::Zoom { .. } | UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {
+            }
             UiEventKind::Text(_) | UiEventKind::Ime(_) | UiEventKind::Command(_) => {
                 if child_bubble {
                     self.sync_text_action(ctx);

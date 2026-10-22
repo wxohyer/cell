@@ -1,0 +1,121 @@
+{
+  "design_url": "https://www.figma.com/design/6ACA8jefiJ9TEF6O3UxLnz?node-id=2-269",
+  "approved": "B; pure diamond equals replaced by function glyph",
+  "sizes": [
+    16,
+    20,
+    24
+  ],
+  "export_note": "Two 20px MCP exports were limited by Starter quota; their exact original SVGs used to create those Figma components are retained. Geometry is not redrawn.",
+  "normalization": "Remove unsupported SVG style and unreferenced layer IDs only; preserve geometry.",
+  "icons": [
+    {
+      "icon_ref": "cell/editor/function",
+      "logical_size": 16,
+      "node_id": "2:64",
+      "source_kind": "figma-export",
+      "source_sha256": "893a69323841fca9d3dea4ba3d2eda60690cb876478bef6aed8a1a36dc653862",
+      "runtime_source": "assets/editor/variants/16/function.svg",
+      "runtime_sha256": "1b82fa40cd90045d7fdfff9d77e271603d680dc1701b6fe330091b5b6b8ae2d4"
+    },
+    {
+      "icon_ref": "cell/editor/function",
+      "logical_size": 20,
+      "node_id": "2:68",
+      "source_kind": "original-svg-used-to-create-figma-component",
+      "source_sha256": "396653dc7d21970fcccd0dc3c2b331b09cc5a11084daa1f2a1cf30e75c975131",
+      "runtime_source": "assets/editor/variants/20/function.svg",
+      "runtime_sha256": "396653dc7d21970fcccd0dc3c2b331b09cc5a11084daa1f2a1cf30e75c975131"
+    },
+    {
+      "icon_ref": "cell/editor/function",
+      "logical_size": 24,
+      "node_id": "2:72",
+      "source_kind": "figma-export",
+      "source_sha256": "a9893a633126395cdcaa667b7224b21e6a6cd22de236a454cf65855dafaba46c",
+      "runtime_source": "assets/editor/function.svg",
+      "runtime_sha256": "bd893d118e7b8fe50131f414788d1bceb86cd416ca142e362fee42afb7b9bf6b"
+    },
+    {
+      "icon_ref": "cell/editor/function-pure",
+      "logical_size": 16,
+      "node_id": "2:76",
+      "source_kind": "figma-export",
+      "source_sha256": "a07e01456d48270fc897f99d6209ce34b2bae76f3ec25049518eb21f0760b774",
+      "runtime_source": "assets/editor/variants/16/function-pure.svg",
+      "runtime_sha256": "6a17e356a1523f2d5e54b81c3b6d8da76e18d94ac7cf74634c0c1cb78aa2789f"
+    },
+    {
+      "icon_ref": "cell/editor/function-pure",
+      "logical_size": 20,
+      "node_id": "2:79",
+      "source_kind": "figma-export",
+      "source_sha256": "e7ef155bb61c7bd7b8152ad91226e8d76eb9e63cf7e48e4b1b86557f361a6c95",
+      "runtime_source": "assets/editor/variants/20/function-pure.svg",
+      "runtime_sha256": "79a135284da2dfce694ff2a65f0d53ce0c73374101ea0b94038a136780750180"
+    },
+    {
+      "icon_ref": "cell/editor/function-pure",
+      "logical_size": 24,
+      "node_id": "2:82",
+      "source_kind": "figma-export",
+      "source_sha256": "a3d22ca9a742a1f3490b36823b58464d26a46b610a1854467bc6cb1265617ecd",
+      "runtime_source": "assets/editor/function-pure.svg",
+      "runtime_sha256": "658d6d3b324039e4a8eb7c959f362525b49860778daac6c09dc1bcd4cbdee82f"
+    },
+    {
+      "icon_ref": "cell/editor/function-async",
+      "logical_size": 16,
+      "node_id": "2:85",
+      "source_kind": "figma-export",
+      "source_sha256": "e3d45fa7aa05567296ef84c6bc9a2010d24b5ce29babe9ac8fe49cdcb8e51af2",
+      "runtime_source": "assets/editor/variants/16/function-async.svg",
+      "runtime_sha256": "a94c08fe469fe3037204bb3d62439d155b80c73cc4cc1d3838d5026363ed5771"
+    },
+    {
+      "icon_ref": "cell/editor/function-async",
+      "logical_size": 20,
+      "node_id": "2:90",
+      "source_kind": "original-svg-used-to-create-figma-component",
+      "source_sha256": "712e1cff1ca94685aec02e343feefff6b88fdeb3ace5430a9cef8a643ca967ff",
+      "runtime_source": "assets/editor/variants/20/function-async.svg",
+      "runtime_sha256": "712e1cff1ca94685aec02e343feefff6b88fdeb3ace5430a9cef8a643ca967ff"
+    },
+    {
+      "icon_ref": "cell/editor/function-async",
+      "logical_size": 24,
+      "node_id": "2:95",
+      "source_kind": "figma-export",
+      "source_sha256": "2feff5f6a2b3a3d75e485e251b0bed8f6cd60a80032cc28104d38cb9f930b216",
+      "runtime_source": "assets/editor/function-async.svg",
+      "runtime_sha256": "3280c7ea2fb534a50cbb740c762180ab6678f553d1c978122bbd84add9b17676"
+    },
+    {
+      "icon_ref": "cell/editor/instance-variable",
+      "logical_size": 16,
+      "node_id": "2:100",
+      "source_kind": "figma-export",
+      "source_sha256": "6f5a046aed8a09f5cede420cb3ce5bbe384412922f1da311a0615d44562a4216",
+      "runtime_source": "assets/editor/variants/16/instance-variable.svg",
+      "runtime_sha256": "1c81716c2a03c4b71231ff22b2efa5cd4c2292c5a8b06b00fa49b949e5b1bd19"
+    },
+    {
+      "icon_ref": "cell/editor/instance-variable",
+      "logical_size": 20,
+      "node_id": "2:104",
+      "source_kind": "figma-export",
+      "source_sha256": "8fb2bf65937e17c80c10956c6014c7d578d4785dd15fb9a10e77c556de6d663d",
+      "runtime_source": "assets/editor/variants/20/instance-variable.svg",
+      "runtime_sha256": "ddacc4b15cf4b07c88764390d198966c266fd5d9b5460943c00a1e52f90bc40e"
+    },
+    {
+      "icon_ref": "cell/editor/instance-variable",
+      "logical_size": 24,
+      "node_id": "2:108",
+      "source_kind": "figma-export",
+      "source_sha256": "3edf8286470b642230bc7ed65d5f5103a8e4f15a4cab42170fa0e3fad81538b4",
+      "runtime_source": "assets/editor/instance-variable.svg",
+      "runtime_sha256": "6d78c82335c25d767f924b444ec72c0a3567036be9028adbd3487b91efeedfb6"
+    }
+  ]
+}

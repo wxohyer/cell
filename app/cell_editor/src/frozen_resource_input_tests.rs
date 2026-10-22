@@ -24,6 +24,7 @@ struct Port {
     reads: RefCell<Vec<ProjectResourceBlobRequest>>,
     authorization_calls: Cell<usize>,
     authorization_busy: Cell<usize>,
+    explorer_queries: Cell<usize>,
     busy_after_payload: Cell<bool>,
     cancel_on_authorization: RefCell<Option<cell_storage::CancellationToken>>,
     #[cfg(feature = "memory-authoring-test")]
@@ -132,6 +133,7 @@ impl ProjectSessionQueryPort for Port {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.explorer_queries.set(self.explorer_queries.get() + 1);
         let a = self.authority.borrow();
         Ok(project_explorer_snapshot_from_resource_state(
             &self.manifest,
@@ -139,6 +141,9 @@ impl ProjectSessionQueryPort for Port {
             a.revision(),
             false,
         ))
+    }
+    fn current_project_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError> {
+        Ok(self.revision())
     }
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
         Ok(self.authority.borrow().state().catalog.clone())
@@ -527,6 +532,7 @@ impl Fixture {
                 reads: RefCell::new(vec![]),
                 authorization_calls: Cell::new(0),
                 authorization_busy: Cell::new(0),
+                explorer_queries: Cell::new(0),
                 busy_after_payload: Cell::new(false),
                 cancel_on_authorization: RefCell::new(None),
                 #[cfg(feature = "memory-authoring-test")]
@@ -584,6 +590,213 @@ impl Fixture {
             .await
             .unwrap();
     }
+}
+
+#[test]
+fn frozen_exact_checkpoint_reuses_descriptor_proof_but_rechecks_permission_busy_and_cancel() {
+    pollster::block_on(async {
+        let f = Fixture::new(false).await;
+        let input = crate::run_input::resolve_asset(
+            &f.port,
+            f.material,
+            f.port.revision(),
+            crate::run_input::RunReadPolicy::ConfirmedAuthor,
+            Default::default(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let reader = FrozenResourceReader::build(&input, &f.port, input.root, false).unwrap();
+        let view = reader
+            .versions
+            .iter()
+            .find_map(|(view, key)| (*key == input.root).then_some(*view))
+            .unwrap();
+        let source = &input.assets[&input.root];
+        let reads = f.port.reads.borrow().len();
+        let explorer = f.port.explorer_queries.get();
+        let authority = f.port.baseline();
+        for _ in 0..3 {
+            assert_eq!(
+                reader
+                    .reauthorize_resource(
+                        input.project,
+                        view,
+                        source.fingerprint,
+                        source.bytes.len() as u64,
+                        input.project_revision,
+                        Default::default()
+                    )
+                    .await
+                    .unwrap(),
+                0
+            );
+        }
+        assert_eq!(reader.verified_descriptors.lock().unwrap().len(), 1);
+        assert_eq!(
+            f.port.reads.borrow().len(),
+            reads,
+            "checkpoint does not reread descriptor bytes"
+        );
+        assert_eq!(
+            f.port.explorer_queries.get(),
+            explorer,
+            "fresh authorization uses the narrow revision query"
+        );
+        assert_eq!(
+            f.port.baseline(),
+            authority,
+            "checkpoint cannot mutate author history or files"
+        );
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    BlobId::for_bytes(b"wrong"),
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::InvalidTarget
+        );
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    cell_id::SystemIdGenerator.generate(),
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::InvalidTarget
+        );
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64 + 1,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::InvalidTarget
+        );
+        f.port.authorization_busy.set(2);
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap(),
+            0
+        );
+        let context = OperationContext::default();
+        *f.port.cancel_on_authorization.borrow_mut() = Some(context.cancellation.clone());
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    context
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::Cancelled
+        );
+        let strict = FrozenResourceReader::build(&input, &f.port, input.root, true).unwrap();
+        f.port.command(f.edit()).await;
+        assert_eq!(
+            strict
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::RevisionConflict,
+            "strict author input must not survive an actual author/project edit"
+        );
+        f.deny().await;
+        assert_eq!(
+            reader
+                .reauthorize_resource(
+                    input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::PermissionDenied,
+            "a warm immutable proof never grants current permission"
+        );
+        let clean = Fixture::new(false).await;
+        let mut clean_input = crate::run_input::resolve_asset(
+            &clean.port,
+            clean.material,
+            clean.port.revision(),
+            crate::run_input::RunReadPolicy::ConfirmedAuthor,
+            Default::default(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let root = clean_input.root;
+        Arc::make_mut(&mut clean_input.assets.get_mut(&root).unwrap().bytes)[0] ^= 1;
+        let changed = FrozenResourceReader::build(&clean_input, &clean.port, root, false).unwrap();
+        let view = changed
+            .versions
+            .iter()
+            .find_map(|(view, key)| (*key == root).then_some(*view))
+            .unwrap();
+        let source = &clean_input.assets[&root];
+        assert_eq!(
+            changed
+                .reauthorize_resource(
+                    clean_input.project,
+                    view,
+                    source.fingerprint,
+                    source.bytes.len() as u64,
+                    clean_input.project_revision,
+                    Default::default()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            Code::InvalidTarget,
+            "each new immutable input borrow must establish its own digest proof"
+        );
+    });
 }
 
 #[test]

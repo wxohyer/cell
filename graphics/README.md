@@ -6,6 +6,8 @@ CPU 二维绘制数据、SVG 规范化和有界三角化。依赖 math，不拥�
 ## 正式入口
 
 - `paint`：UiMesh、Builder、GlyphQuad、TextureMapping 和保序绘制区段。原 math 实现整体迁入。
+- `paint::open_polyline_aa_bounds`：Flat/butt cap 开放折线的真实AA包络，复用规范化和miter算法，
+  不生成临时网格；用于将结构墨迹和最终抗锯齿尺寸分开，非法/退化输入返回None。
 - `svg::SvgDocument`：从字节严格校验并规范化一次，提供光栅与矢量两种输出，不暴露后端类型。
 - `svg::VectorGeometry`：源坐标网格，12 字节顶点（位置与 RGBA8）、u32 索引；不带图集 UV 或 GPU 句柄。
 - `vector_cache::VectorCache`：按文档身份、颜色模式和缩放档位共享网格，平移与主题不进入 key。

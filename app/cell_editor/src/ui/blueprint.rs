@@ -160,7 +160,7 @@ impl CellEditor {
             self.dispatch_application_messages(run, messages);
         }
         self.run_output.set_status(&self.application_run_ui.status);
-        self.run_output.sync(&mut self.declarative);
+        self.sync_run_output();
     }
 
     pub(super) fn handle_blueprint_command(&mut self, command: &str) {

@@ -33,6 +33,70 @@ pub struct TaskCompletion {
     pub scope: InvocationScope,
     pub values: NamedValues,
 }
+/// Bounded observation history with immutable, already-measured payloads.
+/// Keep mutations here so budget queries never revisit every old result.
+#[derive(Default)]
+pub(crate) struct CompletedTaskQueue {
+    entries: VecDeque<(TaskCompletion, usize)>,
+    payload_bytes: usize,
+}
+impl CompletedTaskQueue {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub(crate) fn payload_bytes(&self) -> usize {
+        self.payload_bytes
+    }
+    pub(crate) fn push_back(&mut self, completion: TaskCompletion, payload_bytes: usize) {
+        self.payload_bytes = self.payload_bytes.saturating_add(payload_bytes);
+        self.entries.push_back((completion, payload_bytes));
+    }
+    pub(crate) fn pop_front(&mut self) -> Option<TaskCompletion> {
+        let (completion, bytes) = self.entries.pop_front()?;
+        if self.payload_bytes == usize::MAX {
+            // Saturating addition loses overflow information. Subtracting from
+            // MAX could undercharge the remaining entries; recover from their
+            // stored costs only on this exceptional mutation, never on a read.
+            self.refresh_payload_bytes();
+        } else {
+            self.payload_bytes -= bytes;
+        }
+        Some(completion)
+    }
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&TaskCompletion) -> bool) {
+        self.entries.retain(|(completion, _)| keep(completion));
+        self.refresh_payload_bytes();
+    }
+    fn refresh_payload_bytes(&mut self) {
+        self.payload_bytes = self
+            .entries
+            .iter()
+            .map(|(_, bytes)| *bytes)
+            .fold(0usize, usize::saturating_add);
+    }
+    pub(crate) fn take(&mut self) -> Vec<TaskCompletion> {
+        self.payload_bytes = 0;
+        self.entries
+            .drain(..)
+            .map(|(completion, _)| completion)
+            .collect()
+    }
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.payload_bytes = 0;
+    }
+    #[cfg(test)]
+    pub(crate) fn back(&self) -> Option<&TaskCompletion> {
+        self.entries.back().map(|(completion, _)| completion)
+    }
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &TaskCompletion> {
+        self.entries.iter().map(|(completion, _)| completion)
+    }
+}
 /// The actual normalized result accepted into the original completion FIFO.
 /// This is admission, not a claim that the VM has resumed or completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +114,7 @@ pub(crate) struct Scheduler {
     pub timers: BTreeMap<(Duration, u64), TaskId>,
     pub host_tickets: BTreeMap<HostTaskHandle, TaskId>,
     pub order: u64,
-    pub completed: VecDeque<TaskCompletion>,
+    pub completed: CompletedTaskQueue,
 }
 impl Scheduler {
     pub fn ready_count(&self) -> usize {
@@ -699,6 +763,13 @@ impl RunSession {
         if self.state == RunState::Paused {
             return Ok(report);
         }
+        let (numeric_steps, numeric_bytes) = self.advance_numeric_slice(
+            host,
+            self.limits.owner_slice_steps.min(self.limits.frame_steps),
+            self.limits.allocation_bytes_per_tick,
+        );
+        report.steps += numeric_steps;
+        tick_allocated = tick_allocated.saturating_add(numeric_bytes);
         self.active_time = self
             .active_time
             .checked_add(elapsed)
@@ -772,7 +843,9 @@ impl RunSession {
         }
         self.flush_public_replies();
         self.flush_service_replies();
-        while report.steps < (self.limits.frame_steps as u64) {
+        while report.steps < (self.limits.frame_steps as u64)
+            && tick_allocated < self.limits.allocation_bytes_per_tick
+        {
             let Some(owner) = self.scheduler.fair.pop_front() else {
                 break;
             };
@@ -978,10 +1051,13 @@ impl RunSession {
                         self.scheduler.completed.pop_front();
                     }
                     if self.live_bytes().saturating_add(bytes) <= self.limits.live_bytes {
-                        self.scheduler.completed.push_back(TaskCompletion {
-                            scope: task.scope,
-                            values,
-                        });
+                        self.scheduler.completed.push_back(
+                            TaskCompletion {
+                                scope: task.scope,
+                                values,
+                            },
+                            bytes,
+                        );
                     } else {
                         let mut error = RuntimeError::new(
                             RuntimeErrorKind::Budget,
@@ -1040,6 +1116,26 @@ impl RunSession {
             if host.safe_point_required() {
                 break;
             }
+        }
+        while report.steps < self.limits.frame_steps as u64
+            && tick_allocated < self.limits.allocation_bytes_per_tick
+            && self.numeric_batches.active() > 0
+            && !host.safe_point_required()
+        {
+            let (used, bytes) = self.advance_numeric_slice(
+                host,
+                self.limits
+                    .frame_steps
+                    .saturating_sub(report.steps as usize),
+                self.limits
+                    .allocation_bytes_per_tick
+                    .saturating_sub(tick_allocated),
+            );
+            if used == 0 {
+                break;
+            }
+            report.steps = report.steps.saturating_add(used);
+            tick_allocated = tick_allocated.saturating_add(bytes);
         }
         self.prune_prepared_programs();
         self.update_completion();
@@ -1134,6 +1230,7 @@ impl RunSession {
             .filter(|(_, task)| task.scope.instance == instance)
             .map(|(id, _)| *id)
             .collect::<BTreeSet<_>>();
+        self.numeric_batches.retire_instance(instance);
         // Cancellation uses the still-live scope before invalidating the instance.
         for id in &tasks {
             self.library_observations.retire_task(*id);
@@ -1174,6 +1271,7 @@ impl RunSession {
         if self.sources_sealed
             && !live_sources
             && self.scheduler.tasks.is_empty()
+            && self.numeric_batches.active() == 0
             && self.service_count() == 0
             && self.events.events.is_empty()
         {
@@ -1181,7 +1279,7 @@ impl RunSession {
         }
     }
     pub fn take_completed(&mut self) -> Vec<TaskCompletion> {
-        self.scheduler.completed.drain(..).collect()
+        self.scheduler.completed.take()
     }
     pub fn observe(&self) -> RunObservation {
         RunObservation {
@@ -1195,13 +1293,20 @@ impl RunSession {
                 .values()
                 .filter(|instance| instance.faulted)
                 .count(),
-            tasks: self.scheduler.tasks.len(),
+            tasks: self
+                .scheduler
+                .tasks
+                .len()
+                .saturating_add(self.numeric_batches.active()),
             service_waits: self.service_count(),
             waiting: self.scheduler.waiters.len()
                 + self.scheduler.timers.len()
                 + self.scheduler.host_tickets.len(),
             queued_events: self.events.events.len(),
-            ready_items: self.scheduler.ready_count(),
+            ready_items: self
+                .scheduler
+                .ready_count()
+                .saturating_add(self.numeric_batches.active()),
             source_stale: self.source_stale,
             diagnostics_total: self.diagnostics_total,
             diagnostics: self.diagnostics.iter().cloned().collect(),
@@ -1265,6 +1370,7 @@ impl RunSession {
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
+        self.numeric_batches.retire_owners(ids);
         for owner in self
             .owners
             .records
@@ -1375,6 +1481,7 @@ impl RunSession {
         for owner in roots {
             let _ = self.close_owner(owner, host);
         }
+        self.numeric_batches = Default::default();
         self.library_observations = Default::default();
         self.library_animator_tasks = Default::default();
         self.library_types.clear();

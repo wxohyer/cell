@@ -17,6 +17,7 @@ pub(super) fn fixture() -> (RuntimeUiHost, ApplicationRun<PreparedRunInput>, UiN
     node.text = "seed".into();
     let node_id = node.id;
     let data = cell_ui::runtime::UiRuntimeData {
+        plot_curves: vec![],
         root: node_id,
         nodes: BTreeMap::from([(node_id, node)]),
         stylesheet: String::new(),

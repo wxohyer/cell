@@ -17,6 +17,7 @@ pub struct PreparedUiNode {
 }
 #[derive(Clone)]
 pub struct PreparedUiDocument<R> {
+    pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
     pub revision: u64,
     pub binding_slot: Option<cell_id::CellId>,
     pub schema_version: u32,
@@ -45,6 +46,7 @@ impl<R: Clone> PreparedUiDocument<R> {
         map: &mut impl FnMut(&R) -> Result<S, E>,
     ) -> Result<PreparedUiDocument<S>, E> {
         Ok(PreparedUiDocument {
+            plot_curves: self.plot_curves.clone(),
             revision: self.revision,
             binding_slot: self.binding_slot,
             schema_version: self.schema_version,
@@ -98,6 +100,7 @@ impl<R: Clone> PreparedUiDocument<R> {
             &data.nodes,
             &data.stylesheet,
             &data.public_slots,
+            &data.plot_curves,
             revision,
             binding_slot,
             parts,
@@ -110,10 +113,13 @@ impl<R: Clone> PreparedUiDocument<R> {
         nodes: &BTreeMap<UiNodeId, UiLayoutNode<R>>,
         stylesheet: &str,
         public_slots: &BTreeMap<UiPublicSlotId, UiPublicSlot>,
+        plot_curves: &[cell_ui::plot::PlotCurveBinding],
         revision: u64,
         binding_slot: Option<cell_id::CellId>,
         lowered_parts: Vec<LoweredUiDocument<R>>,
     ) -> Result<Self, LayoutError> {
+        cell_ui::plot::validate_plot_bindings(plot_curves, nodes)
+            .map_err(|e| LayoutError::new("plot_curves", e))?;
         let mut parts = Vec::new();
         for lowered in lowered_parts {
             let sources: BTreeMap<_, _> = lowered.sources.into_iter().collect();
@@ -142,9 +148,14 @@ impl<R: Clone> PreparedUiDocument<R> {
                     LayoutError::new("runtime.source", "builtin part has no author root")
                 })?;
             parts.push(Self {
+                plot_curves: plot_curves
+                    .iter()
+                    .filter(|curve| ids.contains(&curve.target))
+                    .cloned()
+                    .collect(),
                 revision,
                 binding_slot: binding_slot,
-                schema_version: 1,
+                schema_version: cell_ui::runtime_codec::UI_RUNTIME_SCHEMA_VERSION,
                 root,
                 ir: lowered.document,
                 stylesheet: stylesheet.to_owned(),
@@ -400,6 +411,7 @@ mod tests {
         let mut node: UiLayoutNode<()> = UiLayoutNode::new("Label");
         node.text = "运行描述".into();
         let data = cell_ui::runtime::UiRuntimeData {
+            plot_curves: vec![],
             root: node.id,
             nodes: BTreeMap::from([(node.id, node)]),
             stylesheet: String::new(),

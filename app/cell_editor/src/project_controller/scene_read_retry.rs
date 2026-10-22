@@ -63,6 +63,31 @@ impl<'a> RetryingSceneReadPort<'a> {
 }
 
 impl SceneSnapshotReadPort for RetryingSceneReadPort<'_> {
+    fn reauthorize_resource<'a>(
+        &'a self,
+        project: ProjectId,
+        view: cell_3d::projection::ResourceVersion,
+        content: db::BlobId,
+        content_bytes: u64,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, u64> {
+        Box::pin(async move {
+            // Preserve the inner reader's immutable-source capability. Falling back to this
+            // wrapper's read() would silently reread/hash the complete header at every batch.
+            self.stage(&context, "resource checkpoint", || {
+                self.inner.reauthorize_resource(
+                    project,
+                    view,
+                    content,
+                    content_bytes,
+                    revision,
+                    context.clone(),
+                )
+            })
+            .await
+        })
+    }
     fn author<'a>(
         &'a self,
         project: ProjectId,

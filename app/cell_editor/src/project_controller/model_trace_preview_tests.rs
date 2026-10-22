@@ -942,9 +942,10 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
     gate.metadata.store(0, Ordering::SeqCst);
     assert!(controller.can_modify_project());
     assert!(!controller.can_set_main_entrypoint(&selected));
-    assert!(
-        gate.metadata.load(Ordering::SeqCst) > 0,
-        "Menu eligibility must resume live selection validation after the read receipt"
+    assert_eq!(
+        gate.metadata.load(Ordering::SeqCst),
+        0,
+        "Menu eligibility must keep using the cached projection after the read receipt"
     );
 }
 

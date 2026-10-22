@@ -1,0 +1,412 @@
+{
+  "schema_id": "cell.icon_pack",
+  "schema_version": 1,
+  "namespace": "cell-menu-candidates",
+  "icons": [
+    {
+      "name": "grid-2x2",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "grid-2x2"
+      ],
+      "description": "四格网格",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/grid-2x2.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/grid-2x2.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/grid-2x2.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/grid-2x2.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "folder-plus",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "folder-plus"
+      ],
+      "description": "新建文件夹",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/folder-plus.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/folder-plus.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/folder-plus.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/folder-plus.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sparkles",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "sparkles"
+      ],
+      "description": "星光",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/sparkles.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/sparkles.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/sparkles.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/sparkles.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "library",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "library"
+      ],
+      "description": "书籍／类库",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/library.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/library.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/library.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/library.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "plug",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "plug"
+      ],
+      "description": "插件／连接",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/plug.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/plug.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/plug.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/plug.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bolt",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "bolt"
+      ],
+      "description": "闪电／执行",
+      "license": "User-provided",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/bolt.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/bolt.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/bolt.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/bolt.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "magnifying-glass-chart",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "magnifying-glass-chart"
+      ],
+      "description": "图表搜索",
+      "license": "Font Awesome Pro 7.2.0; see original SVG notice",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/magnifying-glass-chart.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/magnifying-glass-chart.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/magnifying-glass-chart.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/magnifying-glass-chart.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rocket",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "rocket"
+      ],
+      "description": "火箭",
+      "license": "Font Awesome Pro 7.2.0; see original SVG notice",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/rocket.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/rocket.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/rocket.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/rocket.svg"
+          }
+        }
+      ]
+    },
+    {
+      "name": "diagram-project",
+      "category": "menu",
+      "tags": [
+        "candidate",
+        "diagram-project"
+      ],
+      "description": "节点关系图",
+      "license": "Font Awesome Pro 7.2.0; see original SVG notice",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "source": {
+        "kind": "svg",
+        "path": "assets/diagram-project.svg"
+      },
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/16/diagram-project.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/20/diagram-project.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/variants/32/diagram-project.svg"
+          }
+        }
+      ]
+    }
+  ]
+}

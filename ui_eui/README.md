@@ -1,7 +1,11 @@
 # cell_ui_eui
 
 `cell_ui_eui` 是 `cell_ui` 纯值与 EUI 正式控件/布局合同之间的共享适配器。
-依赖仅为 `cell_ui`、`eui`、`math`；不依赖 Project、编辑器、Frontend 或 Player。
+依赖为 `cell_ui`、`eui`、`eui_components`、`math`；不依赖 Project、编辑器、Frontend 或 Player。
+
+`widget_registry`是作者、发布与Player共用的代码注册表。基础控件保留EUI自有合同；
+Plot仍是独立的eui_components控件，以custom身份注册纯属性校验和正式Slot布局合同。
+没有纯作者合同的其他custom控件继续拒绝进入作者文档，文档不能自行注册Factory或伪装builtin。
 
 - `slot` 拥有 Slot 数值到 EUI 的唯一转换、EUI 正式数值校验，以及父边到 EUI 属性的 lowering。
 - `lowering::UiTree` 借用中立 UI 节点，复用 EUI 注册表/CSS/布局验证，生成原有来源映射、
@@ -14,3 +18,7 @@
 
 编辑器对原 Slot 适配入口保留重导出；运行器直接依赖本包，EUI 基础库没有反向依赖 UI 领域。
 制作/发布工具可依赖本适配器而无需链接 Player 或作者 Frontend。
+
+`plot`是窄的运行投影端口：从声明纯解析配置、按物理绘图区归一化范围，收取ViewChanged
+输入意图，并投影已接受的视图、分段曲线、状态、通用标记与有界轨迹。它不拥有运行变量、
+版本、时钟、任务、函数资格或求值器；这些由外部消费者持有。

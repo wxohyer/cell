@@ -190,7 +190,6 @@ impl RuntimeSceneState {
             return Ok(false);
         }
         self.transaction(|candidate| {
-            candidate.resample()?;
             candidate.update_camera_controller(0., Some(intent))?;
             Ok(true)
         })

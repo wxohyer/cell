@@ -562,3 +562,7 @@ impl<S: RangeSource> LoadedPackage<S> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "prepare/cpu_candidate_tests.rs"]
 mod cpu_candidate_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "prepare/plot_lesson_tests.rs"]
+mod plot_lesson_tests;

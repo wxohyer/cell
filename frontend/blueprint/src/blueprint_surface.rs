@@ -90,6 +90,7 @@ struct State {
     inspector_metadata_epoch: u64,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     rejected_generation: u64,
+    cleared_edits_generation: u64,
     pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
     read_only: bool,
     busy: bool,
@@ -446,6 +447,9 @@ impl State {
     }
 
     fn clear_queued_edits(&mut self) {
+        if !self.edits.is_empty() {
+            self.cleared_edits_generation = self.cleared_edits_generation.wrapping_add(1);
+        }
         self.edits.clear();
         if self.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
             self.pending_wire = None;
@@ -4511,10 +4515,17 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
         blueprint_editor::NodeTemplate::Branch
         | blueprint_editor::NodeTemplate::Compare
         | blueprint_editor::NodeTemplate::Not => icons::BRANCH,
-        blueprint_editor::NodeTemplate::Delay
-        | blueprint_editor::NodeTemplate::WaitEvent
-        | blueprint_editor::NodeTemplate::HostTask
-        | blueprint_editor::NodeTemplate::CallTask => icons::DELAY,
+        blueprint_editor::NodeTemplate::HostTask | blueprint_editor::NodeTemplate::CallTask => {
+            icons::FUNCTION_ASYNC
+        }
+        blueprint_editor::NodeTemplate::Delay | blueprint_editor::NodeTemplate::WaitEvent => {
+            icons::DELAY
+        }
+        blueprint_editor::NodeTemplate::GetVariable
+        | blueprint_editor::NodeTemplate::SetVariable => icons::INSTANCE_VARIABLE,
+        blueprint_editor::NodeTemplate::GetLocal | blueprint_editor::NodeTemplate::SetLocal => {
+            icons::VARIABLE
+        }
         blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
         _ => icons::FUNCTION,
     }

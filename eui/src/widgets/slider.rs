@@ -1,14 +1,11 @@
-//! 滑杆控件，把指针位置映射为指定范围内的数值。
-
-use math::{Color32, CornerRadii, Rect, Vec2};
-use uuid::Uuid;
-
+//! Reusable value/range slider. Pointer leases, keyboard edits and overlays use
+//! the shared EUI routing boundary; visual transitions never interpolate values.
 use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
     widget::{
         EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
-        WidgetUpdate,
+        WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -17,20 +14,69 @@ use crate::{
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
+use math::{Color32, CornerRadii, Rect, Vec2};
+use std::cell::Cell;
+use uuid::Uuid;
 
-/// 水平滑杆控件，可通过拖拽调整数值
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderOrientation {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderTooltipVisibility {
+    #[default]
+    Auto,
+    Always,
+    Hidden,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderMark {
+    pub value: f32,
+    pub label: String,
+}
+impl SliderMark {
+    pub fn new(value: f32, label: impl Into<String>) -> Self {
+        Self {
+            value,
+            label: label.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
-/// 在数值范围内拖动选择的滑杆控件。
 pub struct Slider {
     id: WidgetId,
     value: f32,
+    upper: f32,
     min: f32,
     max: f32,
     step: Option<f32>,
+    range: bool,
+    orientation: SliderOrientation,
+    reverse: bool,
+    included: bool,
+    draggable_track: bool,
+    dots: bool,
+    marks_only: bool,
+    marks: Vec<SliderMark>,
+    mark_label_width: Cell<f32>,
+    tooltip_visibility: SliderTooltipVisibility,
+    tooltip_format: String,
+    viewport: Rect,
     enabled: bool,
     style: SliderStyle,
     bounds: Rect,
     dragging: bool,
+    dragging_track: bool,
+    active_handle: usize,
+    hover_handle: Option<usize>,
+    drag_offset: f32,
+    last_axis: f32,
+    drag_origin: f32,
+    baseline: [f32; 2],
+    keyboard_key: Option<crate::UiKey>,
     hovered: bool,
     focus_visible: bool,
     motion: InteractionMotion,
@@ -39,27 +85,48 @@ pub struct Slider {
     dirty: bool,
     layout_dirty: bool,
 }
-
 impl Slider {
     pub fn new(min: f32, max: f32) -> Self {
         Self::themed(min, max, SliderStyle::from_theme(&Theme::default()), true)
     }
-
     pub fn with_style(min: f32, max: f32, style: SliderStyle) -> Self {
         Self::themed(min, max, style, false)
     }
-
     fn themed(min: f32, max: f32, style: SliderStyle, theme_managed: bool) -> Self {
+        let a = if min.is_finite() { min } else { 0. };
+        let b = if max.is_finite() { max } else { a };
+        let (min, max) = (a.min(b), a.max(b));
         Self {
             id: Uuid::new_v4(),
             value: min,
+            upper: max,
             min,
-            max: max.max(min + f32::EPSILON),
+            max,
             step: None,
+            range: false,
+            orientation: SliderOrientation::Horizontal,
+            reverse: false,
+            included: true,
+            draggable_track: false,
+            dots: false,
+            marks_only: false,
+            marks: vec![],
+            mark_label_width: Cell::new(0.),
+            tooltip_visibility: SliderTooltipVisibility::Auto,
+            tooltip_format: "{}".into(),
+            viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             enabled: true,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dragging: false,
+            dragging_track: false,
+            active_handle: 0,
+            hover_handle: None,
+            drag_offset: 0.,
+            last_axis: 0.,
+            drag_origin: 0.,
+            baseline: [min, max],
+            keyboard_key: None,
             hovered: false,
             focus_visible: false,
             motion: InteractionMotion::default(),
@@ -69,59 +136,173 @@ impl Slider {
             layout_dirty: true,
         }
     }
-
     pub fn value(&self) -> f32 {
         self.value
     }
-
-    /// Normalize a host value using the same constraints as set_value, without mutation.
+    pub fn range_values(&self) -> Option<[f32; 2]> {
+        self.range.then_some([self.value, self.upper])
+    }
     pub fn normalize_value(&self, value: f32) -> f32 {
-        self.quantize(value)
+        if value.is_finite() {
+            self.quantize(value)
+        } else {
+            self.value
+        }
     }
-
+    /// Host echoes may replay earlier values from the same ordered frame. They do
+    /// not retire the pointer lease; owners explicitly call cancel_edit on retirement.
     pub fn set_value(&mut self, value: f32) {
-        let quantized = self.normalize_value(value);
-        if (self.value - quantized).abs() > f32::EPSILON {
-            self.value = quantized;
+        let mut value = self.normalize_value(value);
+        if self.range {
+            value = value.min(self.upper);
+        }
+        if value != self.value {
+            self.value = value;
             self.dirty = true;
         }
     }
-
+    pub fn set_range(&mut self, range: bool) {
+        if self.range != range {
+            self.cancel_edit();
+            self.range = range;
+            self.active_handle = 0;
+            self.hover_handle = None;
+            self.upper = self.max;
+            self.dirty = true;
+        }
+    }
+    pub fn set_range_values(&mut self, values: [f32; 2]) {
+        if !values.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        if !self.range {
+            self.cancel_edit();
+            self.active_handle = 0;
+            self.hover_handle = None;
+        }
+        let a = self.quantize(values[0]);
+        let b = self.quantize(values[1]);
+        let next = [a.min(b), a.max(b)];
+        if !self.range || [self.value, self.upper] != next {
+            self.range = true;
+            self.value = next[0];
+            self.upper = next[1];
+            self.dirty = true;
+        }
+    }
     pub fn set_step(&mut self, step: Option<f32>) {
-        let filtered = step.filter(|s| *s > 0.0);
-        if self.step != filtered {
-            self.step = filtered;
-            self.dirty = true;
-        }
-        let quantized = self.quantize(self.value);
-        if (self.value - quantized).abs() > f32::EPSILON {
-            self.value = quantized;
+        let step = step.filter(|s| s.is_finite() && *s > 0.);
+        if self.step != step {
+            self.cancel_edit();
+            self.step = step;
+            self.value = self.quantize(self.value);
+            self.upper = self.quantize(self.upper);
             self.dirty = true;
         }
     }
-
+    pub fn set_orientation(&mut self, value: SliderOrientation) {
+        if self.orientation != value {
+            self.cancel_edit();
+            self.orientation = value;
+            if self.theme_managed {
+                self.style.preferred_size =
+                    Vec2::new(self.style.preferred_size.y, self.style.preferred_size.x);
+            }
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+    pub fn orientation(&self) -> SliderOrientation {
+        self.orientation
+    }
+    pub fn set_reverse(&mut self, value: bool) {
+        if self.reverse != value {
+            self.cancel_edit();
+            self.reverse = value;
+            self.dirty = true;
+        }
+    }
+    pub fn set_included(&mut self, value: bool) {
+        if self.included != value {
+            self.included = value;
+            self.dirty = true;
+        }
+    }
+    pub fn set_draggable_track(&mut self, value: bool) {
+        self.draggable_track = value;
+    }
+    pub fn set_dots(&mut self, value: bool) {
+        if self.dots != value {
+            self.dots = value;
+            self.dirty = true;
+        }
+    }
+    pub fn set_marks(&mut self, mut marks: Vec<SliderMark>) {
+        marks.retain(|m| m.value.is_finite() && m.value >= self.min && m.value <= self.max);
+        marks.sort_by(|a, b| a.value.total_cmp(&b.value));
+        marks.dedup_by(|a, b| a.value == b.value);
+        marks.truncate(128);
+        for mark in &mut marks {
+            mark.label = mark.label.chars().take(256).collect();
+        }
+        if self.marks == marks {
+            return;
+        }
+        self.cancel_edit();
+        self.mark_label_width.set(
+            marks
+                .iter()
+                .map(|m| estimate_text_size(&m.label, self.style.mark_font_size).x)
+                .fold(0.0_f32, f32::max),
+        );
+        self.marks = marks;
+        self.value = self.quantize(self.value);
+        self.upper = self.quantize(self.upper);
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+    pub fn set_marks_only(&mut self, value: bool) {
+        if self.marks_only != value {
+            self.cancel_edit();
+            self.marks_only = value;
+            self.value = self.quantize(self.value);
+            self.upper = self.quantize(self.upper);
+            self.dirty = true;
+        }
+    }
+    pub fn set_tooltip_visibility(&mut self, value: SliderTooltipVisibility) {
+        if self.tooltip_visibility != value {
+            self.tooltip_visibility = value;
+            self.dirty = true;
+        }
+    }
+    pub fn set_tooltip_format(&mut self, value: impl Into<String>) {
+        self.tooltip_format = value.into().chars().take(256).collect();
+        self.dirty = true;
+    }
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
-
-    pub fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled == enabled {
-            return;
-        }
-        self.enabled = enabled;
-        if !enabled {
-            self.dragging = false;
+    pub fn set_enabled(&mut self, value: bool) {
+        if self.enabled != value {
+            self.cancel_edit();
+            self.enabled = value;
             self.hovered = false;
+            self.hover_handle = None;
             self.focus_visible = false;
             self.motion.snap_to(false, false, false);
+            self.dirty = true;
         }
+    }
+    pub fn cancel_edit(&mut self) {
+        self.dragging = false;
+        self.dragging_track = false;
+        self.keyboard_key = None;
         self.dirty = true;
     }
-
     pub fn style(&self) -> &SliderStyle {
         &self.style
     }
-
     pub fn style_mut(&mut self) -> &mut SliderStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -129,45 +310,206 @@ impl Slider {
         self.layout_dirty = true;
         &mut self.style
     }
-
-    fn normalized(&self) -> f32 {
+    fn values(&self) -> [f32; 2] {
+        [self.value, self.upper]
+    }
+    fn normalized_value(&self, value: f32) -> f32 {
         if self.max <= self.min {
-            0.0
+            0.
         } else {
-            ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+            ((f64::from(value) - f64::from(self.min)) / (f64::from(self.max) - f64::from(self.min)))
+                .clamp(0., 1.) as f32
         }
     }
-
     fn value_from_normalized(&self, t: f32) -> f32 {
-        let value = self.min + (self.max - self.min) * t.clamp(0.0, 1.0);
-        self.quantize(value)
-    }
-
-    fn quantize(&self, value: f32) -> f32 {
-        let clamped = value.clamp(self.min, self.max);
-        if let Some(step) = self.step {
-            let steps = ((clamped - self.min) / step).round();
-            (self.min + steps * step).clamp(self.min, self.max)
-        } else {
-            clamped
-        }
-    }
-
-    fn track_rect(&self) -> Rect {
-        let padding = self.style.padding;
-        let min = Vec2::new(
-            self.bounds.min.x + padding.x,
-            self.bounds.min.y + (self.bounds.height() - self.style.track_height) * 0.5,
-        );
-        Rect::from_min_max(
-            min,
-            Vec2::new(
-                self.bounds.max.x - padding.x,
-                min.y + self.style.track_height,
-            ),
+        self.quantize(
+            (f64::from(self.min)
+                + (f64::from(self.max) - f64::from(self.min)) * f64::from(t.clamp(0., 1.)))
+                as f32,
         )
     }
-
+    fn stops(&self) -> Vec<f32> {
+        let mut values = vec![self.min, self.max];
+        values.extend(self.marks.iter().map(|m| m.value));
+        values.sort_by(f32::total_cmp);
+        values.dedup();
+        values
+    }
+    fn quantize(&self, value: f32) -> f32 {
+        if !value.is_finite() {
+            return self.value;
+        }
+        let value = value.clamp(self.min, self.max);
+        if self.marks_only {
+            return self
+                .stops()
+                .into_iter()
+                .min_by(|a, b| {
+                    (f64::from(*a) - f64::from(value))
+                        .abs()
+                        .total_cmp(&(f64::from(*b) - f64::from(value)).abs())
+                        .then_with(|| b.total_cmp(a))
+                })
+                .unwrap_or(self.min);
+        }
+        if value == self.min || value == self.max {
+            return value;
+        }
+        if let Some(step) = self.step {
+            // Compute against the minimum in f64, then return the existing f32 API.
+            let min = canonical(self.min);
+            let step = canonical(step);
+            let candidate = min + ((canonical(value) - min) / step).round() * step;
+            let mut snapped = (candidate as f32).clamp(self.min, self.max);
+            let distance = |v: f32| (canonical(v) - canonical(value)).abs();
+            // Marks are valid choices even when they do not lie on the step grid.
+            for mark in &self.marks {
+                if distance(mark.value) < distance(snapped) {
+                    snapped = mark.value;
+                }
+            }
+            if distance(self.min) <= distance(snapped) {
+                snapped = self.min;
+            }
+            if distance(self.max) <= distance(snapped) {
+                snapped = self.max;
+            }
+            snapped
+        } else {
+            value
+        }
+    }
+    fn track_rect(&self) -> Rect {
+        let p = self.style.padding;
+        let vertical = self.orientation == SliderOrientation::Vertical;
+        let mark_space = if self.marks.is_empty() {
+            0.0
+        } else {
+            self.style.mark_font_size * 1.3 + 4.0
+        };
+        let (lo, hi) = if vertical {
+            (self.bounds.min.y + p.y, self.bounds.max.y - p.y)
+        } else {
+            (self.bounds.min.x + p.x, self.bounds.max.x - p.x)
+        };
+        let hi = hi.max(lo);
+        let size = self.style.track_height.max(0.);
+        if vertical {
+            let labels = if self.marks.is_empty() {
+                0.
+            } else {
+                self.mark_label_width.get() + 14.
+            };
+            let x = self.bounds.min.x + ((self.bounds.width() - labels).max(size) - size) * 0.5;
+            Rect::from_min_max(Vec2::new(x, lo), Vec2::new(x + size, hi))
+        } else {
+            let available = (self.bounds.height() - mark_space).max(size);
+            let y = self.bounds.min.y + (available - size) * 0.5;
+            Rect::from_min_max(Vec2::new(lo, y), Vec2::new(hi, y + size))
+        }
+    }
+    fn axis(&self, p: Vec2) -> f32 {
+        if self.orientation == SliderOrientation::Vertical {
+            p.y
+        } else {
+            p.x
+        }
+    }
+    fn track_ends(&self) -> (f32, f32) {
+        let r = self.track_rect();
+        (self.axis(r.min), self.axis(r.max))
+    }
+    fn visual_t(&self, value: f32) -> f32 {
+        let mut t = self.normalized_value(value);
+        if (self.orientation == SliderOrientation::Vertical) ^ self.reverse {
+            t = 1. - t;
+        }
+        t
+    }
+    fn center_for(&self, value: f32) -> Vec2 {
+        let r = self.track_rect();
+        let t = self.visual_t(value);
+        if self.orientation == SliderOrientation::Vertical {
+            Vec2::new((r.min.x + r.max.x) * 0.5, r.min.y + r.height() * t)
+        } else {
+            Vec2::new(r.min.x + r.width() * t, (r.min.y + r.max.y) * 0.5)
+        }
+    }
+    fn handle_rect_at(&self, index: usize, animated: bool) -> Rect {
+        let center = self.center_for(self.values()[index]);
+        let mut half = self.style.handle_shape.half_extents();
+        if animated {
+            half *= 1. + (self.style.handle_hover_scale.max(1.) - 1.) * self.handle_activity(index);
+        }
+        Rect::from_center_size(center, half * 2.)
+    }
+    fn handle_activity(&self, index: usize) -> f32 {
+        let hovered = if self.hover_handle == Some(index) {
+            self.motion.hover()
+        } else {
+            0.
+        };
+        let pressed = if self.active_handle == index || self.dragging_track {
+            self.motion.press().max(self.motion.focus())
+        } else {
+            0.
+        };
+        hovered.max(pressed)
+    }
+    fn hit_handle(&self, p: Vec2) -> Option<usize> {
+        let mut indices = vec![0];
+        if self.range {
+            indices.push(1);
+        }
+        indices
+            .into_iter()
+            .filter(|i| {
+                let r = self.handle_rect_at(*i, false);
+                let half = r.size() * 0.5;
+                let hit = Vec2::new(
+                    half.x.max(self.style.handle_hit_size * 0.5),
+                    half.y.max(self.style.handle_hit_size * 0.5),
+                );
+                rect_contains(
+                    Rect::from_center_size(self.center_for(self.values()[*i]), hit * 2.),
+                    p,
+                )
+            })
+            .min_by(|a, b| {
+                (self.axis(p) - self.axis(self.center_for(self.values()[*a])))
+                    .abs()
+                    .total_cmp(
+                        &(self.axis(p) - self.axis(self.center_for(self.values()[*b]))).abs(),
+                    )
+                    .then_with(|| {
+                        if *a == self.active_handle {
+                            std::cmp::Ordering::Less
+                        } else {
+                            std::cmp::Ordering::Greater
+                        }
+                    })
+            })
+    }
+    fn fill_rect(&self) -> Rect {
+        let track = self.track_rect();
+        let a = if self.range {
+            self.center_for(self.value)
+        } else {
+            self.center_for(self.min)
+        };
+        let b = self.center_for(if self.range { self.upper } else { self.value });
+        if self.orientation == SliderOrientation::Vertical {
+            Rect::from_min_max(
+                Vec2::new(track.min.x, a.y.min(b.y)),
+                Vec2::new(track.max.x, a.y.max(b.y)),
+            )
+        } else {
+            Rect::from_min_max(
+                Vec2::new(a.x.min(b.x), track.min.y),
+                Vec2::new(a.x.max(b.x), track.max.y),
+            )
+        }
+    }
     fn set_layout_rect(&mut self, rect: Rect) {
         if self.bounds != rect {
             self.bounds = rect;
@@ -175,322 +517,1009 @@ impl Slider {
         }
         self.layout_dirty = false;
     }
-
-    fn handle_center(&self, track: Rect) -> Vec2 {
-        let t = self.normalized();
-        let track_width = track.max.x - track.min.x;
-        Vec2::new(
-            track.min.x + track_width * t,
-            (track.min.y + track.max.y) * 0.5,
-        )
-    }
-
-    fn handle_rect(&self) -> Rect {
-        let track = self.track_rect();
-        let center = self.handle_center(track);
-        let half = self.style.handle_shape.half_extents();
-        Rect::from_min_max(
-            Vec2::new(center.x - half.x, center.y - half.y),
-            Vec2::new(center.x + half.x, center.y + half.y),
-        )
-    }
-
-    fn update_from_pointer(&mut self, pointer_pos: Vec2) -> bool {
-        let track = self.track_rect();
-        let track_width = track.max.x - track.min.x;
-        let t = if track_width <= f32::EPSILON {
-            0.0
+    fn accept_handle_value(&mut self, index: usize, value: f32) -> bool {
+        let mut value = self.normalize_value(value);
+        if self.range {
+            value = if index == 0 {
+                value.min(self.upper)
+            } else {
+                value.max(self.value)
+            };
+        }
+        let current = if index == 0 {
+            &mut self.value
         } else {
-            ((pointer_pos.x - track.min.x) / track_width).clamp(0.0, 1.0)
+            &mut self.upper
         };
-        let new_value = self.value_from_normalized(t);
-        self.accept_user_value(new_value)
-    }
-    fn accept_user_value(&mut self, value: f32) -> bool {
-        let value = self.normalize_value(value);
-        if (value - self.value).abs() > f32::EPSILON {
-            self.value = value;
+        if *current != value {
+            *current = value;
             self.dirty = true;
             true
         } else {
             false
         }
     }
-
+    fn pointer_value(&self, axis: f32) -> f32 {
+        let (lo, hi) = self.track_ends();
+        let mut t = if hi > lo {
+            ((axis - lo) / (hi - lo)).clamp(0., 1.)
+        } else {
+            0.
+        };
+        if (self.orientation == SliderOrientation::Vertical) ^ self.reverse {
+            t = 1. - t;
+        }
+        self.value_from_normalized(t)
+    }
+    fn update_from_pointer(&mut self, p: Vec2) -> bool {
+        if self.dragging_track {
+            let (lo, hi) = self.track_ends();
+            if hi <= lo {
+                return false;
+            }
+            let direction = if (self.orientation == SliderOrientation::Vertical) ^ self.reverse {
+                -1.
+            } else {
+                1.
+            };
+            let delta = f64::from((self.axis(p) - self.drag_origin) / (hi - lo))
+                * (f64::from(self.max) - f64::from(self.min))
+                * direction;
+            if self.marks_only {
+                let stops = self.stops();
+                let span = canonical(self.baseline[1]) - canonical(self.baseline[0]);
+                let wanted = canonical(self.baseline[0]) + delta;
+                let candidate = stops
+                    .iter()
+                    .filter_map(|low| {
+                        let upper = (canonical(*low) + span) as f32;
+                        stops.contains(&upper).then_some([*low, upper])
+                    })
+                    .min_by(|a, b| {
+                        (canonical(a[0]) - wanted)
+                            .abs()
+                            .total_cmp(&(canonical(b[0]) - wanted).abs())
+                    });
+                if let Some(pair) = candidate
+                    && self.values() != pair
+                {
+                    self.value = pair[0];
+                    self.upper = pair[1];
+                    self.dirty = true;
+                    return true;
+                }
+                return false;
+            }
+            let low = self.quantize((canonical(self.baseline[0]) + delta) as f32);
+            let delta = (canonical(low) - canonical(self.baseline[0])).clamp(
+                canonical(self.min) - canonical(self.baseline[0]),
+                canonical(self.max) - canonical(self.baseline[1]),
+            );
+            let next = [
+                (canonical(self.baseline[0]) + delta) as f32,
+                (canonical(self.baseline[1]) + delta) as f32,
+            ];
+            if self.values() != next {
+                self.value = next[0];
+                self.upper = next[1];
+                self.dirty = true;
+                true
+            } else {
+                false
+            }
+        } else {
+            self.accept_handle_value(
+                self.active_handle,
+                self.pointer_value(self.axis(p) - self.drag_offset),
+            )
+        }
+    }
     pub fn update_interaction(&mut self, interaction: EventState) -> SliderResponse {
-        let mut response = SliderResponse::default();
-
+        let mut response = SliderResponse {
+            value: self.value,
+            ..Default::default()
+        };
         if !self.enabled {
             return response;
         }
-
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
-
-        if let Some(pointer_state) = interaction.pointer {
-            let handle = self.handle_rect();
-            let track = self.track_rect();
-            let inside_handle = self
-                .style
-                .handle_shape
-                .contains(handle, pointer_state.position);
-            let inside_track = rect_contains(track, pointer_state.position);
-
-            let new_hovered = inside_handle || inside_track;
-            if self.hovered != new_hovered {
-                self.hovered = new_hovered;
+        if let Some(pointer) = interaction.pointer {
+            let inside = rect_contains(self.bounds, pointer.position);
+            let handle = self.hit_handle(pointer.position);
+            if self.hovered != inside || self.hover_handle != handle {
+                self.hovered = inside;
+                self.hover_handle = handle;
                 self.dirty = true;
             }
-
-            if pointer_state.pressed && (inside_handle || inside_track) {
+            if pointer.pressed
+                && !self.dragging
+                && self.keyboard_key.is_none()
+                && inside
+                && self.max > self.min
+            {
+                self.baseline = self.values();
                 self.dragging = true;
-                self.dirty = true;
+                self.dragging_track = false;
                 response.drag_started = true;
-            }
-
-            if self.dragging {
-                if self.update_from_pointer(pointer_state.position) {
-                    response.changed = true;
-                    response.value = self.value;
+                let on_visible_handle = handle.is_some_and(|index| {
+                    let rect = self.handle_rect_at(index, false);
+                    let edge = self.style.handle_border_width.max(0.);
+                    rect_contains(
+                        Rect::from_min_max(
+                            rect.min - Vec2::splat(edge),
+                            rect.max + Vec2::splat(edge),
+                        ),
+                        pointer.position,
+                    )
+                });
+                if let Some(index) = handle
+                    && (!self.range || !self.draggable_track || on_visible_handle)
+                {
+                    self.active_handle = index;
+                    self.drag_offset = self.axis(pointer.position)
+                        - self.axis(self.center_for(self.values()[index]));
+                } else if self.range
+                    && self.draggable_track
+                    && rect_contains(self.fill_rect_expanded(), pointer.position)
+                {
+                    self.dragging_track = true;
+                    self.drag_origin = self.axis(pointer.position);
+                    self.drag_offset = 0.;
+                } else {
+                    self.active_handle = if self.range
+                        && (self.axis(pointer.position) - self.axis(self.center_for(self.upper)))
+                            .abs()
+                            < (self.axis(pointer.position) - self.axis(self.center_for(self.value)))
+                                .abs()
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    self.drag_offset = 0.;
                 }
-
-                if pointer_state.released {
-                    if self.dragging {
-                        self.dragging = false;
-                        self.dirty = true;
-                    }
+                self.dirty = true;
+            }
+            if self.dragging {
+                let axis = self.axis(pointer.position);
+                // A handle Down keeps its accepted value exactly; only movement
+                // along the rail remaps it. Perpendicular motion cannot introduce jitter.
+                if (response.drag_started && (handle.is_none() || self.dragging_track))
+                    || (!response.drag_started && axis != self.last_axis)
+                {
+                    response.changed = self.update_from_pointer(pointer.position);
+                }
+                self.last_axis = axis;
+                if pointer.released {
+                    self.dragging = false;
+                    self.dragging_track = false;
                     response.drag_ended = true;
+                    self.dirty = true;
                 }
-            }
-        } else {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-            if self.dragging {
-                self.dragging = false;
-                self.dirty = true;
-                response.drag_ended = true;
             }
         }
-
+        response.value = self.value;
         response
     }
-
-    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+    fn fill_rect_expanded(&self) -> Rect {
+        let r = self.fill_rect();
+        if self.orientation == SliderOrientation::Vertical {
+            Rect::from_min_max(r.min - Vec2::new(8., 0.), r.max + Vec2::new(8., 0.))
+        } else {
+            Rect::from_min_max(r.min - Vec2::new(0., 8.), r.max + Vec2::new(0., 8.))
+        }
+    }
+    pub(crate) fn advance_motion(&mut self, delta: f32, theme: MotionTheme) {
         if self.motion.update(
-            self.hovered,
-            self.dragging,
-            self.focus_visible,
-            delta_seconds,
+            self.enabled && self.hovered,
+            self.enabled && self.dragging,
+            self.enabled && self.focus_visible,
+            delta,
             theme,
         ) {
             self.dirty = true;
         }
     }
+    fn action_value(&self) -> UiActionValue {
+        if self.range {
+            UiActionValue::Range {
+                start: canonical(self.value),
+                end: canonical(self.upper),
+            }
+        } else {
+            UiActionValue::Number(canonical(self.value))
+        }
+    }
+    fn emit(&self, output: &mut WidgetUpdate, kind: UiActionKind) {
+        output
+            .actions
+            .push(UiAction::new(self.id, kind).with_value(self.action_value()));
+    }
+    fn finish(&mut self) -> WidgetUpdate {
+        let mut output = WidgetUpdate::default();
+        if self.dragging || self.keyboard_key.is_some() {
+            self.cancel_edit();
+            self.emit(&mut output, UiActionKind::Released);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        }
+        output
+    }
+    fn cancel(&mut self) -> WidgetUpdate {
+        let mut output = WidgetUpdate::default();
+        if self.dragging || self.keyboard_key.is_some() {
+            self.value = self.baseline[0];
+            self.upper = self.baseline[1];
+            self.cancel_edit();
+            self.emit(&mut output, UiActionKind::EditCancelled);
+        }
+        output
+    }
+    fn key_value(&self, key: crate::UiKey, count: u32, shift: bool) -> Option<f32> {
+        use crate::UiKey::*;
+        let current = self.values()[self.active_handle];
+        let amount = match key {
+            ArrowRight | ArrowUp => 1.,
+            ArrowLeft | ArrowDown => -1.,
+            PageUp => 2.,
+            PageDown => -2.,
+            Home => return Some(self.min),
+            End => return Some(self.max),
+            _ => return None,
+        };
+        let direction =
+            if self.reverse && matches!(key, ArrowRight | ArrowUp | ArrowLeft | ArrowDown) {
+                -1.
+            } else {
+                1.
+            };
+        let offset = amount * direction * f64::from(count.max(1)) * if shift { 10. } else { 1. };
+        if self.marks_only {
+            let stops = self.stops();
+            let index = stops.iter().position(|v| *v == current).unwrap_or(0) as i64;
+            return Some(
+                stops[(index + (offset as i64)).clamp(0, stops.len() as i64 - 1) as usize],
+            );
+        }
+        if !self.marks.is_empty()
+            && let Some(step) = self.step
+        {
+            let direction = offset.signum();
+            if offset.abs() > 1024. {
+                return Some(if direction > 0. { self.max } else { self.min });
+            }
+            let minimum = canonical(self.min);
+            let step = canonical(step);
+            let stops = self.stops();
+            let mut value = current;
+            for _ in 0..offset.abs() as usize {
+                let grid = (canonical(value) - minimum) / step;
+                let next_index = if direction > 0. {
+                    grid.floor() + 1.
+                } else {
+                    grid.ceil() - 1.
+                };
+                let mut next = ((minimum + next_index * step)
+                    .clamp(canonical(self.min), canonical(self.max)))
+                    as f32;
+                for stop in &stops {
+                    if (direction > 0. && *stop > value && *stop < next)
+                        || (direction < 0. && *stop < value && *stop > next)
+                    {
+                        next = *stop;
+                    }
+                }
+                if next == value {
+                    break;
+                }
+                value = next;
+            }
+            return Some(value);
+        }
+        let step = self
+            .step
+            .map(canonical)
+            .unwrap_or_else(|| (f64::from(self.max) - f64::from(self.min)) / 100.);
+        Some((canonical(current) + step * offset) as f32)
+    }
+    fn tooltip_visible(&self) -> bool {
+        self.enabled
+            && match self.tooltip_visibility {
+                SliderTooltipVisibility::Hidden => false,
+                SliderTooltipVisibility::Always => true,
+                SliderTooltipVisibility::Auto => {
+                    self.dragging || self.focus_visible || self.hover_handle.is_some()
+                }
+            }
+    }
+    fn format_number(&self, value: f32) -> String {
+        let raw = value.to_string();
+        if value != 0. && (value.abs() < 1e-6 || value.abs() >= 1e9) {
+            return format!("{value:e}");
+        }
+        // An off-grid mark is an exact selectable value, not a rounded step label.
+        if self.marks_only || self.marks.iter().any(|mark| mark.value == value) {
+            return raw;
+        }
+        let fraction_digits = |value: f32| {
+            let text = value.to_string();
+            let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((&text, "0"));
+            let fractional = mantissa
+                .split_once('.')
+                .map_or(0, |(_, tail)| tail.len() as i32);
+            (fractional - exponent.parse::<i32>().unwrap_or(0)).clamp(0, 15) as usize
+        };
+        let decimals = if let Some(step) = self.step {
+            fraction_digits(step).max(fraction_digits(self.min))
+        } else {
+            let span = (canonical(self.max) - canonical(self.min)).abs();
+            if span > 0. {
+                (3. - span.log10().floor()).clamp(2., 15.) as usize
+            } else {
+                2
+            }
+        };
+        let mut text = format!("{value:.decimals$}");
+        if text.contains('.') {
+            while text.ends_with('0') {
+                text.pop();
+            }
+            if text.ends_with('.') {
+                text.pop();
+            }
+        }
+        // A small but finite value must never masquerade as zero in its tooltip.
+        if value != 0. && text.parse::<f64>().ok() == Some(0.) {
+            return raw;
+        }
+        text
+    }
+    fn tooltip_text(&self) -> String {
+        let value = if self.dragging_track {
+            format!(
+                "{} – {}",
+                self.format_number(self.value),
+                self.format_number(self.upper)
+            )
+        } else {
+            self.format_number(self.values()[self.hover_handle.unwrap_or(self.active_handle)])
+        };
+        self.tooltip_format.replace("{}", &value)
+    }
+    fn tooltip_rect(&self) -> Rect {
+        let text = self.tooltip_text();
+        let mut size = estimate_text_size(&text, self.style.tooltip_font_size) + Vec2::new(16., 8.);
+        size.x = size.x.min(if self.viewport.width() > 0. {
+            self.viewport.width().min(260.)
+        } else {
+            260.
+        });
+        let center =
+            self.center_for(self.values()[self.hover_handle.unwrap_or(self.active_handle)]);
+        let mut origin = if self.orientation == SliderOrientation::Vertical {
+            center + Vec2::new(14., -size.y * 0.5)
+        } else {
+            center - Vec2::new(size.x * 0.5, 18. + size.y)
+        };
+        if self.viewport.width() > 0. && self.viewport.height() > 0. {
+            if origin.y < self.viewport.min.y {
+                origin.y = center.y + 18.;
+            }
+            if origin.x + size.x > self.viewport.max.x {
+                origin.x = if self.orientation == SliderOrientation::Vertical {
+                    center.x - size.x - 14.
+                } else {
+                    self.viewport.max.x - size.x
+                };
+            }
+            origin.x = origin
+                .x
+                .max(self.viewport.min.x)
+                .min((self.viewport.max.x - size.x).max(self.viewport.min.x));
+            origin.y = origin
+                .y
+                .max(self.viewport.min.y)
+                .min((self.viewport.max.y - size.y).max(self.viewport.min.y));
+        }
+        Rect::from_min_max(origin, origin + size)
+    }
 }
-
+fn canonical(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+fn key_from_input(key: &input::UiInputKey) -> Option<crate::UiKey> {
+    use crate::UiKey as K;
+    use input::UiInputKey as I;
+    Some(match key {
+        I::ArrowLeft => K::ArrowLeft,
+        I::ArrowRight => K::ArrowRight,
+        I::ArrowUp => K::ArrowUp,
+        I::ArrowDown => K::ArrowDown,
+        I::Home => K::Home,
+        I::End => K::End,
+        I::PageUp => K::PageUp,
+        I::PageDown => K::PageDown,
+        _ => return None,
+    })
+}
 impl Widget for Slider {
     fn id(&self) -> WidgetId {
         self.id
     }
-
     fn is_focusable(&self) -> bool {
-        self.enabled
+        self.enabled && self.max > self.min
     }
-
     fn is_enabled(&self) -> bool {
         self.enabled
     }
-
+    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        if ctx.phase() != crate::UiEventPhase::Target {
+            return;
+        }
+        use crate::{PointerEventKind as P, UiEventKind as E, UiFocusEventKind as F};
+        let cancelled = matches!(&event.kind,E::Pointer(p) if p.kind==P::Cancel)
+            || matches!(&event.kind,E::Key(k) if k.key==crate::UiKey::Escape)
+            || matches!(&event.kind,E::Focus(f) if f.kind==F::Out&&!ctx.is_window_focused());
+        if cancelled {
+            let update = self.cancel();
+            ctx.release_pointer();
+            ctx.set_cursor_icon(crate::CursorIcon::Default);
+            ctx.apply_widget_update(update);
+            return;
+        }
+        if !self.enabled {
+            return;
+        }
+        if let E::FocusNavigation(direction) = &event.kind {
+            if self.range && ctx.is_focused() {
+                let next = match direction {
+                    input::UiFocusNavigation::Next if self.active_handle == 0 => Some(1),
+                    input::UiFocusNavigation::Previous if self.active_handle == 1 => Some(0),
+                    _ => None,
+                };
+                if let Some(index) = next {
+                    let update = self.finish();
+                    ctx.apply_widget_update(update);
+                    self.active_handle = index;
+                    self.focus_visible = true;
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            return;
+        }
+        if let E::KeyState {
+            key,
+            pressed: false,
+            ..
+        } = &event.kind
+        {
+            if self.keyboard_key.is_some() && key_from_input(key) == self.keyboard_key {
+                let update = self.finish();
+                ctx.apply_widget_update(update);
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if let E::Key(key) = &event.kind {
+            if ctx.is_focused()
+                && !self.dragging
+                && self.max > self.min
+                && let Some(value) = self.key_value(key.key, key.repeat_count, key.modifiers.shift)
+            {
+                let mut output = WidgetUpdate::default();
+                if self.keyboard_key.is_none() {
+                    self.baseline = self.values();
+                    self.emit(&mut output, UiActionKind::Pressed);
+                    self.emit(&mut output, UiActionKind::EditStarted);
+                }
+                self.keyboard_key = Some(key.key);
+                self.focus_visible = ctx.is_focus_visible();
+                if self.accept_handle_value(self.active_handle, value) {
+                    self.emit(&mut output, UiActionKind::ValueChanged);
+                }
+                self.dirty = true;
+                self.advance_motion(0., ctx.motion_theme());
+                ctx.apply_widget_update(output);
+                ctx.stop_propagation();
+                return;
+            }
+        }
+        if let E::Focus(f) = &event.kind
+            && f.kind == F::Out
+        {
+            if self.keyboard_key.is_some() {
+                let update = self.finish();
+                ctx.apply_widget_update(update);
+            }
+            self.focus_visible = false;
+            self.dirty = true;
+        }
+        if let E::Pointer(pointer) = &event.kind {
+            if pointer.button != crate::PointerButton::Primary {
+                return;
+            }
+            if pointer.kind == P::Leave {
+                self.hovered = false;
+                self.hover_handle = None;
+                self.dirty = true;
+            }
+            if pointer.kind == P::Down {
+                if self.keyboard_key.is_some() {
+                    let update = self.finish();
+                    ctx.apply_widget_update(update);
+                }
+                if self.max > self.min {
+                    ctx.capture_pointer();
+                }
+            }
+            if pointer.kind == P::Up {
+                ctx.release_pointer();
+            }
+        }
+        if let Some(mut interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            if matches!(&event.kind,E::Pointer(p) if p.kind==P::Move)
+                && !self.dragging
+                && let Some(p) = &mut interaction.pointer
+            {
+                p.pressed = false;
+            }
+            let output = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+            if self.dragging {
+                ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
+            } else if matches!(&event.kind,E::Pointer(p) if p.kind==P::Up) {
+                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            }
+        }
+    }
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta: f32,
+        theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let response = self.update_interaction(interaction);
+        self.advance_motion(delta, theme);
+        let mut output = WidgetUpdate::default();
+        if response.drag_started {
+            self.emit(&mut output, UiActionKind::Pressed);
+            self.emit(&mut output, UiActionKind::EditStarted);
+        }
+        if response.changed {
+            self.emit(&mut output, UiActionKind::ValueChanged);
+        }
+        if response.drag_ended {
+            self.emit(&mut output, UiActionKind::Released);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        }
+        output
+    }
     fn perform_semantics_action(
         &mut self,
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if target != self.id || !self.enabled {
+        if !self.enabled || self.dragging || self.keyboard_key.is_some() {
             return None;
         }
+        let index = if target == self.id {
+            self.active_handle
+        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-lower") {
+            0
+        } else if self.range && target == crate::virtual_semantics_id(self.id, "slider-upper") {
+            1
+        } else {
+            return None;
+        };
         let crate::SemanticsAction::SetValue(text) = action else {
             return None;
         };
-        let value = text.parse::<f64>().ok().filter(|v| v.is_finite())?;
-        let value = value.clamp(f64::from(self.min), f64::from(self.max)) as f32;
-        let changed = self.accept_user_value(value);
-        Some(if changed {
-            WidgetUpdate::default().with_action(
-                UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Number(f64::from(self.value))),
-            )
+        self.active_handle = index;
+        let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
+        let mut output = WidgetUpdate::default();
+        let old = self.values();
+        if self.accept_handle_value(index, value) {
+            self.emit(&mut output, UiActionKind::EditStarted);
+            self.emit(&mut output, UiActionKind::ValueChanged);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
         } else {
-            WidgetUpdate::default()
-        })
+            debug_assert_eq!(old, self.values());
+        }
+        Some(output)
     }
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
-            role: SemanticsRole::Slider,
-            actions: vec![crate::SemanticsActionKind::SetValue],
-            value: Some(self.value.to_string()),
-            ..WidgetSemantics::default()
+            role: if self.range {
+                SemanticsRole::Group
+            } else {
+                SemanticsRole::Slider
+            },
+            value: Some(if self.range {
+                format!("{},{}", self.value, self.upper)
+            } else {
+                self.value.to_string()
+            }),
+            actions: if self.enabled && !self.range {
+                vec![crate::SemanticsActionKind::SetValue]
+            } else {
+                vec![]
+            },
+            ..Default::default()
         }
     }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
+    fn semantics_children(&self) -> Vec<super::SemanticsNode> {
+        if !self.range {
+            return vec![];
+        }
+        (0..2)
+            .map(|index| super::SemanticsNode {
+                id: crate::virtual_semantics_id(
+                    self.id,
+                    if index == 0 {
+                        "slider-lower"
+                    } else {
+                        "slider-upper"
+                    },
+                ),
+                owner: self.id,
+                clips_children: false,
+                bounds: self.handle_rect_at(index, true),
+                enabled: self.enabled,
+                focused: self.focus_visible && self.active_handle == index,
+                semantics: WidgetSemantics {
+                    role: SemanticsRole::Slider,
+                    label: Some(
+                        if index == 0 {
+                            "范围下限"
+                        } else {
+                            "范围上限"
+                        }
+                        .into(),
+                    ),
+                    value: Some(self.values()[index].to_string()),
+                    actions: if self.enabled {
+                        vec![crate::SemanticsActionKind::SetValue]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                children: vec![],
+            })
+            .collect()
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        Some(self.id)
+    }
+    fn update_frame(&mut self, delta: f32, theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta, theme);
         WidgetUpdate::default()
     }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let response = Slider::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        let value = || UiActionValue::Number(f64::from(self.value));
-        let mut output = WidgetUpdate::default();
-        if response.drag_started {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Pressed).with_value(value()));
-        }
-        if response.changed {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::ValueChanged).with_value(value()));
-        }
-        if response.drag_ended {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Released).with_value(value()));
-        }
-        output
-    }
-
     fn preferred_size(&self) -> Vec2 {
-        self.style.preferred_size
+        let mut size = self.style.preferred_size;
+        if !self.marks.is_empty() {
+            if self.orientation == SliderOrientation::Vertical {
+                let width = self
+                    .marks
+                    .iter()
+                    .map(|m| estimate_text_size(&m.label, self.style.mark_font_size).x)
+                    .fold(0.0_f32, f32::max);
+                self.mark_label_width.set(width);
+                size.x += width + 14.;
+            } else {
+                size.y += self.style.mark_font_size * 1.3 + 4.;
+            }
+        }
+        size
     }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.preferred_size.x.min(max_size.x),
-            self.style.preferred_size.y.min(max_size.y),
-        );
-        self.set_layout_rect(Rect::from_min_max(origin, origin + size));
+        let p = self.preferred_size();
+        self.set_layout_rect(Rect::from_min_max(
+            origin,
+            origin + Vec2::new(p.x.min(max_size.x), p.y.min(max_size.y)),
+        ));
     }
-
     fn layout_support(&self) -> crate::layout::LayoutSupport {
         crate::layout::LayoutSupport::Slot
     }
-
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.set_layout_rect(rect);
     }
-
     fn bounds(&self) -> Rect {
         self.bounds
     }
-
     fn render(&self, renderer: &mut Renderer) {
         let track = self.track_rect();
-        let track_width = track.max.x - track.min.x;
-        let fill_max_x = track.min.x + track_width * self.normalized();
-        let fill_rect = Rect::from_min_max(track.min, Vec2::new(fill_max_x, track.max.y));
-
-        let track_rounding = self
+        let rounding = self
             .style
             .track_corner_radii
-            .map(|radius| radius.min(self.style.track_height * 0.5));
-        let track_stroke = self
+            .map(|r| r.min(self.style.track_height * 0.5));
+        let rail = if self.enabled {
+            lerp_color(
+                self.style.track_color,
+                self.style.rail_hover_color,
+                self.motion.hover(),
+            )
+        } else {
+            self.style.disabled_track_color
+        };
+        let stroke = self
             .style
             .track_border_color
-            .map(|color| StrokeStyle::new(color, self.style.track_border_width));
+            .map(|c| StrokeStyle::new(c, self.style.track_border_width));
         if self.style.track_shadow.is_some() {
             renderer.draw_rounded_rect_with_shadow(
                 track,
-                track_rounding,
-                Some(self.style.track_color),
-                track_stroke,
+                rounding,
+                Some(rail),
+                stroke,
                 self.style.track_shadow,
             );
         } else {
-            renderer.draw_rounded_rect_aa(
-                track,
-                track_rounding,
-                Some(self.style.track_color),
-                track_stroke,
-            );
+            renderer.draw_rounded_rect_aa(track, rounding, Some(rail), stroke);
         }
-
-        if fill_rect.max.x > fill_rect.min.x {
-            let fill_rounding = self.style.fill_corner_radii.min(track_rounding);
+        let fill = self.fill_rect();
+        if self.included && fill.width() > 0. && fill.height() > 0. {
             renderer.draw_rounded_rect_aa(
-                fill_rect,
-                fill_rounding,
-                Some(self.style.fill_color),
+                fill,
+                self.style.fill_corner_radii.min(rounding),
+                Some(if self.enabled {
+                    lerp_color(
+                        self.style.fill_color,
+                        self.style.fill_hover_color,
+                        self.motion.hover(),
+                    )
+                } else {
+                    self.style.disabled_fill_color
+                }),
                 None,
             );
         }
-
-        let handle_rect = self.handle_rect();
-        let track_center = self.handle_center(track);
-        let handle_color = lerp_color(
-            lerp_color(
-                self.style.handle_color,
-                self.style.handle_hover_color,
-                self.motion.hover(),
-            ),
-            self.style.handle_drag_color,
-            self.motion.press(),
-        );
-        if self.motion.focus() > 0.0 {
-            let outset = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
-            let focus_rect = Rect::from_min_max(
-                handle_rect.min - Vec2::splat(outset),
-                handle_rect.max + Vec2::splat(outset),
-            );
-            self.style.handle_shape.draw(
-                renderer,
-                track_center,
-                focus_rect,
-                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+        let selected = |value: f32| {
+            if self.included {
+                value >= if self.range { self.value } else { self.min }
+                    && value <= if self.range { self.upper } else { self.value }
+            } else {
+                value == self.value || (self.range && value == self.upper)
+            }
+        };
+        let mut dots = self.marks.iter().map(|m| m.value).collect::<Vec<_>>();
+        if self.dots
+            && let Some(step) = self.step
+        {
+            let count = ((f64::from(self.max) - f64::from(self.min)) / f64::from(step)).floor();
+            if count <= 256. {
+                for i in 0..=count as usize {
+                    dots.push(
+                        self.quantize((f64::from(self.min) + i as f64 * f64::from(step)) as f32),
+                    );
+                }
+            }
+        }
+        dots.sort_by(f32::total_cmp);
+        dots.dedup();
+        for value in dots {
+            let c = self.center_for(value);
+            renderer.draw_rounded_rect_aa(
+                Rect::from_center_size(c, Vec2::splat(self.style.dot_size)),
+                self.style.dot_size * 0.5,
+                Some(self.style.handle_color),
                 Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
-                    self.style.focus_ring_width,
+                    if selected(value) {
+                        self.style.fill_color
+                    } else {
+                        self.style.track_color
+                    },
+                    2.,
                 )),
+            );
+        }
+        for mark in &self.marks {
+            let p = self.center_for(mark.value);
+            let measured =
+                renderer.layout_text(&mark.label, self.style.mark_font_size, Vec2::ZERO, None);
+            let size = measured.bounds.size();
+            let origin = if self.orientation == SliderOrientation::Vertical {
+                p + Vec2::new(14., -size.y * 0.5)
+            } else {
+                p + Vec2::new(-size.x * 0.5, 12.)
+            };
+            renderer.draw_text(
+                origin,
+                &mark.label,
+                if selected(mark.value) {
+                    self.style.mark_active_color
+                } else {
+                    self.style.mark_color
+                },
+                self.style.mark_font_size,
                 None,
             );
         }
-        let handle_border = self
-            .style
-            .handle_border_color
-            .map(|color| StrokeStyle::new(color, self.style.handle_border_width));
-        self.style.handle_shape.draw(
-            renderer,
-            track_center,
-            handle_rect,
-            handle_color,
-            handle_border,
-            self.style.handle_shadow,
-        );
+        for index in 0..if self.range { 2 } else { 1 } {
+            let amount = self.handle_activity(index);
+            let rect = self.handle_rect_at(index, true);
+            let center = self.center_for(self.values()[index]);
+            let border = self.style.handle_border_color.map(|color| {
+                StrokeStyle::new(
+                    if !self.enabled {
+                        self.style.disabled_handle_border_color
+                    } else {
+                        lerp_color(
+                            color,
+                            self.style.handle_active_border_color,
+                            amount.max(self.motion.hover() * 0.45),
+                        )
+                    },
+                    self.style.handle_border_width
+                        + (self.style.handle_hover_border_width - self.style.handle_border_width)
+                            * amount,
+                )
+            });
+            let border_width = border.as_ref().map_or(0., |b| b.width.max(0.));
+            if amount > 0. && self.enabled {
+                let extent =
+                    border_width + self.style.focus_ring_gap + self.style.focus_ring_width * amount;
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    Rect::from_min_max(
+                        rect.min - Vec2::splat(extent),
+                        rect.max + Vec2::splat(extent),
+                    ),
+                    multiply_alpha(self.style.focus_ring_color, 0.2 * amount),
+                    None,
+                    None,
+                );
+            }
+            let color = if self.enabled {
+                lerp_color(
+                    lerp_color(
+                        self.style.handle_color,
+                        self.style.handle_hover_color,
+                        self.motion.hover(),
+                    ),
+                    self.style.handle_drag_color,
+                    if self.active_handle == index {
+                        self.motion.press()
+                    } else {
+                        0.
+                    },
+                )
+            } else {
+                self.style.handle_color
+            };
+            if matches!(self.style.handle_shape, SliderHandleShape::Circle { .. }) {
+                // The configured 10/12px shape is the white core. Like AntD's
+                // outer box-shadow, its 2/2.5px ring never shrinks that core.
+                if let Some(border) = border {
+                    let outer = Rect::from_min_max(
+                        rect.min - Vec2::splat(border_width),
+                        rect.max + Vec2::splat(border_width),
+                    );
+                    self.style.handle_shape.draw(
+                        renderer,
+                        center,
+                        outer,
+                        border.color,
+                        None,
+                        self.style.handle_shadow,
+                    );
+                }
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    rect,
+                    color,
+                    None,
+                    if border.is_none() {
+                        self.style.handle_shadow
+                    } else {
+                        None
+                    },
+                );
+            } else {
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    rect,
+                    color,
+                    border,
+                    self.style.handle_shadow,
+                );
+            }
+        }
     }
-
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.tooltip_visible()
+            .then(|| super::overlay::OverlayDescriptor {
+                kind: super::overlay::OverlayKind::CustomTransient,
+                bounds: self.tooltip_rect(),
+                pointer_policy: super::overlay::OverlayPointerPolicy::PassThrough,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
+                focus_scope: false,
+                portal: false,
+                creates_stacking_context: false,
+            })
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = viewport;
+    }
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if !self.tooltip_visible() {
+            return;
+        }
+        let rect = self.tooltip_rect();
+        renderer.draw_rounded_rect_aa(rect, 4., Some(self.style.tooltip_background), None);
+        let anchor =
+            self.center_for(self.values()[self.hover_handle.unwrap_or(self.active_handle)]);
+        let points = if self.orientation == SliderOrientation::Vertical {
+            let y = anchor
+                .y
+                .clamp(rect.min.y + 6., (rect.max.y - 6.).max(rect.min.y + 6.));
+            if rect.min.x > anchor.x {
+                [
+                    Vec2::new(rect.min.x, y - 5.),
+                    Vec2::new(rect.min.x - 6., y),
+                    Vec2::new(rect.min.x, y + 5.),
+                ]
+            } else {
+                [
+                    Vec2::new(rect.max.x, y - 5.),
+                    Vec2::new(rect.max.x + 6., y),
+                    Vec2::new(rect.max.x, y + 5.),
+                ]
+            }
+        } else {
+            let x = anchor
+                .x
+                .clamp(rect.min.x + 6., (rect.max.x - 6.).max(rect.min.x + 6.));
+            if rect.max.y < anchor.y {
+                [
+                    Vec2::new(x - 5., rect.max.y),
+                    Vec2::new(x, rect.max.y + 6.),
+                    Vec2::new(x + 5., rect.max.y),
+                ]
+            } else {
+                [
+                    Vec2::new(x - 5., rect.min.y),
+                    Vec2::new(x, rect.min.y - 6.),
+                    Vec2::new(x + 5., rect.min.y),
+                ]
+            }
+        };
+        renderer.draw_polygon_aa(&points, Some(self.style.tooltip_background), None);
+        renderer.push_clip(rect);
+        renderer.draw_text(
+            rect.min + Vec2::new(8., 4.),
+            &self.tooltip_text(),
+            self.style.tooltip_text_color,
+            self.style.tooltip_font_size,
+            None,
+        );
+        renderer.pop_clip();
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-
     fn is_dirty(&self) -> bool {
         self.dirty
     }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -500,35 +1529,37 @@ impl Widget for Slider {
             WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
     }
-
     fn needs_frame(&self) -> bool {
         self.motion.is_active()
     }
-
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(SliderStyle::from_theme(theme));
+            let mut style = SliderStyle::from_theme(theme);
+            if self.orientation == SliderOrientation::Vertical {
+                style.preferred_size = Vec2::new(style.preferred_size.y, style.preferred_size.x);
+            }
+            self.apply_resolved_style(style);
         }
     }
 }
 
-/// 滑杆的外观配置，包括轨道、填充与滑块效果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderStyle {
     pub preferred_size: Vec2,
     pub padding: Vec2,
     pub track_height: f32,
     pub track_color: Color32,
+    pub rail_hover_color: Color32,
     pub track_corner_radii: CornerRadii,
     pub track_shadow: Option<Shadow>,
     pub track_border_color: Option<Color32>,
     pub track_border_width: f32,
     pub fill_color: Color32,
+    pub fill_hover_color: Color32,
     pub fill_corner_radii: CornerRadii,
     pub handle_shape: SliderHandleShape,
     pub handle_color: Color32,
@@ -537,47 +1568,84 @@ pub struct SliderStyle {
     pub handle_border_color: Option<Color32>,
     pub handle_border_width: f32,
     pub handle_shadow: Option<Shadow>,
+    pub handle_active_border_color: Color32,
+    pub handle_hover_scale: f32,
+    pub handle_hover_border_width: f32,
+    pub handle_hit_size: f32,
+    pub disabled_track_color: Color32,
+    pub disabled_fill_color: Color32,
+    pub disabled_handle_border_color: Color32,
     pub focus_ring_color: Color32,
     pub focus_ring_width: f32,
     pub focus_ring_gap: f32,
+    pub tooltip_background: Color32,
+    pub tooltip_text_color: Color32,
+    pub tooltip_font_size: f32,
+    pub mark_font_size: f32,
+    pub mark_color: Color32,
+    pub mark_active_color: Color32,
+    pub dot_size: f32,
 }
-
 impl SliderStyle {
     pub fn from_theme(theme: &Theme) -> Self {
-        let palette = theme.palette;
-        let metrics = theme.metrics;
+        let p = theme.palette;
+        let light = theme.mode == crate::style::ThemeMode::Light;
+        let ink = if light {
+            Color32::from_rgb(0, 0, 0)
+        } else {
+            Color32::from_rgb(255, 255, 255)
+        };
+        let pale = lerp_color(p.field, p.accent, 0.45);
         Self {
-            preferred_size: Vec2::new(200.0, metrics.control_height_compact),
-            padding: Vec2::new(7.0, 6.0),
-            track_height: 4.0,
-            track_color: palette.field,
-            track_corner_radii: CornerRadii::same(2.0),
+            preferred_size: Vec2::new(200., theme.metrics.control_height_compact),
+            padding: Vec2::new(7., 6.),
+            track_height: 4.,
+            track_color: multiply_alpha(ink, 0.04),
+            rail_hover_color: multiply_alpha(ink, 0.06),
+            track_corner_radii: CornerRadii::same(2.),
             track_shadow: None,
-            track_border_color: Some(palette.border),
-            track_border_width: 1.0,
-            fill_color: palette.accent,
-            fill_corner_radii: CornerRadii::same(2.0),
-            handle_shape: SliderHandleShape::Circle { radius: 7.0 },
-            handle_color: palette.text,
-            handle_hover_color: lerp_color(palette.text, palette.accent, 0.25),
-            handle_drag_color: palette.accent,
-            handle_border_color: Some(palette.border),
-            handle_border_width: 1.0,
+            track_border_color: None,
+            track_border_width: 0.,
+            fill_color: pale,
+            fill_hover_color: lerp_color(p.field, p.accent, 0.65),
+            fill_corner_radii: CornerRadii::same(2.),
+            handle_shape: SliderHandleShape::Circle { radius: 5. },
+            handle_color: p.elevated,
+            handle_hover_color: p.elevated,
+            handle_drag_color: p.elevated,
+            handle_border_color: Some(pale),
+            handle_border_width: 2.,
             handle_shadow: None,
-            focus_ring_color: palette.accent,
-            focus_ring_width: metrics.focus_ring_width,
-            focus_ring_gap: metrics.focus_ring_gap,
+            handle_active_border_color: p.accent,
+            handle_hover_scale: 1.2,
+            handle_hover_border_width: 2.5,
+            handle_hit_size: 24.,
+            disabled_track_color: multiply_alpha(ink, 0.04),
+            disabled_fill_color: multiply_alpha(ink, 0.04),
+            disabled_handle_border_color: lerp_color(p.field, p.muted, 0.45),
+            focus_ring_color: p.accent,
+            focus_ring_width: 6.,
+            focus_ring_gap: 0.,
+            tooltip_background: Color32::from_rgba_unmultiplied(0, 0, 0, 220),
+            tooltip_text_color: Color32::from_rgb(255, 255, 255),
+            tooltip_font_size: 14.,
+            mark_font_size: 14.,
+            mark_color: p.muted,
+            mark_active_color: p.text,
+            dot_size: 8.,
         }
     }
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.preferred_size == other.preferred_size
+            && self.padding == other.padding
+            && self.mark_font_size == other.mark_font_size
+    }
 }
-
 impl Default for SliderStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
 }
-
-/// 滑杆在一次交互中的反馈信息。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SliderResponse {
     pub changed: bool,
@@ -585,11 +1653,14 @@ pub struct SliderResponse {
     pub drag_started: bool,
     pub drag_ended: bool,
 }
-
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+    rect.width() > 0.
+        && rect.height() > 0.
+        && point.x >= rect.min.x
+        && point.x <= rect.max.x
+        && point.y >= rect.min.y
+        && point.y <= rect.max.y
 }
-
 /// 滑块的形状定义，支持矩形与圆形两种样式。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderHandleShape {
@@ -607,19 +1678,6 @@ impl SliderHandleShape {
         match *self {
             SliderHandleShape::Rect { size, .. } => Vec2::new(size.x * 0.5, size.y * 0.5),
             SliderHandleShape::Circle { radius } => Vec2::splat(radius),
-        }
-    }
-
-    fn contains(&self, rect: Rect, point: Vec2) -> bool {
-        match *self {
-            SliderHandleShape::Rect { .. } => rect_contains(rect, point),
-            SliderHandleShape::Circle { radius } => {
-                let center = Vec2::new(
-                    (rect.min.x + rect.max.x) * 0.5,
-                    (rect.min.y + rect.max.y) * 0.5,
-                );
-                (point - center).length_squared() <= radius * radius
-            }
         }
     }
 
@@ -681,21 +1739,6 @@ impl Slider {
     }
 }
 
-impl SliderStyle {
-    pub(crate) fn same_layout(&self, other: &Self) -> bool {
-        self.preferred_size == other.preferred_size
-            && self.padding == other.padding
-            && self.track_height == other.track_height
-            && self.track_corner_radii == other.track_corner_radii
-            && self.track_border_width == other.track_border_width
-            && self.fill_corner_radii == other.fill_corner_radii
-            && self.handle_shape == other.handle_shape
-            && self.handle_border_width == other.handle_border_width
-            && self.focus_ring_width == other.focus_ring_width
-            && self.focus_ring_gap == other.focus_ring_gap
-    }
-}
-
 impl Slider {
     pub(crate) fn declarative_style_owned(&self) -> bool {
         !self.declarative_managed
@@ -705,6 +1748,33 @@ impl Slider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tooltip_text_preserves_fractional_origins_off_grid_marks_and_small_continuous_values() {
+        let mut offset = Slider::new(0.15, 1.15);
+        offset.set_step(Some(0.1));
+        offset.set_value(0.25);
+        assert_eq!(offset.tooltip_text(), "0.25");
+
+        let mut marked = Slider::new(0.0, 100.0);
+        marked.set_step(Some(10.0));
+        marked.set_marks(vec![SliderMark::new(37.5, "exact mark")]);
+        marked.set_value(37.5);
+        assert_eq!(marked.tooltip_text(), "37.5");
+
+        let mut continuous = Slider::new(0.0, 0.001);
+        for value in [0.0000345_f32, 1e-18_f32] {
+            continuous.set_value(value);
+            let text = continuous.tooltip_text();
+            assert!(
+                text.parse::<f64>().unwrap() > 0.0,
+                "{value} must not display as zero: {text}"
+            );
+            assert!(!text.ends_with('.'));
+        }
+        let mut ordinary = Slider::new(0.0, 100.0);
+        ordinary.set_value(34.5);
+        assert_eq!(ordinary.tooltip_text(), "34.5");
+    }
     use crate::{font::FontAtlas, widgets::PointerState};
 
     #[test]
@@ -738,7 +1808,7 @@ mod tests {
         assert_eq!(slider.style().track_height, 4.0);
         assert!(matches!(
             slider.style().handle_shape,
-            SliderHandleShape::Circle { radius } if (radius - 7.0).abs() < f32::EPSILON
+            SliderHandleShape::Circle { radius } if (radius - 5.0).abs() < f32::EPSILON
         ));
         slider.layout(Vec2::ZERO, slider.preferred_size());
         slider.mark_clean();
@@ -775,8 +1845,15 @@ mod tests {
     fn managed_slider_follows_runtime_theme() {
         let mut slider = Slider::new(0.0, 1.0);
         slider.apply_theme(&Theme::light());
-        assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
-        assert_eq!(slider.style().handle_color, Theme::light().palette.text);
+        assert_eq!(
+            slider.style().fill_color,
+            lerp_color(
+                Theme::light().palette.field,
+                Theme::light().palette.accent,
+                0.45
+            )
+        );
+        assert_eq!(slider.style().handle_color, Theme::light().palette.elevated);
     }
 
     #[test]

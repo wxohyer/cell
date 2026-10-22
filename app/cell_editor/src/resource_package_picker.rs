@@ -12,7 +12,9 @@ pub(crate) struct SelectedPackage {
 
 pub(crate) enum PackageFileResult {
     Import(Option<SelectedPackage>),
+    #[cfg(any(test, target_arch = "wasm32"))]
     Saved(bool),
+    #[cfg(any(test, target_arch = "wasm32"))]
     Published(bool),
     #[cfg(not(target_arch = "wasm32"))]
     RuntimeSelected(Option<crate::publication_delivery::NativeOutput>),
@@ -21,27 +23,17 @@ pub(crate) enum PackageFileResult {
 }
 
 #[derive(Clone, Copy)]
+#[cfg(target_arch = "wasm32")]
 enum ExportKind {
     Resources,
     Runtime,
 }
+#[cfg(target_arch = "wasm32")]
 impl ExportKind {
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Resources => "cellpack",
-            Self::Runtime => "cellapp",
-        }
-    }
     fn file_name(self) -> &'static str {
         match self {
             Self::Resources => "Resources.cellpack",
             Self::Runtime => "Project.cellapp",
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Self::Resources => "Cell 资源包",
-            Self::Runtime => "Cell 已发布项目",
         }
     }
     fn result(self, saved: bool) -> PackageFileResult {
@@ -144,6 +136,7 @@ impl ResourcePackagePicker {
             });
         }
     }
+    #[cfg(target_arch = "wasm32")]
     pub fn save(&self, bytes: Vec<u8>) {
         self.save_as(bytes, ExportKind::Resources);
     }
@@ -261,68 +254,17 @@ impl ResourcePackagePicker {
             .map(PackageFileResult::ResourceSelected);
         self.0.lock().unwrap().result = Some(result);
     }
+    #[cfg(target_arch = "wasm32")]
     fn save_as(&self, bytes: Vec<u8>, kind: ExportKind) {
         if self.is_pending() {
             return;
         }
         self.0.lock().unwrap().pending = true;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let choose = || {
-                rfd::FileDialog::new()
-                    .set_title(match kind {
-                        ExportKind::Resources => "将资源包保存到项目外",
-                        ExportKind::Runtime => "保存已发布项目",
-                    })
-                    .set_file_name(kind.file_name())
-                    .add_filter(kind.label(), &[kind.extension()])
-                    .save_file()
-            };
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            let path = {
-                let choice = {
-                    let mut state = self.0.lock().unwrap();
-                    let choice = state.test_save_selection.take();
-                    if choice.is_some() {
-                        state.test_save_requests += 1;
-                    }
-                    choice
-                };
-                // Unconfigured tests retain the real dialog behavior, never a
-                // silent fake success. The one-time seam replaces selection only.
-                choice.unwrap_or_else(choose)
-            };
-            #[cfg(not(test))]
-            let path = choose();
-            if let Some(mut path) = path {
-                if path.extension().is_none() {
-                    path.set_extension(kind.extension());
-                }
-                self.dispatch_native(move || {
-                    validate_export_path(&path)?;
-                    if matches!(kind, ExportKind::Runtime)
-                        && !path
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("cellapp"))
-                    {
-                        return Err("已发布项目必须保存为 .cellapp 文件".into());
-                    }
-                    write_package_atomically(&path, &bytes)
-                        .map_err(|e| format!("保存文件失败：{e}"))?;
-                    Ok(kind.result(true))
-                });
-            } else {
-                self.0.lock().unwrap().result = Some(Ok(kind.result(false)));
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let state = self.0.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let result = save_web(bytes, kind).await;
-                state.lock().unwrap().result = Some(result);
-            });
-        }
+        let state = self.0.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = save_web(bytes, kind).await;
+            state.lock().unwrap().result = Some(result);
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -370,7 +312,7 @@ fn read_native(path: &std::path::Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn write_package_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let name = format!(
@@ -398,7 +340,7 @@ fn write_package_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     result
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn validate_export_path(path: &std::path::Path) -> Result<(), String> {
     let parent = path
         .parent()
@@ -639,10 +581,15 @@ mod tests {
         assert!(blocked.is_dir());
         assert_eq!(std::fs::read(&path).unwrap(), b"new complete package");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        let picker = ResourcePackagePicker::default();
+        picker.select_next_save_for_test(None);
+        picker.choose_runtime_output();
         assert!(matches!(
-            ExportKind::Runtime.result(false),
-            PackageFileResult::Published(false)
+            picker.poll(),
+            Some(Ok(PackageFileResult::RuntimeSelected(None)))
         ));
+        assert!(!picker.is_pending());
+        assert_eq!(picker.save_requests_for_test(), 1);
         let project = dir.path().join("Source.cell");
         std::fs::create_dir(&project).unwrap();
         assert!(validate_export_path(&project.join("Project.cellapp")).is_err());

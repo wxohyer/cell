@@ -21,6 +21,7 @@ pub(super) struct FactoryRegistration {
     pub(super) binding: Option<WidgetBindingAdapter>,
     pub(super) style: Option<WidgetStyleAdapter>,
     pub(super) layout: WidgetLayoutDescriptor,
+    pub(super) author_validator: Option<fn(&UiElement) -> Result<(), DeclarativeError>>,
 }
 
 /// Declarative child topology accepted by a widget descriptor.
@@ -314,6 +315,7 @@ impl WidgetFactoryRegistry {
                 descriptor,
                 binding: None,
                 layout: WidgetLayoutDescriptor::default(),
+                author_validator: None,
             },
         );
         Ok(())
@@ -343,6 +345,7 @@ impl WidgetFactoryRegistry {
                 descriptor,
                 binding: Some(binding),
                 layout: WidgetLayoutDescriptor::default(),
+                author_validator: None,
             },
         );
         Ok(())
@@ -407,6 +410,7 @@ impl WidgetFactoryRegistry {
                 descriptor,
                 binding,
                 layout: WidgetLayoutDescriptor::default(),
+                author_validator: None,
             },
         );
         Ok(())
@@ -429,6 +433,52 @@ impl WidgetFactoryRegistry {
     /// Returns whether a built-in or custom factory owns this tag.
     pub fn contains(&self, tag: &str) -> bool {
         self.registrations.contains_key(tag)
+    }
+
+    /// Installs an in-process, pure property contract for a custom author widget.
+    /// The function must validate values without building widgets or loading resources.
+    /// Registration is code-owned; author documents cannot opt themselves into this contract.
+    pub fn register_author_validator(
+        &mut self,
+        tag: &str,
+        validate: fn(&UiElement) -> Result<(), DeclarativeError>,
+    ) -> Result<(), DeclarativeError> {
+        let entry = self
+            .registrations
+            .get_mut(tag)
+            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+        if entry.descriptor.builtin {
+            return Err(DeclarativeError::InvalidWidgetDescriptor {
+                tag: tag.to_owned(),
+                message: "built-in author contracts cannot be replaced".into(),
+            });
+        }
+        entry.author_validator = Some(validate);
+        Ok(())
+    }
+
+    pub fn supports_authoring(&self, tag: &str) -> bool {
+        self.registrations
+            .get(tag)
+            .is_some_and(|entry| entry.descriptor.builtin || entry.author_validator.is_some())
+    }
+
+    /// Pure custom-property validation. Built-ins keep their existing EUI validator.
+    pub fn validate_author_properties(&self, element: &UiElement) -> Result<(), DeclarativeError> {
+        let entry = self
+            .registrations
+            .get(&element.tag)
+            .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?;
+        if let Some(validate) = entry.author_validator {
+            return validate(element);
+        }
+        if entry.descriptor.builtin {
+            return Ok(());
+        }
+        Err(DeclarativeError::InvalidWidgetDescriptor {
+            tag: element.tag.clone(),
+            message: "custom widget has no pure author property contract".into(),
+        })
     }
 
     /// Returns the complete declarative contract for one registered tag.
@@ -551,6 +601,7 @@ impl WidgetFactoryRegistry {
             FactoryRegistration {
                 style: styles::adapter(&descriptor.tag),
                 layout: builtin_layout_descriptor(&descriptor),
+                author_validator: None,
                 build: RegisteredFactory::Builtin(build),
                 descriptor,
                 binding,
@@ -563,8 +614,8 @@ impl WidgetFactoryRegistry {
         use UiActionKind::{
             Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
             Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted, Expanded,
-            Highlighted, Incremented, Moved, Opened, Resized, SelectionChanged, Submitted,
-            ValueChanged,
+            Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized, SelectionChanged,
+            Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -819,6 +870,15 @@ impl WidgetFactoryRegistry {
             Some(text_binding()),
             build_text,
             &["text", "bind"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "MathFormula",
+            Some(Text),
+            Some(math_formula_binding()),
+            build_math_formula,
+            &["text", "math-style", "semantics-label", "bind"],
             &[],
             NoChildren
         );
@@ -1262,8 +1322,35 @@ impl WidgetFactoryRegistry {
             Some(Value),
             Some(slider_binding()),
             build_slider,
-            &["value", "min", "max", "step", "disabled", "bind"],
-            &[ValueChanged],
+            &[
+                "value",
+                "min",
+                "max",
+                "step",
+                "disabled",
+                "bind",
+                "range",
+                "range-start",
+                "range-end",
+                "orientation",
+                "vertical",
+                "reverse",
+                "included",
+                "draggable-track",
+                "dots",
+                "marks",
+                "tooltip",
+                "tooltip-format",
+            ],
+            &[
+                Pressed,
+                Released,
+                EditStarted,
+                EditConfirmed,
+                EditCancelled,
+                Completed,
+                ValueChanged
+            ],
             NoChildren
         );
         builtin!(
@@ -1301,6 +1388,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "TextInput"
         | "Slider"
         | "Typography"
+        | "MathFormula"
         | "InputNumber"
         | "Checkbox"
         | "Switch" => WidgetLayoutCapability::Slot,
@@ -1490,7 +1578,10 @@ fn builtin_descriptor(
         default_binding,
         binding_properties: default_binding.into_iter().collect(),
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
-        style_properties: (if matches!(tag, "Label" | "Button" | "TextInput" | "Frame") {
+        style_properties: (if matches!(
+            tag,
+            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula" | "Slider"
+        ) {
             styles::supported_fields(tag)
         } else {
             COMMON_STYLE

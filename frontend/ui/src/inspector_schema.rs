@@ -13,6 +13,7 @@ use ui_editor::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiInspectorEditorKind {
     Text,
+    Formula,
     Color,
     Choice,
     Boolean,
@@ -48,6 +49,7 @@ pub struct UiInspectorAttribute {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiInspectorFieldSpec {
+    pub choices: Vec<(String, String)>,
     pub key: String,
     pub label: String,
     pub value: String,
@@ -63,6 +65,7 @@ fn field(
     editor: UiInspectorEditorKind,
 ) -> UiInspectorFieldSpec {
     UiInspectorFieldSpec {
+        choices: Vec::new(),
         key: key.into(),
         label: label.into(),
         value: value.into(),
@@ -83,7 +86,7 @@ pub fn project_inspector_fields(
         selected,
         selected_nodes,
         preset_keep_rect,
-        &eui::WidgetFactoryRegistry::new(),
+        &ui_editor::layout_document::author_registry(),
     )
 }
 
@@ -100,7 +103,20 @@ pub fn project_inspector_fields_with_registry(
     };
     let mut rows = vec![
         field("widget.name", "名称", node.name.clone(), Editor::Text),
-        field("widget.text", "文本", node.text.clone(), Editor::Text),
+        field(
+            "widget.text",
+            if node.tag == "MathFormula" {
+                "公式源码"
+            } else {
+                "文本"
+            },
+            node.text.clone(),
+            if node.tag == "MathFormula" {
+                Editor::Formula
+            } else {
+                Editor::Text
+            },
+        ),
         field(
             "widget.visible",
             "可见",
@@ -382,6 +398,104 @@ struct AttributeDefinition {
 fn attribute_definitions() -> Vec<AttributeDefinition> {
     let mut definitions = vec![
         AttributeDefinition {
+            key: "x-min",
+            label: "X 最小值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "-10",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "x-max",
+            label: "X 最大值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "10",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "y-min",
+            label: "Y 最小值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "-6",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "y-max",
+            label: "Y 最大值",
+            tags: &["Plot"],
+            choices: &[],
+            default: "6",
+            text: true,
+        },
+        AttributeDefinition {
+            key: "pan-axes",
+            label: "平移轴",
+            tags: &["Plot"],
+            choices: &[
+                ("both", "双轴"),
+                ("x", "仅 X"),
+                ("y", "仅 Y"),
+                ("none", "锁定"),
+            ],
+            default: "both",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "zoom-axes",
+            label: "缩放轴",
+            tags: &["Plot"],
+            choices: &[
+                ("both", "双轴"),
+                ("x", "仅 X"),
+                ("y", "仅 Y"),
+                ("none", "锁定"),
+            ],
+            default: "both",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "tick-placement",
+            label: "刻度位置",
+            tags: &["Plot"],
+            choices: &[("frame", "Plot 边框"), ("axes", "坐标轴")],
+            default: "frame",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "equal-units",
+            label: "等比例坐标",
+            tags: &["Plot"],
+            choices: &[("false", "独立刻度"), ("true", "等比例")],
+            default: "false",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "math-style",
+            label: "数学样式",
+            tags: &["MathFormula"],
+            choices: &[("display", "展示"), ("text", "紧凑")],
+            default: "display",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "formula-align",
+            label: "公式对齐",
+            tags: &["MathFormula"],
+            choices: &[("start", "起始"), ("center", "居中"), ("end", "末尾")],
+            default: "start",
+            text: false,
+        },
+        AttributeDefinition {
+            key: "semantics-label",
+            label: "无障碍说明",
+            tags: &["MathFormula"],
+            choices: &[],
+            default: "",
+            text: true,
+        },
+        AttributeDefinition {
             key: "placeholder",
             label: "占位文字",
             tags: &["TextInput"],
@@ -463,9 +577,17 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
         },
     ];
     for (key, label, tags) in [
-        ("font-size", "字号", &["Label", "Button", "TextInput"][..]),
-        ("font-family", "字体族", &["Label"][..]),
-        ("color", "文字颜色", &["Label", "Button", "TextInput"][..]),
+        (
+            "font-size",
+            "字号",
+            &["Label", "Button", "TextInput", "MathFormula"][..],
+        ),
+        ("font-family", "字体族", &["Label", "MathFormula"][..]),
+        (
+            "color",
+            "文字颜色",
+            &["Label", "Button", "TextInput", "MathFormula"][..],
+        ),
         (
             "background",
             "背景",

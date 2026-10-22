@@ -68,13 +68,13 @@
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
               <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
               <MenuItem key="view.blueprint-functions" icon-ref="cell/editor/function" label="当前蓝图函数"/>
-              <MenuItem key="view.blueprint-variables" icon-ref="cell/resources/blueprint-scene" label="当前蓝图变量"/>
+              <MenuItem key="view.blueprint-variables" icon-ref="cell/editor/instance-variable" label="当前蓝图变量"/>
               <MenuItem key="view.blueprint-maximize" icon-ref="cell/navigation/fullscreen" label="蓝图全屏 / 恢复"/>
-              <MenuItem key="view.output-console" icon-ref="cell/widgets/label" label="输出控制台"/>
+              <MenuItem key="view.output-console" icon-ref="cell/editor/output" label="输出控制台"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">
-              <MenuItem key="help.documentation" icon-ref="cell/status/info" label="Cell 文档"/>
-              <MenuItem key="help.about" icon-ref="cell/status/info" label="关于 Cell Editor"/>
+              <MenuItem key="help.documentation" icon-ref="cell/status/documentation" label="Cell 文档"/>
+              <MenuItem key="help.about" icon-ref="cell/status/about" label="关于 Cell Editor"/>
             </SubMenu>
           </Menu>
         </LeadingSlot>
@@ -86,9 +86,9 @@
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
           <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
           <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
-          <ActivityItem key="blueprint-variables" label="当前蓝图变量" icon-ref="cell/editor/variable"/>
+          <ActivityItem key="blueprint-variables" label="当前蓝图变量" icon-ref="cell/editor/instance-variable"/>
           <ActivityItem key="behavior-reuse" label="蓝图声明与实例" icon-ref="cell/resources/blueprint-scene"/>
-          <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/resources/project-identity-thumbnail"/>
+          <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/editor/project-browser"/>
           <ActivityItem key="user" label="用户" group="global" order="0" icon-ref="cell/navigation/user"/>
           <ActivityItem key="settings" label="设置" group="global" order="1" icon-ref="cell/editor/settings"/>
         </ActivityBar>
@@ -127,7 +127,7 @@
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" selected-key="properties">
           <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><OverlayPanel id="blueprint-functions-panel"/></SideBarPage>
-          <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/variable"><OverlayPanel id="blueprint-variables-panel"/></SideBarPage>
+          <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/instance-variable"><OverlayPanel id="blueprint-variables-panel"/></SideBarPage>
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
@@ -143,10 +143,10 @@
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
-          <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
+          <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/editor/project-browser">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>
-          <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/widgets/label">
+          <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/editor/output">
             <OverlayPanel id="run-output-panel"/>
           </SideBarPage>
         </SideBarHost>

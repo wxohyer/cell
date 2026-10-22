@@ -537,7 +537,12 @@ impl ModelDocument {
             } else {
                 return false;
             }
-        } else if action.source == self.timeline && action.kind == UiActionKind::ValueChanged {
+        } else if action.source == self.timeline
+            && matches!(
+                action.kind,
+                UiActionKind::ValueChanged | UiActionKind::EditCancelled
+            )
+        {
             let UiActionValue::Number(value) = action.value else {
                 return false;
             };

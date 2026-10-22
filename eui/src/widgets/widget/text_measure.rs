@@ -30,6 +30,13 @@ pub(crate) fn with_font_measurement_context<R>(
     operation()
 }
 
+/// Borrow the active Scene font context without constructing a global/platform fallback.
+pub(crate) fn with_active_font_atlas<R>(operation: impl FnOnce(&mut FontAtlas) -> R) -> Option<R> {
+    let shared = ACTIVE_FONT_ATLAS.with(|active| active.borrow().clone())?;
+    let mut atlas = shared.try_borrow_mut().ok()?;
+    Some(operation(&mut atlas))
+}
+
 /// Author validation needs factory/property diagnostics, not runtime geometry.
 /// Keep this scope private: callers enter it through UiDocument::validate_authoring,
 /// never through a global measurement-disable flag. The existing RAII restore

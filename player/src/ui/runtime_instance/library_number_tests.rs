@@ -356,3 +356,110 @@ fn invalid_typed_ranges_cannot_change_runtime_model_or_widget() {
         );
     }
 }
+
+#[test]
+fn color_picker_css_runtime_roundtrip_clear_and_invalid_write_are_atomic() {
+    let (mut ui, node) = instance_with_attributes(
+        "ColorPicker",
+        BTreeMap::from([("mode".into(), "both".into())]),
+    );
+    for value in [
+        "#F008",
+        "linear-gradient(90deg, #FF0000 0%, #0000FF80 100%)",
+    ] {
+        ui.set_text(node, value).unwrap();
+        let canonical = ui.get_text(node).unwrap();
+        let parsed = eui::ColorPickerValue::parse_css(&canonical).unwrap();
+        assert!(parsed.is_some());
+        let bytes = ui.retained_value_bytes();
+        for invalid in [
+            "invalid",
+            "linear-gradient(90deg, #fff 0%)",
+            "rgba(0,0,0,NaN)",
+        ] {
+            assert!(ui.set_text(node, invalid).is_err());
+            assert_eq!(ui.get_text(node).unwrap(), canonical);
+            assert_eq!(ui.retained_value_bytes(), bytes);
+        }
+        let widget = ui.widget_for(node).unwrap();
+        assert_eq!(
+            ui.built
+                .scene
+                .with_widget(widget, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::ColorPicker>()
+                    .unwrap()
+                    .css_value())
+                .unwrap(),
+            canonical
+        );
+    }
+    ui.set_text(node, "").unwrap();
+    assert_eq!(ui.get_text(node).unwrap(), "");
+    assert!(ui.arrange(Vec2::new(640., 400.)).unwrap().events.is_empty());
+}
+
+#[test]
+fn color_picker_disabled_alpha_runtime_normalizes_model_and_widget_together() {
+    let (mut ui, node) = instance_with_attributes(
+        "ColorPicker",
+        BTreeMap::from([("disabled-alpha".into(), "true".into())]),
+    );
+    ui.set_text(node, "#12345680").unwrap();
+    assert_eq!(ui.get_text(node).unwrap(), "#123456");
+    let widget = ui.widget_for(node).unwrap();
+    assert_eq!(
+        ui.built
+            .scene
+            .with_widget(widget, |w| w
+                .as_any()
+                .downcast_ref::<eui::ColorPicker>()
+                .unwrap()
+                .color()
+                .to_rgba()[3])
+            .unwrap(),
+        255
+    );
+    ui.set_text(node, "").unwrap();
+    assert_eq!(ui.get_text(node).unwrap(), "");
+    assert_eq!(
+        ui.built
+            .scene
+            .with_widget(widget, |w| {
+                let picker = w.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                (picker.picker_value().cloned(), picker.css_value())
+            })
+            .unwrap(),
+        (None, String::new())
+    );
+}
+
+#[test]
+fn color_picker_runtime_budget_failure_preserves_model_widget_and_accounting() {
+    let (mut ui, node) = instance_with_attributes(
+        "ColorPicker",
+        BTreeMap::from([("mode".into(), "both".into())]),
+    );
+    ui.set_text(node, "#123456").unwrap();
+    let before = ui.get_text(node).unwrap();
+    let bytes = ui.retained_value_bytes();
+    ui.set_state_budget(bytes).unwrap();
+    assert!(
+        ui.set_text(node, "linear-gradient(90deg, #FF0000 0%, #0000FF 100%)")
+            .is_err()
+    );
+    assert_eq!(ui.get_text(node).unwrap(), before);
+    assert_eq!(ui.retained_value_bytes(), bytes);
+    let widget = ui.widget_for(node).unwrap();
+    assert_eq!(
+        ui.built
+            .scene
+            .with_widget(widget, |w| w
+                .as_any()
+                .downcast_ref::<eui::ColorPicker>()
+                .unwrap()
+                .css_value())
+            .unwrap(),
+        before
+    );
+}

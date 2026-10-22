@@ -3718,3 +3718,117 @@ fn inactive_scene_display_sync_preserves_idle_mesh_and_restores_on_activation() 
         assert_eq!(frame.timings.layout_passes, 0);
     }
 }
+
+#[test]
+fn color_picker_field_and_preset_lifecycles_only_confirm_one_project_transaction() {
+    use eui::widgets::UiColorSource;
+    use eui::{UiActionKind, UiActionValue};
+    for source in [None, Some(UiColorSource::Preset(0))] {
+        for cancel in [false, true] {
+            let mut f = Fixture::new("ColorPickerParameterLifecycle");
+            let outcome = f.app.project_controller.scene_submit_edit(
+                scene_editor::SceneEditRequest::CreateLightAt {
+                    parent: None,
+                    name: "Color lifecycle light".into(),
+                    light: cell_3d::light::PunctualLight::Point {
+                        color_linear: [1.; 3],
+                        intensity_candela: 100.,
+                        range_meters: Some(10.),
+                    },
+                    transform: Default::default(),
+                },
+                "创建颜色测试灯",
+                true,
+            );
+            settle(&mut f.app, Some(outcome));
+            f.app.refresh_scene_ui();
+            queue_frame(&mut f.app, &Default::default(), vec![]);
+            let entity = f.app.project_controller.scene_selected_entity().unwrap();
+            let component = f
+                .app
+                .project_controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .entities[&entity]
+                .components
+                .iter()
+                .copied()
+                .find(|id| {
+                    matches!(
+                        f.app
+                            .project_controller
+                            .scene_snapshot()
+                            .unwrap()
+                            .scene
+                            .components[id]
+                            .kind,
+                        SceneComponentKind::PointLight(_)
+                    )
+                })
+                .unwrap();
+            let field = f
+                .app
+                .scene_ui
+                .component_control_id(component, "scene-param-color-picker")
+                .unwrap();
+            let before = f
+                .app
+                .project_controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .clone();
+            let history = f.app.project_controller.history_state_for_test().undo_len;
+            queue_frame(
+                &mut f.app,
+                &Default::default(),
+                vec![UiAction::new(field, UiActionKind::EditStarted)],
+            );
+            for rgba in [[200, 20, 40, 255], [30, 150, 240, 255]] {
+                queue_frame(
+                    &mut f.app,
+                    &Default::default(),
+                    vec![
+                        UiAction::new(field, UiActionKind::ValueChanged)
+                            .with_value(UiActionValue::Color { rgba, source }),
+                    ],
+                );
+                assert_eq!(
+                    f.app.project_controller.scene_snapshot().unwrap().scene,
+                    before,
+                    "source={source:?}, cancel={cancel}"
+                );
+                assert_eq!(
+                    f.app.project_controller.history_state_for_test().undo_len,
+                    history
+                );
+                assert!(f.app.scene_parameter_draft.is_some());
+            }
+            queue_frame(
+                &mut f.app,
+                &Default::default(),
+                vec![UiAction::new(
+                    field,
+                    if cancel {
+                        UiActionKind::EditCancelled
+                    } else {
+                        UiActionKind::EditConfirmed
+                    },
+                )],
+            );
+            settle(&mut f.app, None);
+            assert_eq!(
+                f.app.project_controller.history_state_for_test().undo_len,
+                history + usize::from(!cancel)
+            );
+            let after = &f.app.project_controller.scene_snapshot().unwrap().scene;
+            if cancel {
+                assert_eq!(after, &before);
+            } else {
+                assert_ne!(after, &before);
+            }
+            assert!(f.app.scene_parameter_draft.is_none());
+        }
+    }
+}

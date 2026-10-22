@@ -657,6 +657,45 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds an already convex, consistently wound attributed contour as a fan.
+    ///
+    /// The caller owns the attribute/shader contract. This bounded entry is used
+    /// by small procedural UI paints; it does not triangulate arbitrary paths.
+    pub fn add_convex_polygon_with_attributes(
+        &mut self,
+        vertices: &[Vertex],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if !(3..=128).contains(&vertices.len())
+            || vertices.iter().any(|vertex| {
+                !finite_paint_point(vertex.pos)
+                    || !finite_paint_point(vertex.uv)
+                    || !vertex.mode.is_finite()
+                    || vertex.data.iter().any(|value| !value.is_finite())
+            })
+            || points_outside_clip(vertices.iter().map(|vertex| vertex.pos), clip)
+        {
+            return self;
+        }
+        let base = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.extend(
+            vertices
+                .iter()
+                .copied()
+                .map(|vertex| vertex.with_clip(clip)),
+        );
+        let start = self.mesh.indices.len();
+        for index in 1..vertices.len() - 1 {
+            self.mesh.indices.extend_from_slice(&[
+                base,
+                base + index as u32,
+                base + index as u32 + 1,
+            ]);
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
     /// Adds a 3x3 image grid with 16 shared vertices instead of nine duplicated quads.
     #[allow(clippy::too_many_arguments)]
     pub fn add_nine_slice_grid(
@@ -2272,6 +2311,48 @@ mod clipping_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn attributed_convex_paints_preserve_attributes_clip_and_reject_nonfinite_geometry() {
+        let clip = Rect::from_min_max(Vec2::ZERO, Vec2::splat(8.0));
+        let vertices = [
+            Vec2::ZERO,
+            Vec2::new(8.0, 0.0),
+            Vec2::splat(8.0),
+            Vec2::new(0.0, 8.0),
+        ]
+        .map(|pos| {
+            Vertex::new(pos, Color32::white())
+                .with_mode(13.0)
+                .with_data([0.2, 0.3, 0.4, 0.5])
+        });
+        let mut builder = UiMeshBuilder::new();
+        builder.add_convex_polygon_with_attributes(&vertices, Some(clip));
+        let before = builder.mesh.clone();
+        assert_eq!((before.vertices.len(), before.indices.len()), (4, 6));
+        assert!(before.vertices.iter().all(|v| v.clip_min == clip.min
+            && v.clip_max == clip.max
+            && v.data == [0.2, 0.3, 0.4, 0.5]));
+        builder.add_convex_polygon_with_attributes(&vertices[..2], Some(clip));
+        builder.add_convex_polygon_with_attributes(&vec![vertices[0]; 129], Some(clip));
+        for index in 0..4 {
+            let mut invalid = vertices;
+            match index {
+                0 => invalid[0].pos.x = f32::INFINITY,
+                1 => invalid[0].uv.y = f32::NAN,
+                2 => invalid[0].mode = f32::INFINITY,
+                _ => invalid[0].data[3] = f32::NAN,
+            }
+            builder.add_convex_polygon_with_attributes(&invalid, Some(clip));
+        }
+        let invisible = vertices.map(|mut v| {
+            v.pos += Vec2::splat(20.0);
+            v
+        });
+        builder.add_convex_polygon_with_attributes(&invisible, Some(clip));
+        assert_eq!(builder.mesh.vertices, before.vertices);
+        assert_eq!(builder.mesh.indices, before.indices);
+    }
+
     #[test]
     fn clipped_prepared_images_do_not_retain_sources_or_consume_mesh_slots() {
         use crate::paint_image::PaintImage;

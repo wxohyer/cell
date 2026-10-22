@@ -1,5 +1,5 @@
 use super::*;
-use crate::{SemanticsAction, SemanticsActionKind, SemanticsActionRequest};
+use crate::{SemanticsAction, SemanticsActionKind, SemanticsActionRequest, UiActionKind};
 
 impl UiScene {
     pub(super) fn build_semantics_tree(&self) -> Option<SemanticsNode> {
@@ -168,6 +168,15 @@ impl UiScene {
             .flatten();
         if let Some(output) = output {
             let mut output = output;
+            let descendant_value_edited = matches!(request.action, SemanticsAction::SetValue(_))
+                || output.actions.iter().any(|action| {
+                    matches!(
+                        action.kind,
+                        UiActionKind::ValueChanged
+                            | UiActionKind::SelectionChanged
+                            | UiActionKind::Cleared
+                    )
+                });
             if preserve_activation {
                 output.focus_requested = false;
             }
@@ -185,7 +194,7 @@ impl UiScene {
                     .map(|_| target);
             }
 
-            if matches!(request.action, SemanticsAction::SetValue(_)) {
+            if descendant_value_edited {
                 for len in (1..path.len()).rev() {
                     if let Some(output) = visit_semantics_widget_mut(
                         self.root.as_mut(),

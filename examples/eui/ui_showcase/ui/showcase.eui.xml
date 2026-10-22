@@ -271,6 +271,26 @@
               <Label class="value">纵向单值与反向区间</Label>
               <HBox class="demo-row"><Slider id="slider-demo-vertical" width="90" height="190" min="0" max="100" value="30" orientation="vertical" marks="0:0;50:50;100:100"/><Slider id="slider-demo-vertical-range" width="100" height="190" min="0" max="100" range="true" value="25,70" orientation="vertical" reverse="true" draggable-track="true"/></HBox>
             </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">ColorPicker · 颜色与渐变</Label>
+              <Label class="value">拖动色板、色相与透明度；编辑 HEX / RGB / HSB。渐变可选择、增加、移动和删除色标。</Label>
+              <Label class="value">单色双向绑定 · 清除与分组预设</Label>
+              <HBox class="demo-row">
+                <ColorPicker id="color-demo-bound" value="#1677FF80" show-text="true" allow-clear="true" bind="demo.color-value" preset-groups='[{"label":"推荐","default-open":true,"colors":["#1677FF","#52C41A","#FAAD14","#F5222D","#722ED1","#13C2C2"]},{"label":"透明度","default-open":false,"colors":["#1677FF40","#1677FF80","#1677FFBF"]}]'/>
+                <Label class="value" bind="demo.color-value"/>
+              </HBox>
+              <Label class="value">触发器尺寸 · Small / Middle / Large</Label>
+              <HBox class="demo-row"><ColorPicker id="color-demo-small" value="#1677FF" size="small" show-text="false"/><ColorPicker id="color-demo-middle" value="#52C41A" size="middle" show-text="false"/><ColorPicker id="color-demo-large" value="#722ED1" size="large" show-text="false"/></HBox>
+              <Label class="value">格式输入 · 关闭透明度 · 锁定格式 · 禁用</Label>
+              <HBox class="demo-row"><ColorPicker id="color-demo-rgb" value="rgba(128, 119, 255, 0.5)" format="rgb" show-text="true"/><ColorPicker id="color-demo-hsb" value="#52C41A" format="hsb" disabled-alpha="true" disabled-format="true" show-text="true"/><ColorPicker id="color-demo-disabled" value="#1677FF80" disabled="true" show-text="true"/></HBox>
+              <Label class="value">Hover 触发 · 向上靠右 · 无箭头</Label>
+              <HBox class="demo-row"><ColorPicker id="color-demo-hover" value="#13C2C2" trigger="hover" show-text="true"/><ColorPicker id="color-demo-placement" value="#FA8C16" placement="top-right" arrow="false" show-text="true"/></HBox>
+              <Label class="value">渐变双向绑定 · 单色 / 渐变切换</Label>
+              <ColorPicker id="color-demo-gradient" mode="both" value="linear-gradient(90deg, #1677FF 0%, #52C41A 100%)" bind="demo.color-gradient" show-text="true" allow-clear="true"/>
+              <SizeBox width="620" height="52"><Label class="value" bind="demo.color-gradient"/></SizeBox>
+              <Label class="value">内嵌面板 · 同一控件与输入路径</Label>
+              <HBox class="demo-row"><ColorPicker id="color-demo-inline" value="#1677FF80" inline-palette="true" bind="demo.color-value" allow-clear="true" presets="#1677FF,#52C41A,#F5222D,#FAAD14"/><ColorPicker id="color-demo-inline-gradient" mode="gradient" value="linear-gradient(135deg, #1677FF 0%, #722ED180 50%, #F5222D 100%)" inline-palette="true"/></HBox>
+            </VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 

@@ -150,7 +150,7 @@ pub trait Widget: Any {
     fn descendant_clipboard_edited(&mut self, _source: WidgetId) -> WidgetUpdate {
         WidgetUpdate::default()
     }
-    /// Synchronizes a composite after an accessibility text edit of a child.
+    /// Synchronizes a composite after an accessibility value edit or selection of a child.
     fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
         self.descendant_clipboard_edited(source)
     }

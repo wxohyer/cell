@@ -612,10 +612,10 @@ impl WidgetFactoryRegistry {
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
-            Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
-            Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted, Expanded,
-            Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized, SelectionChanged,
-            Submitted, ValueChanged,
+            Activated, Cancelled, Cleared, Closed, Collapsed, Completed, Confirmed,
+            ContextRequested, Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted,
+            Expanded, Highlighted, Incremented, Moved, Opened, Pressed, Released, Resized,
+            SelectionChanged, Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -1090,10 +1090,30 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(color_picker_binding()),
             build_color_picker,
-            choice_properties,
+            &[
+                "value",
+                "format",
+                "mode",
+                "size",
+                "trigger",
+                "placement",
+                "arrow",
+                "presets",
+                "preset-groups",
+                "allow-clear",
+                "disabled-alpha",
+                "disabled-format",
+                "show-text",
+                "inline-palette",
+                "open",
+                "disabled",
+                "bind",
+            ],
             &[
                 Opened,
                 Closed,
+                Cleared,
+                SelectionChanged,
                 EditStarted,
                 ValueChanged,
                 Completed,
@@ -1390,6 +1410,7 @@ fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescr
         | "Typography"
         | "MathFormula"
         | "InputNumber"
+        | "ColorPicker"
         | "Checkbox"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
@@ -1580,7 +1601,7 @@ fn builtin_descriptor(
         properties: properties.iter().map(|value| (*value).to_owned()).collect(),
         style_properties: (if matches!(
             tag,
-            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula" | "Slider"
+            "Label" | "Button" | "TextInput" | "Frame" | "MathFormula" | "Slider" | "ColorPicker"
         ) {
             styles::supported_fields(tag)
         } else {

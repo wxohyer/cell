@@ -191,6 +191,21 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
     }
 
+    // Procedural color paints do not sample an atlas. Keep these ahead of the
+    // prepared-image modes (9..11), which retain their original semantics.
+    if (input.mode > 12.5) {
+        let alpha = clamp(input.data.a, 0.0, 1.0);
+        // CSS gradient stops interpolate premultiplied encoded sRGB, while
+        // encode_output consumes linear RGB like every other UI paint.
+        let rgb = srgb_to_linear(input.data.rgb / max(alpha, 0.000001));
+        return encode_output(vec4<f32>(rgb, alpha));
+    }
+    if (input.mode > 11.5) {
+        let cell = floor(input.uv);
+        let parity = cell.x + cell.y - 2.0 * floor((cell.x + cell.y) * 0.5);
+        return encode_output(select(input.color, input.data, parity > 0.5));
+    }
+
     if (input.mode > 8.5) {
         var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         if (input.mode > 9.5 && input.mode < 10.5) { sampled = raster_sample(input.uv); }

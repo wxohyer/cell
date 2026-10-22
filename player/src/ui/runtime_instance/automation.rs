@@ -281,6 +281,16 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         actions.push(RuntimeUiAutomationActionKind::Toggle);
                         actions.push(RuntimeUiAutomationActionKind::SetValue);
                     }
+                    "ColorPicker"
+                        if !sensitive
+                            && d.semantics.actions.contains(&SemanticsActionKind::SetValue) =>
+                    {
+                        actions.push(RuntimeUiAutomationActionKind::SetText);
+                        actions.push(RuntimeUiAutomationActionKind::SetValue);
+                        if d.semantics.actions.contains(&SemanticsActionKind::Activate) {
+                            actions.push(RuntimeUiAutomationActionKind::Activate);
+                        }
+                    }
                     "Slider" | "InputNumber"
                         if d.semantics.actions.contains(&SemanticsActionKind::SetValue) =>
                     {
@@ -421,9 +431,20 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 SemanticsAction::Activate
             }
             RuntimeUiAutomationAction::SetText(text) => {
+                if node.tag == "ColorPicker" {
+                    eui::ColorPickerValue::parse_css(&text)
+                        .map_err(|problem| error("runtime.value", problem))?;
+                }
                 if text.len() > 64 * 1024 {
                     return Err(error("runtime.capacity", "automation input exceeds 64 KiB"));
                 }
+                SemanticsAction::SetValue(text)
+            }
+            RuntimeUiAutomationAction::SetValue(UiValue::Text(text))
+                if node.tag == "ColorPicker" =>
+            {
+                eui::ColorPickerValue::parse_css(&text)
+                    .map_err(|problem| error("runtime.value", problem))?;
                 SemanticsAction::SetValue(text)
             }
             RuntimeUiAutomationAction::SetValue(UiValue::Bool(value))

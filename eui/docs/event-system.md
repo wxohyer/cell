@@ -39,7 +39,8 @@ outside-click 也走同一路径，关闭浮层的按压不会穿透到底层控
 分别声明 outside pointer、Escape、modal background 与 timeout，而不是由 Scene 猜测控件类型。
 
 选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
-Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与打开来源；InputNumber 和
+Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、颜色候选与打开来源；ColorPicker
+单色使用 RGBA，渐变使用规范化 CSS Text，取消携带编辑开始值供绑定及宿主恢复。InputNumber 和
 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义；Message Action
 保留消息 ID、key 和关闭原因，Inspector Action 保留属性 key 与强类型值，DockPanel Action
 保留调整区域与钳制后的实际尺寸。

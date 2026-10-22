@@ -76,7 +76,9 @@ pub use collapse::{
     CollapseStyle, CollapseTrigger,
 };
 pub use color_picker::{
-    ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle,
+    ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerMode, ColorPickerPart,
+    ColorPickerPlacement, ColorPickerSize, ColorPickerStyle, ColorPickerTrigger, ColorPickerValue,
+    ColorPresetGroup, ColorStop,
 };
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;

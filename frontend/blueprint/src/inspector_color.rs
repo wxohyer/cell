@@ -7,6 +7,7 @@ pub(super) struct ColorDraft {
     context: BlueprintEditContext,
     node: blueprint_editor::NodeId,
     editor: ColorEditController,
+    palette_baseline: Option<ColorEditController>,
     dispatching: bool,
 }
 impl BlueprintInspectorRows {
@@ -149,6 +150,7 @@ impl BlueprintInspectorRows {
                         ColorSourceFormat::NormalizedRgba,
                         &ui.theme(),
                     ),
+                    palette_baseline: None,
                     dispatching: false,
                 };
                 self.color_controls(key).sync(ui, &draft.editor, None);
@@ -224,11 +226,23 @@ impl BlueprintInspectorRows {
                 }
             }
         } else if controls.palette == Some(action.source) {
-            if !draft.dispatching
-                && let (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) =
-                    (&action.kind, &action.value)
-            {
-                draft.editor.set_palette(*rgba);
+            if !draft.dispatching {
+                match (&action.kind, &action.value) {
+                    (UiActionKind::EditStarted, _) => {
+                        draft.palette_baseline = Some(draft.editor.clone());
+                    }
+                    (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+                        draft.editor.set_palette(*rgba);
+                    }
+                    (UiActionKind::EditCancelled, _) => {
+                        if let Some(baseline) = draft.palette_baseline.take() {
+                            // Preserve precise normalized Float4 source, not its 8-bit preview.
+                            draft.editor = baseline;
+                        }
+                    }
+                    (UiActionKind::EditConfirmed, _) => draft.palette_baseline = None,
+                    _ => {}
+                }
             }
             // Completed is only the end of a drag, never an author command.
         } else if controls.source == Some(action.source) {

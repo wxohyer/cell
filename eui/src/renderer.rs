@@ -35,6 +35,112 @@ const SDF_FILL_MODE: f32 = 6.0;
 const SDF_STROKE_MODE: f32 = 7.0;
 const SDF_GLOW_MODE: f32 = 8.0;
 const SDF_FUSION_MODE: f32 = -4.0;
+const COLOR_CHECKERBOARD_MODE: f32 = 12.0;
+const COLOR_LINEAR_GRADIENT_MODE: f32 = 13.0;
+const COLOR_GRADIENT_MAX_STOPS: usize = 16;
+
+fn color_paint_rect_valid(rect: Rect) -> bool {
+    [
+        rect.min.x,
+        rect.min.y,
+        rect.max.x,
+        rect.max.y,
+        rect.width(),
+        rect.height(),
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        && rect.width() > 0.0
+        && rect.height() > 0.0
+}
+
+fn color_paint_contour(rect: Rect, radius: f32) -> Vec<Vec2> {
+    let radius = radius
+        .max(0.0)
+        .min(rect.width() * 0.5)
+        .min(rect.height() * 0.5);
+    if radius == 0.0 {
+        return rect.corners().to_vec();
+    }
+    let corners = [
+        (
+            Vec2::new(rect.min.x + radius, rect.min.y + radius),
+            std::f32::consts::PI,
+        ),
+        (
+            Vec2::new(rect.max.x - radius, rect.min.y + radius),
+            std::f32::consts::PI * 1.5,
+        ),
+        (Vec2::new(rect.max.x - radius, rect.max.y - radius), 0.0),
+        (
+            Vec2::new(rect.min.x + radius, rect.max.y - radius),
+            std::f32::consts::FRAC_PI_2,
+        ),
+    ];
+    let mut points = Vec::with_capacity(36);
+    for (center, start) in corners {
+        for segment in 0..=8 {
+            let angle = start + segment as f32 * (std::f32::consts::FRAC_PI_2 / 8.0);
+            let (sin, cos) = angle.sin_cos();
+            points.push(center + Vec2::new(cos, sin) * radius);
+        }
+    }
+    points
+}
+
+fn color_paint_rgba(color: Color32) -> [f32; 4] {
+    color.to_rgba().map(|channel| channel as f32 / 255.0)
+}
+
+fn color_paint_premultiplied(color: Color32) -> [f32; 4] {
+    let [r, g, b, a] = color_paint_rgba(color);
+    [r * a, g * a, b * a, a]
+}
+
+fn color_paint_offset(point: Vec2, direction: Vec2, center: Vec2, extent: f32) -> f32 {
+    let delta = point - center;
+    0.5 + (delta.x * direction.x + delta.y * direction.y) / extent
+}
+
+fn color_paint_clip(
+    contour: &[Vec2],
+    direction: Vec2,
+    center: Vec2,
+    extent: f32,
+    boundary: f32,
+    keep_upper: bool,
+) -> Vec<Vec2> {
+    let Some(mut previous) = contour.last().copied() else {
+        return Vec::new();
+    };
+    let mut previous_offset = color_paint_offset(previous, direction, center, extent);
+    let mut previous_inside = if keep_upper {
+        previous_offset >= boundary
+    } else {
+        previous_offset <= boundary
+    };
+    let mut output = Vec::with_capacity(contour.len() + 2);
+    for &current in contour {
+        let current_offset = color_paint_offset(current, direction, center, extent);
+        let current_inside = if keep_upper {
+            current_offset >= boundary
+        } else {
+            current_offset <= boundary
+        };
+        if current_inside != previous_inside {
+            let t =
+                ((boundary - previous_offset) / (current_offset - previous_offset)).clamp(0.0, 1.0);
+            output.push(previous + (current - previous) * t);
+        }
+        if current_inside {
+            output.push(current);
+        }
+        previous = current;
+        previous_offset = current_offset;
+        previous_inside = current_inside;
+    }
+    output
+}
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1092,6 +1198,17 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// A rounded HSV palette. Its fixed contour cost is independent of its size.
+    pub fn draw_color_picker_palette_rounded(
+        &mut self,
+        rect: Rect,
+        hue: f32,
+        alpha: f32,
+        radius: f32,
+    ) {
+        self.draw_color_picker_shape(rect, radius, 2.0, [hue, alpha, 0.0, 0.0]);
+    }
+
     pub fn draw_color_picker_hue_bar(&mut self, rect: Rect, alpha: f32) {
         self.push_gradient_quad(
             rect,
@@ -1100,6 +1217,10 @@ impl<'a> Renderer<'a> {
             Vec2::ZERO,
             Vec2::splat(1.0),
         );
+    }
+
+    pub fn draw_color_picker_hue_bar_rounded(&mut self, rect: Rect, alpha: f32, radius: f32) {
+        self.draw_color_picker_shape(rect, radius, 3.0, [alpha, 0.0, 0.0, 0.0]);
     }
 
     pub fn draw_color_picker_alpha_bar(
@@ -1116,6 +1237,183 @@ impl<'a> Renderer<'a> {
             Vec2::ZERO,
             Vec2::splat(1.0),
         );
+    }
+
+    pub fn draw_color_picker_alpha_bar_rounded(
+        &mut self,
+        rect: Rect,
+        hue: f32,
+        saturation: f32,
+        value: f32,
+        radius: f32,
+    ) {
+        self.draw_color_picker_shape(rect, radius, 4.0, [hue, saturation, value, 0.0]);
+    }
+
+    fn draw_color_picker_shape(&mut self, rect: Rect, radius: f32, mode: f32, data: [f32; 4]) {
+        if !color_paint_rect_valid(rect)
+            || !radius.is_finite()
+            || data.iter().any(|value| !value.is_finite())
+            || !self.is_rect_visible(rect)
+        {
+            return;
+        }
+        if radius <= 0.0 {
+            self.push_gradient_quad(rect, mode, data, Vec2::ZERO, Vec2::splat(1.0));
+            return;
+        }
+        let vertices: Vec<_> = color_paint_contour(rect, radius)
+            .into_iter()
+            .map(|position| {
+                cell_graphics::Vertex::new(position, Color32::white())
+                    .with_uv(Vec2::new(
+                        (position.x - rect.min.x) / rect.width(),
+                        (position.y - rect.min.y) / rect.height(),
+                    ))
+                    .with_mode(mode)
+                    .with_data(data)
+            })
+            .collect();
+        self.builder
+            .add_convex_polygon_with_attributes(&vertices, self.current_clip());
+    }
+
+    /// Procedural checkerboard: one quad rather than one rectangle per tile.
+    pub fn draw_color_picker_checkerboard(
+        &mut self,
+        rect: Rect,
+        size: f32,
+        light: Color32,
+        dark: Color32,
+    ) {
+        self.draw_color_picker_checkerboard_rounded(rect, size, light, dark, 0.0);
+    }
+
+    pub fn draw_color_picker_checkerboard_rounded(
+        &mut self,
+        rect: Rect,
+        size: f32,
+        light: Color32,
+        dark: Color32,
+        radius: f32,
+    ) {
+        if !color_paint_rect_valid(rect)
+            || !size.is_finite()
+            || size <= 0.0
+            || !radius.is_finite()
+            || !self.is_rect_visible(rect)
+        {
+            return;
+        }
+        let uv_max = Vec2::new(rect.width() / size, rect.height() / size);
+        if !uv_max.x.is_finite() || !uv_max.y.is_finite() {
+            return;
+        }
+        // Vertex color is decoded by the render adapter. Match that linear
+        // representation for the second checker color carried in float data.
+        let [r, g, b, a] = dark.to_rgba();
+        let data = [
+            math::linear_f32_from_gamma_u8(r),
+            math::linear_f32_from_gamma_u8(g),
+            math::linear_f32_from_gamma_u8(b),
+            a as f32 / 255.0,
+        ];
+        let clip = self.current_clip();
+        if radius <= 0.0 {
+            self.builder.add_quad_with_attributes(
+                rect,
+                light,
+                Vec2::ZERO,
+                uv_max,
+                COLOR_CHECKERBOARD_MODE,
+                data,
+                clip,
+            );
+            return;
+        }
+        let vertices: Vec<_> = color_paint_contour(rect, radius)
+            .into_iter()
+            .map(|position| {
+                cell_graphics::Vertex::new(position, light)
+                    .with_uv((position - rect.min) / size)
+                    .with_mode(COLOR_CHECKERBOARD_MODE)
+                    .with_data(data)
+            })
+            .collect();
+        self.builder
+            .add_convex_polygon_with_attributes(&vertices, clip);
+    }
+
+    /// Paints up to 16 sorted stops with exact piecewise interpolation in
+    /// premultiplied sRGB. CSS angles use 90 degrees for left-to-right.
+    /// Invalid stops/geometry are rejected without producing a partial paint.
+    pub fn draw_color_picker_gradient(&mut self, rect: Rect, stops: &[(f32, Color32)], angle: f32) {
+        self.draw_color_picker_gradient_rounded(rect, stops, angle, 0.0);
+    }
+
+    pub fn draw_color_picker_gradient_rounded(
+        &mut self,
+        rect: Rect,
+        stops: &[(f32, Color32)],
+        angle: f32,
+        radius: f32,
+    ) {
+        if !color_paint_rect_valid(rect)
+            || !angle.is_finite()
+            || !radius.is_finite()
+            || stops.is_empty()
+            || stops.len() > COLOR_GRADIENT_MAX_STOPS
+            || stops
+                .iter()
+                .any(|(offset, _)| !offset.is_finite() || !(0.0..=1.0).contains(offset))
+            || stops.windows(2).any(|pair| pair[0].0 > pair[1].0)
+            || !self.is_rect_visible(rect)
+        {
+            return;
+        }
+        let radians = angle.rem_euclid(360.0).to_radians();
+        let (x, y) = radians.sin_cos();
+        let direction = Vec2::new(
+            if x.abs() < 1.0e-6 { 0.0 } else { x },
+            if y.abs() < 1.0e-6 { 0.0 } else { -y },
+        );
+        let extent = direction.x.abs() * rect.width() + direction.y.abs() * rect.height();
+        if !extent.is_finite() || extent <= 0.0 {
+            return;
+        }
+        let center = rect.min + rect.size() * 0.5;
+        let contour = color_paint_contour(rect, radius);
+        let mut previous = (0.0, stops[0].1);
+        for current in stops
+            .iter()
+            .copied()
+            .chain(std::iter::once((1.0, stops[stops.len() - 1].1)))
+        {
+            if current.0 > previous.0 {
+                let polygon =
+                    color_paint_clip(&contour, direction, center, extent, previous.0, true);
+                let polygon =
+                    color_paint_clip(&polygon, direction, center, extent, current.0, false);
+                let start = color_paint_premultiplied(previous.1);
+                let end = color_paint_premultiplied(current.1);
+                let vertices: Vec<_> = polygon
+                    .into_iter()
+                    .map(|position| {
+                        let offset = color_paint_offset(position, direction, center, extent);
+                        let t = ((offset - previous.0) / (current.0 - previous.0)).clamp(0.0, 1.0);
+                        let data = std::array::from_fn(|index| {
+                            start[index] + (end[index] - start[index]) * t
+                        });
+                        cell_graphics::Vertex::new(position, Color32::white())
+                            .with_mode(COLOR_LINEAR_GRADIENT_MODE)
+                            .with_data(data)
+                    })
+                    .collect();
+                self.builder
+                    .add_convex_polygon_with_attributes(&vertices, self.current_clip());
+            }
+            previous = current;
+        }
     }
 
     pub fn draw_image_quad(&mut self, rect: Rect, uv_min: Vec2, uv_max: Vec2, tint: Color32) {
@@ -1392,6 +1690,97 @@ mod shadow_clip_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_paint_checker_cost_is_constant_and_rounded_shapes_stay_bounded() {
+        let mut font = FontAtlas::default();
+        for size in [1.0, 5.0, 20.0] {
+            let mut renderer = Renderer::new(&mut font, None);
+            renderer.draw_color_picker_checkerboard(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(240.0, 12.0)),
+                size,
+                Color32::white(),
+                Color32::black(),
+            );
+            let mesh = renderer.into_mesh();
+            assert_eq!((mesh.vertices.len(), mesh.indices.len()), (4, 6));
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| v.mode == COLOR_CHECKERBOARD_MODE)
+            );
+        }
+        let mut renderer = Renderer::new(&mut font, None);
+        let rect = Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(250.0, 22.0));
+        renderer.draw_color_picker_hue_bar_rounded(rect, 1.0, 6.0);
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.vertices.len(), 36);
+        assert_eq!(mesh.indices.len(), 102);
+        assert!(mesh.vertices.iter().all(|v| v.pos.x >= rect.min.x - 0.0001
+            && v.pos.x <= rect.max.x + 0.0001
+            && v.pos.y >= rect.min.y - 0.0001
+            && v.pos.y <= rect.max.y + 0.0001
+            && v.mode == 3.0));
+    }
+
+    #[test]
+    fn color_paint_rejects_invalid_input_without_partial_geometry() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::splat(20.0));
+        let white = Color32::white();
+        for size in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            renderer.draw_color_picker_checkerboard(rect, size, white, white);
+        }
+        for rect in [
+            Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(f32::NAN, 1.0)),
+        ] {
+            renderer.draw_color_picker_gradient(rect, &[(0.0, white), (1.0, white)], 90.0);
+        }
+        for stops in [
+            vec![],
+            vec![(0.7, white), (0.3, white)],
+            vec![(f32::NAN, white)],
+            vec![(1.1, white)],
+            vec![(0.0, white); 17],
+        ] {
+            renderer.draw_color_picker_gradient(rect, &stops, 90.0);
+        }
+        renderer.draw_color_picker_gradient(rect, &[(0.0, white)], f32::INFINITY);
+        renderer.draw_color_picker_palette_rounded(rect, f32::NAN, 1.0, 3.0);
+        renderer.draw_color_picker_hue_bar_rounded(rect, 1.0, f32::NAN);
+        assert!(renderer.into_mesh().is_empty());
+    }
+
+    #[test]
+    fn color_paint_gradient_stop_budget_and_clip_survive_piecewise_geometry() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let clip = Rect::from_min_max(Vec2::new(5.0, 5.0), Vec2::new(95.0, 25.0));
+        renderer.push_clip(clip);
+        let stops: Vec<_> = (0..16)
+            .map(|i| {
+                (
+                    i as f32 / 15.0,
+                    Color32::from_rgba_unmultiplied(i * 17, 0, 255, 128),
+                )
+            })
+            .collect();
+        renderer.draw_color_picker_gradient_rounded(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 30.0)),
+            &stops,
+            37.0,
+            6.0,
+        );
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.is_empty());
+        assert!(mesh.vertices.len() <= 16 * 40);
+        assert!(mesh.vertices.iter().all(|v| v.clip_min == clip.min
+            && v.clip_max == clip.max
+            && v.mode == COLOR_LINEAR_GRADIENT_MODE
+            && v.data.iter().all(|v| v.is_finite())));
+    }
 
     #[test]
     fn failed_text_preparation_never_panics_or_publishes_a_partial_ui_mesh() {

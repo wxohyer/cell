@@ -1,0 +1,76 @@
+{
+  "phase": "F0",
+  "source_baseline": "8815d26b7998223a3bd21d9d0c7a54a20d3d7d02",
+  "production_changes": false,
+  "builds": [
+    {
+      "target": "ui_showcase Release",
+      "exit": 0,
+      "duration": "5m01s"
+    },
+    {
+      "target": "font_memory_probe Release attempt1",
+      "exit": 101,
+      "error": "Color32::WHITE API mismatch; fixed by coding agent"
+    },
+    {
+      "target": "font_memory_probe Release attempt2",
+      "exit": 0
+    }
+  ],
+  "tests": {
+    "eui_integration": {
+      "passed": 32,
+      "ignored": 1,
+      "failed": 0
+    },
+    "font_lib": {
+      "passed": 32,
+      "ignored": 1,
+      "failed": 0
+    },
+    "author_validation": {
+      "passed": 2,
+      "failed": 0
+    },
+    "probe_negative": {
+      "expected_nonzero": 5,
+      "preservation_check": true
+    }
+  },
+  "cpu": {
+    "groups": 24,
+    "new_process_workloads": 120,
+    "successful_workloads": 120,
+    "resident_runs_with_valid_5_15_60_samples": 6,
+    "method": "five independent processes per group; screening only; whole-process peak from Darwin time -l; footprint/vmmap/ps raw logs",
+    "summary": "baseline/summary.json"
+  },
+  "final_gates": {
+    "docs": {
+      "exit": 0,
+      "markdown_count": 863
+    },
+    "workspace_dependencies": {
+      "exit": 0
+    },
+    "fmt_all_check": {
+      "exit": 0
+    },
+    "git_diff_check": {
+      "exit": 0
+    }
+  },
+  "native_gui": "baseline/gui-validation.json",
+  "frozen_artifacts": "baseline/frozen-manifest.json",
+  "oracle": "oracle/manifest-and-exploratory-samples.json",
+  "limitations": [
+    "No precise directory-to-first-paint interval allocation peak; full-process peak includes report serialization",
+    "External unrelated CPU/GPU tasks present; no final P95 or low-noise speed claim",
+    "P0 resident additionally overlapped GUI and Swift window-inventory work",
+    "No F0 Web browser/runtime acceptance or full Editor/Player acceptance claim",
+    "Lifecycle 10-cycle counter baseline is not 5/15/60 per-cycle low-water leak proof",
+    "Public APIs cannot expose actual resolved glyph/font identities, source access counts or all raw source bytes; post-workload fallback diagnostics are not missing-glyph proof",
+    "Independent HarfBuzz samples exploratory until F1 parameters and golden independently approved"
+  ]
+}

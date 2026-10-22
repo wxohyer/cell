@@ -79,6 +79,9 @@ Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)�
 
 ## 字体工作集与图集边界
 
+启动／首次文字的独立进程基线使用[字体内存探针](docs/font-memory-probe.md)；
+它与真实窗口、GPU 和浏览器验收分开记录。
+
 默认 `FontManager` 注册字体目录与 fallback 次序，不提前编译每份字体的全部字形轮廓。
 当前文本先通过轻量 cmap 查询实际使用的 face，再由 fontdue 准备这些 face；系统 TTC 数据由
 既有 fontdb 读取 Adapter 借用，不为每个 face 复制整份文件。应用显式注册仍同步验证并返回

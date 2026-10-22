@@ -1,0 +1,50 @@
+# ADR-0033：按需字体轮廓、统一 Shaping 与灰度字形图集
+
+- 状态：Accepted（设计已批准；实现按阶段验收）
+- 日期：2026-10-22
+- 范围：[详细设计](../architecture/font-memory-refactor-design.md)、[施工方案](../development/font-memory-refactor-plan.md)
+- 进度：[实施记录](../development/font-memory-refactor-progress.md)
+
+## 背景
+
+EUI 已将字体目录与 Fontdue face 解析分离，并只准备实际使用的 face；首次需要大型 CJK face 时，
+Fontdue 仍展开其中大量可访问字形轮廓。当前测量路径还会生成字形像素，默认测量入口可能持有
+多个独立 atlas。按 face 懒加载和软缓存不能消除单个大 face 的准备成本。
+
+用户要求降低启动内存、缩短启动与首次使用等待，并明确批准直接采用
+`skrifa + harfrust + vello_cpu`，按阶段测试、实际运行、同步文档并独立提交。
+
+## 决策
+
+1. 字体来源、系统发现、family/weight/style、fallback 和稳定 FontId 继续由 EUI 字体管理层拥有。
+   字体集合共享原始来源，face 以来源身份与 collection index 区分。
+2. Skrifa 负责 metrics、按需轮廓与 hinting；Harfrust 负责明确定义的 run shaping；Vello CPU
+   负责单 glyph path 的像素准备。生产路径最终移除 Fontdue Font/Layout，不保留永久双后端开关。
+3. EUI 拥有 run 切分、fallback、换行、cluster 到 UTF-8/grapheme 的映射和编辑几何。
+   初期验收为现有主要 LTR 中文／拉丁 UI，不把 shaper 库能力等同于完整 Bidi 产品能力。
+4. 测量与绘制共用逻辑结果；纯测量不分配 bitmap、不修改 atlas。公式所需 ink bounds 可以触发
+   单 glyph 轮廓／hint 准备，成本纳入首次测量与绘制的总时间和峰值。
+5. 保留 R8 字形图集、TextureVersion、多消费者上传、保留网格失效与 Host 整候选失败协议。
+   Vello RGBA 暂存提取 alpha coverage，不替换现有 WGPU 界面和 Scene 渲染器。
+6. 来源、shaper/hinting 元数据、布局、glyph pixels 与临时 scratch 分别有预算和退役边界。
+   初始化不预热所有系统 face；不能将缓存上限或库名宣传为进程硬内存上限。
+7. 默认 shaping 引入的字距／合字变化通过独立 golden 与差异审阅验收；字体、字号、画质、
+   UTF-8 安全、caret/IME 一致性和作者状态保护不因性能目标而降低。
+
+## 与既有决策的关系
+
+[ADR-0013](0013-eui-font-resource-system.md) 的目录、平台适配、错误与 UI 共享上下文边界继续有效。
+本 ADR 补充按 glyph 后端、shaping、测量分离和内存生命周期决策，不引入作品格式迁移。
+运行中的真实实现和未完成范围以阶段记录为准，设计 Accepted 不代表所有平台与性能门已通过。
+
+## 后果
+
+需要适配文本编辑、数学公式、布局缓存与 Renderer，按阶段冻结新旧基线。应用输入和作品 Command
+仍遵守原契约。新依赖成组检查 read-fonts/font-types 兼容性，定向更新锁文件，不顺带升级工作区。
+按真实 Release、Native/Web、首次使用和生命周期验收确认收益，允许报告未达目标及其证据。
+
+## 替代方案
+
+继续缩减 Fontdue face 缓存无法限制单 face 展开；ab_glyph 是较小迁移方案，但用户选择直接建设
+包含 shaping/hinting 的底层。整体引入 epaint/cosmic-text 会重叠 EUI 已有目录、图集和编辑权威；
+分平台原生文字栈扩大 Native/Web 差异；长期 fork Fontdue 增加内部耦合维护成本，均不采用。

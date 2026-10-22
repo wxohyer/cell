@@ -1,6 +1,7 @@
 //! Retained Ant Design style color editor. Color candidates remain host-owned drafts.
 mod editing;
 mod fields;
+mod layout;
 mod routing;
 mod value;
 use super::{Select, SelectOption, TextInput};
@@ -151,6 +152,7 @@ pub struct ColorPicker {
     hue_bounds: Rect,
     alpha_bounds: Option<Rect>,
     format_bounds: Rect,
+    alpha_label_bounds: Option<Rect>,
     clear_bounds: Rect,
     preset_bounds: Vec<Rect>,
     available_bounds: Option<Rect>,
@@ -250,6 +252,7 @@ impl ColorPicker {
             hue_bounds: zero,
             alpha_bounds: None,
             format_bounds: zero,
+            alpha_label_bounds: None,
             clear_bounds: zero,
             preset_bounds: Vec::new(),
             available_bounds: None,
@@ -512,10 +515,16 @@ impl ColorPicker {
     }
 
     fn popup_height(&self) -> f32 {
+        self.popup_height_for_width(self.style.popup_width)
+    }
+
+    fn popup_height_for_width(&self, width: f32) -> f32 {
         let mut height = self.style.popup_padding.y * 2.
             + self.style.palette_height
             + self.style.section_gap * 2.
-            + self.style.value_row_height;
+            + self
+                .value_layout((width - self.style.popup_padding.x * 2.).max(0.))
+                .height;
         height += if self.show_alpha {
             self.style.bar_height * 2. + self.style.bar_gap
         } else {
@@ -560,7 +569,12 @@ impl ColorPicker {
                 Rect::from_min_max(self.trigger_bounds.max, self.trigger_bounds.max);
             return;
         }
-        let size = Vec2::new(self.style.popup_width, self.popup_height());
+        let width = self
+            .available_bounds
+            .map_or(self.style.popup_width, |viewport| {
+                self.style.popup_width.min(viewport.width().max(0.))
+            });
+        let size = Vec2::new(width, self.popup_height_for_width(width));
         let right = matches!(
             self.placement,
             ColorPickerPlacement::BottomRight | ColorPickerPlacement::TopRight
@@ -608,9 +622,10 @@ impl ColorPicker {
             return;
         }
         let panel_bounds = if self.inline_palette {
+            let width = self.popup_bounds.width();
             Rect::from_min_max(
                 self.popup_bounds.min,
-                self.popup_bounds.min + Vec2::new(self.style.popup_width, self.popup_height()),
+                self.popup_bounds.min + Vec2::new(width, self.popup_height_for_width(width)),
             )
         } else {
             self.popup_bounds
@@ -669,37 +684,20 @@ impl ColorPicker {
             self.style.bar_height
         };
         y += self.style.section_gap;
-        let format_width = if self.disabled_format {
-            0.
-        } else {
-            self.style.format_width
+        let values = self.value_layout(width);
+        let translate = |bounds: Rect| {
+            Rect::from_min_max(
+                bounds.min + Vec2::new(content_min.x, y),
+                bounds.max + Vec2::new(content_min.x, y),
+            )
         };
-        self.format_bounds = rect(content_min.x, y, format_width, self.style.value_row_height);
+        self.format_bounds = translate(values.format);
         self.format_select.arrange_in_slot(self.format_bounds);
-        let count = self.field_count();
-        let alpha_width = if self.show_alpha { 44. } else { 0. };
-        let field_start = content_min.x + format_width + if self.disabled_format { 0. } else { 4. };
-        let inputs_width =
-            (max_x - field_start - alpha_width - if self.show_alpha { 4. } else { 0. }).max(0.);
-        let single = (inputs_width - (count - 1) as f32 * 4.) / count as f32;
-        let row_height = self.style.value_row_height;
-        for i in 0..count {
-            self.field_mut(i).arrange_in_slot(rect(
-                field_start + i as f32 * (single + 4.),
-                y,
-                single,
-                row_height,
-            ));
+        self.alpha_label_bounds = values.alpha_label.map(translate);
+        for (index, bounds) in values.fields {
+            self.field_mut(index).arrange_in_slot(translate(bounds));
         }
-        if self.show_alpha {
-            self.fields[3].arrange_in_slot(rect(
-                max_x - alpha_width,
-                y,
-                alpha_width,
-                self.style.value_row_height,
-            ));
-        }
-        y += self.style.value_row_height + self.style.section_gap;
+        y += values.height + self.style.section_gap;
         let columns = self.style.preset_columns.max(1);
         let cell = self.style.preset_size + self.style.preset_gap;
         if self.groups.is_empty() {
@@ -760,6 +758,9 @@ impl ColorPicker {
                 transform(bounds);
             }
             if let Some(bounds) = &mut self.alpha_bounds {
+                transform(bounds);
+            }
+            if let Some(bounds) = &mut self.alpha_label_bounds {
                 transform(bounds);
             }
             for bounds in &mut self.preset_bounds {
@@ -1654,6 +1655,9 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
     }
     for index in picker.active_field_indices() {
         picker.field(index).render(renderer);
+    }
+    if let Some(bounds) = picker.alpha_label_bounds {
+        draw_centered(renderer, bounds, "透明度", picker.style.text_color, 12.);
     }
     draw_checkerboard(
         renderer,

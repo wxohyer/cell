@@ -762,6 +762,20 @@ fn disabled_format_hides_selector_and_reclaims_numeric_field_width() {
     for inline in [true, false] {
         let (mut runtime, id, _) = numeric_fixture(inline);
         let before = numeric_field(&runtime, id, 0).1.width();
+        let field_span = |runtime: &UiRuntime| {
+            inspect(runtime, id, |picker| {
+                let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+                picker.visit_children(&mut |child| {
+                    if child.as_any().is::<InputNumber>() || child.as_any().is::<TextInput>() {
+                        top = top.min(child.bounds().min.y);
+                        bottom = bottom.max(child.bounds().max.y);
+                    }
+                });
+                bottom - top
+            })
+        };
+        let before_span = field_span(&runtime);
+        let before_height = inspect(&runtime, id, |p| p.preferred_size().y);
         runtime
             .scene_mut()
             .with_widget_mut_preserving_structure(id, |w| {
@@ -779,9 +793,32 @@ fn disabled_format_hides_selector_and_reclaims_numeric_field_width() {
         });
         assert_eq!(selectors, 0);
         assert!(
-            numeric_field(&runtime, id, 0).1.width() > before,
-            "inline={inline}"
+            numeric_field(&runtime, id, 0).1.width() > before
+                || field_span(&runtime) < before_span
+                || inspect(&runtime, id, |p| p.preferred_size().y) < before_height,
+            "inline={inline}: disabling the selector must reclaim width or a wrapped row"
         );
+        let font = runtime.font_atlas();
+        inspect(&runtime, id, |picker| {
+            picker.visit_children(&mut |child| {
+                if !child.as_any().is::<InputNumber>() && !child.as_any().is::<TextInput>() {
+                    return;
+                }
+                let mut atlas = font.borrow_mut();
+                let mut renderer = Renderer::new(&mut atlas, None);
+                child.render(&mut renderer);
+                let mesh = renderer.into_mesh();
+                assert!(!mesh.glyphs.is_empty());
+                assert!(
+                    mesh.glyphs.iter().all(|g| g.min.x + 0.01 >= g.clip_min.x
+                        && g.min.y + 0.01 >= g.clip_min.y
+                        && g.max.x <= g.clip_max.x + 0.01
+                        && g.max.y <= g.clip_max.y + 0.01),
+                    "inline={inline}: {:?}",
+                    mesh.glyphs
+                );
+            })
+        });
     }
 }
 

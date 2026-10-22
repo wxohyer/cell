@@ -20,10 +20,12 @@ impl ColorField {
     pub(super) fn text_input() -> Self {
         let mut input = TextInput::new();
         input.set_submit_on_blur(true);
-        Self {
+        let mut field = Self {
             control: FieldControl::Text(input),
             receipts: Vec::new(),
-        }
+        };
+        field.apply_theme(&Theme::default());
+        field
     }
     pub(super) fn number(index: usize) -> Self {
         let mut input = InputNumber::new();
@@ -97,6 +99,22 @@ impl ColorField {
     }
     pub(super) fn take_receipts(&mut self) -> Vec<UiAction> {
         std::mem::take(&mut self.receipts)
+    }
+
+    pub(super) fn readable_width(&self, sample: &str, minimum: f32) -> f32 {
+        let (font_size, padding, chrome) = match &self.control {
+            FieldControl::Text(input) => (input.style().font_size, input.style().padding.x, 0.),
+            FieldControl::Number(input) => (
+                input.style().font_size,
+                input.style().padding.x,
+                input.style().spinner_width,
+            ),
+        };
+        // Retain a raster overhang margin in addition to the measured advance.
+        // The minimum protects compact fields before a host font scope is installed.
+        (estimate_text_size(sample, font_size).x + padding * 2. + chrome + 2.)
+            .ceil()
+            .max(minimum)
     }
 }
 
@@ -187,7 +205,14 @@ impl Widget for ColorField {
     }
     fn apply_theme(&mut self, theme: &Theme) {
         match &mut self.control {
-            FieldControl::Text(v) => v.apply_theme(theme),
+            FieldControl::Text(v) => {
+                let mut style = super::super::TextInputStyle::from_theme(theme);
+                style.font_size = 12.;
+                style.padding = Vec2::new(3., 2.);
+                style.min_size = Vec2::new(0., 24.);
+                style.corner_radii = CornerRadii::same(4.);
+                *v.style_mut() = style;
+            }
             FieldControl::Number(v) => {
                 let mut style = InputNumberStyle::from_theme(theme);
                 style.size.y = 24.;

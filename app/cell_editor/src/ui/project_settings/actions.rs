@@ -199,6 +199,16 @@ impl CellEditor {
             }
             return true;
         }
+        if action.source == ids.raytracing_enabled && action.kind == UiActionKind::ValueChanged {
+            if self.settings_fields_editable()
+                && let UiActionValue::Bool(value) = action.value
+                && let Some(draft) = self.project_settings.draft.as_mut()
+            {
+                draft.raytracing_enabled = value;
+            }
+            self.sync_project_settings_form();
+            return true;
+        }
         if [ids.name, ids.author, ids.description, ids.version].contains(&action.source)
             && action.kind == UiActionKind::ValueChanged
         {

@@ -31,7 +31,7 @@
         <HBox spacing="8"><Visibility id="settings-reload-visible" state="collapsed"><Button id="settings-reload" class="ps-button" text="载入文件更改"/></Visibility></HBox>
       </VBox>
     </Visibility>
-    <ScrollView class="ps-scroll" horizontal-scroll="false" padding="0" slot-grow="1" slot-cross-align="stretch">
+    <ScrollView id="settings-scroll" class="ps-scroll" horizontal-scroll="false" padding="0" slot-grow="1" slot-cross-align="stretch">
       <SizeBox max-width="860" padding="0"><TabView id="settings-pages" class="ps-pages" tab-bar="hidden" selected-key="basic">
         <Tab key="basic" title="基本信息"><VBox class="ps-form" padding="22 10" spacing="12">
           <Label class="ps-section" text="项目资料"/>
@@ -61,6 +61,9 @@
             <Label class="ps-field-label" text="项目描述" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
             <TextInput id="settings-description" class="ps-input" multiline="true" placeholder="简要描述项目的用途与内容" slot-x="stretch(0, 1, 96px, 0)" slot-y="stretch(0, 1, 0, 0)"/>
           </AnchorPanel></SizeBox>
+          <Label class="ps-section" text="渲染"/>
+          <Checkbox id="settings-raytracing-enabled" text="开启光追" checked="false"/>
+          <Label class="ps-caption" text="保存后，在模型浏览器中启用光追预览。"/>
           <Label class="ps-section" text="项目信息"/>
           <Label class="ps-field-label" text="项目位置"/>
           <TextInput id="settings-location" class="ps-readonly" read-only="true"/>

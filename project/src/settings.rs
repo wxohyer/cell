@@ -32,6 +32,7 @@ pub(crate) fn current_settings(state: &ProjectResourceState) -> ProjectSettings 
         description: metadata.description,
         version: metadata.version,
         icon: metadata.icon,
+        raytracing_enabled: metadata.raytracing_enabled,
         main: state.entrypoints.get("main").copied(),
     }
 }
@@ -147,6 +148,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             settings.description = manifest.description.clone();
             settings.version = manifest.version.clone();
             settings.icon = manifest.icon.clone();
+            settings.raytracing_enabled = manifest.raytracing_enabled;
         }
         let disk_settings = manifest.settings();
         self.authorize_settings_main(principal, settings.main)?;

@@ -1,0 +1,52 @@
+    Blocking waiting for file lock on build directory
+warning: type `PreparedFonts` is more private than the item `FontManager::prepare_text`
+   --> eui/src/font/manager.rs:555:5
+    |
+555 | /     pub(crate) fn prepare_text(
+556 | |         &self,
+557 | |         text: &str,
+558 | |         chain: &[FontId],
+559 | |     ) -> Result<PreparedFonts, FontLoadError> {
+    | |_____________________________________________^ method `FontManager::prepare_text` is reachable at visibility `pub(crate)`
+    |
+note: but type `PreparedFonts` is only usable at visibility `pub(in crate::font)`
+   --> eui/src/font/manager.rs:735:1
+    |
+735 | pub(super) struct PreparedFonts {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: `eui` (lib) generated 1 warning
+   Compiling render v0.1.0 (/Volumes/App/worktrees/da29/Cell/render)
+warning: unused import: `input::*`
+ --> render/src/pathtrace/prepare/environment_gpu_tests.rs:7:27
+  |
+7 |     pathtrace::{TraceAbi, input::*, job::RenderJob, tracer::TraceSettings},
+  |                           ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `direction` is never read
+   --> render/src/pathtrace/prepare/environment_gpu_tests.rs:159:5
+    |
+154 | struct Probe {
+    |        ----- field in this struct
+...
+159 |     direction: [f32; 3],
+    |     ^^^^^^^^^
+    |
+    = note: `Probe` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (lib test) generated 2 warnings (run `cargo fix --lib -p render --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 08s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target/debug/deps/render-362aeaad8c010fb5)
+
+running 4 tests
+test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_texture_scratch_admission_cancel_and_full_proof_remain_enforced ... ok
+test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_existing_authored_mip_is_selected_without_replacing_its_content ... ok
+test pathtrace::model_bridge::tests::interactive_texture_tests::derived_normal_chain_keeps_supported_preparation_without_forging_aa_certificate ... ok
+test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_256_uses_color_vector_data_variants_without_changing_full_source ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 538 filtered out; finished in 0.68s
+

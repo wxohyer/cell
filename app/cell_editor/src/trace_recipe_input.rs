@@ -28,7 +28,7 @@ use render::{
 };
 use scene_editor::{AssetResourceSnapshot, resource_cache::ManagedCacheScope};
 use std::{mem::size_of, sync::Arc};
-const MAX_MANAGED_CPU: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_MANAGED_CPU: u64 = 512 * 1024 * 1024;
 #[derive(Clone, Copy, Debug)]
 pub struct TraceRecipeBudget {
     pub max_managed_cpu_bytes: u64,
@@ -303,7 +303,15 @@ fn admit(
 ) -> TraceResult<u64> {
     let total = add(base, extra)?;
     if total > b.max_managed_cpu_bytes {
-        return Err("Trace Recipe total managed CPU budget exceeded".into());
+        #[cfg(test)]
+        eprintln!(
+            "Trace admission rejected: base={base} extra={extra} total={total} limit={} stats={stats:?}",
+            b.max_managed_cpu_bytes
+        );
+        return Err(format!(
+            "Trace Recipe total managed CPU budget exceeded: requested {total} bytes (base {base}, additional {extra}), limit {} bytes",
+            b.max_managed_cpu_bytes
+        ));
     }
     if let Some(scope) = managed {
         let snapshot = scope.snapshot().map_err(|e| e.to_string())?;
@@ -539,6 +547,21 @@ pub fn build_trace_recipe_input(
     budget: TraceRecipeBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceRecipeInput> {
+    build_input(source, budget, cancelled, false)
+}
+pub fn build_model_trace_preview_input(
+    source: Arc<FrozenRecipeInput>,
+    budget: TraceRecipeBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<TraceRecipeInput> {
+    build_input(source, budget, cancelled, true)
+}
+fn build_input(
+    source: Arc<FrozenRecipeInput>,
+    budget: TraceRecipeBudget,
+    cancelled: &dyn Fn() -> bool,
+    interactive: bool,
+) -> TraceResult<TraceRecipeInput> {
     checkpoint(cancelled)?;
     validate_budget(budget)?;
     let managed_scope = source.managed_scope().cloned();
@@ -622,6 +645,20 @@ pub fn build_trace_recipe_input(
     let actual_model = bytes(model.retained_bytes()?)?;
     let model_base = add(base_bytes, actual_model)?;
     admit(model_base, 0, budget, &mut stats, managed)?;
+    let model = if interactive {
+        let forecast = model.estimate_interactive_textures(256)?;
+        admit(
+            model_base,
+            bytes(forecast.additional_peak_bytes)?,
+            budget,
+            &mut stats,
+            managed,
+        )?;
+        model.derive_interactive_textures(256, forecast.additional_peak_bytes, cancelled)?
+    } else {
+        model
+    };
+    let model_base = add(base_bytes, bytes(model.retained_bytes()?)?)?;
     let model = if let cell_3d::render_recipe::RecipeLighting::Lights { recipe } =
         &definition.settings.lighting
     {

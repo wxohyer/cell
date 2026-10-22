@@ -158,7 +158,7 @@ mod tests {
     fn boxed_project_settings_keep_the_existing_diff_wire_shape() {
         let before = serde_json::json!({
             "name": "Before", "author": "Author", "description": "Description",
-            "version": "1.0", "icon": "cube", "main": null,
+            "version": "1.0", "icon": "cube", "raytracing_enabled": false, "main": null,
         });
         let mut after = before.clone();
         after["name"] = "After".into();

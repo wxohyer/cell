@@ -16,6 +16,8 @@ impl ProjectController {
         self.recipe_previews.set_host_waker(wake.clone());
         #[cfg(feature = "pathtrace")]
         self.recipe_traces.set_host_waker(wake.clone());
+        #[cfg(feature = "pathtrace")]
+        self.model_traces.set_host_waker(wake.clone());
         self.author_material_previews.set_host_waker(wake.clone());
         self.material_draft_previews.set_host_waker(wake.clone());
         self.material_previews.set_host_waker(wake.clone());

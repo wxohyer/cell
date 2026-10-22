@@ -1,0 +1,15 @@
+
+running 10 tests
+test render_recipe_document::tests::trace_document_metal_shared_host_toolbar_budget_permit_pixels_and_retirement ... ignored, exclusive actual Metal Document integration window required
+test render_recipe_document::tests::trace_interactive_permit_keeps_competitor_blocked_until_actual_receipt_drop ... ok
+test render_recipe_document::tests::trace_cpu_budget_counts_old_images_next_image_and_never_reuses_borrowed_old_as_own ... ok
+test render_recipe_document::tests::registration_and_facade_have_distinct_recipe_chrome ... ok
+test render_recipe_document::tests::default_host_port_is_explicitly_unsupported_and_keeps_document_unqualified ... ok
+test render_recipe_document::tests::document_candidate_feedback_binds_identity_and_retires_on_read_error_or_hide ... ok
+test render_recipe_document::tests::trace_feedback_message_changes_once_then_real_document_flush_is_idle ... ok
+test render_recipe_document::tests::two_mounted_recipe_documents_cannot_clear_another_assets_trace_request ... ok
+test render_recipe_document::tests::trace_toolbar_real_widget_actions_are_view_only_and_busy_preserves_interest ... ok
+test render_recipe_document::tests::trace_document_full_key_guards_unavailable_and_oidn_are_explicit ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 222 filtered out; finished in 19.21s
+

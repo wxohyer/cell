@@ -209,3 +209,14 @@ Draft updates only recompile a disposable preview candidate on the same authoriz
 closure; Apply confirms once and Save publishes. Unknown results retain their original command
 and can be explicitly verified without replay. See [Effect authoring](docs/effect-authoring.md)
 for the field scope, identity contract and regression entrypoints.
+
+Project-enabled paused Model tracing reuses `RecipeTraceView` and its original producer, CPU peak
+admission, fair GPU permits and retirement protocol. The Host supplies authorized project settings
+and frozen Model input through `PreviewProjectPort`; ModelDocument only owns the orbit camera and
+transient request parameters. No authored RenderRecipe or Scene is generated. See
+[Model viewer](../../docs/development/model-previewer.md#项目光追选项).
+
+A node-animated Model may trace its selected clip at the current paused time. Playback uses Raster
+and withdraws Trace work; pausing requests a new immutable pose. The Host validates clip provenance
+and samples through the same canonical `AnimationClip::apply_model_pose` used by Raster; only
+descriptors are derived, with geometry/texture proofs shared. Skinning remains explicitly unsupported.

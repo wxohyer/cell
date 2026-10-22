@@ -161,19 +161,8 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     for mesh in &scene.meshes {
         check()?;
         let g = &mesh.geometry;
-        let raw = g.indices.len() / 3;
-        // Preserve the existing per-mesh admission rule: prior FILTERED triangles
-        // plus this mesh's RAW triangles. A sum-of-raw limit would reject valid sources.
-        if g.positions.is_empty()
-            || raw == 0
-            || g.indices.len() % 3 != 0
-            || add(triangles, raw)? > MAX_TRIANGLES
-        {
-            return Err(format!(
-                "empty, non-triangle or oversized mesh {}",
-                mesh.name
-            ));
-        }
+        // Prior FILTERED triangles plus current RAW faces is the public policy.
+        let raw = admit_mesh_triangles(&mesh.name, g.positions.len(), g.indices.len(), triangles)?;
         let mut count = 0usize;
         for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
             if i % 1024 == 0 {
@@ -318,7 +307,7 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
         mul(lights, size_of::<GpuLight>())?,
     ])?;
     let texel_bytes = mul(texels, size_of::<[f32; 4]>())?;
-    // Clone strings use their length. Three generated diagnostics have bounded text;
+    // Clone strings use their length. Four generated diagnostics have bounded text;
     // double source lengths conservatively covers their String allocation capacity.
     let mut source_diagnostic_bytes = 0;
     for (i, diagnostic) in scene.diagnostics.iter().enumerate() {
@@ -333,8 +322,8 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     let metadata = sum(&[
         size_of::<PreparedScene>(),
         mul(scene.name.len(), 2)?,
-        mul(add(scene.diagnostics.len(), 3)?, size_of::<String>())?,
-        3 * 512,
+        mul(add(scene.diagnostics.len(), 4)?, size_of::<String>())?,
+        4 * 512,
         source_diagnostic_bytes,
     ])?;
     let retained_bytes = sum(&[
@@ -533,7 +522,7 @@ mod tests {
         for count in 1..=9 {
             assert_eq!(bvh_nodes(count).unwrap(), 2 * count - 1);
         }
-        assert_eq!(bvh_nodes(MAX_TRIANGLES).unwrap(), 399_999);
+        assert_eq!(bvh_nodes(MAX_TRIANGLES).unwrap(), 799_999);
         assert_eq!(MAX_CPU_BYTES, 512 * 1024 * 1024);
         assert_eq!(MAX_STORAGE_BYTES, 128 * 1024 * 1024);
     }

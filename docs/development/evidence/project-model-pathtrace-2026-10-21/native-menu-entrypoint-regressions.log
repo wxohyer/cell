@@ -1,0 +1,8 @@
+
+running 3 tests
+test project_controller::tests::entrypoints_tests::gui_main_entrypoint_uses_current_project_state_and_shared_history ... ok
+test project_controller::tests::entrypoints_tests::main_entrypoint_menu_requires_one_current_project_resource ... ok
+test project_controller::tests::entrypoints_tests::native_entrypoint_acceptance_fixture ... ignored, set CELL_EMBEDDED_M0_FIXTURE to a fresh .cell path for native acceptance
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 1665 filtered out; finished in 0.60s
+

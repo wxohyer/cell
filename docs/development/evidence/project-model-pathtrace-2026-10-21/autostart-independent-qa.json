@@ -1,0 +1,133 @@
+{
+  "time_utc": "2026-10-22T04:53:02.557846+00:00",
+  "baseline": {
+    "cwd": "/Volumes/App/worktrees/da29/Cell",
+    "branch": "codex/project-model-pathtrace",
+    "head": "d0dc2bda35c468c37e15bebf6f8bded2aef4a0b2",
+    "dirty": true
+  },
+  "source_sha256": {
+    "app/cell_editor/src/project_controller.rs": "ee85cf23462e0c8924eef70d02742fb594a787b271b06b8b71a65692e2d58006",
+    "app/cell_editor/src/project_controller/model_trace_preview.rs": "04a13f711d22e3cb74dbbfcf78f00dad9fd36343421f0e951668ca198addc921",
+    "app/cell_editor/src/project_controller/model_trace_preview_tests.rs": "bc7628b57d68fe0f98d2bd9f2c555f4dd2bb3221f0ca6efb4cf8ddaa86a3cd43",
+    "app/cell_editor/src/project_controller/entrypoints.rs": "875a7fa83033b43f5328dffe980d56ac7be245db4644f03ed06f66bd89697c57"
+  },
+  "test_binary_sha256": "6a3dd90f74e13d7a24452bbc930446742f7baef4a518732bc856e7df86e8e6dc",
+  "runs": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "model_trace_settings_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/autostart-settings-tests.log",
+      "log_sha256": "d6dd97857fdf483aeb3afcdebdd2bc2a764c4c3dd4f16aed350a7d2b354d6854",
+      "test_results": [
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1668 filtered out; finished in 2.28s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "model_trace_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/autostart-model-host-tests.log",
+      "log_sha256": "7b2f066426df91a1c785ef2952ab2da3d88e643fe13a6e4a4d8cc1084d310ed0",
+      "test_results": [
+        "test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 1663 filtered out; finished in 9.85s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "entrypoint",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/autostart-entrypoint-tests.log",
+      "log_sha256": "dfc8fced405590e2a4bde0653c4a5cee0d6415cdc2d80232d09bada6c3ac58be",
+      "test_results": [
+        "test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 1665 filtered out; finished in 0.87s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "trace_recipe_host_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/autostart-recipe-host-tests.log",
+      "log_sha256": "f421db42b5f0735b98eb5775032ba9ce2d88beeb8c910badd5d10e61d38d2140",
+      "test_results": [
+        "test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 1655 filtered out; finished in 17.88s"
+      ]
+    }
+  ],
+  "review": "No blocking issue found. Per-service immediate return preserves full notification and leaves later exact receipts unconsumed until next poll; settings qualification transient failures retry after 100ms without frontend getters; inactive Model clears work and retry while still draining task receipts.",
+  "limits": [
+    "Settings focused 2 tests are repeated within Model Host 6 and must not be counted twice.",
+    "Actual Engine ignored CPU test was not rerun.",
+    "Native entrypoint fixture ignored; Native interaction, completed GPU pixels and cold reopening remain Root acceptance.",
+    "This is source and CPU Host regression evidence, not performance profiling or a mutex deadlock proof.",
+    "New test directly covers read lane; save-pending menu guard has no new dedicated test."
+  ],
+  "build_target_released": true
+}

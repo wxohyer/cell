@@ -1,0 +1,11 @@
+
+running 6 tests
+test model_preview::tests::gpu::model_fit_uses_current_pose_without_tracking_playback_or_floor ... ignored, requires real GPU; explicit animated Model fit acceptance
+test model_preview::tests::gpu::model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images ... ignored, requires real GPU; explicit Mesh/animation/Gaussian viewer acceptance
+test model_preview::tests::clear_resources_preserves_view_preferences_and_target_budget_is_bounded ... ok
+test model_preview::tests::bone_animation_changes_joint_palette_while_mesh_world_stays_fixed ... ok
+test model_preview::tests::original_material_and_geometry_identity_survive_ground_composition ... ok
+test model_preview::tests::node_animation_updates_pose_without_mutating_source_or_identity ... ok
+
+test result: ok. 4 passed; 0 failed; 2 ignored; 0 measured; 226 filtered out; finished in 0.01s
+

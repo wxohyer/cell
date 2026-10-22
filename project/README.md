@@ -23,9 +23,10 @@ asset-only API 保持不变。4 MiB 编码策略预算只属于新 Saved 分支�
 序列化，也保持原策略检查计数/错误顺序。新接入当前状态见 [C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)。
 
 原 `ProjectCommand::UpdateProjectSettings.settings` 使用局部 whole-settings decoder：
-只接 name/author/description/version/icon/main 完整 map，main required nullable，拒
-duplicate/unknown/missing/sequence。原 ProjectSettings DB/Manifest defaults 和 Serialize
-顺序/值不变；这是原 Command 字段校验，不是新持久格式。调用方须保原 SettingsView 的
+只接 name/author/description/version/icon/raytracing_enabled/main 完整 map，main required nullable，拒
+duplicate/unknown/missing/sequence。`raytracing_enabled` 是必填布尔命令字段，避免 whole-settings 替换时遗漏并意外关闭光追。
+持久 ProjectSettings/Metadata/Manifest 在旧项目缺少该字段时默认 false；当前 Manifest 与 Catalog
+均保持原格式版本。该值随原 ProjectSettingsChanged Diff、Undo/Redo 和 Settings 保存重开链发布。调用方须保原 SettingsView 的
 manifest_hash/context/PR，经 prepare/Apply 接受作者事务，正式保存发布与接受分离；本阶段用
 显式 Settings save 接入，
 不能自动刷新 hash 或以缺 main 隐式清空入口。C5b 接入与定向证据见

@@ -587,6 +587,7 @@ mod tests {
                     revision: ProjectRevision::new(4),
                     settings: db::ProjectSettings {
                         name: "Formal author settings".into(),
+                        raytracing_enabled: false,
                         author: "".into(),
                         description: "".into(),
                         version: "1".into(),

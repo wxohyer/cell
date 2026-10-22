@@ -1,0 +1,15 @@
+
+running 1 test
+test project_controller::model_trace_preview::tests::model_trace_paused_actual_engine_cpu_probe ... 
+thread 'project_controller::model_trace_preview::tests::model_trace_paused_actual_engine_cpu_probe' (2117784) panicked at app/cell_editor/src/project_controller/tests/mod.rs:1760:9:
+Scene task did not settle: last=Some(ProjectControllerOutcome { status: "打开项目…", scene_residency_only: false, preview_pixels: None, scene_import_completed: false, model_changed: false, finish_rename: false, project_list_changed: false, restore_browser_state: false, error_code: None, discard_submitted_edit: false, blueprint_submission: None }); count=1; task_pending=true; ui_status=请从 Project 打开 UI 资源; scene_pending=None; scene_plan=false; author_read=false
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    project_controller::model_trace_preview::tests::model_trace_paused_actual_engine_cpu_probe
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1667 filtered out; finished in 10.46s
+

@@ -5,9 +5,9 @@
 静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
 其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
-应用默认使用光栅，`pathtrace` 为默认关闭的可选能力。正式 RenderRecipe GUI 与单配方 CLI
+核心 `pathtrace` 仍为可选能力；Editor 默认构建包含它，项目设置默认关闭光追。正式 RenderRecipe GUI 与单配方 CLI
 复用本模块核心；GUI 当前仅提供 Denoise Off 预览，Native CLI 支持 PNG／线性 EXR 与可选
-CPU OIDN。普通三维视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围；
+CPU OIDN。项目开启后 Model 浏览器在动画未播放时支持临时光追（节点动画按暂停帧取样）；Material/Scene 视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围；
 当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](../docs/development/path-tracing-closeout-plan-2026-10-12.md)，
 CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.md)。
 

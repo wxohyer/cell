@@ -474,11 +474,7 @@ impl RenderRecipeDocument {
     }
     #[cfg(feature = "pathtrace")]
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
-        self.trace.producer.set_waker(Some(wake.clone()));
-        if let Some((_, admission)) = &self.trace.admission {
-            admission.set_waker(Some(wake.clone()));
-        }
-        self.trace.wake = Some(wake);
+        self.trace.set_host_waker(wake);
     }
     /// Host calls after its normal device poll, including for hidden/retiring views.
     #[cfg(feature = "pathtrace")]
@@ -499,9 +495,7 @@ impl RenderRecipeDocument {
     }
     #[cfg(feature = "pathtrace")]
     pub fn trace_external_cpu_upper_bytes(&self) -> u64 {
-        self.trace
-            .cpu_snapshot()
-            .map_or(u64::MAX, |budget| budget.peak)
+        self.trace.external_cpu_upper_bytes()
     }
     /// Host aggregates all other retained Recipe documents; excluded from our getter.
     #[cfg(feature = "pathtrace")]
@@ -1143,23 +1137,25 @@ fn hold_trace_batch_permit(
         }
     }
 }
+/// Shared disposable Trace controls for Recipe and Model documents.
+/// GPU scheduling and CPU admission stay on one path for both views.
 #[cfg(feature = "pathtrace")]
-struct RecipeTraceView {
-    enabled: bool,
-    buttons: [WidgetId; 4],
-    paused: bool,
-    cancelled: bool,
-    qualified: bool,
-    producer: crate::trace_recipe_preview::TraceRecipePreview,
+pub(crate) struct RecipeTraceView {
+    pub(crate) enabled: bool,
+    pub(crate) buttons: [WidgetId; 4],
+    pub(crate) paused: bool,
+    pub(crate) cancelled: bool,
+    pub(crate) qualified: bool,
+    pub(crate) producer: crate::trace_recipe_preview::TraceRecipePreview,
     admission: Option<(u64, render::core::gpu_work::GpuWorkClient)>,
-    wake: Option<eui_winit::HostWaker>,
-    other_document_cpu: u64,
+    pub(crate) wake: Option<eui_winit::HostWaker>,
+    pub(crate) other_document_cpu: u64,
     deferred: bool,
     actual_batch: Option<u32>,
 }
 #[cfg(feature = "pathtrace")]
 impl RecipeTraceView {
-    fn new(buttons: [WidgetId; 4]) -> Self {
+    pub(crate) fn new(buttons: [WidgetId; 4]) -> Self {
         Self {
             enabled: false,
             buttons,
@@ -1174,18 +1170,32 @@ impl RecipeTraceView {
             actual_batch: None,
         }
     }
-    fn withdraw(&mut self) {
+    /// Conservative local peak, excluding other documents to avoid double-counting.
+    pub(crate) fn external_cpu_upper_bytes(&self) -> u64 {
+        self.cpu_snapshot().map_or(u64::MAX, |budget| budget.peak)
+    }
+    pub(crate) fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.producer.set_waker(Some(wake.clone()));
+        if let Some((_, admission)) = &self.admission {
+            admission.set_waker(Some(wake.clone()));
+        }
+        self.wake = Some(wake);
+    }
+    pub(crate) fn sync_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
+        self.refresh_buttons(ui, active);
+    }
+    pub(crate) fn withdraw(&mut self) {
         if let Some((_, client)) = &self.admission {
             client.withdraw();
         }
         self.deferred = false;
     }
-    fn hold_for_qualification(&mut self) {
+    pub(crate) fn hold_for_qualification(&mut self) {
         self.qualified = false;
         self.producer.set_paused(true);
         self.withdraw();
     }
-    fn invalidate(&mut self, reason: impl Into<String>) {
+    pub(crate) fn invalidate(&mut self, reason: impl Into<String>) {
         self.qualified = false;
         self.producer.invalidate(reason);
         self.withdraw();
@@ -1216,7 +1226,7 @@ impl RecipeTraceView {
             max_readback,
         )
     }
-    fn retire_after_host_poll(&mut self) -> Result<bool, String> {
+    pub(crate) fn retire_after_host_poll(&mut self) -> Result<bool, String> {
         // Even an unavailable admission snapshot must allow retired old receipts
         // to drain without decode. Only a new image allocation needs this budget.
         let budget = self
@@ -1235,7 +1245,7 @@ impl RecipeTraceView {
             },
         )
     }
-    fn encode(
+    pub(crate) fn encode(
         &mut self,
         frame: &mut eui_winit::UiGpuFrame<'_>,
         image: ExternalImageId,
@@ -1311,7 +1321,7 @@ impl RecipeTraceView {
         self.actual_batch = work.sampling_pixels.or(self.actual_batch);
         Ok(())
     }
-    fn frame_demand(&self, active: bool) -> eui_winit::FrameDemand {
+    pub(crate) fn frame_demand(&self, active: bool) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
             cpu_preparation_pending: (active
                 && self.enabled
@@ -1327,7 +1337,7 @@ impl RecipeTraceView {
             ..self.producer.controlled_readback_demand()
         }
     }
-    fn status_text(&self) -> String {
+    pub(crate) fn status_text(&self) -> String {
         use crate::trace_recipe_preview::TraceRecipeState as State;
         if self.cancelled {
             return "光追已取消；点击光追 重新开始".into();
@@ -1379,7 +1389,7 @@ impl RecipeTraceView {
             self.actual_batch.unwrap_or(0)
         )
     }
-    fn refresh_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
+    pub(crate) fn refresh_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
         let labels = [
             if self.enabled {
                 "光栅"

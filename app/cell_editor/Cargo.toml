@@ -5,7 +5,7 @@ edition = "2024"
 default-run = "cell_editor_desktop"
 
 [features]
-default = ["memory-first-authoring"]
+default = ["memory-first-authoring", "pathtrace"]
 memory-first-authoring = ["memory-authoring-test"]
 pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]

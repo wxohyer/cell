@@ -1,0 +1,3 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~			113 slider (settable) 0.58881634
+~			114 text (settable) 4.71 / 8.00 s

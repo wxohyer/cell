@@ -1156,3 +1156,202 @@ fn actual_project_small_candidate_fast_path_is_authorized_without_io_hash_decode
         );
     });
 }
+
+#[cfg(feature = "pathtrace")]
+#[test]
+fn model_view_candidate_uses_true_model_baseline_without_recipe_or_history_write() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let handle: ProjectSessionHandle = f.session.clone();
+        let before = baseline(&f);
+        let project = handle.manifest().project_id;
+        let revision = ProjectRevision::new(handle.current_explorer_snapshot().unwrap().generation);
+        let a = handle
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project,
+                    asset: f.model.asset,
+                    expected_project_revision: revision,
+                    max_bytes: DESCRIPTORS,
+                },
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        let make_request = || RecipeInputRequest {
+            project,
+            asset: f.model.asset,
+            project_revision: revision,
+            author_revision: a.document.revision,
+            author_cursor: handle.author_cursor().unwrap(),
+            definition: AuthorRecipeDefinition {
+                source: RecipeSource::Model {
+                    model: AssetRef {
+                        asset: f.model.asset,
+                        revision: None,
+                    },
+                },
+                environment: RecipeEnvironment::Builtin {
+                    profile: RecipeBuiltinEnvironment::NeutralStudio,
+                },
+                settings: ProjectRecipeSettings::default(),
+            },
+        };
+        let frozen = freeze_model_preview_input(
+            &handle,
+            make_request(),
+            OperationContext::default(),
+            cache(),
+            0,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(frozen.author_key().asset, f.model.asset);
+        assert_eq!(frozen.author_key().author_revision, a.document.revision);
+        assert_eq!(
+            frozen.author_key().content_hash,
+            BlobId::for_bytes(&a.document.bytes)
+        );
+        assert_eq!(frozen.model().root.asset, f.model.asset);
+        assert_eq!(
+            frozen.environment_provenance(),
+            &RecipeEnvironmentProvenance::BuiltinNeutral
+        );
+        let wrong_entry = freeze_recipe_input(
+            &handle,
+            make_request(),
+            OperationContext::default(),
+            cache(),
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(wrong_entry.code(), Code::InvalidTarget);
+        let excess = freeze_model_preview_input(
+            &handle,
+            make_request(),
+            OperationContext::default(),
+            cache(),
+            u64::MAX,
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(matches!(
+            excess.code(),
+            Code::BudgetExceeded | Code::Unsupported
+        ));
+        let context = OperationContext::default();
+        context.cancellation.cancel();
+        let cancelled =
+            freeze_model_preview_input(&handle, make_request(), context, cache(), 0, None)
+                .await
+                .err()
+                .unwrap();
+        assert_eq!(cancelled.code(), Code::Cancelled);
+        assert_eq!(baseline(&f), before);
+    });
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+fn model_view_source_overlap_deduplicates_exact_arcs_but_not_equal_hash_allocations() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let handle: ProjectSessionHandle = f.session.clone();
+        let before = baseline(&f);
+        let project = handle.manifest().project_id;
+        let revision = ProjectRevision::new(handle.current_explorer_snapshot().unwrap().generation);
+        let author = handle
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project,
+                    asset: f.model.asset,
+                    expected_project_revision: revision,
+                    max_bytes: DESCRIPTORS,
+                },
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        let request = || RecipeInputRequest {
+            project,
+            asset: f.model.asset,
+            project_revision: revision,
+            author_revision: author.document.revision,
+            author_cursor: handle.author_cursor().unwrap(),
+            definition: AuthorRecipeDefinition {
+                source: RecipeSource::Model {
+                    model: AssetRef {
+                        asset: f.model.asset,
+                        revision: None,
+                    },
+                },
+                environment: RecipeEnvironment::Builtin {
+                    profile: RecipeBuiltinEnvironment::NeutralStudio,
+                },
+                settings: ProjectRecipeSettings::default(),
+            },
+        };
+        let cache = cache();
+        let source = freeze_model_preview_input(
+            &handle,
+            request(),
+            OperationContext::default(),
+            cache.clone(),
+            0,
+            None,
+        )
+        .await
+        .unwrap();
+        let original_stats = source.statistics();
+        let raster = source.model().clone();
+        drop(source);
+        let standalone = model_preview_source_upper_bytes(&raster).unwrap();
+        let shared = freeze_model_preview_input(
+            &handle,
+            request(),
+            OperationContext::default(),
+            cache,
+            0,
+            Some(raster.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(Arc::ptr_eq(
+            shared.raster_keepalive.as_ref().unwrap(),
+            &raster
+        ));
+        assert_eq!(
+            shared.statistics().retained_payload_bytes,
+            original_stats.retained_payload_bytes
+        );
+        assert_eq!(
+            shared.statistics().retained_decoded_bytes,
+            original_stats.retained_decoded_bytes
+        );
+        assert!(
+            shared.statistics().retained_layout_upper_bytes
+                < original_stats.retained_layout_upper_bytes + standalone
+        );
+        let mut distinct = raster.as_ref().clone();
+        for bytes in distinct.blocks.values_mut() {
+            *bytes = Arc::from(bytes.as_ref().to_vec());
+        }
+        let distinct = Arc::new(distinct);
+        let mut layout = Layout::default();
+        layout.snapshot(&raster).unwrap();
+        let first_payload = layout.payload;
+        assert!(first_payload > 0);
+        layout.snapshot(&distinct).unwrap();
+        assert_eq!(
+            layout.payload,
+            first_payload * 2,
+            "equal hash/bytes without identical Arc owners must still count twice"
+        );
+        assert_eq!(baseline(&f), before);
+    });
+}

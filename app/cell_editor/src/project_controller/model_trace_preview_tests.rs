@@ -1,0 +1,1204 @@
+use super::super::tests::{drain_scene_tasks, render_recipe_author_tests};
+use super::*;
+
+fn set_enabled(controller: &mut ProjectController, enabled: bool) {
+    let scope = controller.model_trace_scope().unwrap();
+    let view = pollster::block_on(scope.session.query_project_settings(ProjectSettingsQuery {
+        project: scope.project,
+        expected_revision: scope.revision,
+    }))
+    .unwrap();
+    let mut settings = view.settings;
+    settings.raytracing_enabled = enabled;
+    let (initial, receipt) = controller.write_project_settings(
+        scope.project,
+        scope.binding,
+        scope.revision,
+        super::super::project_settings::SettingsWrite::Save {
+            settings,
+            manifest: view.manifest_hash,
+        },
+        scope.session,
+        scope.cursor,
+    );
+    assert!(initial.error_code.is_none(), "{initial:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut saved = false;
+    loop {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        let (outcome, progress) = controller.poll_project_settings_receipt(&receipt);
+        if let Some(outcome) = outcome {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        match progress {
+            super::super::project_settings::SettingsProgress::Saved(_) => saved = true,
+            super::super::project_settings::SettingsProgress::Rejected(error)
+            | super::super::project_settings::SettingsProgress::Unknown(error) => panic!("{error}"),
+            super::super::project_settings::SettingsProgress::Pending => {}
+        }
+        if saved && !controller.tasks.is_pending() {
+            eprintln!(
+                "Settings receipt Saved: global_pending={}, publication_pending={}, author_read_requested={} (only the scoped receipt and root task are this helper gate)",
+                controller.has_pending_operation(),
+                controller.has_pending_publication(),
+                controller.author_read_requested()
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "settings write failed to settle");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!receipt.is_unknown());
+}
+fn wait_enabled(controller: &mut ProjectController, expected: bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        controller.poll_async();
+        if controller.model_trace_enabled().unwrap() == Some(expected) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "setting projection failed to settle"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+fn wait_input(
+    controller: &mut ProjectController,
+    asset: AssetId,
+    parameters: &RenderRecipeParameters,
+    generation: u64,
+) -> Arc<TraceRecipePreviewData> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        controller.request_model_trace_preview(
+            asset,
+            parameters,
+            &ModelTracePose::default(),
+            generation,
+        );
+        controller.poll_async();
+        if let Some(data) = controller.model_trace_preview_data(asset) {
+            return data;
+        }
+        assert!(
+            controller.model_trace_preview_error(asset).is_none(),
+            "{:?}",
+            controller.model_trace_preview_error(asset)
+        );
+        assert!(
+            Instant::now() < deadline,
+            "model input failed to settle: task={} settings={:?} attempted={} wanted={} retry={:?} model_error={:?} model_flight={} controller_revision={:?} admitted={} global_pending={} author_reads={}",
+            controller.model_traces.tasks.is_pending(),
+            controller.model_traces.settings.as_ref().map(|(_, v)| v),
+            controller.model_traces.attempted.is_some(),
+            controller.model_traces.wanted.is_some(),
+            controller.model_traces.retry,
+            controller.model_preview_error(asset),
+            controller.model_previews.read_in_flight(),
+            controller.document_revision,
+            controller.model_trace_admitted(),
+            controller.has_pending_operation(),
+            controller.author_read_requested()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+#[test]
+fn model_trace_host_authority_input_cancel_disable_and_close() {
+    let (_dir, mut controller, recipe) = render_recipe_author_tests::fixture("ModelTraceHost");
+    render_recipe_author_tests::publish_fixture(&mut controller, recipe);
+    // The fixture opened a Recipe inspector; mirror the real frontend detach
+    // before switching to a Model, so no hidden Recipe reader is requested.
+    let lease = render_recipe_author_tests::lease(&controller);
+    controller.request_render_recipe_author(None, lease);
+    let project = controller.current_project_id().unwrap();
+    let model = controller
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|a| a.kind == db::AssetKind::Model)
+        .unwrap()
+        .id;
+    let initial = controller.open_document(project, model);
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|o| o.error_code.is_none())
+    );
+    wait_enabled(&mut controller, false);
+    let mut parameters = ProjectRecipeSettings::default().parameters();
+    parameters.stage = RecipeStage::None;
+    parameters.lighting = RecipeLighting::Source;
+    parameters.output.size = [16, 16];
+    parameters.output.samples_per_pixel = 1;
+    parameters.output.batch_pixels = 4096;
+    assert!(!controller.request_model_trace_preview(
+        model,
+        &parameters,
+        &ModelTracePose::default(),
+        1
+    ));
+    assert!(controller.model_trace_preview_data(model).is_none());
+    set_enabled(&mut controller, true);
+    wait_enabled(&mut controller, true);
+    let history = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .history_state()
+        .unwrap();
+    let cursor = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .author_cursor()
+        .unwrap();
+    let data = wait_input(&mut controller, model, &parameters, 2);
+    assert_eq!(data.key().version.asset, model);
+    assert_eq!(data.key().model.asset, model);
+    assert_eq!(data.key().candidate_generation, 2);
+    controller.external_command_pending = true;
+    assert_eq!(controller.model_trace_enabled().unwrap(), None);
+    assert!(controller.model_trace_preview_data(model).is_none());
+    controller.external_command_pending = false;
+    parameters.camera.position[0] += 0.25;
+    controller.request_model_trace_preview(model, &parameters, &ModelTracePose::default(), 3);
+    assert!(controller.model_traces.tasks.is_pending());
+    controller.clear_model_trace_preview(model);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while controller.model_traces.tasks.is_pending() {
+        controller.poll_async();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(controller.model_trace_preview_data(model).is_none());
+    wait_input(&mut controller, model, &parameters, 4);
+    assert_eq!(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap(),
+        history
+    );
+    assert_eq!(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .author_cursor()
+            .unwrap(),
+        cursor
+    );
+    set_enabled(&mut controller, false);
+    assert!(controller.model_trace_preview_data(model).is_none());
+    wait_enabled(&mut controller, false);
+    assert!(!controller.request_model_trace_preview(
+        model,
+        &parameters,
+        &ModelTracePose::default(),
+        5
+    ));
+    let initial = controller.close_project();
+    drain_scene_tasks(&mut controller, initial);
+    assert!(controller.model_trace_preview_data(model).is_none());
+}
+
+fn imported_animation_controller(
+    bytes: Vec<u8>,
+    name: &str,
+) -> (tempfile::TempDir, ProjectController, AssetId) {
+    let (dir, mut controller) = super::super::tests::controller_fixture(name);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let initial = controller.scene_import_glb(bytes, format!("{name}.glb"));
+        assert!(initial.error_code.is_none(), "{initial:?}");
+        // The real Engine source has texture decode/import work; keep the same
+        // completion gates while allowing a bounded 120 s instead of the tiny-fixture 10 s.
+        let import_deadline = Instant::now() + Duration::from_secs(120);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.author_read_requested()
+            || controller.background_read_in_flight()
+            || controller.scene.load_plan.is_some()
+        {
+            if let Some(outcome) = controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+            }
+            assert!(
+                Instant::now() < import_deadline,
+                "actual model import did not settle"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let save = controller.save_project();
+        assert!(save.error_code.is_none(), "{save:?}");
+        let save_deadline = Instant::now() + Duration::from_secs(120);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.author_read_requested()
+            || controller.background_read_in_flight()
+        {
+            if let Some(outcome) = controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+            }
+            assert!(
+                Instant::now() < save_deadline,
+                "import baseline publication did not settle"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let asset = controller.material_preview_models()[0].0;
+        let initial = controller.open_document(controller.current_project_id().unwrap(), asset);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        set_enabled(&mut controller, true);
+        wait_enabled(&mut controller, true);
+        asset
+    }));
+    match result {
+        Ok(asset) => (dir, controller, asset),
+        Err(failure) => {
+            let kept = dir.keep();
+            eprintln!("failed model fixture preserved: {}", kept.display());
+            std::panic::resume_unwind(failure)
+        }
+    }
+}
+fn animation_model(controller: &mut ProjectController, asset: AssetId) -> Arc<ModelPreviewData> {
+    controller.retry_model_preview(asset);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        controller.poll_async();
+        if let Some(data) = controller.model_preview_data(asset) {
+            return data;
+        }
+        assert!(
+            controller.model_preview_error(asset).is_none(),
+            "{:?}",
+            controller.model_preview_error(asset)
+        );
+        assert!(Instant::now() < deadline, "animation model reader stalled");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+fn wait_pose(
+    controller: &mut ProjectController,
+    asset: AssetId,
+    parameters: &RenderRecipeParameters,
+    pose: ModelTracePose,
+    generation: u64,
+) -> Arc<TraceRecipePreviewData> {
+    try_wait_pose(controller, asset, parameters, pose, generation)
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+fn try_wait_pose(
+    controller: &mut ProjectController,
+    asset: AssetId,
+    parameters: &RenderRecipeParameters,
+    pose: ModelTracePose,
+    generation: u64,
+) -> Result<Arc<TraceRecipePreviewData>, String> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        controller.request_model_trace_preview(asset, parameters, &pose, generation);
+        controller.poll_async();
+        if let Some(data) = controller.model_trace_preview_data(asset) {
+            return Ok(data);
+        }
+        if let Some(error) = controller.model_trace_preview_error(asset) {
+            return Err(error.to_string());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pose input stalled: task={} attempted={} data={} model_flight={} model_error={:?} setting={:?} retry={:?} cancelled={} root_pending={}",
+            controller.model_traces.tasks.is_pending(),
+            controller.model_traces.attempted.is_some(),
+            controller.model_traces.data.is_some(),
+            controller.model_previews.read_in_flight(),
+            controller.model_preview_error(asset),
+            controller.model_traces.settings.as_ref().map(|(_, v)| v),
+            controller.model_traces.retry,
+            controller.model_traces.control.is_cancelled(),
+            controller.has_pending_operation()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+fn pose_parameters() -> RenderRecipeParameters {
+    let mut p = ProjectRecipeSettings::default().parameters();
+    p.stage = RecipeStage::None;
+    p.lighting = RecipeLighting::Source;
+    p.output.size = [16, 16];
+    p.output.samples_per_pixel = 1;
+    p.output.batch_pixels = 4096;
+    p
+}
+#[test]
+fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edits() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "PausedNodeTrace",
+    );
+    let preview = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = preview.as_ref()
+    else {
+        panic!("mesh required");
+    };
+    assert!(!animations.is_empty());
+    let animation = &animations[0];
+    let original = snapshot.models[&snapshot.root].clone();
+    let history = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .history_state()
+        .unwrap();
+    let cursor = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .author_cursor()
+        .unwrap();
+    let p = pose_parameters();
+    let rest = wait_pose(
+        &mut controller,
+        asset,
+        &p,
+        ModelTracePose {
+            clip: Some(animation.version),
+            time: 0.,
+        },
+        10,
+    );
+    let rest_worlds = rest
+        .configured()
+        .scene()
+        .instances
+        .iter()
+        .map(|i| i.world)
+        .collect::<Vec<_>>();
+    controller.set_model_trace_external_cpu_bytes(rest.retained_owned_cpu_upper_bytes());
+    let time = animation.clip.clip.duration * 0.5;
+    let posed = wait_pose(
+        &mut controller,
+        asset,
+        &p,
+        ModelTracePose {
+            clip: Some(animation.version),
+            time,
+        },
+        11,
+    );
+    assert_eq!(
+        posed.retained_cpu_upper_bytes() - posed.retained_owned_cpu_upper_bytes(),
+        rest.retained_owned_cpu_upper_bytes() + controller.model_traces.raster_bytes,
+        "external old DTO is charged once; the synchronously dropped Host owner is not another allocation"
+    );
+    let mut expected = original.as_ref().clone();
+    animation
+        .clip
+        .clip
+        .apply_model_pose(&mut expected, time)
+        .unwrap();
+    let source = controller.model_traces.source.as_ref().unwrap();
+    assert_eq!(source.model().models[&snapshot.root].as_ref(), &expected);
+    assert_eq!(snapshot.models[&snapshot.root].as_ref(), original.as_ref());
+    assert!(source.view_asset_ids().contains(&animation.version.asset));
+    assert!(source.published_sources().contains_key(&animation.version));
+    assert_eq!(rest.key().model, posed.key().model);
+    assert_eq!(rest.key().baseline, posed.key().baseline);
+    assert_ne!(
+        rest.key().candidate_generation,
+        posed.key().candidate_generation
+    );
+    assert_ne!(
+        rest_worlds,
+        posed
+            .configured()
+            .scene()
+            .instances
+            .iter()
+            .map(|i| i.world)
+            .collect::<Vec<_>>()
+    );
+    for (id, block) in &snapshot.blocks {
+        assert!(Arc::ptr_eq(block, &source.model().blocks[id]));
+    }
+    assert_eq!(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap(),
+        history
+    );
+    assert_eq!(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .author_cursor()
+            .unwrap(),
+        cursor
+    );
+    controller.request_model_trace_preview(
+        asset,
+        &p,
+        &ModelTracePose {
+            clip: Some(snapshot.root),
+            time: 0.,
+        },
+        12,
+    );
+    assert!(
+        controller
+            .model_trace_preview_error(asset)
+            .unwrap()
+            .contains("未绑定")
+    );
+    assert!(controller.model_trace_preview_data(asset).is_none());
+    wait_pose(
+        &mut controller,
+        asset,
+        &p,
+        ModelTracePose {
+            clip: Some(animation.version),
+            time,
+        },
+        13,
+    );
+}
+#[test]
+fn model_trace_paused_skin_is_explicitly_unsupported() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::skinned_fixture(),
+        "PausedSkinTrace",
+    );
+    let data = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh { animations, .. } = data.as_ref() else {
+        panic!("mesh required");
+    };
+    let pose = ModelTracePose {
+        clip: Some(animations[0].version),
+        time: animations[0].clip.clip.duration * 0.5,
+    };
+    let p = pose_parameters();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        controller.request_model_trace_preview(asset, &p, &pose, 1);
+        controller.poll_async();
+        if let Some(error) = controller.model_trace_preview_error(asset) {
+            assert!(error.contains("蒙皮"), "{error}");
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(controller.model_trace_preview_data(asset).is_none());
+}
+#[test]
+#[ignore = "Actual user Engine GLB CPU input probe; run explicitly with available task source"]
+fn model_trace_paused_actual_engine_cpu_probe() {
+    let (mut controller, asset) = if let Ok(path) = std::env::var("CELL_MODEL_TRACE_ENGINE_PROJECT")
+    {
+        let mut controller = ProjectController::new();
+        let initial = controller.open_project(ProjectSelection::NativePath(path));
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|r| r.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let asset = controller.material_preview_models()[0].0;
+        let initial = controller.open_document(controller.current_project_id().unwrap(), asset);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|r| r.error_code.is_none())
+        );
+        wait_enabled(&mut controller, true);
+        (controller, asset)
+    } else {
+        let path = std::env::var("CELL_MODEL_TRACE_ENGINE_GLB").unwrap();
+        let (dir, controller, asset) =
+            imported_animation_controller(std::fs::read(path).unwrap(), "ActualPausedEngineTrace");
+        eprintln!("Engine source fixture retained: {}", dir.keep().display());
+        (controller, asset)
+    };
+    let preview = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = preview.as_ref()
+    else {
+        panic!("mesh required");
+    };
+    assert!(!animations.is_empty());
+    let pose = ModelTracePose {
+        clip: Some(animations[0].version),
+        time: 0.,
+    };
+    let parameters = pose_parameters();
+    let first = wait_pose(&mut controller, asset, &parameters, pose, 1);
+    let first_worlds = first
+        .configured()
+        .scene()
+        .instances
+        .iter()
+        .map(|instance| instance.world)
+        .collect::<Vec<_>>();
+    eprintln!(
+        "Engine first pose qualified: owned={} total={} triangles={} diagnostics={:?}",
+        first.retained_owned_cpu_upper_bytes(),
+        first.retained_cpu_upper_bytes(),
+        first.prepared().triangle_count(),
+        first.prepared().diagnostics()
+    );
+    let expected_textures = first.configured().texture_sources().to_vec();
+    let expected_materials = first.configured().material_sources().to_vec();
+    let expected_geometry = first.configured().geometry_sources().to_vec();
+    let expected_settings = first.definition().settings.clone();
+    controller.set_model_trace_external_cpu_bytes(first.retained_owned_cpu_upper_bytes());
+    assert!(animations[0].clip.clip.duration > 0.);
+    let pose = ModelTracePose {
+        clip: Some(animations[0].version),
+        time: animations[0].clip.clip.duration * 0.371,
+    };
+    let second = try_wait_pose(&mut controller, asset, &parameters, pose, 2);
+    drop(first);
+    let data = match second {
+        Ok(data) => data,
+        Err(error) => {
+            assert!(
+                error.contains("CPU budget"),
+                "unexpected second-pose failure: {error}"
+            );
+            eprintln!(
+                "Engine old-input coexistence rejected as required: {error}; releasing old external owner and recovering"
+            );
+            controller.set_model_trace_external_cpu_bytes(0);
+            wait_pose(&mut controller, asset, &parameters, pose, 3)
+        }
+    };
+    let changed = first_worlds
+        .iter()
+        .zip(&data.configured().scene().instances)
+        .filter(|(old, new)| **old != new.world)
+        .count();
+    assert!(
+        changed > 0,
+        "nonzero Engine time must freeze a changed pose"
+    );
+    assert_eq!(expected_textures, data.configured().texture_sources());
+    assert_eq!(expected_materials, data.configured().material_sources());
+    assert_eq!(expected_geometry, data.configured().geometry_sources());
+    assert_eq!(expected_settings, data.definition().settings);
+    let stats = controller
+        .model_traces
+        .source
+        .as_ref()
+        .unwrap()
+        .statistics();
+    eprintln!(
+        "Engine pose qualified: instances={} changed_instances={} geometries={} textures={} model_nodes={} clips={} time={} source_bytes={} payload_bytes={} decoded_bytes={} environment_coexistence_peak={} data_owned_bytes={} data_total_with_caller={} caller_old_job={} caller_header_animations={}",
+        data.configured().scene().instances.len(),
+        changed,
+        data.configured().scene().meshes.len(),
+        data.configured().scene().textures.len(),
+        snapshot.models[&snapshot.root].nodes.len(),
+        animations.len(),
+        pose.time,
+        stats.retained_layout_upper_bytes,
+        stats.retained_payload_bytes,
+        stats.retained_decoded_bytes,
+        stats.environment_preparation_peak_bytes,
+        data.retained_owned_cpu_upper_bytes(),
+        data.retained_cpu_upper_bytes(),
+        controller.model_traces.external,
+        controller.model_traces.raster_bytes
+    );
+}
+
+use cell_project::*;
+use std::sync::{
+    Condvar, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+// Count only foreground calls: the real in-flight reader remains authorized to use
+// the delegated Session. No injected geometry or Project/query semantics are added.
+struct ModelReadGatePort {
+    inner: ProjectSessionHandle,
+    foreground: std::thread::ThreadId,
+    metadata: AtomicUsize,
+    settings_reads: AtomicUsize,
+    qualification_busy: AtomicBool,
+    pause: AtomicBool,
+    entered: AtomicBool,
+    latch: Mutex<bool>,
+    changed: Condvar,
+}
+impl ModelReadGatePort {
+    fn metadata(&self) {
+        if std::thread::current().id() == self.foreground {
+            self.metadata.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    fn hold_resource_read(&self) -> Result<(), ProjectSessionPortError> {
+        if self.pause.swap(false, Ordering::SeqCst) {
+            self.entered.store(true, Ordering::SeqCst);
+            let held = self.latch.lock().unwrap();
+            let (_held_guard, timeout) = self
+                .changed
+                .wait_timeout_while(held, Duration::from_secs(10), |released| !*released)
+                .unwrap();
+            if timeout.timed_out() {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "test model resource gate",
+                    "bounded test gate expired",
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn release(&self) {
+        *self.latch.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+}
+impl ProjectSessionQueryPort for ModelReadGatePort {
+    fn manifest(&self) -> &db::ProjectManifest {
+        self.inner.manifest()
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.metadata();
+        if std::thread::current().id() == self.foreground
+            && self.qualification_busy.swap(false, Ordering::SeqCst)
+        {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "test model settings qualification",
+                "another reader temporarily owns the Session",
+            ));
+        }
+        self.inner.current_explorer_snapshot()
+    }
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.metadata();
+        self.inner.current_catalog()
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        self.inner.history_state()
+    }
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        self.metadata();
+        self.inner.author_cursor()
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
+        self.inner.edit_cursor()
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn session_is_fully_published(
+        &self,
+        project: ProjectId,
+        expected: ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        self.inner.session_is_fully_published(project, expected)
+    }
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        self.inner.has_unsaved_author_changes()
+    }
+    fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        self.inner.access_mode()
+    }
+    fn authorize_asset_views(
+        &self,
+        p: ProjectId,
+        a: &[AssetId],
+        r: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.metadata();
+        self.inner.authorize_asset_views(p, a, r)
+    }
+    fn query_project_settings(
+        &self,
+        query: ProjectSettingsQuery,
+    ) -> ProjectSessionFuture<'_, ProjectSettingsView> {
+        self.metadata();
+        self.settings_reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.query_project_settings(query)
+    }
+    fn read_author_document(
+        &self,
+        r: ProjectAuthorDocumentRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        Box::pin(async move {
+            self.metadata();
+            self.inner.read_author_document(r, c).await
+        })
+    }
+    fn read_saved_author_document(
+        &self,
+        r: ProjectSavedAuthorDocumentRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument> {
+        Box::pin(async move {
+            self.metadata();
+            self.inner.read_saved_author_document(r, c).await
+        })
+    }
+    fn read_resource_blob(
+        &self,
+        r: ProjectResourceBlobRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            self.metadata();
+            self.hold_resource_read()?;
+            self.inner.read_resource_blob(r, c).await
+        })
+    }
+    fn read_asset_metadata(
+        &self,
+        p: ProjectId,
+        a: AssetId,
+        r: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
+        self.inner.read_asset_metadata(p, a, r)
+    }
+}
+impl ProjectSessionAdapterPort for ModelReadGatePort {
+    fn register_domain_adapter(
+        &self,
+        a: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.register_domain_adapter(a)
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        self.inner.registered_domain_adapter_count()
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.inner.registered_domain_names()
+    }
+}
+impl ProjectSessionCommandPort for ModelReadGatePort {
+    #[cfg(feature = "memory-authoring-test")]
+    fn accept_session_edit(
+        &self,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        published: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
+        self.inner
+            .accept_session_edit(command_id, command, label, published, cursor)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn prepare_session_edit(
+        &self,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        published: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, ProjectPreparedSessionEdit> {
+        self.inner
+            .prepare_session_edit(command_id, command, label, published, cursor)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn apply_prepared_session_edit(
+        &self,
+        plan: ProjectPreparedSessionEdit,
+    ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
+        self.inner.apply_prepared_session_edit(plan)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        self.inner.flush_session_recovery()
+    }
+    fn execute_command(
+        &self,
+        c: ProjectCommand,
+        l: String,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        self.inner.execute_command(c, l)
+    }
+    fn execute_command_at_revision(
+        &self,
+        c: ProjectCommand,
+        l: String,
+        r: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        self.inner.execute_command_at_revision(c, l, r)
+    }
+    fn prepare_command(
+        &self,
+        c: ProjectCommand,
+        l: String,
+        r: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
+        self.inner.prepare_command(c, l, r)
+    }
+    fn apply_prepared(
+        &self,
+        p: ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        self.inner.apply_prepared(p)
+    }
+}
+impl ProjectSessionExternalPort for ModelReadGatePort {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        self.inner.reload_external_changes()
+    }
+}
+
+#[test]
+fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "TraceModelReadGate",
+    );
+    let gate = Arc::new(ModelReadGatePort {
+        inner: controller.session.clone().unwrap(),
+        foreground: std::thread::current().id(),
+        metadata: AtomicUsize::new(0),
+        settings_reads: AtomicUsize::new(0),
+        qualification_busy: AtomicBool::new(false),
+        pause: AtomicBool::new(false),
+        entered: AtomicBool::new(false),
+        latch: Mutex::new(false),
+        changed: Condvar::new(),
+    });
+    controller.session = Some(gate.clone());
+    wait_enabled(&mut controller, true);
+    let parameters = pose_parameters();
+    wait_pose(
+        &mut controller,
+        asset,
+        &parameters,
+        ModelTracePose::default(),
+        1,
+    );
+    // Match the Native menu's already qualified writable presentation. Without
+    // this exact wrapper binding, a missing access cache would mask the bug.
+    assert!(controller.has_project_write_access());
+    gate.pause.store(true, Ordering::SeqCst);
+    controller.retry_model_preview(asset);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !gate.entered.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < deadline,
+            "actual Model resource task did not reach gate"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(controller.model_previews.read_in_flight());
+    gate.metadata.store(0, Ordering::SeqCst);
+    for _ in 0..256 {
+        assert_eq!(controller.model_trace_enabled().unwrap(), None);
+        assert!(controller.model_trace_preview_data(asset).is_none());
+    }
+    let foreground_queries = gate.metadata.load(Ordering::SeqCst);
+    let selected = [browser_entry(PROJECT_BROWSER_SOURCE_ID, asset.to_string())];
+    gate.metadata.store(0, Ordering::SeqCst);
+    for _ in 0..512 {
+        assert!(!controller.can_set_main_entrypoint(&selected));
+    }
+    let menu_queries = gate.metadata.load(Ordering::SeqCst);
+    gate.release();
+    assert_eq!(
+        foreground_queries, 0,
+        "Trace setting/display reads competed with an actual Model resource reader"
+    );
+    assert_eq!(
+        menu_queries, 0,
+        "Native menu eligibility rebuilt Explorer during an actual Model resource read"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while controller.model_previews.read_in_flight() {
+        controller.poll_async();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    wait_enabled(&mut controller, true);
+    assert!(controller.model_trace_preview_data(asset).is_some());
+    gate.metadata.store(0, Ordering::SeqCst);
+    assert!(controller.can_modify_project());
+    assert!(!controller.can_set_main_entrypoint(&selected));
+    assert!(
+        gate.metadata.load(Ordering::SeqCst) > 0,
+        "Menu eligibility must resume live selection validation after the read receipt"
+    );
+}
+
+fn model_settings_completion_receiver(
+    controller: &ProjectController,
+) -> std::sync::mpsc::Receiver<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    controller
+        .model_traces
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    receiver
+}
+
+#[test]
+fn model_trace_settings_notification_precedes_ready_pixel_receipt() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "TraceSettingsAndPixels",
+    );
+    animation_model(&mut controller, asset);
+    assert!(!controller.model_traces.tasks.is_pending());
+    let scope = controller.model_trace_scope().unwrap();
+    let settings = pollster::block_on(scope.session.query_project_settings(ProjectSettingsQuery {
+        project: scope.project,
+        expected_revision: scope.revision,
+    }))
+    .unwrap();
+    assert!(settings.settings.raytracing_enabled);
+    controller.model_traces.reset();
+    controller.refresh();
+
+    // Complete an actual authorized thumbnail read, retaining its exact receipt
+    // in its own Host while a settings result becomes ready in the other Host.
+    controller.set_visible_asset_thumbnails(&[asset]);
+    let pixels_ready = controller.observe_actual_pixel_read_for_test(true);
+    assert!(controller.request_idle_asset_thumbnail());
+    pixels_ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(controller.asset_thumbnails.read_in_flight());
+    let settings_ready = model_settings_completion_receiver(&controller);
+    controller
+        .model_traces
+        .control
+        .begin(cell_storage::OperationPriority::Normal);
+    controller.model_traces.reading_scope = Some(scope.clone());
+    assert!(matches!(
+        controller.model_traces.tasks.dispatch(move || async move {
+            Reply::Settings(scope, Ok(settings.settings.raytracing_enabled))
+        }),
+        Ok(ProjectTaskDispatch::Pending)
+    ));
+    settings_ready
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+
+    let first = controller.poll_async().expect("ready settings receipt");
+    assert_eq!(first.status, "模型光追输入回执已消费");
+    assert!(first.preview_pixels.is_none(), "{first:?}");
+    assert!(
+        controller.asset_thumbnails.read_in_flight(),
+        "delivering settings must leave the exact pixel receipt for the next poll"
+    );
+    let second = controller.poll_async().expect("retained thumbnail receipt");
+    assert_eq!(second.preview_pixels, Some(PreviewPixelsChange::Thumbnails));
+    assert!(!controller.asset_thumbnails.read_in_flight());
+
+    // The settings candidate's first qualification was blocked by that receipt.
+    // Drive only the Host; no wait_enabled/getter or user-triggered sync repairs it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let enabled_notification = loop {
+        if let Some(outcome) = controller.poll_async()
+            && controller
+                .model_traces
+                .settings
+                .as_ref()
+                .is_some_and(|(_, value)| matches!(value, Ok(true)))
+        {
+            break outcome.preview_pixels.is_none();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "settings did not recover after pixels"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(enabled_notification);
+    assert!(controller.model_traces.wanted.is_none());
+}
+
+#[test]
+fn model_trace_settings_qualification_busy_recovers_from_host_poll_alone() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "TraceSettingsQualification",
+    );
+    animation_model(&mut controller, asset);
+    assert!(!controller.model_traces.tasks.is_pending());
+    let gate = Arc::new(ModelReadGatePort {
+        inner: controller.session.clone().unwrap(),
+        foreground: std::thread::current().id(),
+        metadata: AtomicUsize::new(0),
+        settings_reads: AtomicUsize::new(0),
+        qualification_busy: AtomicBool::new(false),
+        pause: AtomicBool::new(false),
+        entered: AtomicBool::new(false),
+        latch: Mutex::new(false),
+        changed: Condvar::new(),
+    });
+    controller.session = Some(gate.clone());
+    controller.model_traces.reset();
+    let ready = model_settings_completion_receiver(&controller);
+    assert_eq!(controller.model_trace_enabled().unwrap(), None);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 1);
+    gate.qualification_busy.store(true, Ordering::SeqCst);
+    let first = controller
+        .poll_async()
+        .expect("settings qualification outcome");
+    assert!(first.preview_pixels.is_none());
+    assert!(controller.model_traces.settings.is_none());
+    assert!(controller.model_traces.wanted.is_none());
+    assert!(controller.model_traces.retry.is_some());
+
+    // A later poll must perform the new settings query itself. In particular,
+    // wait_enabled would hide this bug by repeatedly calling the frontend getter.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let full_notification = loop {
+        if let Some(outcome) = controller.poll_async()
+            && controller
+                .model_traces
+                .settings
+                .as_ref()
+                .is_some_and(|(_, value)| matches!(value, Ok(true)))
+        {
+            break outcome.preview_pixels.is_none();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Host did not retry settings qualification"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(full_notification);
+    assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 2);
+    assert!(!controller.model_traces.is_pending());
+}
+
+fn distinct_trace_dto_with_same_key(
+    source: &Arc<TraceRecipePreviewData>,
+) -> Arc<TraceRecipePreviewData> {
+    use asset_preview::trace_recipe_data::TraceRecipeHostInput;
+    Arc::new(
+        TraceRecipePreviewData::new_from_host(
+            TraceRecipeHostInput {
+                key: source.key().clone(),
+                definition: source.definition().clone(),
+                configured: source.configured().clone(),
+                prepared: source.prepared().clone(),
+                render_plan: source.controlled_plan().cloned(),
+                source_origin: source.source_origin(),
+                prepared_origin: source.prepared_origin(),
+                camera: source.camera(),
+                settings: source.settings(),
+                output: source.output().clone(),
+                retained_cpu_upper_bytes: source.retained_owned_cpu_upper_bytes(),
+                additional_old_trace_cpu_bytes: 0,
+            },
+            source.clone(),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn model_trace_current_arc_budget_changes_preserve_input_without_redispatch() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "TraceCurrentOwnerBudget",
+    );
+    let parameters = pose_parameters();
+    let data = wait_pose(
+        &mut controller,
+        asset,
+        &parameters,
+        ModelTracePose::default(),
+        1,
+    );
+    let owned = data.retained_owned_cpu_upper_bytes();
+    // A conservative outer peak near the profile cap isolates identity overlap;
+    // this checks admission arithmetic without allocating 512 MiB test buffers.
+    let outer = 512 * 1024 * 1024 - controller.model_traces.raster_bytes - owned / 2;
+    assert!(outer >= owned + 64);
+    let strong = Arc::strong_count(&data);
+    for bytes in [outer, outer + 32, outer] {
+        assert!(controller.set_model_trace_cpu_residency(bytes, std::slice::from_ref(&data)));
+        assert!(controller.model_traces.error.is_none());
+        assert!(Arc::ptr_eq(
+            controller.model_traces.data.as_ref().unwrap(),
+            &data
+        ));
+        assert!(!controller.request_model_trace_preview(
+            asset,
+            &parameters,
+            &ModelTracePose::default(),
+            1
+        ));
+        assert!(!controller.model_traces.tasks.is_pending());
+    }
+    assert!(!controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&data)));
+    assert_eq!(
+        Arc::strong_count(&data),
+        strong,
+        "the ledger must keep only Weak identities"
+    );
+}
+
+#[test]
+fn model_trace_foreign_arc_with_same_key_does_not_receive_overlap_credit() {
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "TraceForeignOwnerBudget",
+    );
+    let parameters = pose_parameters();
+    let data = wait_pose(
+        &mut controller,
+        asset,
+        &parameters,
+        ModelTracePose::default(),
+        1,
+    );
+    let owned = data.retained_owned_cpu_upper_bytes();
+    let outer = 512 * 1024 * 1024 - controller.model_traces.raster_bytes - owned / 2;
+    controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&data));
+    let generation = controller.model_traces.budget_generation;
+    let foreign = distinct_trace_dto_with_same_key(&data);
+    assert_eq!(foreign.key(), data.key());
+    assert!(!Arc::ptr_eq(&foreign, &data));
+    let weak = Arc::downgrade(&foreign);
+    assert!(controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&foreign)));
+    assert!(controller.model_traces.budget_generation > generation);
+    assert!(controller.model_traces.data.is_none());
+    assert!(
+        controller
+            .model_traces
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("512 MiB")
+    );
+    drop(foreign);
+    assert!(
+        weak.upgrade().is_none(),
+        "budget identities cannot retain a released foreign owner"
+    );
+}

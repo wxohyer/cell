@@ -24,6 +24,12 @@ impl ProjectController {
     }
 
     pub fn can_set_main_entrypoint(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
+        // Native menus poll this presentation query while resource workers run.
+        // Resolving the selection rebuilds Explorer under the same Session lock;
+        // wait for the exact read/save receipt before checking menu eligibility.
+        if self.background_read_in_flight() || self.session_save_pending() {
+            return false;
+        }
         self.can_modify_project() && self.selected_entrypoint_asset(entries).is_some()
     }
 

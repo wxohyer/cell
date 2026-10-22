@@ -17,6 +17,8 @@ pub struct ProjectSettingsMetadata {
     pub version: String,
     #[serde(default = "default_project_icon")]
     pub icon: String,
+    #[serde(default)]
+    pub raytracing_enabled: bool,
 }
 
 impl Default for ProjectSettingsMetadata {
@@ -26,6 +28,7 @@ impl Default for ProjectSettingsMetadata {
             description: String::new(),
             version: String::new(),
             icon: default_project_icon(),
+            raytracing_enabled: false,
         }
     }
 }
@@ -37,6 +40,8 @@ pub struct ProjectSettings {
     pub description: String,
     pub version: String,
     pub icon: String,
+    #[serde(default)]
+    pub raytracing_enabled: bool,
     pub main: Option<AssetId>,
 }
 
@@ -47,6 +52,7 @@ impl ProjectSettings {
             description: self.description.clone(),
             version: self.version.clone(),
             icon: self.icon.clone(),
+            raytracing_enabled: self.raytracing_enabled,
         }
     }
 
@@ -98,13 +104,41 @@ mod tests {
         let mut ids = SequenceIdGenerator::new(83_000_000);
         let original = crate::ProjectManifest::new(ids.generate(), "Current");
         let mut value = serde_json::to_value(&original).unwrap();
-        for field in ["author", "description", "version", "icon"] {
+        for field in [
+            "author",
+            "description",
+            "version",
+            "icon",
+            "raytracing_enabled",
+        ] {
             value.as_object_mut().unwrap().remove(field);
         }
         let decoded: crate::ProjectManifest = serde_json::from_value(value).unwrap();
         decoded.validate().unwrap();
         assert_eq!(decoded.settings(), original.settings());
         assert_eq!(decoded.icon, "cube");
+        assert!(!decoded.raytracing_enabled);
+        let mut old_settings = serde_json::to_value(decoded.settings()).unwrap();
+        old_settings
+            .as_object_mut()
+            .unwrap()
+            .remove("raytracing_enabled");
+        assert!(
+            !serde_json::from_value::<super::ProjectSettings>(old_settings)
+                .unwrap()
+                .raytracing_enabled
+        );
+        let metadata: super::ProjectSettingsMetadata =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!metadata.raytracing_enabled);
+        let mut enabled = decoded;
+        let mut settings = enabled.settings();
+        settings.raytracing_enabled = true;
+        enabled.apply_settings(&settings);
+        let reopened: crate::ProjectManifest =
+            serde_json::from_slice(&serde_json::to_vec(&enabled).unwrap()).unwrap();
+        assert!(reopened.raytracing_enabled);
+        assert!(reopened.settings().metadata().raytracing_enabled);
     }
 
     #[test]

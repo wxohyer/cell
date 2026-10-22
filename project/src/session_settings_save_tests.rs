@@ -6,6 +6,7 @@ fn fixture() -> Fixture {
 fn settings(f: &mut Fixture, name: &str) {
     let mut settings = super::super::super::settings::current_settings(&f.session.state);
     settings.name = name.into();
+    settings.raytracing_enabled = true;
     let expected_manifest = f
         .session
         .published_state
@@ -109,6 +110,14 @@ fn settings_scope_preserves_two_dirty_documents_catalog_history_and_reopen() {
     assert_eq!(f.session.state.tombstones, author.tombstones);
     let published = f.session.published_state.as_ref().unwrap();
     assert_eq!(published.catalog.project_name, "Settings published");
+    assert!(
+        published
+            .catalog
+            .project_metadata
+            .as_ref()
+            .unwrap()
+            .raytracing_enabled
+    );
     assert_ne!(published.catalog.assets, f.session.state.catalog.assets);
     assert!(
         !published
@@ -130,6 +139,15 @@ fn settings_scope_preserves_two_dirty_documents_catalog_history_and_reopen() {
     // Undo the accepted settings edit against the new Published baseline.
     f.accept(ProjectCommand::Undo);
     assert_eq!(f.session.state.catalog.project_name, "Scoped document save");
+    assert!(
+        !f.session
+            .state
+            .catalog
+            .project_metadata
+            .as_ref()
+            .unwrap()
+            .raytracing_enabled
+    );
     assert_eq!(f.session.state.working_copies, author.working_copies);
     f.accept(ProjectCommand::Redo);
     assert_eq!(f.session.state.catalog.project_name, "Settings published");

@@ -102,6 +102,8 @@ mod material_author_preview;
 mod material_draft_preview;
 mod material_previews;
 mod model_previews;
+#[cfg(feature = "pathtrace")]
+mod model_trace_preview;
 mod render_recipe_author;
 mod render_recipe_preview;
 #[cfg(feature = "pathtrace")]
@@ -165,6 +167,8 @@ pub struct ProjectController {
     recipe_previews: render_recipe_preview::RecipePreviewState,
     #[cfg(feature = "pathtrace")]
     recipe_traces: trace_recipe_preview::TraceRecipeState,
+    #[cfg(feature = "pathtrace")]
+    model_traces: model_trace_preview::ModelTraceState,
     hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
@@ -654,6 +658,8 @@ impl ProjectController {
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                model_traces: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -722,6 +728,8 @@ impl ProjectController {
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                model_traces: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -1076,7 +1084,7 @@ impl ProjectController {
             return true;
         }
         #[cfg(feature = "pathtrace")]
-        if self.recipe_traces.is_pending() {
+        if self.recipe_traces.is_pending() || self.model_traces.is_pending() {
             return true;
         }
         #[cfg(feature = "memory-authoring-test")]
@@ -2319,6 +2327,8 @@ impl ProjectController {
         self.author_material_previews.reset();
         self.material_draft_previews.reset();
         self.model_previews.reset();
+        #[cfg(feature = "pathtrace")]
+        self.model_traces.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         self.cancel_scene_load();
@@ -4932,7 +4942,13 @@ impl ProjectController {
             ));
         }
         #[cfg(feature = "pathtrace")]
-        let trace_outcome = self.service_trace_recipe_preview();
+        if let Some(outcome) = self.service_trace_recipe_preview() {
+            return Some(outcome);
+        }
+        #[cfg(feature = "pathtrace")]
+        if let Some(outcome) = self.service_model_trace_preview() {
+            return Some(outcome);
+        }
         #[cfg(feature = "memory-authoring-test")]
         let recovery_project = self.current_project_id();
         #[cfg(feature = "memory-authoring-test")]
@@ -5052,10 +5068,6 @@ impl ProjectController {
             if let Some(outcome) = self.poll_asset_thumbnails() {
                 return Some(outcome);
             }
-        }
-        #[cfg(feature = "pathtrace")]
-        if trace_outcome.is_some() {
-            return trace_outcome;
         }
         self.browser_state_warnings.pop_front().or_else(|| {
             cancelled_reads_drained.drained.then(|| {

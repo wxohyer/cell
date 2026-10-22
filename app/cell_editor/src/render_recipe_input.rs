@@ -122,6 +122,10 @@ pub struct FrozenRecipeInput {
     stats: RecipeInputStatistics,
     owned_layout_upper_bytes: u64,
     front_overlap_upper_bytes: u64,
+    // Disposable node pose, distinct from the immutable author/saved identity.
+    model_pose: Option<(ResourceVersion, u64)>,
+    // Exact raster owner used for pointer-based payload/proof overlap accounting.
+    raster_keepalive: Option<Arc<AssetResourceSnapshot>>,
     // Private strict CLI scope; bare exported payload Arcs remain outside this contract.
     managed_scope: Option<ManagedCacheScope>,
 }
@@ -235,6 +239,7 @@ fn current(
     session: &ProjectSessionHandle,
     r: &RecipeInputRequest,
     context: &OperationContext,
+    model_preview: bool,
 ) -> Result<ResourceCatalog, Error> {
     check(context)?;
     let e = session.current_explorer_snapshot()?;
@@ -247,10 +252,14 @@ fn current(
     session.authorize_asset_views(r.project, &[r.asset], r.project_revision)?;
     let catalog = session.current_catalog()?;
     if catalog.project_id != r.project
-        || catalog
-            .assets
-            .get(&r.asset)
-            .is_none_or(|a| a.kind != scene_editor::render_recipe_asset_kind())
+        || catalog.assets.get(&r.asset).is_none_or(|a| {
+            a.kind
+                != if model_preview {
+                    AssetKind::Model
+                } else {
+                    scene_editor::render_recipe_asset_kind()
+                }
+        })
     {
         return Err(error(Code::InvalidTarget, "真实Recipe资源类型/项目不匹配"));
     }
@@ -261,6 +270,7 @@ async fn author(
     r: &RecipeInputRequest,
     budget: &mut ReadBudget,
     context: &OperationContext,
+    model_preview: bool,
 ) -> Result<ProjectAuthorDocument, Error> {
     check(context)?;
     let a = session
@@ -269,8 +279,12 @@ async fn author(
                 project: r.project,
                 asset: r.asset,
                 expected_project_revision: r.project_revision,
-                max_bytes: (MAX_RENDER_RECIPE_BYTES as u64)
-                    .min(budget.descriptors.saturating_sub(budget.used_descriptors)),
+                max_bytes: (if model_preview {
+                    DESCRIPTORS
+                } else {
+                    MAX_RENDER_RECIPE_BYTES as u64
+                })
+                .min(budget.descriptors.saturating_sub(budget.used_descriptors)),
             },
             context.clone(),
         )
@@ -280,14 +294,36 @@ async fn author(
         || a.asset != r.asset
         || a.project_revision != r.project_revision
         || a.document.revision != r.author_revision
-        || a.document.domain != RENDER_RECIPE_SCHEMA
+        || (!model_preview && a.document.domain != RENDER_RECIPE_SCHEMA)
     {
         return Err(error(
             Code::RevisionConflict,
             "Recipe完整作者身份/版本已改变",
         ));
     }
-    RenderRecipeAsset::decode(&a.document.bytes).map_err(invalid)?;
+    if model_preview {
+        let asset = AssetDocument::decode(&a.document.bytes).map_err(invalid)?;
+        let AssetData::Model(model) = asset.data else {
+            return Err(error(
+                Code::Unsupported,
+                "光追仅支持 Mesh 模型的静止或暂停节点姿态",
+            ));
+        };
+        if a.document.dirty {
+            return Err(error(
+                Code::Unsupported,
+                "光追仅消费已保存模型，未保存作者修改保持原样",
+            ));
+        }
+        if model.skinning.is_some() {
+            return Err(error(
+                Code::Unsupported,
+                "当前光追尚不支持蒙皮冻结几何；节点动画暂停帧可光追",
+            ));
+        }
+    } else {
+        RenderRecipeAsset::decode(&a.document.bytes).map_err(invalid)?;
+    }
     Ok(a)
 }
 fn resolve(
@@ -426,7 +462,41 @@ pub async fn freeze_recipe_input(
     cache: Arc<ResourceCache>,
     previous: Option<&FrozenRecipeInput>,
 ) -> Result<FrozenRecipeInput, Error> {
-    freeze_recipe_input_impl(session, request, context, cache, previous, None).await
+    freeze_recipe_input_impl(
+        session, request, context, cache, previous, None, false, 0, None,
+    )
+    .await
+}
+/// Disposable model viewport candidate. The true author baseline is the Model itself;
+/// no Recipe asset or author document is manufactured or persisted.
+#[cfg(feature = "pathtrace")]
+pub(crate) async fn freeze_model_preview_input(
+    session: &ProjectSessionHandle,
+    request: RecipeInputRequest,
+    context: OperationContext,
+    cache: Arc<ResourceCache>,
+    additional_front_bytes: u64,
+    raster_keepalive: Option<Arc<AssetResourceSnapshot>>,
+) -> Result<FrozenRecipeInput, Error> {
+    if !matches!(request.definition.source, RecipeSource::Model { model } if model.asset == request.asset)
+    {
+        return Err(error(
+            Code::InvalidTarget,
+            "模型光追来源与真实作者身份不匹配",
+        ));
+    }
+    freeze_recipe_input_impl(
+        session,
+        request,
+        context,
+        cache,
+        None,
+        None,
+        true,
+        additional_front_bytes,
+        raster_keepalive,
+    )
+    .await
 }
 /// Same resolver and authority path, with an existing private CLI admission owner.
 /// Read/catalog/descriptor bounds remain explicitly incomplete; only known typed
@@ -448,6 +518,9 @@ pub(crate) async fn freeze_recipe_input_with_managed_source(
         cache,
         previous,
         Some((entry, phase_reserved_bytes)),
+        false,
+        0,
+        None,
     )
     .await
 }
@@ -458,11 +531,14 @@ async fn freeze_recipe_input_impl(
     cache: Arc<ResourceCache>,
     previous: Option<&FrozenRecipeInput>,
     mut managed: Option<(&mut ManagedSourceReceipt, u64)>,
+    model_preview: bool,
+    additional_front_bytes: u64,
+    raster_keepalive: Option<Arc<AssetResourceSnapshot>>,
 ) -> Result<FrozenRecipeInput, Error> {
     request.definition.validate().map_err(invalid)?;
-    let initial = current(session, &request, &context)?;
+    let initial = current(session, &request, &context, model_preview)?;
     let mut budget = ReadBudget::new(&context);
-    let a = author(session, &request, &mut budget, &context).await?;
+    let a = author(session, &request, &mut budget, &context, model_preview).await?;
     let key = RecipeInputAuthorKey {
         project: request.project,
         asset: request.asset,
@@ -484,6 +560,16 @@ async fn freeze_recipe_input_impl(
         }
     };
     let root = resolve(&initial, source, AssetKind::Model)?;
+    if raster_keepalive.as_ref().is_some_and(|snapshot| {
+        snapshot.project != request.project
+            || snapshot.project_revision != request.project_revision
+            || snapshot.root != root
+    }) {
+        return Err(error(
+            Code::RevisionConflict,
+            "模型光追 raster 共存来源身份已改变",
+        ));
+    }
     let prior = previous.filter(|p| {
         session_matches(&p.session, session)
             && p.cache.upgrade().is_some_and(|c| Arc::ptr_eq(&c, &cache))
@@ -507,7 +593,8 @@ async fn freeze_recipe_input_impl(
             },
             prior
                 .filter(|p| p.model.root == root)
-                .map(|p| p.model.as_ref()),
+                .map(|p| p.model.as_ref())
+                .or_else(|| raster_keepalive.as_deref()),
             cell_3d::display::ResourceDemand::FULL,
             Some(cache.clone()),
         )
@@ -603,6 +690,11 @@ async fn freeze_recipe_input_impl(
     if let Some(s) = &env {
         layout.snapshot(s)?;
     }
+    if let Some(raster) = &raster_keepalive {
+        // Exact Arc allocations only: different owners with equal hashes still
+        // count separately. Keep this owner in the sealed input for its lifetime.
+        layout.snapshot(raster)?;
+    }
     let owned_before_prepared = layout.total()?;
     // Both previous front and fresh candidate can be alive during replacement.
     // Shared exact Arcs count once, different allocations never dedup by asset/hash.
@@ -628,7 +720,27 @@ async fn freeze_recipe_input_impl(
         retained_decoded_bytes: layout.decoded,
         ..Default::default()
     };
-    let total = layout.total()?;
+    let total = add(layout.total()?, additional_front_bytes)?;
+    let model_constant_environment = model_preview
+        && matches!(
+            &provenance,
+            RecipeEnvironmentProvenance::Black | RecipeEnvironmentProvenance::BuiltinNeutral
+        );
+    let aggregate_limit = if model_constant_environment {
+        #[cfg(feature = "pathtrace")]
+        {
+            crate::trace_recipe_input::MAX_MANAGED_CPU
+        }
+        #[cfg(not(feature = "pathtrace"))]
+        {
+            return Err(error(Code::Unsupported, "模型光追功能未包含在当前应用"));
+        }
+    } else {
+        add(
+            EnvironmentPrepareLimits::default().max_source_bytes,
+            PreparedEnvironment::managed_peak_bytes() as u64,
+        )?
+    };
     let can_reuse = prior.filter(|p| p.provenance == provenance);
     let prepared = if let Some(p) = can_reuse {
         stats.reused_prepared_environment = true;
@@ -671,10 +783,20 @@ async fn freeze_recipe_input_impl(
         )
     } else {
         let peak = add(total, PreparedEnvironment::managed_peak_bytes() as u64)?;
-        if total > EnvironmentPrepareLimits::default().max_source_bytes {
+        if peak > aggregate_limit {
             return Err(error(
-                Code::Unsupported,
-                "配方模型/旧front驻留超过原Raster环境准备上限",
+                if model_preview {
+                    Code::BudgetExceeded
+                } else {
+                    Code::Unsupported
+                },
+                format!(
+                    "模型/旧front与常量环境准备共存 {} bytes 超过 {} bytes（source={} caller={}）",
+                    peak,
+                    aggregate_limit,
+                    layout.total()?,
+                    additional_front_bytes
+                ),
             ));
         }
         cover_managed_source_phase(&cache, &mut managed, peak)?;
@@ -710,18 +832,13 @@ async fn freeze_recipe_input_impl(
     let front_overlap_upper_bytes = stats
         .retained_layout_upper_bytes
         .saturating_sub(owned_layout_upper_bytes);
-    if stats.retained_layout_upper_bytes
-        > add(
-            EnvironmentPrepareLimits::default().max_source_bytes,
-            PreparedEnvironment::managed_peak_bytes() as u64,
-        )?
-    {
+    if add(stats.retained_layout_upper_bytes, additional_front_bytes)? > aggregate_limit {
         return Err(error(
             Code::Unsupported,
             "配方完整输入/旧front驻留超过原Raster限额",
         ));
     }
-    let final_catalog = current(session, &request, &context)?;
+    let final_catalog = current(session, &request, &context, model_preview)?;
     for (v, hash) in &sources {
         if content(&final_catalog, *v)? != *hash {
             return Err(error(Code::RevisionConflict, "依赖完整保存版content已改变"));
@@ -741,7 +858,7 @@ async fn freeze_recipe_input_impl(
         }
     }
     session.authorize_asset_views(request.project, &assets, request.project_revision)?;
-    let end = author(session, &request, &mut budget, &context).await?;
+    let end = author(session, &request, &mut budget, &context, model_preview).await?;
     if end.saved_revision != key.saved_revision
         || end.document.dirty != key.dirty
         || BlobId::for_bytes(&end.document.bytes) != key.content_hash
@@ -751,7 +868,7 @@ async fn freeze_recipe_input_impl(
             "Recipe作者正文/完整保存状态已改变",
         ));
     }
-    current(session, &request, &context)?;
+    current(session, &request, &context, model_preview)?;
     check(&context)?;
     stats.descriptor_bytes = budget.used_descriptors;
     let managed_scope =
@@ -770,6 +887,8 @@ async fn freeze_recipe_input_impl(
         stats,
         owned_layout_upper_bytes,
         front_overlap_upper_bytes,
+        model_pose: None,
+        raster_keepalive,
         managed_scope,
     })
 }
@@ -893,7 +1012,197 @@ pub fn derive_recipe_input(
         managed_scope: previous.managed_scope.clone(),
         owned_layout_upper_bytes,
         front_overlap_upper_bytes: previous.front_overlap_upper_bytes,
+        model_pose: previous.model_pose,
+        raster_keepalive: previous.raster_keepalive.clone(),
     })
+}
+
+/// Retained imported clips are additional raster source owners outside the Trace input.
+#[cfg(feature = "pathtrace")]
+pub(crate) fn model_preview_animations_upper_bytes(
+    animations: &Vec<asset_preview::model_data::ModelPreviewAnimation>,
+) -> Result<u64, Error> {
+    let mut n = vec_bytes(animations);
+    let mut seen = BTreeSet::new();
+    for animation in animations {
+        if !seen.insert(Arc::as_ptr(&animation.clip) as usize) {
+            continue;
+        }
+        let clip = &animation.clip.clip;
+        n = add(
+            n,
+            size_of::<cell_3d::animation::AnimationAsset>() as u64
+                + ARC
+                + clip.name.capacity() as u64
+                + vec_bytes(&clip.tracks),
+        )?;
+        for track in &clip.tracks {
+            n = add(n, track.node.heap_capacity_bytes() as u64)?;
+            for channel in [&track.translation, &track.rotation, &track.scale]
+                .into_iter()
+                .flatten()
+            {
+                n = add(
+                    n,
+                    vec_bytes(&channel.times)
+                        + vec_bytes(&channel.values)
+                        + channel.in_tangents.as_ref().map_or(0, vec_bytes)
+                        + channel.out_tangents.as_ref().map_or(0, vec_bytes),
+                )?;
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Host-only pose derivation from the already authorized imported clip. This replaces
+/// only a private snapshot owner; it never inserts the sampled descriptor into a cache.
+#[cfg(feature = "pathtrace")]
+pub(crate) fn derive_model_preview_pose(
+    mut source: FrozenRecipeInput,
+    animation: &asset_preview::model_data::ModelPreviewAnimation,
+    time: f64,
+    session: &ProjectSessionHandle,
+    context: &OperationContext,
+    additional_front_bytes: u64,
+) -> Result<FrozenRecipeInput, Error> {
+    check(context)?;
+    if !time.is_finite() || time < 0. || time > animation.clip.clip.duration {
+        return Err(error(
+            Code::InvalidRequest,
+            "动画暂停时刻必须在当前片段范围内",
+        ));
+    }
+    if !source.belongs_to_session(session) || session.author_cursor()? != source.key.author_cursor {
+        return Err(error(
+            Code::RevisionConflict,
+            "暂停姿态所属会话或作者状态已改变",
+        ));
+    }
+    let catalog = session.current_catalog()?;
+    if catalog.project_id != source.key.project
+        || catalog
+            .assets
+            .get(&animation.version.asset)
+            .is_none_or(|a| a.kind != AssetKind::Animation)
+    {
+        return Err(error(
+            Code::InvalidTarget,
+            "暂停姿态动画来源类型或项目不匹配",
+        ));
+    }
+    let clip_hash = content(&catalog, animation.version)?;
+    session.authorize_asset_views(
+        source.key.project,
+        &[animation.version.asset],
+        source.key.project_revision,
+    )?;
+    let root = source.model.root;
+    let model = source
+        .model
+        .models
+        .get(&root)
+        .ok_or_else(|| invalid("暂停姿态缺模型来源"))?;
+    if model.skinning.is_some() {
+        return Err(error(
+            Code::Unsupported,
+            "当前光追尚不支持蒙皮冻结几何；节点动画暂停帧可光追",
+        ));
+    }
+    let mut layout = Layout::default();
+    layout.snapshot(&source.model)?;
+    // Snapshot map/control metadata plus a cloned descriptor are conservative;
+    // sealed geometry and texture payloads remain exact shared owners.
+    let derived_upper = add(
+        layout.metadata,
+        add(
+            4096,
+            (source.sources.len() as u64 + source.authorized_assets.len() as u64 + 1) * 512,
+        )?,
+    )?;
+    let scratch = add(
+        model.nodes.len() as u64 * 256,
+        animation
+            .clip
+            .clip
+            .tracks
+            .iter()
+            .map(|track| 512 + track.node.heap_capacity_bytes() as u64)
+            .sum(),
+    )?;
+    let peak = add(
+        add(
+            add(
+                source.stats.retained_layout_upper_bytes,
+                additional_front_bytes,
+            )?,
+            derived_upper,
+        )?,
+        scratch,
+    )?;
+    if peak > crate::trace_recipe_input::MAX_MANAGED_CPU {
+        return Err(error(
+            Code::BudgetExceeded,
+            "暂停姿态副本与取样超过模型光追 CPU 预算",
+        ));
+    }
+    check(context)?;
+    let mut posed = model.as_ref().clone();
+    animation
+        .clip
+        .clip
+        .apply_model_pose(&mut posed, time)
+        .map_err(invalid)?;
+    check(context)?;
+    let mut snapshot = source.model.as_ref().clone();
+    snapshot.models.insert(root, Arc::new(posed));
+    source.model = Arc::new(snapshot);
+    let mut sources = source.sources.as_ref().clone();
+    sources.insert(animation.version, clip_hash);
+    source.sources = Arc::new(sources);
+    let mut assets = source.authorized_assets.to_vec();
+    if !assets.contains(&animation.version.asset) {
+        assets.push(animation.version.asset);
+    }
+    source.authorized_assets = Arc::from(assets);
+    source.stats.retained_layout_upper_bytes =
+        add(source.stats.retained_layout_upper_bytes, derived_upper)?;
+    source.owned_layout_upper_bytes = add(source.owned_layout_upper_bytes, derived_upper)?;
+    source.model_pose = Some((animation.version, time.to_bits()));
+    if session.author_cursor()? != source.key.author_cursor {
+        return Err(error(Code::RevisionConflict, "暂停姿态期间作者状态已改变"));
+    }
+    session.authorize_asset_views(
+        source.key.project,
+        source.view_asset_ids(),
+        source.key.project_revision,
+    )?;
+    check(context)?;
+    Ok(source)
+}
+
+#[cfg(feature = "pathtrace")]
+pub(crate) fn model_preview_control_upper_bytes(
+    animations: &Vec<asset_preview::model_data::ModelPreviewAnimation>,
+) -> Result<u64, Error> {
+    add(
+        model_preview_animations_upper_bytes(animations)?,
+        size_of::<asset_preview::model_data::ModelPreviewData>() as u64 + ARC,
+    )
+}
+
+/// Standalone source reference for the exact-overlap regression below. Production
+/// joint residency uses one Layout over the actual source/raster Arc owners.
+#[cfg(all(test, feature = "pathtrace"))]
+pub(crate) fn model_preview_source_upper_bytes(
+    snapshot: &Arc<AssetResourceSnapshot>,
+) -> Result<u64, Error> {
+    let mut layout = Layout::default();
+    layout.snapshot(snapshot)?;
+    add(
+        layout.total()?,
+        size_of::<asset_preview::model_data::ModelPreviewData>() as u64 + ARC,
+    )
 }
 
 // Direct public capacities plus conservative metadata allowances. Cache itself,

@@ -159,9 +159,9 @@ fn defs() -> Map<String, Value> {
             json!({
                 "name":{"type":"string"},"author":{"type":"string"},
                 "description":{"type":"string"},"version":{"type":"string"},
-                "icon":{"type":"string"},"main":nullable(reference("AssetId"))
+                "icon":{"type":"string"},"raytracing_enabled":{"type":"boolean"},"main":nullable(reference("AssetId"))
             }),
-            &["name", "author", "description", "version", "icon", "main"],
+            &["name", "author", "description", "version", "icon", "raytracing_enabled", "main"],
         ),
     );
     let mut commands = vec![
@@ -678,6 +678,7 @@ mod tests {
             },
             ProjectCommand::UpdateProjectSettings {
                 settings: db::ProjectSettings {
+                    raytracing_enabled: false,
                     name: "Formal settings".into(),
                     author: String::new(),
                     description: String::new(),

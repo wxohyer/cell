@@ -1,0 +1,205 @@
+{
+  "time_utc": "2026-10-22T05:19:33.191195+00:00",
+  "baseline": {
+    "cwd": "/Volumes/App/worktrees/da29/Cell",
+    "head": "d0dc2bda35c468c37e15bebf6f8bded2aef4a0b2",
+    "branch": "codex/project-model-pathtrace",
+    "dirty": true
+  },
+  "runs": [
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "model_trace_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-model-trace-tests.log",
+      "sha256": "000dbe24f3c35aec68a79e87a7810b89b8735dcd4b1202a807a539b1227dc799",
+      "results": [
+        "test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 1663 filtered out; finished in 22.38s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "asset_preview",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "model_document::trace::tests",
+        "--",
+        "--list"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target",
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-frontend-model-list.log",
+      "sha256": "af63f905648e8181793a8b810073c6fa584f904027dd116bee4f09b8aae1a95f",
+      "results": [
+        "10 tests, 0 benchmarks"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "asset_preview",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "model_document::trace::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target",
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-frontend-model-tests.log",
+      "sha256": "a5619a5bc51b5eaa1d4ae2f68dc9a772143e1f60cb1113f6e73583fa792a97db",
+      "results": [
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 222 filtered out; finished in 6.62s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "asset_preview",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "render_recipe_document::tests",
+        "--",
+        "--list"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target",
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-frontend-recipe-list.log",
+      "sha256": "96d182edbb76ddef906d0206440acfe48b4747b1a5eba664d046dbb1c199e42b",
+      "results": [
+        "10 tests, 0 benchmarks"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "asset_preview",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "render_recipe_document::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target",
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-frontend-recipe-tests.log",
+      "sha256": "6679cc1d28400a049a74644f6879eb118e8b1c847bec23d5c07f22a6967bf4ce",
+      "results": [
+        "test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 222 filtered out; finished in 4.66s"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "trace_recipe_host_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "env": {
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_TARGET_DIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target",
+        "TMPDIR": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/tmp"
+      },
+      "exit_code": 0,
+      "log": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/r4-recipe-host-tests.log",
+      "sha256": "7b8868695898d320941c82124b8919457340f66c7cb405868f10718e90bea055",
+      "results": [
+        "test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 1658 filtered out; finished in 25.97s"
+      ]
+    }
+  ],
+  "source_sha256": {
+    "app/cell_editor/src/ui.rs": "7e02162b14ae7265513831afa2c09e9edb6868975a3c4d4dfb403ef8ea74427a",
+    "app/cell_editor/src/editor_documents.rs": "7b4b7b148ff86f008a7d99b2376e23fe19b1b7dc07b626078416d379691ff838",
+    "app/cell_editor/src/ui/model_trace_host_tests.rs": "84d57c61b6b0bca540eba55e0345c8a46d4e6e71f639db668a93b464a6cc527f",
+    "app/cell_editor/src/project_controller/model_trace_preview.rs": "6915838d7f9808d1f247d6520707982ce91871cc15eaf9c4e59fa31393ec1dce",
+    "app/cell_editor/src/project_controller/model_trace_preview_tests.rs": "ae8e58c884c5794d61f6003089063b5d70643e9d705ac1ee10f52bf13d364cfb",
+    "app/cell_editor/src/preview_project_port.rs": "c1e54c5c0b915b21b9dae01842317b1627e0348b45b578ab240e8af3ce32653a",
+    "frontend/asset_preview/src/model_document_trace.rs": "5c9ead80be4175b1ed41711d5b3138d739627581abe78d8713b17d4dc7de7025",
+    "frontend/asset_preview/src/model_document_trace_tests.rs": "7c8af0e8f9e817f1cd570b83920869d4b74938c72221e6eab645f3a6b429ab66",
+    "frontend/asset_preview/src/model_document.rs": "5fc859eea2d5a97aa64533e3e474f52750a9a1ed5a1c11486b7e2dd1e49251d8",
+    "frontend/asset_preview/src/document.rs": "5f1eb5c95381bad4b6a625b39581ef142753541109759740aa209bd3ee5919c2",
+    "frontend/asset_preview/src/project_port.rs": "caa2e4ac70a7851b7f16a0efd7ac5ef4dfbf55bad8d9be934c11ac830b209913"
+  },
+  "final_test_binary": {
+    "path": "/Volumes/App/codex/Cell-project-model-pathtrace-2026-10-21/build-target/debug/deps/cell_editor-fe47a8b3dc977929",
+    "sha256": "4300d761d5b3ab9149626a6620790496265491b64c2768d2710658712fa5667c",
+    "note": "Final Recipe Host Cargo rebuilt same frozen source after asset_preview feature graph switch. Earlier Model test exact Running path is recorded in its log; its pre-switch binary hash was not independently captured."
+  },
+  "conclusion": "PASS source/CPU Host gates: Model Host/App 9, Model frontend 10, Recipe document 9, Recipe Host 15. No blocking source review finding.",
+  "review": [
+    "Host overlap credit requires exact DTO Arc identity from actual retained frontend owners, not keys/hashes. Weak proof does not keep payload alive, and its control block prevents pointer address reuse.",
+    "Same Arc stable budget changes preserve current input and attempted budget generation; foreign same-key Arc receives no overlap credit. Cold factory keeps complete external residency.",
+    "Actual fit true-to-false emits one Host wake; App normal update explicitly services pending fit and qualification, so synchronization no longer depends on CPU prepared-byte redraw progress.",
+    "App regression supplies synchronous zero-GPU-byte fit postcondition, then uses ordinary update/process_frame without manual document.sync; 16 idle Host/frame iterations preserve same DTO."
+  ],
+  "limits": [
+    "Real Engine ignored CPU test not rerun.",
+    "Recipe actual Metal document integration ignored.",
+    "CPU App test does not cover real GPU fit or submitted GPU owner retirement. Explicit unsubmitted frontend owner release through Raster action is not separately tested in this round. Root Native acceptance remains required.",
+    "Compiler and pre-existing diagnostic warnings retained in raw logs; no performance or visual acceptance inferred.",
+    "Error extra 182966524 is preparation forecast, not external; external is included in base. Earlier interpretation was corrected."
+  ],
+  "build_target_released": true
+}

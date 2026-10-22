@@ -656,6 +656,8 @@ fn browser_state_controller(
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        model_traces: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
@@ -1270,6 +1272,8 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        model_traces: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),

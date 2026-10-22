@@ -151,6 +151,7 @@ fn settings_and_main_are_one_reversible_publication_and_invalid_main_changes_not
         settings.description = "Four strokes\nPBR".into();
         settings.version = "1.2.0".into();
         settings.icon = "simulation".into();
+        settings.raytracing_enabled = true;
         settings.main = Some(f.blueprint);
         let mut invalid = settings.clone();
         invalid.main = Some(f.image);
@@ -506,5 +507,50 @@ fn every_settings_publication_failure_recovers_consistent_manifest_and_authority
                 assert_eq!(accepted, new_settings);
             }
         }
+    });
+}
+
+#[test]
+fn raytracing_settings_only_change_has_complete_diff_and_reversible_history() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(MemoryStorage::default(), false).await;
+        let initial = f.view().await;
+        assert!(!initial.settings.raytracing_enabled);
+        let mut enabled = initial.settings.clone();
+        enabled.raytracing_enabled = true;
+        let outcome = f
+            .execute(ProjectCommand::UpdateProjectSettings {
+                settings: enabled.clone(),
+                expected_manifest: initial.manifest_hash,
+            })
+            .await;
+        assert_eq!(
+            outcome.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            outcome.diagnostics
+        );
+        assert_eq!(
+            outcome.diff.changes,
+            vec![ProjectChange::ProjectSettingsChanged {
+                before: Box::new(initial.settings.clone()),
+                after: Box::new(enabled.clone()),
+            }]
+        );
+        assert_eq!(f.session.history_state().undo_len, 1);
+        assert_eq!(f.view().await.settings, enabled);
+        assert!(f.manifest().await.raytracing_enabled);
+        assert_eq!(
+            f.execute(ProjectCommand::Undo).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.view().await.settings, initial.settings);
+        assert!(!f.manifest().await.raytracing_enabled);
+        assert_eq!(
+            f.execute(ProjectCommand::Redo).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.view().await.settings, enabled);
+        assert!(f.manifest().await.raytracing_enabled);
     });
 }

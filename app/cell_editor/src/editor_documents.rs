@@ -190,10 +190,7 @@ impl EditorDocuments {
         preview_blocked: bool,
     ) {
         #[cfg(feature = "pathtrace")]
-        {
-            self.sync_recipe_trace_peer_cpu_budget();
-            controller.set_trace_recipe_external_cpu_bytes(self.recipe_trace_cpu_upper_bytes());
-        }
+        self.sync_trace_cpu_budget(controller);
         if let Some(dialog) = &mut self.effect_bindings {
             dialog.sync(ui, controller);
         }
@@ -401,10 +398,8 @@ impl EditorDocuments {
                     #[cfg(feature = "pathtrace")]
                     if let (Some(wake), Surface::Preview(document)) =
                         (&self.recipe_trace_waker, &mut surface)
-                        && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                            document.as_mut()
                     {
-                        view.set_host_waker(wake.clone());
+                        document.set_trace_host_waker(wake.clone());
                     }
                     self.records.insert(
                         key.clone(),
@@ -1396,11 +1391,8 @@ impl EditorDocuments {
     #[cfg(feature = "pathtrace")]
     pub(crate) fn set_recipe_trace_host_waker(&mut self, wake: eui_winit::HostWaker) {
         for record in self.records.values_mut() {
-            if let Surface::Preview(document) = &mut record.surface
-                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                    document.as_mut()
-            {
-                view.set_host_waker(wake.clone());
+            if let Surface::Preview(document) = &mut record.surface {
+                document.set_trace_host_waker(wake.clone());
             }
         }
         self.recipe_trace_waker = Some(wake);
@@ -1411,12 +1403,7 @@ impl EditorDocuments {
             .values()
             .try_fold(0u64, |sum, record| {
                 let extra = match &record.surface {
-                    Surface::Preview(document) => match document.as_ref() {
-                        asset_preview::document::PreviewDocument::RenderRecipe(view) => {
-                            view.trace_external_cpu_upper_bytes()
-                        }
-                        _ => 0,
-                    },
+                    Surface::Preview(document) => document.trace_external_cpu_upper_bytes(),
                     _ => 0,
                 };
                 sum.checked_add(extra)
@@ -1428,23 +1415,75 @@ impl EditorDocuments {
         self.sync_recipe_trace_peer_cpu_budget();
         let mut changed = false;
         for record in self.records.values_mut() {
-            if let Surface::Preview(document) = &mut record.surface
-                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                    document.as_mut()
-            {
-                changed |= view.retire_trace_after_host_poll().unwrap_or(true);
+            if let Surface::Preview(document) = &mut record.surface {
+                changed |= document.retire_trace_after_host_poll().unwrap_or(true);
             }
         }
         changed
     }
+    /// Report actual retained frontend owners after retirement. Matching Arc
+    /// identities overlap the Host's current DTO; all other owners stay charged.
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn sync_trace_cpu_budget(&mut self, controller: &mut ProjectController) -> bool {
+        self.sync_recipe_trace_peer_cpu_budget();
+        let total = self.recipe_trace_cpu_upper_bytes();
+        let inputs = self
+            .records
+            .values()
+            .flat_map(|record| match &record.surface {
+                Surface::Preview(document) => document.model_trace_retained_inputs(),
+                _ => Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        controller.set_trace_recipe_external_cpu_bytes(total);
+        let changed = controller.set_model_trace_cpu_residency(total, &inputs);
+        if changed {
+            for record in self.records.values_mut() {
+                if let Surface::Preview(document) = &mut record.surface {
+                    document.request_model_trace_budget_sync();
+                }
+            }
+        }
+        changed
+    }
+    /// Only explicit fit, pending qualification or changed retired-budget facts
+    /// request Model synchronization; ordinary sample receipts do not query metadata.
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn service_model_trace_views(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+    ) -> bool {
+        let mut changed = false;
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface {
+                changed |= document.service_model_trace_view(ui, controller, record.asset);
+            }
+        }
+        changed
+    }
+    #[cfg(all(test, feature = "pathtrace"))]
+    pub(crate) fn model_trace_document_for_test(
+        &mut self,
+        asset: AssetId,
+    ) -> Option<&mut asset_preview::model_document::ModelDocument> {
+        self.records.values_mut().find_map(|record| {
+            if record.asset == asset {
+                if let Surface::Preview(document) = &mut record.surface {
+                    if let asset_preview::document::PreviewDocument::Model(view) = document.as_mut()
+                    {
+                        return Some(view.as_mut());
+                    }
+                }
+            }
+            None
+        })
+    }
     #[cfg(feature = "pathtrace")]
     pub(crate) fn withdraw_recipe_trace_surface_work(&mut self) {
         for record in self.records.values_mut() {
-            if let Surface::Preview(document) = &mut record.surface
-                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                    document.as_mut()
-            {
-                view.suspend_gpu_preparation();
+            if let Surface::Preview(document) = &mut record.surface {
+                document.suspend_gpu_preparation();
             }
         }
     }
@@ -1452,14 +1491,11 @@ impl EditorDocuments {
     fn sync_recipe_trace_peer_cpu_budget(&mut self) {
         let total = self.recipe_trace_cpu_upper_bytes();
         for record in self.records.values_mut() {
-            if let Surface::Preview(document) = &mut record.surface
-                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                    document.as_mut()
-            {
+            if let Surface::Preview(document) = &mut record.surface {
                 let peers = total
-                    .checked_sub(view.trace_external_cpu_upper_bytes())
+                    .checked_sub(document.trace_external_cpu_upper_bytes())
                     .unwrap_or(u64::MAX);
-                view.set_trace_other_document_cpu_upper_bytes(peers);
+                document.set_trace_other_document_cpu_upper_bytes(peers);
             }
         }
     }
@@ -1703,11 +1739,8 @@ impl EditorDocuments {
         let mut demand = eui_winit::FrameDemand::default();
         #[cfg(feature = "pathtrace")]
         for record in self.records.values() {
-            if let Surface::Preview(document) = &record.surface
-                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
-                    document.as_ref()
-            {
-                let view = view.gpu_frame_demand();
+            if let Surface::Preview(document) = &record.surface {
+                let view = document.gpu_frame_demand();
                 demand.merge(eui_winit::FrameDemand {
                     gpu_readback_pending: view.gpu_readback_pending,
                     gpu_readback_generation: view.gpu_readback_generation,

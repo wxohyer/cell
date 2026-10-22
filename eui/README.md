@@ -23,6 +23,8 @@ Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间
   ScrollView 的外层 viewport 补剪不会替代内容内部更窄的 clip，也不按 Widget bounds 省略子绘制；
 - 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
+- `Window` 可显式开启最大化／还原，保持内容身份并跟随父区域；标题副标题、图标及内容留边
+  见[浮动窗口](docs/window.md)。
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 活动子树用于帧推进、浮层与输入；隐藏／折叠内容通过完整子树保留身份和取消路径，
   不持续请求绘制。`Visibility::Hidden` 仍保留尺寸占位和必要的尺寸更新，

@@ -1685,3 +1685,53 @@ fn export_retest_native_fixture() {
     .unwrap();
     eprintln!("native fixture: {}", destination.display());
 }
+
+#[test]
+fn floating_window_maximize_restore_preserves_runtime_author_and_dock() {
+    let (_temporary, mut app, ui) = empty_ui();
+    controls(&mut app, ui);
+    let before = author(&app, ui);
+    let history = session(&app).history_state().unwrap();
+    let dock = dock_snapshot(&app);
+    start_current_ui(&mut app);
+    let run = identity(&app);
+    let (_, _, _, position, size) = window_geometry(&app);
+    let max_point = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.ui_test_layer, |w| {
+                let window = w
+                    .as_any()
+                    .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
+                    .unwrap()
+                    .window()
+                    .unwrap();
+                let bounds = window.maximize_button_bounds();
+                (bounds.min + bounds.max) * 0.5
+            })
+            .unwrap()
+    };
+    let p = max_point(&app);
+    pointer_click(&mut app, p);
+    assert!(window_geometry(&app).4.x > size.x);
+    assert_runtime_viewport_matches_window(&mut app);
+    assert_eq!(identity(&app), run);
+    let p = max_point(&app);
+    pointer_click(&mut app, p);
+    assert_eq!(
+        (window_geometry(&app).3, window_geometry(&app).4),
+        (position, size)
+    );
+    assert_runtime_viewport_matches_window(&mut app);
+    assert_eq!(identity(&app), run);
+    assert_eq!(dock_snapshot(&app), dock);
+    assert_eq!(author(&app, ui), before);
+    assert_eq!(session(&app).history_state().unwrap(), history);
+    let close = window_geometry(&app).2;
+    pointer_click(&mut app, (close.min + close.max) * 0.5);
+    settle(&mut app, None);
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert_eq!(dock_snapshot(&app), dock);
+    assert_eq!(author(&app, ui), before);
+}

@@ -1,12 +1,14 @@
-//! 精简的单值颜色选择器。
-//!
-//! 控件保留 Ant Design ColorPicker 的核心闭环：触发器、二维色板、色相、透明度、
-//! HEX/RGB/HSB 展示、清除与预设色。渐变和自定义面板不进入当前最小契约。
-//! `set_inline_palette(true)` 将同一色板放入控件自身布局，不注册弹层。
-//! 两种展示模式均只报告候选颜色；Completed 只表示一次拖动结束，确认/取消由宿主拥有。
-
+//! Retained Ant Design style color editor. Color candidates remain host-owned drafts.
+mod editing;
+mod fields;
+mod layout;
+mod routing;
+mod value;
+use super::{Select, SelectOption, TextInput};
+use fields::ColorField;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
+pub use value::{ColorPickerValue, ColorStop};
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiColorSource,
@@ -22,6 +24,49 @@ use crate::{
     style::Theme,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorPickerMode {
+    #[default]
+    Single,
+    Gradient,
+    Both,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorPickerSize {
+    Small,
+    #[default]
+    Middle,
+    Large,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorPickerTrigger {
+    #[default]
+    Click,
+    Hover,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorPickerPlacement {
+    #[default]
+    BottomLeft,
+    BottomRight,
+    TopLeft,
+    TopRight,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPresetGroup {
+    pub label: String,
+    pub colors: Vec<Color32>,
+    pub default_open: bool,
+}
+impl ColorPresetGroup {
+    pub fn new(label: impl Into<String>, colors: Vec<Color32>) -> Self {
+        Self {
+            label: label.into(),
+            colors,
+            default_open: true,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ColorFormat {
     #[default]
@@ -31,19 +76,12 @@ pub enum ColorFormat {
 }
 
 impl ColorFormat {
+    #[cfg(test)]
     fn next(self) -> Self {
         match self {
             Self::Hex => Self::Rgb,
             Self::Rgb => Self::Hsb,
             Self::Hsb => Self::Hex,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Hex => "HEX",
-            Self::Rgb => "RGB",
-            Self::Hsb => "HSB",
         }
     }
 }
@@ -56,6 +94,11 @@ pub enum ColorPickerPart {
     Format,
     Preset(usize),
     Clear,
+    Mode,
+    Gradient,
+    Stop(usize),
+    RemoveStop,
+    PresetGroup(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -70,11 +113,38 @@ pub enum ColorPickerEvent {
     },
     Completed(Color32),
     Cleared,
+    Cancelled,
 }
 
 #[derive(Clone, Debug)]
 pub struct ColorPicker {
     id: WidgetId,
+    picker_value: Option<ColorPickerValue>,
+    baseline: Option<ColorPickerValue>,
+    baseline_hsva: [f32; 4],
+    mode: ColorPickerMode,
+    size: ColorPickerSize,
+    trigger: ColorPickerTrigger,
+    placement: ColorPickerPlacement,
+    arrow: bool,
+    disabled_format: bool,
+    groups: Vec<ColorPresetGroup>,
+    group_open: Vec<bool>,
+    group_bounds: Vec<Rect>,
+    active_stop: usize,
+    mode_bounds: Rect,
+    gradient_bounds: Rect,
+    remove_stop_bounds: Rect,
+    preview_bounds: Rect,
+    fields: Vec<ColorField>,
+    hex_field: ColorField,
+    format_select: Select,
+    editing_field: Option<usize>,
+    active_part: ColorPickerPart,
+    hover_delay: f32,
+    baseline_stop: usize,
+    cached_single: Option<Color32>,
+    cached_gradient: Option<ColorPickerValue>,
     trigger_bounds: Rect,
     trigger_clear_bounds: Rect,
     popup_bounds: Rect,
@@ -82,6 +152,7 @@ pub struct ColorPicker {
     hue_bounds: Rect,
     alpha_bounds: Option<Rect>,
     format_bounds: Rect,
+    alpha_label_bounds: Option<Rect>,
     clear_bounds: Rect,
     preset_bounds: Vec<Rect>,
     available_bounds: Option<Rect>,
@@ -101,6 +172,7 @@ pub struct ColorPicker {
     inline_palette: bool,
     dragging: Option<ColorPickerPart>,
     hovered: Option<ColorPickerPart>,
+    trigger_hovered: bool,
     pointer_down: bool,
     focused: bool,
     focus_visible: bool,
@@ -129,8 +201,50 @@ impl ColorPicker {
         let initial = Color32::from_rgb(0x16, 0x77, 0xff);
         let (hue, saturation, brightness, alpha) = color32_to_hsva(initial);
         let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
-        Self {
+        let mut picker = Self {
             id: Uuid::new_v4(),
+            picker_value: Some(ColorPickerValue::Single(initial)),
+            baseline: None,
+            baseline_hsva: [hue, saturation, brightness, alpha],
+            mode: ColorPickerMode::Single,
+            size: ColorPickerSize::Middle,
+            trigger: ColorPickerTrigger::Click,
+            placement: ColorPickerPlacement::BottomLeft,
+            arrow: true,
+            disabled_format: false,
+            groups: Vec::new(),
+            group_open: Vec::new(),
+            group_bounds: Vec::new(),
+            active_stop: 0,
+            mode_bounds: zero,
+            gradient_bounds: zero,
+            remove_stop_bounds: zero,
+            preview_bounds: zero,
+            fields: (0..6).map(ColorField::number).collect(),
+            hex_field: ColorField::text_input(),
+            format_select: {
+                let mut select = Select::from_options(vec![
+                    SelectOption::new("hex", "HEX"),
+                    SelectOption::new("rgb", "RGB"),
+                    SelectOption::new("hsb", "HSB"),
+                ]);
+                select.set_selected(Some(0));
+                let style = select.style_mut();
+                style.padding = Vec2::new(3., 2.);
+                style.font_size = 12.;
+                style.action_width = 12.;
+                style.border_width = 0.;
+                style.popup_width = 72.;
+                style.option_height = 26.;
+                select
+            },
+            editing_field: None,
+            active_part: ColorPickerPart::Palette,
+            hover_delay: 0.,
+            baseline_stop: 0,
+            cached_single: Some(initial),
+            cached_gradient: None,
+
             trigger_bounds: zero,
             trigger_clear_bounds: zero,
             popup_bounds: zero,
@@ -138,6 +252,7 @@ impl ColorPicker {
             hue_bounds: zero,
             alpha_bounds: None,
             format_bounds: zero,
+            alpha_label_bounds: None,
             clear_bounds: zero,
             preset_bounds: Vec::new(),
             available_bounds: None,
@@ -157,6 +272,7 @@ impl ColorPicker {
             inline_palette: false,
             dragging: None,
             hovered: None,
+            trigger_hovered: false,
             pointer_down: false,
             focused: false,
             focus_visible: false,
@@ -164,7 +280,9 @@ impl ColorPicker {
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
-        }
+        };
+        picker.sync_fields(None);
+        picker
     }
 
     pub fn value(&self) -> Option<Color32> {
@@ -177,17 +295,23 @@ impl ColorPicker {
     }
 
     pub fn set_value(&mut self, value: Option<Color32>) {
-        if let Some(color) = value {
+        // A binding echo must not quantize or erase a high precision HSVA draft,
+        // nor replace a gradient by its legacy active-stop color.
+        if self.value == value {
+            return;
+        }
+        if self.is_gradient()
+            && let Some(color) = value
+        {
             let (h, s, b, a) = color32_to_hsva(color);
             self.hue = h;
             self.saturation = s;
             self.brightness = b;
-            self.alpha = if self.show_alpha { a } else { 1.0 };
+            self.alpha = if self.show_alpha { a } else { 1. };
+            self.sync_value_from_hsva();
+            return;
         }
-        if self.value != value {
-            self.value = value;
-            self.dirty = true;
-        }
+        self.set_picker_value(value.map(ColorPickerValue::Single));
     }
 
     pub fn set_color(&mut self, color: Color32) {
@@ -198,8 +322,13 @@ impl ColorPicker {
         &self.presets
     }
 
-    pub fn set_presets(&mut self, presets: Vec<Color32>) {
-        if self.presets != presets {
+    pub fn set_presets(&mut self, mut presets: Vec<Color32>) {
+        presets.truncate(128);
+        let had_groups = !self.groups.is_empty();
+        self.groups.clear();
+        self.group_open.clear();
+        self.group_bounds.clear();
+        if self.presets != presets || had_groups {
             self.presets = presets;
             self.preset_bounds.resize(
                 self.presets.len(),
@@ -222,7 +351,20 @@ impl ColorPicker {
 
     pub fn set_format(&mut self, format: ColorFormat) {
         if self.format != format {
+            self.hex_field.retire_text_edit_session(true);
+            for field in &mut self.fields {
+                field.retire_text_edit_session(true);
+            }
+            self.editing_field = None;
             self.format = format;
+            self.format_select.set_selected(Some(match format {
+                ColorFormat::Hex => 0,
+                ColorFormat::Rgb => 1,
+                ColorFormat::Hsb => 2,
+            }));
+            self.sync_fields(None);
+            self.update_popup_bounds();
+            self.layout_dirty = true;
             self.dirty = true;
         }
     }
@@ -231,12 +373,24 @@ impl ColorPicker {
         if self.show_alpha != show_alpha {
             self.show_alpha = show_alpha;
             if !show_alpha {
-                self.alpha = 1.0;
-                if let Some(color) = self.value {
-                    let [r, g, b, _] = color.to_rgba();
-                    self.value = Some(Color32::from_rgb(r, g, b));
+                let value = self
+                    .normalize_picker_value(self.picker_value.clone())
+                    .expect("existing valid color");
+                self.picker_value = value;
+                if let Some(ColorPickerValue::Gradient { stops, .. }) = &mut self.cached_gradient {
+                    for stop in stops {
+                        let [r, g, b, _] = stop.color.to_rgba();
+                        stop.color = Color32::from_rgb(r, g, b);
+                    }
                 }
+                self.cached_single = self.cached_single.map(|c| {
+                    let [r, g, b, _] = c.to_rgba();
+                    Color32::from_rgb(r, g, b)
+                });
+                self.load_active_color();
+                self.alpha = 1.;
             }
+            self.sync_fields(None);
             self.update_popup_bounds();
             self.layout_dirty = true;
             self.dirty = true;
@@ -273,6 +427,11 @@ impl ColorPicker {
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
+            for field in &mut self.fields {
+                field.set_enabled(enabled);
+            }
+            self.hex_field.set_enabled(enabled);
+            self.format_select.set_enabled(enabled);
             if !enabled {
                 self.set_open(false);
             }
@@ -315,6 +474,16 @@ impl ColorPicker {
         let open = open && self.enabled && !self.inline_palette;
         if self.open != open {
             self.open = open;
+            self.pointer_down = false;
+            self.hover_delay = 0.;
+            for field in &mut self.fields {
+                field.retire_text_edit_session(true);
+            }
+            self.hex_field.retire_text_edit_session(true);
+            self.format_select.set_open(false);
+            self.editing_field = None;
+            self.sync_fields(None);
+            self.layout_dirty = true;
             self.dragging = None;
             self.hovered = None;
             self.update_popup_bounds();
@@ -346,21 +515,45 @@ impl ColorPicker {
     }
 
     fn popup_height(&self) -> f32 {
-        let mut height = self.style.popup_padding.y * 2.0
+        self.popup_height_for_width(self.style.popup_width)
+    }
+
+    fn popup_height_for_width(&self, width: f32) -> f32 {
+        let mut height = self.style.popup_padding.y * 2.
             + self.style.palette_height
-            + self.style.section_gap
-            + self.style.bar_height
-            + self.style.section_gap;
-        if self.show_alpha {
-            height += self.style.bar_height + self.style.bar_gap;
+            + self.style.section_gap * 2.
+            + self
+                .value_layout((width - self.style.popup_padding.x * 2.).max(0.))
+                .height;
+        height += if self.show_alpha {
+            self.style.bar_height * 2. + self.style.bar_gap
+        } else {
+            self.style.bar_height
+        };
+        if self.mode == ColorPickerMode::Both || self.allow_clear {
+            height += 28. + self.style.section_gap;
         }
-        height += self.style.value_row_height;
-        if !self.presets.is_empty() {
-            let columns = self.style.preset_columns.max(1);
-            let rows = self.presets.len().div_ceil(columns);
-            height += self.style.section_gap
-                + rows as f32 * self.style.preset_size
-                + rows.saturating_sub(1) as f32 * self.style.preset_gap;
+        if self.is_gradient() {
+            height += 24. + self.style.section_gap + 28. + self.style.section_gap;
+        }
+        if self.groups.is_empty() {
+            if !self.presets.is_empty() {
+                let rows = self
+                    .presets
+                    .len()
+                    .div_ceil(self.style.preset_columns.max(1));
+                height += self.style.section_gap
+                    + rows as f32 * (self.style.preset_size + self.style.preset_gap)
+                    - self.style.preset_gap;
+            }
+        } else {
+            for (g, open) in self.groups.iter().zip(&self.group_open) {
+                height += 28.;
+                if *open && !g.colors.is_empty() {
+                    let rows = g.colors.len().div_ceil(self.style.preset_columns.max(1));
+                    height += rows as f32 * (self.style.preset_size + self.style.preset_gap);
+                }
+            }
         }
         height
     }
@@ -376,10 +569,31 @@ impl ColorPicker {
                 Rect::from_min_max(self.trigger_bounds.max, self.trigger_bounds.max);
             return;
         }
-        let size = Vec2::new(self.style.popup_width, self.popup_height());
+        let width = self
+            .available_bounds
+            .map_or(self.style.popup_width, |viewport| {
+                self.style.popup_width.min(viewport.width().max(0.))
+            });
+        let size = Vec2::new(width, self.popup_height_for_width(width));
+        let right = matches!(
+            self.placement,
+            ColorPickerPlacement::BottomRight | ColorPickerPlacement::TopRight
+        );
+        let top = matches!(
+            self.placement,
+            ColorPickerPlacement::TopLeft | ColorPickerPlacement::TopRight
+        );
         let mut min = Vec2::new(
-            self.trigger_bounds.min.x,
-            self.trigger_bounds.max.y + self.style.popup_gap,
+            if right {
+                self.trigger_bounds.max.x - size.x
+            } else {
+                self.trigger_bounds.min.x
+            },
+            if top {
+                self.trigger_bounds.min.y - self.style.popup_gap - size.y
+            } else {
+                self.trigger_bounds.max.y + self.style.popup_gap
+            },
         );
         if let Some(viewport) = self.available_bounds {
             if min.y + size.y > viewport.max.y
@@ -387,6 +601,13 @@ impl ColorPicker {
             {
                 min.y = self.trigger_bounds.min.y - self.style.popup_gap - size.y;
             }
+            if min.y < viewport.min.y {
+                min.y = self.trigger_bounds.max.y + self.style.popup_gap;
+            }
+            min.y = min.y.clamp(
+                viewport.min.y,
+                (viewport.max.y - size.y).max(viewport.min.y),
+            );
             min.x = min.x.clamp(
                 viewport.min.x,
                 (viewport.max.x - size.x).max(viewport.min.x),
@@ -401,88 +622,160 @@ impl ColorPicker {
             return;
         }
         let panel_bounds = if self.inline_palette {
+            let width = self.popup_bounds.width();
             Rect::from_min_max(
                 self.popup_bounds.min,
-                self.popup_bounds.min + Vec2::new(self.style.popup_width, self.popup_height()),
+                self.popup_bounds.min + Vec2::new(width, self.popup_height_for_width(width)),
             )
         } else {
             self.popup_bounds
         };
         let content_min = panel_bounds.min + self.style.popup_padding;
-        let content_max_x = panel_bounds.max.x - self.style.popup_padding.x;
-        self.palette_bounds = Rect::from_min_max(
-            content_min,
-            Vec2::new(content_max_x, content_min.y + self.style.palette_height),
-        );
-        let mut y = self.palette_bounds.max.y + self.style.section_gap;
-        self.hue_bounds = Rect::from_min_max(
-            Vec2::new(content_min.x, y),
-            Vec2::new(content_max_x, y + self.style.bar_height),
-        );
-        y = self.hue_bounds.max.y + self.style.bar_gap;
-        self.alpha_bounds = self.show_alpha.then(|| {
-            let rect = Rect::from_min_max(
-                Vec2::new(content_min.x, y),
-                Vec2::new(content_max_x, y + self.style.bar_height),
-            );
-            y = rect.max.y + self.style.section_gap;
-            rect
-        });
-        if !self.show_alpha {
-            y = self.hue_bounds.max.y + self.style.section_gap;
-        }
-        let clear_width = if self.allow_clear {
-            self.style.clear_width
-        } else {
-            0.0
+        let max_x = panel_bounds.max.x - self.style.popup_padding.x;
+        let mut y = content_min.y;
+        let rect = |x: f32, y: f32, w: f32, h: f32| {
+            Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + w, y + h))
         };
-        self.format_bounds = Rect::from_min_max(
-            Vec2::new(content_min.x, y),
-            Vec2::new(
-                content_min.x + self.style.format_width,
-                y + self.style.value_row_height,
-            ),
+        let width = (max_x - content_min.x).max(0.);
+        self.mode_bounds = rect(
+            content_min.x,
+            y,
+            if self.mode == ColorPickerMode::Both {
+                156.
+            } else {
+                0.
+            },
+            28.,
         );
-        self.clear_bounds = Rect::from_min_max(
-            Vec2::new(content_max_x - clear_width, y),
-            Vec2::new(content_max_x, y + self.style.value_row_height),
-        );
-        y += self.style.value_row_height + self.style.section_gap;
+        self.clear_bounds = rect(max_x - 28., y, 28., 28.);
+        if self.mode == ColorPickerMode::Both || self.allow_clear {
+            y += 28. + self.style.section_gap;
+        }
+        self.gradient_bounds = rect(content_min.x, y, width, 16.);
+        if self.is_gradient() {
+            y += 24. + self.style.section_gap;
+            let half = (width - 8.) / 2.;
+            self.fields[4].arrange_in_slot(rect(content_min.x, y, half, 28.));
+            self.fields[5].arrange_in_slot(rect(content_min.x + half + 8., y, half - 24., 28.));
+            self.remove_stop_bounds = rect(max_x - 24., y, 24., 28.);
+            y += 28. + self.style.section_gap;
+        }
+        self.palette_bounds = rect(content_min.x, y, width, self.style.palette_height);
+        y += self.style.palette_height + self.style.section_gap;
+        let preview = if self.show_alpha {
+            28.
+        } else {
+            self.style.bar_height
+        };
+        let track_width = (width - 40.).max(0.);
+        self.hue_bounds = rect(content_min.x, y, track_width, self.style.bar_height);
+        self.alpha_bounds = self.show_alpha.then(|| {
+            rect(
+                content_min.x,
+                y + self.style.bar_height + self.style.bar_gap,
+                track_width,
+                self.style.bar_height,
+            )
+        });
+        self.preview_bounds = rect(max_x - 28., y, 28., preview);
+        y += if self.show_alpha {
+            self.style.bar_height * 2. + self.style.bar_gap
+        } else {
+            self.style.bar_height
+        };
+        y += self.style.section_gap;
+        let values = self.value_layout(width);
+        let translate = |bounds: Rect| {
+            Rect::from_min_max(
+                bounds.min + Vec2::new(content_min.x, y),
+                bounds.max + Vec2::new(content_min.x, y),
+            )
+        };
+        self.format_bounds = translate(values.format);
+        self.format_select.arrange_in_slot(self.format_bounds);
+        self.alpha_label_bounds = values.alpha_label.map(translate);
+        for (index, bounds) in values.fields {
+            self.field_mut(index).arrange_in_slot(translate(bounds));
+        }
+        y += values.height + self.style.section_gap;
         let columns = self.style.preset_columns.max(1);
-        for (index, bounds) in self.preset_bounds.iter_mut().enumerate() {
-            let row = index / columns;
-            let column = index % columns;
-            let x =
-                content_min.x + column as f32 * (self.style.preset_size + self.style.preset_gap);
-            let top = y + row as f32 * (self.style.preset_size + self.style.preset_gap);
-            *bounds = Rect::from_min_max(
-                Vec2::new(x, top),
-                Vec2::new(x + self.style.preset_size, top + self.style.preset_size),
-            );
+        let cell = self.style.preset_size + self.style.preset_gap;
+        if self.groups.is_empty() {
+            for (i, bounds) in self.preset_bounds.iter_mut().enumerate() {
+                *bounds = rect(
+                    content_min.x + (i % columns) as f32 * cell,
+                    y + (i / columns) as f32 * cell,
+                    self.style.preset_size,
+                    self.style.preset_size,
+                );
+            }
+        } else {
+            let mut offset = 0;
+            for (i, g) in self.groups.iter().enumerate() {
+                self.group_bounds[i] = rect(content_min.x, y, width, 28.);
+                y += 28.;
+                for j in 0..g.colors.len() {
+                    self.preset_bounds[offset + j] = if self.group_open[i] {
+                        rect(
+                            content_min.x + (j % columns) as f32 * cell,
+                            y + (j / columns) as f32 * cell,
+                            self.style.preset_size,
+                            self.style.preset_size,
+                        )
+                    } else {
+                        rect(-10000., -10000., 0., 0.)
+                    };
+                }
+                if self.group_open[i] {
+                    y += g.colors.len().div_ceil(columns) as f32 * cell;
+                }
+                offset += g.colors.len();
+            }
         }
         if self.inline_palette {
-            // Inline parts follow the widget's allocated bounds, including when a
-            // parent constrains its size. Popup placement is unchanged.
-            let origin = panel_bounds.min;
             let scale = Vec2::new(
-                self.popup_bounds.width() / panel_bounds.width().max(1.0),
-                (self.popup_bounds.height() / panel_bounds.height().max(1.0)).min(1.0),
+                (self.popup_bounds.width() / panel_bounds.width().max(1.)).min(1.),
+                (self.popup_bounds.height() / panel_bounds.height().max(1.)).min(1.),
             );
             let transform = |bounds: &mut Rect| {
-                let min = bounds.min - origin;
-                let max = bounds.max - origin;
-                bounds.min = origin + Vec2::new(min.x * scale.x, min.y * scale.y);
-                bounds.max = origin + Vec2::new(max.x * scale.x, max.y * scale.y);
+                let min = bounds.min - panel_bounds.min;
+                let max = bounds.max - panel_bounds.min;
+                *bounds = Rect::from_min_max(
+                    panel_bounds.min + Vec2::new(min.x * scale.x, min.y * scale.y),
+                    panel_bounds.min + Vec2::new(max.x * scale.x, max.y * scale.y),
+                );
             };
-            transform(&mut self.palette_bounds);
-            transform(&mut self.hue_bounds);
+            for bounds in [
+                &mut self.palette_bounds,
+                &mut self.hue_bounds,
+                &mut self.format_bounds,
+                &mut self.clear_bounds,
+                &mut self.preview_bounds,
+                &mut self.gradient_bounds,
+                &mut self.mode_bounds,
+                &mut self.remove_stop_bounds,
+            ] {
+                transform(bounds);
+            }
             if let Some(bounds) = &mut self.alpha_bounds {
                 transform(bounds);
             }
-            transform(&mut self.format_bounds);
-            transform(&mut self.clear_bounds);
-            for bounds in &mut self.preset_bounds {
+            if let Some(bounds) = &mut self.alpha_label_bounds {
                 transform(bounds);
+            }
+            for bounds in &mut self.preset_bounds {
+                if bounds.width() > 0. {
+                    transform(bounds);
+                }
+            }
+            for bounds in &mut self.group_bounds {
+                transform(bounds);
+            }
+            self.format_select.arrange_in_slot(self.format_bounds);
+            for index in self.active_field_indices() {
+                let mut bounds = self.field(index).bounds();
+                transform(&mut bounds);
+                self.field_mut(index).arrange_in_slot(bounds);
             }
         }
     }
@@ -490,6 +783,55 @@ impl ColorPicker {
     fn hit_part(&self, position: Vec2) -> Option<ColorPickerPart> {
         if !self.palette_visible() {
             return None;
+        }
+        if self.mode == ColorPickerMode::Both && rect_contains(self.mode_bounds, position) {
+            return Some(ColorPickerPart::Mode);
+        }
+        if self.is_gradient() {
+            if rect_contains(self.remove_stop_bounds, position) {
+                return Some(ColorPickerPart::RemoveStop);
+            }
+            if rect_contains(
+                Rect::from_min_max(
+                    self.gradient_bounds.min - Vec2::new(0., 5.),
+                    self.gradient_bounds.max + Vec2::new(0., 8.),
+                ),
+                position,
+            ) {
+                if let Some(ColorPickerValue::Gradient { stops, .. }) = &self.picker_value {
+                    if let Some((i, _)) = stops
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, s)| {
+                            ((self.gradient_bounds.min.x
+                                + s.position * self.gradient_bounds.width())
+                                - position.x)
+                                .abs()
+                                <= 8.
+                        })
+                        .min_by(|(_, a), (_, b)| {
+                            ((self.gradient_bounds.min.x
+                                + a.position * self.gradient_bounds.width())
+                                - position.x)
+                                .abs()
+                                .total_cmp(
+                                    &((self.gradient_bounds.min.x
+                                        + b.position * self.gradient_bounds.width())
+                                        - position.x)
+                                        .abs(),
+                                )
+                        })
+                    {
+                        return Some(ColorPickerPart::Stop(i));
+                    }
+                }
+                return Some(ColorPickerPart::Gradient);
+            }
+        }
+        for (i, bounds) in self.group_bounds.iter().enumerate() {
+            if rect_contains(*bounds, position) {
+                return Some(ColorPickerPart::PresetGroup(i));
+            }
         }
         if rect_contains(self.palette_bounds, position) {
             return Some(ColorPickerPart::Palette);
@@ -503,7 +845,7 @@ impl ColorPicker {
         {
             return Some(ColorPickerPart::Alpha);
         }
-        if rect_contains(self.format_bounds, position) {
+        if !self.disabled_format && rect_contains(self.format_bounds, position) {
             return Some(ColorPickerPart::Format);
         }
         if self.allow_clear && rect_contains(self.clear_bounds, position) {
@@ -524,8 +866,13 @@ impl ColorPicker {
             self.brightness,
             if self.show_alpha { self.alpha } else { 1.0 },
         );
+        let changed = self.value != Some(color);
         self.value = Some(color);
-        self.dirty = true;
+        self.store_active_color();
+        if changed {
+            self.dirty = true;
+        }
+        self.sync_fields(self.editing_field);
         color
     }
 
@@ -541,6 +888,10 @@ impl ColorPicker {
             ColorPickerPart::Alpha => {
                 let bounds = self.alpha_bounds?;
                 self.alpha = normalized_x(bounds, position.x);
+            }
+            ColorPickerPart::Stop(_) => {
+                self.move_stop(normalized_x(self.gradient_bounds, position.x));
+                return Some(self.color());
             }
             _ => return None,
         }
@@ -567,11 +918,6 @@ impl ColorPicker {
             };
         }
         let Some(pointer) = interaction.pointer else {
-            self.pointer_down = false;
-            self.dragging = None;
-            if self.hovered.take().is_some() {
-                self.dirty = true;
-            }
             return ColorPickerEvent::None;
         };
         let just_pressed = pointer.pressed && !self.pointer_down;
@@ -592,7 +938,9 @@ impl ColorPicker {
                 && self.value.is_some()
                 && rect_contains(self.trigger_clear_bounds, pointer.position)
             {
+                self.begin_edit();
                 self.value = None;
+                self.picker_value = None;
                 self.dirty = true;
                 return ColorPickerEvent::Cleared;
             }
@@ -611,18 +959,72 @@ impl ColorPicker {
                         ColorPickerPart::Palette | ColorPickerPart::Hue | ColorPickerPart::Alpha,
                     ) => {
                         let part = part.expect("matched interactive color part");
+                        self.begin_edit();
+                        self.active_part = part;
                         self.dragging = Some(part);
                         if let Some(color) = self.apply_pointer(part, pointer.position) {
                             return ColorPickerEvent::Changed { color, part };
                         }
                     }
-                    Some(ColorPickerPart::Format) => {
-                        self.format = self.format.next();
+                    Some(ColorPickerPart::Mode) => {
+                        self.begin_edit();
+                        self.select_gradient(
+                            pointer.position.x
+                                > self.mode_bounds.min.x + self.mode_bounds.width() * 0.5,
+                        );
+                        return ColorPickerEvent::Changed {
+                            color: self.color(),
+                            part: ColorPickerPart::Mode,
+                        };
+                    }
+                    Some(ColorPickerPart::Gradient) => {
+                        self.begin_edit();
+                        if self.add_stop(normalized_x(self.gradient_bounds, pointer.position.x)) {
+                            let part = ColorPickerPart::Stop(self.active_stop);
+                            self.dragging = Some(part);
+                            self.active_part = part;
+                            return ColorPickerEvent::Changed {
+                                color: self.color(),
+                                part,
+                            };
+                        }
+                    }
+                    Some(ColorPickerPart::Stop(index)) => {
+                        self.begin_edit();
+                        self.set_active_stop(index);
+                        let part = ColorPickerPart::Stop(index);
+                        self.dragging = Some(part);
+                        self.active_part = part;
+                        return ColorPickerEvent::Changed {
+                            color: self.color(),
+                            part,
+                        };
+                    }
+                    Some(ColorPickerPart::RemoveStop) => {
+                        self.begin_edit();
+                        if self.remove_active_stop() {
+                            return ColorPickerEvent::Changed {
+                                color: self.color(),
+                                part: ColorPickerPart::RemoveStop,
+                            };
+                        }
+                    }
+                    Some(ColorPickerPart::PresetGroup(index)) => {
+                        self.group_open[index] = !self.group_open[index];
+                        self.update_popup_bounds();
+                        self.layout_dirty |= self.inline_palette;
                         self.dirty = true;
                     }
+                    Some(ColorPickerPart::Format) => {}
                     Some(ColorPickerPart::Preset(index)) => {
                         if let Some(color) = self.presets.get(index).copied() {
-                            self.set_color(color);
+                            self.begin_edit();
+                            let (h, s, v, a) = color32_to_hsva(color);
+                            self.hue = h;
+                            self.saturation = s;
+                            self.brightness = v;
+                            self.alpha = if self.show_alpha { a } else { 1. };
+                            self.sync_value_from_hsva();
                             return ColorPickerEvent::Changed {
                                 color,
                                 part: ColorPickerPart::Preset(index),
@@ -630,7 +1032,9 @@ impl ColorPicker {
                         }
                     }
                     Some(ColorPickerPart::Clear) => {
+                        self.begin_edit();
                         self.value = None;
+                        self.picker_value = None;
                         self.dirty = true;
                         return ColorPickerEvent::Cleared;
                     }
@@ -642,11 +1046,14 @@ impl ColorPicker {
                 }
             }
         }
+        let before_drag = self.picker_value.clone();
         if pointer.pressed
             && let Some(part) = self.dragging
             && let Some(color) = self.apply_pointer(part, pointer.position)
         {
-            return ColorPickerEvent::Changed { color, part };
+            if before_drag != self.picker_value {
+                return ColorPickerEvent::Changed { color, part };
+            }
         }
         if just_released && self.dragging.take().is_some() {
             self.dirty = true;
@@ -656,6 +1063,9 @@ impl ColorPicker {
     }
 
     fn formatted_value(&self) -> String {
+        if let Some(ColorPickerValue::Gradient { stops, .. }) = &self.picker_value {
+            return format!("渐变 · {} 色标", stops.len());
+        }
         let Some(color) = self.value else {
             return "未选择".to_string();
         };
@@ -677,6 +1087,32 @@ impl ColorPicker {
             ),
         }
     }
+
+    fn trigger_label(&self, width: f32) -> String {
+        let text = self.formatted_value();
+        if estimate_text_size(&text, self.style.font_size).x <= width {
+            return text;
+        }
+        if estimate_text_size("…", self.style.font_size).x > width {
+            return String::new();
+        }
+        let boundaries: Vec<_> = text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+            .collect();
+        let (mut low, mut high) = (0, boundaries.len() - 1);
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            let candidate = format!("{}…", &text[..boundaries[middle]]);
+            if estimate_text_size(&candidate, self.style.font_size).x <= width {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        format!("{}…", &text[..boundaries[low]])
+    }
 }
 
 impl Widget for ColorPicker {
@@ -684,6 +1120,118 @@ impl Widget for ColorPicker {
         self.id
     }
 
+    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        self.route_event(ctx, event);
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.palette_visible() {
+            if !self.disabled_format {
+                visitor(&self.format_select);
+            }
+            for i in self.active_field_indices() {
+                visitor(self.field(i));
+            }
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.palette_visible() {
+            if !self.disabled_format {
+                visitor(&mut self.format_select);
+            }
+            for i in self.active_field_indices() {
+                visitor(self.field_mut(i));
+            }
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.format_select);
+        visitor(&self.hex_field);
+        for child in &self.fields {
+            visitor(child);
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.format_select);
+        visitor(&mut self.hex_field);
+        for child in &mut self.fields {
+            visitor(child);
+        }
+    }
+    fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
+        self.hex_field.retire_text_edit_session(suppress_blur_once);
+        for field in &mut self.fields {
+            field.retire_text_edit_session(suppress_blur_once);
+        }
+    }
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        self.child_edited(source)
+    }
+    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source == self.format_select.id() {
+            self.sync_format_selection()
+        } else {
+            self.child_edited(source)
+        }
+    }
+    fn widget_state(&self) -> crate::WidgetState {
+        let mut bounds = self.trigger_bounds;
+        if self.is_popup_visible() {
+            bounds = Rect::from_min_max(
+                Vec2::new(
+                    bounds.min.x.min(self.popup_bounds.min.x),
+                    bounds.min.y.min(self.popup_bounds.min.y),
+                ),
+                Vec2::new(
+                    bounds.max.x.max(self.popup_bounds.max.x),
+                    bounds.max.y.max(self.popup_bounds.max.y),
+                ),
+            );
+        }
+        crate::WidgetState {
+            id: self.id,
+            bounds,
+            visibility: self.visibility(),
+            layout_participation: self.layout_participation(),
+            enabled: self.enabled,
+            hit_test_visible: true,
+            invalidation: self.invalidation(),
+            focus_policy: self.focus_policy(),
+            activation_focus_policy: self.activation_focus_policy(),
+            tab_index: 0,
+            semantics: self.semantics(),
+        }
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !self.enabled || self.dragging.is_some() {
+            return None;
+        }
+        match action {
+            crate::SemanticsAction::SetValue(text) => {
+                let before = self.css_value();
+                let old = self.picker_value.clone();
+                self.set_css_value(text).ok()?;
+                let mut update = WidgetUpdate::default();
+                if before != self.css_value() {
+                    self.baseline = old;
+                    update.actions.push(
+                        UiAction::new(self.id, UiActionKind::EditStarted)
+                            .with_value(self.baseline_action()),
+                    );
+                    update.actions.push(
+                        UiAction::new(self.id, UiActionKind::ValueChanged)
+                            .with_value(self.action_value(None)),
+                    );
+                    update.actions.extend(self.complete_update().actions);
+                }
+                Some(update)
+            }
+            _ => None,
+        }
+    }
     fn apply_event_state(
         &mut self,
         interaction: EventState,
@@ -691,54 +1239,64 @@ impl Widget for ColorPicker {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let previous_drag = self.dragging;
+        let before = self.picker_value.clone();
         let event = ColorPicker::update_interaction(self, interaction);
         let started = previous_drag.is_none() && self.dragging.is_some();
         let completed = matches!(event, ColorPickerEvent::Completed(_));
-        let cancelled = previous_drag.is_some() && self.dragging.is_none() && !completed;
-        let action = match event {
-            ColorPickerEvent::None => {
-                return if cancelled {
-                    WidgetUpdate::default()
-                        .with_action(UiAction::new(self.id, UiActionKind::EditCancelled))
-                } else {
-                    WidgetUpdate::default()
-                };
-            }
-            ColorPickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
-            ColorPickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
-            ColorPickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
-            ColorPickerEvent::Changed { color, part } => {
-                UiAction::new(self.id, UiActionKind::ValueChanged).with_value(
-                    UiActionValue::Color {
-                        rgba: color.to_rgba(),
-                        source: Some(color_action_source(part)),
-                    },
-                )
-            }
-            ColorPickerEvent::Completed(color) => UiAction::new(self.id, UiActionKind::Completed)
-                .with_value(UiActionValue::Color {
-                    rgba: color.to_rgba(),
-                    source: None,
-                }),
-        };
+        let changed = before != self.picker_value;
+        let immediate = self.dragging.is_none() && previous_drag.is_none() && changed;
         let mut update = WidgetUpdate::default();
-        if started {
-            update
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::EditStarted));
+        if started || immediate {
+            update.actions.push(
+                UiAction::new(self.id, UiActionKind::EditStarted)
+                    .with_value(self.baseline_action()),
+            );
         }
-        update.actions.push(action);
-        if completed {
-            update
+        match event {
+            ColorPickerEvent::Opened => update
                 .actions
-                .push(UiAction::new(self.id, UiActionKind::EditConfirmed));
+                .push(UiAction::new(self.id, UiActionKind::Opened)),
+            ColorPickerEvent::Closed => update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Closed)),
+            ColorPickerEvent::Cleared => update.actions.push(
+                UiAction::new(self.id, UiActionKind::Cleared)
+                    .with_value(self.action_value(Some(UiColorSource::Clear))),
+            ),
+            ColorPickerEvent::Changed { part, .. } if changed => update.actions.push(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(self.action_value(Some(color_action_source(part)))),
+            ),
+            ColorPickerEvent::Cancelled => update.actions.push(
+                UiAction::new(self.id, UiActionKind::EditCancelled)
+                    .with_value(self.action_value(None)),
+            ),
+            _ => {}
         }
-        if cancelled {
-            update
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::EditCancelled));
+        if completed || immediate {
+            update.actions.extend(self.complete_update().actions);
         }
         update
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.hover_delay > 0.
+    }
+    fn update_frame(&mut self, dt: f32, _motion: MotionTheme) -> WidgetUpdate {
+        if self.hover_delay <= 0. {
+            return WidgetUpdate::default();
+        }
+        if self.dragging.is_some() || self.editing_field.is_some() {
+            self.hover_delay = 0.;
+            return WidgetUpdate::default();
+        }
+        self.hover_delay = (self.hover_delay - dt.max(0.)).max(0.);
+        if self.hover_delay == 0. && self.open {
+            self.set_open(false);
+            return WidgetUpdate::default()
+                .with_action(UiAction::new(self.id, UiActionKind::Closed));
+        }
+        WidgetUpdate::default()
     }
 
     fn is_focusable(&self) -> bool {
@@ -752,7 +1310,15 @@ impl Widget for ColorPicker {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::ComboBox,
-            value: self.value.map(|color| color_to_hex(color, self.show_alpha)),
+            actions: if self.enabled {
+                vec![
+                    crate::SemanticsActionKind::Activate,
+                    crate::SemanticsActionKind::SetValue,
+                ]
+            } else {
+                vec![]
+            },
+            value: self.picker_value.as_ref().map(ColorPickerValue::to_css),
             expanded: (!self.inline_palette).then_some(self.open),
             ..WidgetSemantics::default()
         }
@@ -760,12 +1326,13 @@ impl Widget for ColorPicker {
 
     fn preferred_size(&self) -> Vec2 {
         if self.inline_palette {
-            Vec2::new(
-                self.style.popup_width.max(300.0),
-                self.popup_height().max(300.0),
-            )
+            Vec2::new(self.style.popup_width, self.popup_height())
         } else {
-            self.style.trigger_size
+            if self.show_text {
+                self.style.trigger_size
+            } else {
+                Vec2::new(self.style.trigger_size.y, self.style.trigger_size.y)
+            }
         }
     }
 
@@ -806,7 +1373,7 @@ impl Widget for ColorPicker {
         } else {
             self.style.disabled_background
         };
-        let border = if self.focus_visible && self.enabled {
+        let border = if self.enabled && (self.focus_visible || self.open || self.trigger_hovered) {
             self.style.focus_border
         } else {
             self.style.border
@@ -831,19 +1398,43 @@ impl Widget for ColorPicker {
             self.style.checker_light,
             self.style.checker_dark,
         );
-        renderer.draw_rounded_rect(
-            swatch,
-            self.style.swatch_corner_radii,
-            self.value,
-            Some(StrokeStyle::new(self.style.border, self.style.border_width)),
-        );
+        if let Some(ColorPickerValue::Gradient { angle, stops }) = &self.picker_value {
+            let stops: Vec<_> = stops.iter().map(|s| (s.position, s.color)).collect();
+            renderer.draw_color_picker_gradient_rounded(swatch, &stops, *angle, 4.);
+        } else {
+            renderer.draw_rounded_rect(
+                swatch,
+                self.style.swatch_corner_radii,
+                self.value,
+                Some(StrokeStyle::new(self.style.border, self.style.border_width)),
+            );
+        }
+        if self.picker_value.is_none() {
+            renderer.draw_polyline(
+                &[swatch.min, swatch.max],
+                StrokeStyle::new(self.style.disabled_text_color, 1.),
+                false,
+            );
+        }
         if self.show_text {
-            let text = self.formatted_value();
             let origin = Vec2::new(
                 swatch.max.x + self.style.trigger_gap,
                 self.trigger_bounds.min.y
                     + (self.trigger_bounds.height() - self.style.font_size) * 0.5,
             );
+            let width = (self.trigger_bounds.max.x
+                - origin.x
+                - if self.allow_clear {
+                    self.style.action_width
+                } else {
+                    self.style.trigger_padding.x
+                })
+            .max(0.);
+            let text = self.trigger_label(width);
+            renderer.push_clip(Rect::from_min_max(
+                origin,
+                Vec2::new(origin.x + width, self.trigger_bounds.max.y),
+            ));
             renderer.draw_text(
                 origin,
                 &text,
@@ -853,17 +1444,9 @@ impl Widget for ColorPicker {
                     self.style.disabled_text_color
                 },
                 self.style.font_size,
-                Some(
-                    (self.trigger_bounds.max.x
-                        - origin.x
-                        - if self.allow_clear {
-                            self.style.action_width
-                        } else {
-                            self.style.trigger_padding.x
-                        })
-                    .max(0.0),
-                ),
+                None,
             );
+            renderer.pop_clip();
         }
         if self.allow_clear && self.value.is_some() && self.enabled {
             draw_centered(
@@ -878,10 +1461,12 @@ impl Widget for ColorPicker {
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
-            super::overlay::OverlayDescriptor::popup(
+            let mut descriptor = super::overlay::OverlayDescriptor::popup(
                 super::overlay::OverlayKind::ColorPicker,
                 bounds,
-            )
+            );
+            descriptor.focus_scope = true;
+            descriptor
         })
     }
 
@@ -892,16 +1477,16 @@ impl Widget for ColorPicker {
         if self.inline_palette || !self.open {
             return None;
         }
-        let cancelled = self.dragging.is_some();
+        let cancel = self.cancel_edit();
         self.set_open(false);
         let mut update =
             WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed));
-        if cancelled {
-            update
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::EditCancelled));
-        }
+        update.actions.extend(cancel.actions);
         Some(update)
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {
@@ -934,8 +1519,33 @@ impl Widget for ColorPicker {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        let mut style = super::select::SelectStyle::from_theme(theme);
+        style.padding = Vec2::new(3., 2.);
+        style.font_size = 12.;
+        style.action_width = 12.;
+        style.border_width = 0.;
+        style.popup_width = 72.;
+        style.option_height = 26.;
+        *self.format_select.style_mut() = style;
         if self.theme_managed {
+            let height = match self.size {
+                ColorPickerSize::Small => 24.,
+                ColorPickerSize::Middle => 32.,
+                ColorPickerSize::Large => 40.,
+            };
             self.style = ColorPickerStyle::from_theme(theme);
+            self.style.trigger_size.y = height;
+            self.style.swatch_size = height - 8.;
+            self.style.trigger_corner_radii = CornerRadii::same(match self.size {
+                ColorPickerSize::Small => 4.,
+                ColorPickerSize::Middle => 6.,
+                ColorPickerSize::Large => 8.,
+            });
+            self.style.font_size = if self.size == ColorPickerSize::Large {
+                16.
+            } else {
+                14.
+            };
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -958,6 +1568,7 @@ fn color_action_source(part: ColorPickerPart) -> UiColorSource {
         ColorPickerPart::Format => UiColorSource::Format,
         ColorPickerPart::Preset(index) => UiColorSource::Preset(index),
         ColorPickerPart::Clear => UiColorSource::Clear,
+        _ => UiColorSource::Palette,
     }
 }
 
@@ -976,14 +1587,36 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
         )),
         (!picker.inline_palette).then_some(picker.style.popup_shadow),
     );
-    renderer.draw_color_picker_palette(picker.palette_bounds, picker.hue, 1.0);
+    if picker.arrow && !picker.inline_palette {
+        let above = picker.popup_bounds.max.y <= picker.trigger_bounds.min.y;
+        let y = if above {
+            picker.popup_bounds.max.y
+        } else {
+            picker.popup_bounds.min.y
+        };
+        let x = (picker.trigger_bounds.min.x + picker.trigger_bounds.width() * 0.5).clamp(
+            picker.popup_bounds.min.x + 12.,
+            picker.popup_bounds.max.x - 12.,
+        );
+        let sign = if above { 1. } else { -1. };
+        renderer.draw_polygon(
+            &[
+                Vec2::new(x - 6., y),
+                Vec2::new(x, y + sign * 6.),
+                Vec2::new(x + 6., y),
+            ],
+            Some(picker.style.popup_background),
+            None,
+        );
+    }
+    renderer.draw_color_picker_palette_rounded(picker.palette_bounds, picker.hue, 1., 4.);
     let palette_position = Vec2::new(
         picker.palette_bounds.min.x + picker.palette_bounds.width() * picker.saturation,
         picker.palette_bounds.min.y + picker.palette_bounds.height() * (1.0 - picker.brightness),
     );
     draw_selector(renderer, palette_position, picker);
 
-    renderer.draw_color_picker_hue_bar(picker.hue_bounds, 1.0);
+    renderer.draw_color_picker_hue_bar_rounded(picker.hue_bounds, 1., 4.);
     draw_bar_handle(
         renderer,
         Vec2::new(
@@ -1000,11 +1633,12 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
             picker.style.checker_light,
             picker.style.checker_dark,
         );
-        renderer.draw_color_picker_alpha_bar(
+        renderer.draw_color_picker_alpha_bar_rounded(
             alpha_bounds,
             picker.hue,
             picker.saturation,
             picker.brightness,
+            4.,
         );
         draw_bar_handle(
             renderer,
@@ -1016,33 +1650,121 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
         );
     }
 
+    if !picker.disabled_format {
+        picker.format_select.render(renderer);
+    }
+    for index in picker.active_field_indices() {
+        picker.field(index).render(renderer);
+    }
+    if let Some(bounds) = picker.alpha_label_bounds {
+        draw_centered(renderer, bounds, "透明度", picker.style.text_color, 12.);
+    }
+    draw_checkerboard(
+        renderer,
+        picker.preview_bounds,
+        picker.style.checker_size,
+        picker.style.checker_light,
+        picker.style.checker_dark,
+    );
     renderer.draw_rounded_rect(
-        picker.format_bounds,
-        picker.style.value_corner_radii,
-        Some(picker.style.value_background),
-        Some(StrokeStyle::new(
-            picker.style.border,
-            picker.style.border_width,
-        )),
+        picker.preview_bounds,
+        CornerRadii::same(4.),
+        picker.value,
+        Some(StrokeStyle::new(picker.style.border, 1.)),
     );
-    let format_text = format!("{}  {}", picker.format.label(), picker.formatted_value());
-    renderer.draw_text(
-        picker.format_bounds.min + picker.style.value_padding,
-        &format_text,
-        picker.style.text_color,
-        picker.style.font_size,
-        Some((picker.format_bounds.width() - picker.style.value_padding.x * 2.0).max(0.0)),
-    );
+    if picker.mode == ColorPickerMode::Both {
+        for (i, label) in ["单色", "渐变"].iter().enumerate() {
+            let half = picker.mode_bounds.width() * 0.5;
+            let rect = Rect::from_min_max(
+                picker.mode_bounds.min + Vec2::new(i as f32 * half, 0.),
+                picker.mode_bounds.min + Vec2::new((i + 1) as f32 * half, 28.),
+            );
+            if picker.is_gradient() == (i == 1) {
+                renderer.draw_rounded_rect(
+                    rect,
+                    CornerRadii::same(4.),
+                    Some(picker.style.value_background),
+                    Some(StrokeStyle::new(picker.style.accent_color, 1.)),
+                );
+            }
+            draw_centered(renderer, rect, label, picker.style.text_color, 14.);
+        }
+    }
     if picker.allow_clear {
         draw_centered(
             renderer,
             picker.clear_bounds,
-            "清除",
-            picker.style.accent_color,
-            picker.style.font_size,
+            "⊘",
+            picker.style.icon_color,
+            18.,
+        );
+    }
+    if let Some(ColorPickerValue::Gradient { stops, .. }) = &picker.picker_value {
+        let stops_render: Vec<_> = stops.iter().map(|s| (s.position, s.color)).collect();
+        draw_checkerboard(
+            renderer,
+            picker.gradient_bounds,
+            picker.style.checker_size,
+            picker.style.checker_light,
+            picker.style.checker_dark,
+        );
+        renderer.draw_color_picker_gradient_rounded(picker.gradient_bounds, &stops_render, 90., 4.);
+        for (i, stop) in stops.iter().enumerate() {
+            let center = Vec2::new(
+                picker.gradient_bounds.min.x + picker.gradient_bounds.width() * stop.position,
+                picker.gradient_bounds.max.y,
+            );
+            renderer.draw_circle(
+                center,
+                6.,
+                Some(stop.color),
+                Some(StrokeStyle::new(
+                    if i == picker.active_stop {
+                        picker.style.accent_color
+                    } else {
+                        picker.style.handle_fill
+                    },
+                    2.,
+                )),
+            );
+        }
+        draw_centered(
+            renderer,
+            picker.remove_stop_bounds,
+            "×",
+            if stops.len() > 2 {
+                picker.style.icon_color
+            } else {
+                picker.style.disabled_text_color
+            },
+            18.,
+        );
+    }
+    for (index, group) in picker.groups.iter().enumerate() {
+        let bounds = picker.group_bounds[index];
+        draw_centered(
+            renderer,
+            Rect::from_min_max(bounds.min, bounds.min + Vec2::new(16., bounds.height())),
+            if picker.group_open[index] {
+                "⌄"
+            } else {
+                "›"
+            },
+            picker.style.icon_color,
+            14.,
+        );
+        renderer.draw_text(
+            bounds.min + Vec2::new(20., 6.),
+            &group.label,
+            picker.style.text_color,
+            14.,
+            Some((bounds.width() - 20.).max(0.)),
         );
     }
     for (index, bounds) in picker.preset_bounds.iter().enumerate() {
+        if bounds.width() <= 0. || bounds.min.x < picker.popup_bounds.min.x {
+            continue;
+        }
         let Some(color) = picker.presets.get(index).copied() else {
             continue;
         };
@@ -1120,13 +1842,13 @@ impl ColorPickerStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let [mr, mg, mb, _] = theme.palette.muted.to_rgba();
         Self {
-            trigger_size: Vec2::new(188.0, theme.metrics.control_height),
-            trigger_padding: Vec2::new(5.0, 5.0),
+            trigger_size: Vec2::new(188.0, 32.0),
+            trigger_padding: Vec2::new(4.0, 4.0),
             trigger_gap: 8.0,
             action_width: 28.0,
-            swatch_size: 22.0,
+            swatch_size: 24.0,
             swatch_corner_radii: CornerRadii::same(4.0),
-            trigger_corner_radii: CornerRadii::same(theme.metrics.corner_radius),
+            trigger_corner_radii: CornerRadii::same(6.0),
             trigger_background: theme.palette.field,
             disabled_background: theme.palette.surface,
             border: theme.palette.border,
@@ -1136,29 +1858,29 @@ impl ColorPickerStyle {
             disabled_text_color: Color32::from_rgba_unmultiplied(mr, mg, mb, 120),
             icon_color: theme.palette.muted,
             accent_color: theme.palette.accent,
-            font_size: 12.0,
-            popup_width: 284.0,
+            font_size: 14.0,
+            popup_width: 258.0,
             popup_gap: 6.0,
             popup_padding: Vec2::new(12.0, 12.0),
             popup_background: theme.palette.elevated,
             popup_border: theme.palette.border,
-            popup_corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
+            popup_corner_radii: CornerRadii::same(8.0),
             popup_shadow: theme.frame().visuals.window.shadow,
-            palette_height: 156.0,
+            palette_height: 160.0,
             section_gap: 12.0,
-            bar_gap: 8.0,
-            bar_height: 12.0,
-            value_row_height: 30.0,
+            bar_gap: 12.0,
+            bar_height: 8.0,
+            value_row_height: 24.0,
             value_background: theme.palette.field,
             value_padding: Vec2::new(8.0, 7.0),
             value_corner_radii: CornerRadii::same(5.0),
-            format_width: 202.0,
+            format_width: 52.0,
             clear_width: 48.0,
             preset_columns: 8,
-            preset_size: 22.0,
-            preset_gap: 8.0,
+            preset_size: 18.0,
+            preset_gap: 12.0,
             preset_corner_radii: CornerRadii::same(5.0),
-            selector_radius: 6.0,
+            selector_radius: 6.5,
             handle_radius: 6.0,
             handle_fill: Color32::from_rgb(255, 255, 255),
             checker_size: 5.0,
@@ -1178,8 +1900,8 @@ fn draw_selector(renderer: &mut Renderer<'_>, center: Vec2, picker: &ColorPicker
     renderer.draw_circle(
         center,
         picker.style.selector_radius + 1.5,
-        Some(Color32::from_rgb(255, 255, 255)),
-        Some(StrokeStyle::new(Color32::from_rgb(20, 24, 30), 1.0)),
+        Some(picker.color()),
+        Some(StrokeStyle::new(Color32::from_rgb(255, 255, 255), 2.0)),
     );
 }
 
@@ -1199,28 +1921,7 @@ fn draw_checkerboard(
     light: Color32,
     dark: Color32,
 ) {
-    if size <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return;
-    }
-    let columns = (rect.width() / size).ceil() as usize;
-    let rows = (rect.height() / size).ceil() as usize;
-    for row in 0..rows {
-        for column in 0..columns {
-            let min = Vec2::new(
-                rect.min.x + column as f32 * size,
-                rect.min.y + row as f32 * size,
-            );
-            let max = Vec2::new(
-                (min.x + size).min(rect.max.x),
-                (min.y + size).min(rect.max.y),
-            );
-            renderer.draw_rect(
-                Rect::from_min_max(min, max),
-                Some(if (row + column) % 2 == 0 { light } else { dark }),
-                None,
-            );
-        }
-    }
+    renderer.draw_color_picker_checkerboard_rounded(rect, size, light, dark, 4.);
 }
 
 fn draw_centered(
@@ -1512,7 +2213,7 @@ mod tests {
         picker.apply_theme(&theme);
         assert_eq!(picker.style(), &ColorPickerStyle::from_theme(&theme));
         assert_eq!(picker.color(), value);
-        assert!(picker.preferred_size().x >= 300.0);
+        assert_eq!(picker.preferred_size().x, picker.style().popup_width);
         picker.set_inline_palette(false);
         assert_eq!(picker.preferred_size(), picker.style.trigger_size);
         picker.layout(Vec2::ZERO, picker.preferred_size());

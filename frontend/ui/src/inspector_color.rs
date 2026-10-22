@@ -8,6 +8,7 @@ pub(super) struct ColorDraft {
     key: FieldRowKey<Target>,
     lease: UiInspectorLease,
     editor: ColorEditController,
+    palette_baseline: Option<ColorEditController>,
     dispatching: bool,
     close_requested: bool,
 }
@@ -267,6 +268,7 @@ impl UiInspectorRows {
                         ColorSourceFormat::Css,
                         &ui.theme(),
                     ),
+                    palette_baseline: None,
                     dispatching: false,
                     close_requested: false,
                 };
@@ -349,12 +351,26 @@ impl UiInspectorRows {
             .map(|name| self.color_id(key, name));
         let none = self.color_id(key, "ui-color-none");
         let mut changed = false;
+        let mut restored_palette = false;
         if !draft.dispatching && palette == Some(action.source) {
-            if let (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) =
-                (&action.kind, &action.value)
-            {
-                draft.editor.set_palette(*rgba);
-                changed = true;
+            match (&action.kind, &action.value) {
+                (UiActionKind::EditStarted, _) => {
+                    draft.palette_baseline = Some(draft.editor.clone());
+                }
+                (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+                    draft.editor.set_palette(*rgba);
+                    changed = true;
+                }
+                (UiActionKind::EditCancelled, _) => {
+                    if let Some(baseline) = draft.palette_baseline.take() {
+                        // A token or precise source remains exact after cancelling its preview.
+                        draft.editor = baseline;
+                        changed = true;
+                        restored_palette = true;
+                    }
+                }
+                (UiActionKind::EditConfirmed, _) => draft.palette_baseline = None,
+                _ => {}
             }
             // Completed marks the release of one slider drag, never author commit.
         } else if !draft.dispatching
@@ -417,7 +433,9 @@ impl UiInspectorRows {
             return ColorAction::Unhandled;
         }
         if changed {
-            draft.modified = true;
+            if !restored_palette {
+                draft.modified = true;
+            }
             // Invalid text remains in its source until repaired; it cannot confirm.
             if draft.error.is_none() {
                 self.color_controls(ui, &draft, Some(action.source));

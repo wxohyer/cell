@@ -24,17 +24,19 @@ use crate::{
         BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Breadcrumb,
         BreadcrumbItem, BreadcrumbStyle, Button, ButtonStyle, ButtonVisual, Checkbox, Collapse,
         CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ColorFormat, ColorPicker,
-        ContextMenu, DatePicker, DateValue, Divider, DividerOrientation, Drawer, DrawerPlacement,
-        Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, Image,
-        ImageSource, InputNumber, Inspector, InspectorCategory, InspectorProperty, InspectorStyle,
-        InspectorValue, Label, LabelStyle, LayoutParticipation, ListItem, ListView, ListViewStyle,
-        Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig,
-        MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu,
-        Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel, ScrollView, SegmentedControl,
-        Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
-        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
-        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
-        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
+        ColorPickerMode, ColorPickerPlacement, ColorPickerSize, ColorPickerTrigger,
+        ColorPresetGroup, ContextMenu, DatePicker, DateValue, Divider, DividerOrientation, Drawer,
+        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer,
+        Icon, Image, ImageSource, InputNumber, Inspector, InspectorCategory, InspectorProperty,
+        InspectorStyle, InspectorValue, Label, LabelStyle, LayoutParticipation, ListItem, ListView,
+        ListViewStyle, Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message,
+        MessageConfig, MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel,
+        ScrollView, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
+        TabPage, TabView, Text, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
+        TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
+        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
+        Widget, WidgetId, WidgetRef, Window,
     },
 };
 
@@ -1765,29 +1767,6 @@ fn parse_color(
             parse(6..8)?,
         ))),
         _ => Err(build_error(element, format!("invalid color '{value}'"))),
-    }
-}
-
-fn parse_bound_color(value: &str) -> Option<Color32> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let hex = value.strip_prefix('#')?;
-    let component = |start: usize| u8::from_str_radix(&hex[start..start + 2], 16).ok();
-    match hex.len() {
-        6 => Some(Color32::from_rgb(
-            component(0)?,
-            component(2)?,
-            component(4)?,
-        )),
-        8 => Some(Color32::from_rgba_unmultiplied(
-            component(0)?,
-            component(2)?,
-            component(4)?,
-            component(6)?,
-        )),
-        _ => None,
     }
 }
 

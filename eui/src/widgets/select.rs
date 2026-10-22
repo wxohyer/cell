@@ -887,10 +887,26 @@ impl Widget for Select {
         } else {
             self.style.disabled_text_color
         };
-        let origin = Vec2::new(
-            self.field_bounds.min.x + self.style.padding.x,
-            self.field_bounds.min.y + (self.field_bounds.height() - self.style.font_size) * 0.5,
+        let origin_x = self.field_bounds.min.x + self.style.padding.x;
+        let base = renderer.layout_text(text, self.style.font_size, Vec2::new(origin_x, 0.), None);
+        let ink = base
+            .glyphs
+            .iter()
+            .fold(None::<(f32, f32)>, |bounds, glyph| {
+                Some(match bounds {
+                    Some((top, bottom)) => {
+                        (top.min(glyph.rect.min.y), bottom.max(glyph.rect.max.y))
+                    }
+                    None => (glyph.rect.min.y, glyph.rect.max.y),
+                })
+            });
+        let text_center = ink.map_or(
+            (base.bounds.min.y + base.bounds.max.y) * 0.5,
+            |(top, bottom)| (top + bottom) * 0.5,
         );
+        let center_y = (self.field_bounds.min.y + self.field_bounds.max.y) * 0.5;
+        let label =
+            crate::font::translate_text_layout(&base, Vec2::new(0., center_y - text_center));
         let action_space = self.style.action_width
             * if self.allow_clear && self.selected.is_some() {
                 2.0
@@ -901,14 +917,16 @@ impl Widget for Select {
         // the arrow or escape a compact toolbar field. Keep the full option for
         // the popup and accessibility value.
         let text_clip = Rect::from_min_max(
-            Vec2::new(origin.x, self.field_bounds.min.y),
+            Vec2::new(origin_x, self.field_bounds.min.y),
             Vec2::new(
-                (self.field_bounds.max.x - self.style.padding.x - action_space).max(origin.x),
+                (self.field_bounds.max.x - self.style.padding.x - action_space).max(origin_x),
                 self.field_bounds.max.y,
             ),
         );
         renderer.push_clip(text_clip);
-        renderer.draw_text(origin, text, text_color, self.style.font_size, None);
+        // Keep compatibility drawing recoverable when the host rejects a font
+        // preparation; centering must not turn that failure into a panic.
+        let _ = renderer.draw_text_layout(&label, text_color);
         renderer.pop_clip();
         if self.allow_clear && self.selected.is_some() && self.enabled {
             draw_centered(
@@ -926,17 +944,30 @@ impl Widget for Select {
             ),
             self.field_bounds.max,
         );
-        draw_centered(
-            renderer,
-            arrow,
-            if self.open { "⌃" } else { "⌄" },
-            if self.enabled {
-                self.style.icon_color
-            } else {
-                self.style.disabled_text_color
-            },
-            self.style.font_size,
-        );
+        // A geometric chevron has the same center when open or closed and is
+        // independent of the selected font's ascent and caret-symbol bearing.
+        let width = (self.style.font_size * 0.6).min(arrow.width() * 0.55);
+        if width > 0. {
+            let center = (arrow.min + arrow.max) * 0.5;
+            let half_height = width * 0.25;
+            let direction = if self.open { -1. } else { 1. };
+            renderer.draw_polyline(
+                &[
+                    Vec2::new(center.x - width * 0.5, center.y - direction * half_height),
+                    Vec2::new(center.x, center.y + direction * half_height),
+                    Vec2::new(center.x + width * 0.5, center.y - direction * half_height),
+                ],
+                StrokeStyle::new(
+                    if self.enabled {
+                        self.style.icon_color
+                    } else {
+                        self.style.disabled_text_color
+                    },
+                    1.25,
+                ),
+                false,
+            );
+        }
     }
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
@@ -1373,15 +1404,39 @@ mod tests {
         select.render(&mut renderer);
         assert_eq!(renderer.clip_rect(), None);
         let mesh = renderer.into_mesh();
-        // Only visible label quads enter the mesh. The arrow is painted
-        // separately after restoring the ancestor clip and must remain present.
+        // Only visible label quads enter the mesh. The arrow is font-independent
+        // geometry, painted after restoring the ancestor clip.
         let (glyphs, chrome): (Vec<&cell_graphics::paint::GlyphQuad>, Vec<_>) =
             mesh.glyphs.iter().partition(|glyph| {
                 glyph.clip_min.y == select.field_bounds.min.y
                     && glyph.clip_max.y == select.field_bounds.max.y
             });
-        assert_eq!(chrome.len(), 1);
-        assert!(chrome[0].min.x >= select.field_bounds.max.x - select.style.action_width);
+        assert!(
+            chrome.is_empty(),
+            "the chevron must not depend on a font glyph"
+        );
+        let arrow_points = |mesh: &cell_graphics::UiMesh| {
+            mesh.vertices
+                .iter()
+                .filter(|v| v.color == select.style.icon_color)
+                .map(|v| v.pos)
+                .collect::<Vec<_>>()
+        };
+        let down = arrow_points(&mesh);
+        assert!(!down.is_empty());
+        let center_y = (select.field_bounds.min.y + select.field_bounds.max.y) * 0.5;
+        let center_x = select.field_bounds.max.x - select.style.action_width * 0.5;
+        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for p in &down {
+            lo.x = lo.x.min(p.x);
+            lo.y = lo.y.min(p.y);
+            hi.x = hi.x.max(p.x);
+            hi.y = hi.y.max(p.y);
+        }
+        assert!(lo.x >= select.field_bounds.max.x - select.style.action_width);
+        assert!(hi.x <= select.field_bounds.max.x);
+        assert!(((lo.x + hi.x) * 0.5 - center_x).abs() < 0.5);
+        assert!(((lo.y + hi.y) * 0.5 - center_y).abs() < 0.5);
         assert!(!glyphs.is_empty());
         assert!(glyphs.len() < label.chars().count());
         let first = &glyphs[0];
@@ -1403,6 +1458,30 @@ mod tests {
         );
         assert_eq!(select.value(), Some("model"));
         assert_eq!(select.semantics().value.as_deref(), Some(label.as_str()));
+        select.set_open(true);
+        let mut renderer = Renderer::new(&mut font, None);
+        select.render(&mut renderer);
+        let opened = renderer.into_mesh();
+        let mut up = opened
+            .vertices
+            .iter()
+            .filter(|v| v.color == select.style.icon_color)
+            .map(|v| v.pos)
+            .collect::<Vec<_>>();
+        let mut reflected = down
+            .into_iter()
+            .map(|p| Vec2::new(p.x, 2. * center_y - p.y))
+            .collect::<Vec<_>>();
+        let order = |a: &Vec2, b: &Vec2| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y));
+        up.sort_by(order);
+        reflected.sort_by(order);
+        assert_eq!(up.len(), reflected.len());
+        assert!(
+            up.iter()
+                .zip(reflected)
+                .all(|(a, b)| (a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001),
+            "open and closed chevrons must be vertical mirrors around the same field center"
+        );
     }
 
     fn keyboard(select: &mut Select, edit: TextEditState) -> SelectEvent {

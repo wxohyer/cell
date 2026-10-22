@@ -125,12 +125,16 @@ impl ParameterControls {
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.color_picker, |widget| {
-                widget
+                let picker = widget
                     .as_any_mut()
                     .downcast_mut::<eui::ColorPicker>()
-                    .unwrap()
-                    .set_open(false);
+                    .unwrap();
+                picker.cancel_edit();
+                picker.set_open(false);
             });
+        ui.runtime_mut()
+            .scene_mut()
+            .retire_widget_edit_session(self.color_picker, true);
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
         self.numbers.iter().any(|id| {
@@ -142,7 +146,14 @@ impl ParameterControls {
                         .is_some_and(eui::InputNumber::has_unconfirmed_edit)
                 })
                 .unwrap_or(false)
-        })
+        }) || scene
+            .with_widget(self.color_picker, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::ColorPicker>()
+                    .is_some_and(eui::ColorPicker::has_unconfirmed_edit)
+            })
+            .unwrap_or(false)
     }
     pub fn control_id(&self, name: &str) -> Option<WidgetId> {
         if let Some(index) = NAMES.iter().position(|candidate| *candidate == name) {

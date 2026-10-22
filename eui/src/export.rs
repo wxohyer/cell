@@ -699,7 +699,22 @@ fn raster_triangle(
                 edge(vertices[2].pos, vertices[0].pos, point) / area,
                 edge(vertices[0].pos, vertices[1].pos, point) / area,
             ];
-            if weights.iter().any(|weight| *weight < -0.0001) {
+            if vertices[0].mode > 11.5 {
+                // Procedural translucent paints must cover a shared edge only
+                // once, matching GPU triangle rasterization. The legacy export
+                // paths retain their existing coverage policy.
+                let covered = [(1, 2), (2, 0), (0, 1)].into_iter().all(|(a, b)| {
+                    let (a, b) = if area > 0.0 { (a, b) } else { (b, a) };
+                    let start = vertices[a].pos;
+                    let end = vertices[b].pos;
+                    let distance = edge(start, end, point);
+                    let top_left = end.y > start.y || (end.y == start.y && end.x < start.x);
+                    distance > 0.0 || (distance == 0.0 && top_left)
+                });
+                if !covered {
+                    continue;
+                }
+            } else if weights.iter().any(|weight| *weight < -0.0001) {
                 continue;
             }
             let clip_min = interpolate_vec2(vertices.map(|v| v.clip_min), weights);
@@ -722,6 +737,18 @@ fn raster_triangle(
             let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
                 let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
                 [color[0], color[1], color[2], color[3] * coverage]
+            } else if mode > 12.5 {
+                let alpha = data[3].clamp(0.0, 1.0);
+                let divisor = alpha.max(0.000001);
+                [
+                    math::linear_from_gamma(data[0] / divisor),
+                    math::linear_from_gamma(data[1] / divisor),
+                    math::linear_from_gamma(data[2] / divisor),
+                    alpha,
+                ]
+            } else if mode > 11.5 {
+                let parity = (uv.x.floor() + uv.y.floor()).rem_euclid(2.0);
+                if parity > 0.5 { data } else { color }
             } else if mode > 5.5 {
                 let sampled = sample_atlas(atlas, uv);
                 let distance = (sampled[3] - 0.5) * 2.0 * data[0].max(0.0001);
@@ -856,6 +883,115 @@ fn to_u8(value: f32) -> u8 {
 mod tests {
     use super::*;
     use crate::{Panel, SizeBox, Text, TextStyle, UiScene, Widget};
+
+    fn raster_color_paint(mesh: UiMesh, width: u32, height: u32) -> Vec<[f32; 4]> {
+        let mut pixels = vec![[0.0; 4]; (width * height) as usize];
+        let atlas = UiAtlasPixels {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        };
+        for triangle in mesh.indices.chunks_exact(3) {
+            raster_triangle(
+                &mut pixels,
+                width,
+                height,
+                std::array::from_fn(|i| mesh.vertices[triangle[i] as usize]),
+                &atlas,
+                None,
+            );
+        }
+        pixels
+    }
+
+    #[test]
+    fn color_paint_gradient_transparent_stop_keeps_hue_and_no_triangle_seams() {
+        let mut font = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut font, None);
+        renderer.draw_color_picker_gradient(
+            math::Rect::from_min_max(Vec2::ZERO, Vec2::splat(4.0)),
+            &[
+                (0.0, Color32::from_rgba_unmultiplied(255, 0, 0, 0)),
+                (1.0, Color32::from_rgba_unmultiplied(0, 0, 255, 255)),
+            ],
+            90.0,
+        );
+        let pixels = raster_color_paint(renderer.into_mesh(), 4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let pixel = pixels[y * 4 + x];
+                let alpha = (x as f32 + 0.5) / 4.0;
+                assert!(
+                    pixel[0].abs() < 0.00001,
+                    "transparent red must not contaminate blue"
+                );
+                assert!((pixel[2] - alpha).abs() < 0.00001);
+                assert!(
+                    (pixel[3] - alpha).abs() < 0.00001,
+                    "a fan diagonal must blend exactly once"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn color_paint_gradient_low_alpha_and_coincident_stops_match_premultiplied_srgb() {
+        let mut font = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut font, None);
+        let red = Color32::from_rgba_unmultiplied(255, 0, 0, 1);
+        let blue = Color32::from_rgba_unmultiplied(0, 0, 255, 3);
+        renderer.draw_color_picker_gradient(
+            math::Rect::from_min_max(Vec2::ZERO, Vec2::new(4.0, 1.0)),
+            &[(0.0, red), (0.375, red), (0.375, blue), (1.0, blue)],
+            90.0,
+        );
+        let pixels = raster_color_paint(renderer.into_mesh(), 4, 1);
+        assert!((pixels[0][0] - 1.0 / 255.0).abs() < 0.00001);
+        for pixel in &pixels[1..] {
+            assert!((pixel[2] - 3.0 / 255.0).abs() < 0.00001);
+            assert!((pixel[3] - 3.0 / 255.0).abs() < 0.00001);
+            assert!(pixel[0].abs() < 0.00001);
+        }
+
+        let mut renderer = crate::Renderer::new(&mut font, None);
+        renderer.draw_color_picker_gradient(
+            math::Rect::from_min_max(Vec2::ZERO, Vec2::splat(1.0)),
+            &[(0.0, red), (1.0, blue)],
+            90.0,
+        );
+        let pixel = raster_color_paint(renderer.into_mesh(), 1, 1)[0];
+        let alpha = 2.0 / 255.0;
+        assert!((pixel[0] - math::linear_from_gamma(0.25) * alpha).abs() < 0.00001);
+        assert!((pixel[2] - math::linear_from_gamma(0.75) * alpha).abs() < 0.00001);
+        assert!((pixel[3] - alpha).abs() < 0.00001);
+    }
+
+    #[test]
+    fn color_paint_checkerboard_uses_local_origin_linear_colors_and_clip() {
+        let mut font = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut font, None);
+        renderer.push_clip(math::Rect::from_min_max(
+            Vec2::new(2.0, 1.0),
+            Vec2::new(4.0, 3.0),
+        ));
+        let light = Color32::from_rgba_unmultiplied(200, 200, 200, 128);
+        let dark = Color32::from_rgba_unmultiplied(100, 100, 100, 64);
+        renderer.draw_color_picker_checkerboard(
+            math::Rect::from_min_max(Vec2::new(1.0, 1.0), Vec2::new(5.0, 3.0)),
+            1.0,
+            light,
+            dark,
+        );
+        let pixels = raster_color_paint(renderer.into_mesh(), 6, 4);
+        assert_eq!(pixels[1 * 6 + 1], [0.0; 4]);
+        assert_eq!(pixels[1 * 6 + 4], [0.0; 4]);
+        for (x, y, color) in [(2, 1, dark), (3, 1, light), (2, 2, light), (3, 2, dark)] {
+            let pixel = pixels[y * 6 + x];
+            let expected = color_f32(color);
+            assert!((pixel[0] - expected[0] * expected[3]).abs() < 0.00001);
+            assert!((pixel[3] - expected[3]).abs() < 0.00001);
+        }
+    }
 
     #[test]
     fn empty_layout_nodes_are_retained_and_named() {

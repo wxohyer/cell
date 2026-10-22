@@ -124,7 +124,26 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
         "ColorPicker" => Some(WidgetStyleAdapter::typed_with_setter(
             ColorPicker::style,
             ColorPicker::set_declarative_style,
-            |_, theme| crate::ColorPickerStyle::from_theme(theme),
+            |picker, theme| {
+                let mut style = crate::ColorPickerStyle::from_theme(theme);
+                style.trigger_size.y = match picker.size() {
+                    ColorPickerSize::Small => 24.0,
+                    ColorPickerSize::Middle => 32.0,
+                    ColorPickerSize::Large => 40.0,
+                };
+                style.swatch_size = style.trigger_size.y - 8.0;
+                style.trigger_corner_radii = CornerRadii::same(match picker.size() {
+                    ColorPickerSize::Small => 4.0,
+                    ColorPickerSize::Middle => 6.0,
+                    ColorPickerSize::Large => 8.0,
+                });
+                style.font_size = if picker.size() == ColorPickerSize::Large {
+                    16.0
+                } else {
+                    14.0
+                };
+                style
+            },
             |style, target| apply_color_picker_style(&element("ColorPicker"), style, target),
             ColorPicker::declarative_style_owned,
         )),
@@ -765,6 +784,7 @@ pub(super) fn apply_color_picker_style(
     }
     if let Some(value) = number(element, style, "height")? {
         target.trigger_size.y = value.max(0.0);
+        target.swatch_size = (target.trigger_size.y - 8.0).max(0.0);
     }
     if let Some(value) = color(element, style, "background")?.flatten() {
         target.trigger_background = value;

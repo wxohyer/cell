@@ -378,12 +378,13 @@ pub(super) fn apply_color_picker_binding(
     let Some(widget) = widget.as_any_mut().downcast_mut::<ColorPicker>() else {
         return false;
     };
-    let value = parse_bound_color(&value.display_text());
-    if widget.value() == value {
+    let text = value.display_text();
+    if widget.css_value() == text {
         return false;
     }
-    widget.set_value(value);
-    true
+    // Invalid external input preserves the last valid color instead of clearing it.
+    let before = widget.css_value();
+    widget.set_css_value(&text).is_ok() && widget.css_value() != before
 }
 
 pub(super) fn apply_input_number_binding(
@@ -639,8 +640,27 @@ pub(super) fn select_binding() -> WidgetBindingAdapter {
 pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(
         apply_color_picker_binding,
-        standard_binding_value_from_action,
+        color_picker_binding_value_from_action,
     )
+}
+
+fn color_picker_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Text && action.kind == UiActionKind::EditCancelled {
+        let text = match &action.value {
+            crate::UiActionValue::Color { rgba, .. } => format_bound_color(
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
+            ),
+            crate::UiActionValue::Text(value) => value.clone(),
+            crate::UiActionValue::None => String::new(),
+            _ => return None,
+        };
+        return Some(UiValue::Text(text));
+    }
+    standard_binding_value_from_action(widget, property, action)
 }
 
 pub(super) fn input_number_binding() -> WidgetBindingAdapter {

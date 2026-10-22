@@ -52,6 +52,17 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 区间读数只是展示格式，真实绑定事件保持 typed 数值对。接口、兼容边界与验收项见
 [Slider 合同](../../../eui/docs/slider.md)。本段描述演示入口，不替代 Native/Web 实际验收。
 
+## ColorPicker
+
+`Data Entry` 页的“ColorPicker · 颜色与渐变”通过正式声明式入口展示单色及渐变绑定、
+HEX／RGB／HSB 输入、透明度、清除、三档触发器尺寸、分组预设、禁用透明度、锁定格式、
+禁用状态、Hover、弹出方向和内嵌面板。ID 使用 `color-demo-*`。
+`color-demo-bound` 与 `color-demo-inline` 共享 `demo.color-value`；渐变触发器与文本读数
+共享 `demo.color-gradient`，值通过规范化 CSS 文本传递。
+
+接口、颜色精度、兼容边界和独立验证口径见 [ColorPicker 合同](../../../eui/docs/color-picker.md)。
+演示存在不代表 Native／Web 实际验收通过，实际结果需核对对应运行证据。
+
 ## Runtime Console
 
 按反引号键 `` ` ``，或点击底部状态栏的 `Console`，会从状态栏上方向上展开 Runtime

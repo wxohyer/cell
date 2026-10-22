@@ -159,6 +159,12 @@ impl<'a> EventContext<'a> {
         self.propagation_stopped
     }
 
+    /// Read-only receipts emitted in this event callback. Composite adapters may
+    /// inspect a suffix after delegating to a standard control in this same context.
+    pub(crate) fn current_actions(&self) -> &[UiAction] {
+        &self.output.actions
+    }
+
     /// Emits a widget-independent action from the widget currently handling the event.
     pub fn emit_action(&mut self, kind: UiActionKind) {
         self.output.actions.push(UiAction::new(self.current, kind));

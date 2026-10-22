@@ -102,8 +102,9 @@ fn fixed_overlay_scrolled_modal_routes_inline_alpha_without_scroll_offset() {
         .unwrap();
     let bounds = picker.bounds();
     let style = picker.style();
+    // The 40 px preview occupies the right side; target the alpha track midpoint.
     let point = Vec2::new(
-        (bounds.min.x + bounds.max.x) * 0.5,
+        (bounds.min.x + bounds.max.x) * 0.5 - 20.0,
         bounds.min.y
             + style.popup_padding.y
             + style.palette_height
@@ -202,8 +203,9 @@ fn fixed_overlay_nonfixed_color_popup_keeps_scrolled_owner_input_space() {
     assert_eq!(overlay_owner_translation(picker, -offset), -offset);
     let popup = picker.popup_bounds().unwrap();
     let style = picker.style();
+    // The 40 px preview occupies the right side; target the alpha track midpoint.
     let point = Vec2::new(
-        (popup.min.x + popup.max.x) * 0.5,
+        (popup.min.x + popup.max.x) * 0.5 - 20.0,
         popup.min.y
             + style.popup_padding.y
             + style.palette_height

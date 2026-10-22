@@ -1,5 +1,96 @@
 use super::*;
 
+/// Grouped preset schema is deliberately data-only; it never embeds executable UI.
+fn color_picker_preset_color(
+    element: &UiElement,
+    value: &str,
+) -> Result<Color32, DeclarativeError> {
+    parse_color(value, element, "presets")?
+        .ok_or_else(|| build_error(element, "ColorPicker presets must be concrete hex colors"))
+}
+
+fn parse_color_picker_preset_groups(
+    element: &UiElement,
+    value: &str,
+) -> Result<Vec<ColorPresetGroup>, DeclarativeError> {
+    if value.len() > 16384 {
+        return Err(build_error(
+            element,
+            "ColorPicker preset-groups exceed 16 KiB",
+        ));
+    }
+    let entries: serde_json::Value = serde_json::from_str(value)
+        .map_err(|_| build_error(element, "ColorPicker preset-groups must be a JSON array"))?;
+    let entries = entries
+        .as_array()
+        .filter(|v| v.len() <= 16)
+        .ok_or_else(|| {
+            build_error(
+                element,
+                "ColorPicker preset-groups must contain at most 16 groups",
+            )
+        })?;
+    let mut total_colors = 0usize;
+    entries
+        .iter()
+        .map(|entry| {
+            let group = entry.as_object().ok_or_else(|| {
+                build_error(element, "ColorPicker preset group must be an object")
+            })?;
+            if group
+                .keys()
+                .any(|key| !matches!(key.as_str(), "label" | "colors" | "default-open"))
+            {
+                return Err(build_error(
+                    element,
+                    "ColorPicker preset group contains an unknown field",
+                ));
+            }
+            let label = group
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .filter(|label| label.chars().count() <= 128)
+                .ok_or_else(|| {
+                    build_error(
+                        element,
+                        "ColorPicker preset group label must be a string of at most 128 characters",
+                    )
+                })?;
+            let colors = group
+                .get("colors")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| {
+                    build_error(element, "ColorPicker preset group colors must be an array")
+                })?;
+            total_colors += colors.len();
+            if total_colors > 256 {
+                return Err(build_error(
+                    element,
+                    "ColorPicker preset groups exceed 256 total colors",
+                ));
+            }
+            let colors = colors
+                .iter()
+                .map(|color| {
+                    let text = color.as_str().ok_or_else(|| {
+                        build_error(element, "ColorPicker preset colors must be strings")
+                    })?;
+                    color_picker_preset_color(element, text)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let default_open = match group.get("default-open") {
+                None => true,
+                Some(value) => value.as_bool().ok_or_else(|| {
+                    build_error(element, "ColorPicker preset default-open must be boolean")
+                })?,
+            };
+            let mut group = ColorPresetGroup::new(label, colors);
+            group.default_open = default_open;
+            Ok(group)
+        })
+        .collect()
+}
+
 impl Builder<'_> {
     pub(super) fn build_visibility(
         &mut self,
@@ -1913,12 +2004,64 @@ impl Builder<'_> {
             ));
         }
         let mut picker = ColorPicker::new();
-        if let Some(value) = property(element, style, "value") {
-            let color = parse_color(value, element, "value")?.ok_or_else(|| {
-                build_error(element, "ColorPicker value must be a concrete color")
-            })?;
-            picker.set_color(color);
+        if let Some(value) = property(element, style, "mode") {
+            picker.set_mode(match value.trim().to_ascii_lowercase().as_str() {
+                "single" => ColorPickerMode::Single,
+                "gradient" => ColorPickerMode::Gradient,
+                "both" => ColorPickerMode::Both,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "ColorPicker mode must be single, gradient, or both",
+                    ));
+                }
+            });
         }
+        if let Some(value) = property(element, style, "value") {
+            picker
+                .set_css_value(value)
+                .map_err(|problem| build_error(element, problem))?;
+        }
+        if let Some(value) = property(element, style, "size") {
+            picker.set_size(match value.trim().to_ascii_lowercase().as_str() {
+                "small" => ColorPickerSize::Small,
+                "middle" => ColorPickerSize::Middle,
+                "large" => ColorPickerSize::Large,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "ColorPicker size must be small, middle, or large",
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "trigger") {
+            picker.set_trigger(match value.trim().to_ascii_lowercase().as_str() {
+                "click" => ColorPickerTrigger::Click,
+                "hover" => ColorPickerTrigger::Hover,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "ColorPicker trigger must be click or hover",
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "placement") {
+            picker.set_placement(match value.trim().to_ascii_lowercase().as_str() {
+                "bottom-left" | "bottomleft" => ColorPickerPlacement::BottomLeft,
+                "bottom-right" | "bottomright" => ColorPickerPlacement::BottomRight,
+                "top-left" | "topleft" => ColorPickerPlacement::TopLeft,
+                "top-right" | "topright" => ColorPickerPlacement::TopRight,
+                _ => return Err(build_error(element, "ColorPicker placement must be bottom-left, bottom-right, top-left, or top-right")),
+            });
+        }
+        picker.set_arrow(bool_property(element, style, "arrow")?.unwrap_or(true));
+        picker.set_disabled_format(
+            bool_property(element, style, "disabled-format")?.unwrap_or(false),
+        );
+        picker
+            .set_inline_palette(bool_property(element, style, "inline-palette")?.unwrap_or(false));
         if let Some(value) = property(element, style, "format") {
             picker.set_format(match value.to_ascii_lowercase().as_str() {
                 "hex" => ColorFormat::Hex,
@@ -1933,17 +2076,34 @@ impl Builder<'_> {
             });
         }
         if let Some(value) = property(element, style, "presets") {
-            let presets = value
+            if value.len() > 16384 {
+                return Err(build_error(element, "ColorPicker presets exceed 16 KiB"));
+            }
+            let entries = value
                 .split(',')
                 .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(|value| {
-                    parse_color(value, element, "presets")?.ok_or_else(|| {
-                        build_error(element, "ColorPicker presets must be concrete colors")
-                    })
-                })
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>();
+            if entries.len() > 256 {
+                return Err(build_error(
+                    element,
+                    "ColorPicker presets exceed 256 colors",
+                ));
+            }
+            let presets = entries
+                .into_iter()
+                .map(|value| color_picker_preset_color(element, value))
                 .collect::<Result<Vec<_>, _>>()?;
             picker.set_presets(presets);
+        }
+        if let Some(value) = property(element, style, "preset-groups") {
+            if property(element, style, "presets").is_some() {
+                return Err(build_error(
+                    element,
+                    "ColorPicker presets and preset-groups are mutually exclusive",
+                ));
+            }
+            picker.set_preset_groups(parse_color_picker_preset_groups(element, value)?);
         }
         picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(false));
         picker.set_show_alpha(!bool_property(element, style, "disabled-alpha")?.unwrap_or(false));

@@ -112,9 +112,10 @@ Action 交给应用刷新候选。
 
 ## ColorPicker
 
-`ColorPicker` 是单色选择器，提供触发器、二维色板、Hue、可选 Alpha、HEX/RGB/HSB 展示、
-清除和预设色。值以 `Color32` 保存，声明式 `bind` 使用 `#RRGGBB` 或 `#RRGGBBAA`；渐变
-和自定义面板留给后续独立扩展。弹层由 Scene 在普通内容之后绘制，不受行容器裁剪。
+`ColorPicker` 提供单色与有界线性渐变编辑，包含触发器、二维色板、Hue、可选 Alpha、HEX/RGB/HSB 输入、
+清除和分组预设色。单色保留 `Color32` API，完整值使用 `ColorPickerValue`；声明式 `bind`
+使用规范化颜色／线性渐变 CSS 文本。弹层由 Scene 在普通内容之后绘制，复用正式输入子控件
+及焦点路由。配置、资源预算、兼容边界与独立验收口径见 [ColorPicker 合同](color-picker.md)。
 
 ```xml
 <ColorPicker bind="theme.accent" value="#3FB2FF" allow-clear="true"

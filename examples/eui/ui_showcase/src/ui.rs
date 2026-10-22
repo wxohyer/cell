@@ -1515,6 +1515,11 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.enabled".into(), UiValue::Bool(true)),
         ("demo.progress".into(), UiValue::Number(62.0)),
         ("demo.slider-value".into(), UiValue::Number(35.0)),
+        ("demo.color-value".into(), UiValue::Text("#1677FF80".into())),
+        (
+            "demo.color-gradient".into(),
+            UiValue::Text("linear-gradient(90deg, #1677FF 0%, #52C41A 100%)".into()),
+        ),
         (
             "demo.slider-range".into(),
             UiValue::Range {

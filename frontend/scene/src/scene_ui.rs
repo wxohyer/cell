@@ -351,21 +351,13 @@ impl SceneUi {
             return Some(target);
         }
         let target = self.components.parameter_action(action)?;
-        if matches!(action.value, UiActionValue::Number(_))
-            || matches!(
-                action.value,
-                UiActionValue::Color {
-                    source: Some(
-                        eui::widgets::UiColorSource::Palette
-                            | eui::widgets::UiColorSource::Hue
-                            | eui::widgets::UiColorSource::Alpha
-                    ),
-                    ..
-                }
-            )
-            || (action.kind == UiActionKind::Completed
-                && matches!(action.value, UiActionValue::Color { .. }))
-        {
+        // Every color editing surface (palette, preset, or text field) emits
+        // the same explicit edit lifecycle. Its candidate must retain that
+        // frozen author lease, regardless of the presentation source tag.
+        if matches!(
+            action.value,
+            UiActionValue::Number(_) | UiActionValue::Color { .. }
+        ) {
             let (_, lease) = self
                 .parameter_edit
                 .as_ref()

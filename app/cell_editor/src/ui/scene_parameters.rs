@@ -513,17 +513,9 @@ impl CellEditor {
             _ => Draft::from_action(&action),
         };
         let number_update = matches!(ui_action.value, eui::UiActionValue::Number(_));
-        let continuous_color = matches!(
-            ui_action.value,
-            eui::UiActionValue::Color {
-                source: Some(
-                    eui::widgets::UiColorSource::Palette
-                        | eui::widgets::UiColorSource::Hue
-                        | eui::widgets::UiColorSource::Alpha
-                ),
-                ..
-            }
-        );
+        // ColorPicker text/preset edits now share the palette's explicit
+        // Started/Confirmed boundary. No color candidate is an implicit commit.
+        let continuous_color = matches!(ui_action.value, eui::UiActionValue::Color { .. });
         let confirm_scalar =
             !number_update && !continuous_color && ui_action.kind != eui::UiActionKind::Completed;
         let mut candidate = draft.candidate.clone();

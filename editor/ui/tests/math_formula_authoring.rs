@@ -99,7 +99,7 @@ impl Fixture {
             command_id: self.ids.generate::<ProjectCommandId>(),
             expected_revision: self.session.revision(),
             principal: self.principal.clone(),
-            label: format!("{command:?}"),
+            label: "测试项目命令".into(),
             merge_key: None,
             dry_run: false,
             command,

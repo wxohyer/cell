@@ -86,7 +86,12 @@ fn assert_readable_metadata(root: &std::path::Path) -> ProjectHead {
         "the Head identity object remains canonical compact JSON",
     );
     for hash in [head.catalog_hash, head.session_hash] {
-        let bytes = fs::read(object(root, hash)).unwrap();
+        let bytes = db::publication_object_codec::decode(
+            fs::read(object(root, hash)).unwrap(),
+            hash,
+            db::publication_object_codec::MAX_OBJECT_BYTES,
+        )
+        .unwrap();
         assert_eq!(BlobId::for_bytes(&bytes), hash);
         assert!(bytes.contains(&b'\n'));
         assert_eq!(bytes.last(), Some(&b'\n'));

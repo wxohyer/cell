@@ -913,6 +913,116 @@ impl Working {
         Ok(changes)
     }
 
+    /// Layout-only organization reuses the same reversible move delta as direct
+    /// author moves. Keep metadata edits on the full adapter until their typed
+    /// representation is implemented; never silently omit a presentation field.
+    fn prepare_organization(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        let Some((owner, target)) = parse_graph_target(&request.target) else {
+            return Ok(None);
+        };
+        if owner != asset.into_raw() {
+            return Err(invalid("organization graph belongs to another document"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let SemanticValue::Text(encoded) =
+            crate::project_adapter::argument(request, "blueprint.organization")?
+        else {
+            return Err(invalid("organization operation must be text"));
+        };
+        if encoded.len() > 1024 * 1024 {
+            return Err(invalid("organization request exceeds budget"));
+        }
+        let operation: organization::OrganizationOperation =
+            serde_json::from_str(encoded).map_err(|error| invalid(error.to_string()))?;
+        if !matches!(
+            operation,
+            organization::OrganizationOperation::AutoArrange { .. }
+                | organization::OrganizationOperation::Align { .. }
+                | organization::OrganizationOperation::Distribute { .. }
+        ) {
+            return Ok(None);
+        }
+        let GraphTarget::Definition { definition, graph } = target;
+        if definition != self.base.document.definition().id {
+            return Err(invalid("organization definition identity differs"));
+        }
+        let graph_index = self
+            .base
+            .document
+            .definition()
+            .graphs
+            .iter()
+            .position(|candidate| candidate.id == graph)
+            .ok_or_else(|| invalid("organization graph missing"))?;
+        if !self.groups[graph_index].is_empty() {
+            return Ok(None);
+        }
+        let mut current = self.base.document.definition().graphs[graph_index]
+            .data
+            .clone();
+        // Project owns the current typed body; overlay its accepted values before
+        // calculating layout. No saved-byte cache or GUI projection is consulted.
+        for node in &mut current.nodes {
+            let reference = node_semantic_ref(asset.into_raw(), target, node.id);
+            let (_, image) = self.image(&reference)?;
+            *node = image.node.as_ref().clone();
+            match image.presentation {
+                Some(presentation) => {
+                    current.presentation.nodes.insert(node.id, presentation);
+                }
+                None => {
+                    current.presentation.nodes.remove(&node.id);
+                }
+            }
+        }
+        let candidate = organization::reduce_organization(&current, &operation)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut only_positions = current.presentation.clone();
+        only_positions.nodes = candidate.nodes.clone();
+        if only_positions != candidate {
+            return Ok(None);
+        }
+        let mut nodes = Vec::new();
+        let mut positions = Vec::new();
+        for node in &current.nodes {
+            let after = &candidate.nodes[&node.id];
+            let before = current.node_presentation(node);
+            if before.size != after.size {
+                return Ok(None);
+            }
+            if current.presentation.nodes.get(&node.id) == Some(after) {
+                continue;
+            }
+            nodes.push(SemanticValue::Reference(Box::new(node_semantic_ref(
+                asset.into_raw(),
+                target,
+                node.id,
+            ))));
+            positions.push(SemanticValue::List(
+                after
+                    .position
+                    .iter()
+                    .map(|value| SemanticValue::Number(f64::from(*value)))
+                    .collect(),
+            ));
+        }
+        if nodes.is_empty() {
+            return Ok(None);
+        }
+        let mut movement = request.clone();
+        movement.operation = name("blueprint.nodes_move");
+        movement.arguments = BTreeMap::from([
+            (name("blueprint.nodes"), SemanticValue::List(nodes)),
+            (name("blueprint.positions"), SemanticValue::List(positions)),
+        ]);
+        self.prepare_moves(asset, revision, &movement).map(Some)
+    }
+
     fn prepare_moves(
         &self,
         asset: AssetId,
@@ -1908,6 +2018,9 @@ impl ProjectDomainWorkingState for Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.organize" {
+            return self.prepare_organization(asset, revision, request);
+        }
         if request.operation.as_str() == "blueprint.library_error_mode" {
             return self.prepare_error_mode(asset, revision, request);
         }

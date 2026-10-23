@@ -60,6 +60,7 @@ pub use read_admission::{
     ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
     ProjectReadAdmissionPhase,
 };
+mod object_codec;
 mod package_source_read;
 pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
@@ -245,3 +246,6 @@ pub use history::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, ProjectEntrypointPolicy,
     ProjectEntrypointQuery, ProjectEntrypointView, SealedImport, StagedBlob,
 };
+
+#[cfg(test)]
+mod object_codec_tests;

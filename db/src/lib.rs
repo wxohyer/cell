@@ -1,6 +1,7 @@
 pub mod operation_history;
 pub mod project_layout;
 pub mod project_settings;
+pub mod publication_object_codec;
 pub mod resource;
 pub mod resource_access;
 pub mod resource_error;

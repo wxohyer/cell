@@ -1756,6 +1756,7 @@ dependencies = [
  "cell_permission",
  "cell_storage",
  "chrono",
+ "flate2",
  "hex",
  "libc",
  "pollster",

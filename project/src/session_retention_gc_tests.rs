@@ -141,10 +141,23 @@ fn true_gc_pre_journal_and_unknown_flight_keeps_original_root_and_dirty_bodies()
         .objects
         .iter()
         .find(|o| {
-            let bytes = f
+            let physical = f
                 .storage
                 .read(&path(&o.path), &Default::default())
                 .unwrap_or_default();
+            let bytes = o
+                .path
+                .strip_prefix(".cell/publication/objects/")
+                .and_then(|name| format!("blob:{name}").parse::<db::BlobId>().ok())
+                .and_then(|hash| {
+                    crate::object_codec::decode(
+                        physical.clone(),
+                        hash,
+                        crate::object_codec::MAX_OBJECT_BYTES,
+                    )
+                    .ok()
+                })
+                .unwrap_or(physical);
             serde_json::from_slice::<serde_json::Value>(&bytes)
                 .is_ok_and(|v| v.get("accepted_ids").is_some() && v.get("record").is_some())
         })

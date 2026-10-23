@@ -1961,6 +1961,20 @@ where
                 "project resource session is read-only",
             ));
         }
+        // Bound only new request metadata; persisted legacy labels remain readable.
+        // Labels are navigation/audit text, never a serialized command body.
+        const MAX_REQUEST_TEXT_BYTES: usize = 1024;
+        if request.label.len() > MAX_REQUEST_TEXT_BYTES
+            || request
+                .merge_key
+                .as_ref()
+                .is_some_and(|key| key.len() > MAX_REQUEST_TEXT_BYTES)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "command label and merge key must each fit within 1024 UTF-8 bytes",
+            ));
+        }
         Ok(())
     }
 

@@ -43,7 +43,10 @@ typed 工作态，核对 Adapter/schema/Domain、正文预算、领域关系、�
   完整不变的 kind、purity、visibility、ports 和关联引用保留快路径，声明表按 COW 更新。
 
 动态 Pin/签名、Format Text 参数数、Print String 设置、结构性声明修改、Shared 源、增删节点、
-连线及 `blueprint.organize` 等操作保留受控物化回退，不能宣称它们已增量优化。
+连线等操作保留受控物化回退，不能宣称它们已增量优化。
+`blueprint.organize` 的 AutoArrange／Align／Distribute 在没有折叠组且纯 reducer 证明只有节点位置变化时，
+复用已有 `nodes_move` 增量协议；注释、分组、路由等其它组织变化继续完整回退。
+含 Plot 绑定的 UI 宿主只允许这类 presentation move，标量、接口或默认值修改仍完整回退。
 回退仍使用同一 WorkingCopy、Project History 和会话接受协议。
 
 局部 Diff 包含节点及 Pin 的有界投影变化，并通过节点完整 SemanticRef 携带实际持久字段

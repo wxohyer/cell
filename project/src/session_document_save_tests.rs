@@ -137,8 +137,19 @@ impl Storage for GateStorage {
             return Err(StorageError::InjectedFailure("document save before write"));
         }
         self.0.memory.write_atomic(p, b, c)?;
+        // The gate follows the retained author's logical marker even when the
+        // private CAS uses a compressed physical representation.
+        let logical = p
+            .path()
+            .strip_prefix(".cell/publication/objects/")
+            .and_then(|name| format!("blob:{name}").parse::<db::BlobId>().ok())
+            .and_then(|hash| {
+                crate::object_codec::decode(b.to_vec(), hash, crate::object_codec::MAX_OBJECT_BYTES)
+                    .ok()
+            });
         if self.0.gate_after_retained.load(Ordering::SeqCst)
-            && let Ok(value) = serde_json::from_slice::<serde_json::Value>(b)
+            && let Ok(value) =
+                serde_json::from_slice::<serde_json::Value>(logical.as_deref().unwrap_or(b))
             && value.get("record").is_some()
             && value.get("catalog").is_some()
             && value.get("accepted_ids").is_some()

@@ -11,6 +11,9 @@
 TextInput 的三档尺寸、四种形态、装饰、清除、Unicode 计数、长度与密码显隐见
 [TextInput 合同](docs/text-input.md)；作者投影和运行输入仍沿同一个正式控件入口。
 
+TimePicker 组合真实 TextInput，默认确认草稿；三尺寸、四形态、禁用候选、列滚动与纯作者校验见
+[TimePicker 合同](docs/time-picker.md)。Text 绑定统一输出完整 `HH:mm:ss`，显示格式独立。
+
 Slider 支持单值／typed 双端区间、marks/dots、纵向与反向、区间整段拖动、提示和输入完成／取消。
 [Slider 的接口、声明式绑定与平台边界](docs/slider.md)单列，旧标量默认保持兼容。
 

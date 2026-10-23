@@ -289,3 +289,20 @@ MathFormula预览与Plot一起切换，并显示顶点/轴/根标记。三式同
 
 Icons 页面另有“函数与变量”入口，展示已确认的 B 方案四项：函数、纯函数（菱形内 ƒ）、
 异步函数、实例变量。默认 24px，可切换尺寸并复制正式 `cell/editor/` 引用。
+
+## TimePicker 验证卡
+
+Data Entry 的 `time-picker-demo-*` 提供真实单值时间控件矩阵：默认确认、免确认、12h 午夜/中午、
+隐藏秒且绑定保留完整秒、步长、禁用/隐藏禁用、只读输入、默认浏览/显式滚动选择、三尺寸、
+四形态、error/warning、前缀/图标与四方位。默认受控框旁的只读 mirror 显示规范 `HH:mm:ss`，
+计数器分别显示 Open / Close / Change / Clear；committed/draft 只读取正式控件公开观察接口。
+宿主赋值按钮保留焦点，可核对相同值 echo、合法替换与非法宿主串保留最后合法值。
+
+验收时分别记录选列未提交、确定/合法 Enter 一次提交、Escape/外部取消、非法输入纠正、
+Clear 完整点击保焦，以及视口边缘面板与独立列滚动。编译/单元测试不替代 Native/Web、
+中文 IME、真实剪贴板和本地此刻时间核验。接口与旧格式输出变更见
+[TimePicker 合同](../../../eui/docs/time-picker.md)。
+
+TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式运行
+`cargo test --locked -p ui_editor --features memory-first-authoring time_picker --lib`，
+覆盖正式 Command 接受未保存作者状态、非法候选原子拒绝、SaveAll 与冷开。

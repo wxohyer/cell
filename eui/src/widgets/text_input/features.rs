@@ -48,6 +48,32 @@ macro_rules! property {
     };
 }
 impl TextInput {
+    /// Internal composition policy only; ordinary TextInput defaults stay intact.
+    pub(crate) fn set_composite_decorations(
+        &mut self,
+        icon: Option<Color32>,
+        clear: Option<Color32>,
+        clear_in_read_only: bool,
+    ) {
+        let geometry_changed = self.clear_in_read_only != clear_in_read_only;
+        if self.decoration_icon_color == icon
+            && self.decoration_clear_color == clear
+            && !geometry_changed
+        {
+            return;
+        }
+        self.decoration_icon_color = icon;
+        self.decoration_clear_color = clear;
+        self.clear_in_read_only = clear_in_read_only;
+        if geometry_changed {
+            self.decorations_changed();
+        } else {
+            self.dirty = true;
+        }
+    }
+    pub(crate) fn composite_clear_bounds(&self) -> Option<Rect> {
+        self.decoration_rect(DecorationAction::Clear)
+    }
     pub fn status(&self) -> TextInputStatus {
         self.status
     }
@@ -331,7 +357,10 @@ impl TextInput {
             }
     }
     fn clear_available(&self) -> bool {
-        self.allow_clear && self.enabled && !self.read_only && !self.text.is_empty()
+        self.allow_clear
+            && self.enabled
+            && (!self.read_only || self.clear_in_read_only)
+            && !self.text.is_empty()
     }
     fn reveal_available(&self) -> bool {
         self.password && self.password_reveal
@@ -503,12 +532,14 @@ impl TextInput {
         let icon = self.icon_width();
         let icon_y = self.field_bounds.min.y + (self.field_bounds.height() - icon) * 0.5;
         renderer.push_clip(self.field_bounds);
+        let icon_color = self.decoration_icon_color.unwrap_or(text_color);
+        let clear_color = self.decoration_clear_color.unwrap_or(placeholder_color);
         let mut x = self.field_bounds.min.x + self.style.padding.x;
         if let Some(reference) = &self.prefix_icon {
             renderer.draw_icon(
                 reference,
                 Rect::from_min_max(Vec2::new(x, icon_y), Vec2::new(x + icon, icon_y + icon)),
-                text_color,
+                icon_color,
             );
             x += icon + 4.0;
         }
@@ -524,7 +555,7 @@ impl TextInput {
             renderer.draw_icon(
                 reference,
                 Rect::from_min_max(Vec2::new(x, icon_y), Vec2::new(x + icon, icon_y + icon)),
-                text_color,
+                icon_color,
             );
             x += icon + 4.0;
         }
@@ -547,7 +578,7 @@ impl TextInput {
                     (rect.min.y + rect.max.y) * 0.5,
                 );
                 let radius = self.style.font_size * 0.4;
-                renderer.draw_circle(center, radius, Some(placeholder_color), None);
+                renderer.draw_circle(center, radius, Some(clear_color), None);
                 let d = radius * 0.42;
                 let ink = self.style.background;
                 renderer.draw_polyline(

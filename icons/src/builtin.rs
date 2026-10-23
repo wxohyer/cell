@@ -185,6 +185,7 @@ pub mod widgets {
     pub const BUTTON: IconRef = IconRef::from_static("cell/widgets/button");
     pub const CANVAS: IconRef = IconRef::from_static("cell/widgets/canvas");
     pub const CHECKBOX: IconRef = IconRef::from_static("cell/widgets/checkbox");
+    pub const CLOCK: IconRef = IconRef::from_static("cell/widgets/clock");
     pub const DOCK_PANEL: IconRef = IconRef::from_static("cell/widgets/dock-panel");
     pub const FRAME: IconRef = IconRef::from_static("cell/widgets/frame");
     pub const GRID_PANEL: IconRef = IconRef::from_static("cell/widgets/grid-panel");
@@ -1474,6 +1475,8 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/widgets/checkbox.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/checkbox.svg")
             }
+            // sha256: 45e531137365e977faa6be68bf84688ca15dde0ecfef623c9118231be45e5ac9
+            "assets/widgets/clock.svg" => include_bytes!("../packs/cell/assets/widgets/clock.svg"),
             // sha256: 63d203676335df796bc55f1b699ac81b2801072def3d0e4cf76169eed4981343
             "assets/widgets/dock-panel.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/dock-panel.svg")
@@ -1537,6 +1540,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 0aae5770cdf3130ea03f7bc8bb1b29aa15214f82ea1a73c0582b85e7e8461541
             "assets/widgets/variants/16/checkbox.svg" => {
                 include_bytes!("../packs/cell/assets/widgets/variants/16/checkbox.svg")
+            }
+            // sha256: 6ddd34546f34217b6dce4b300fa5a5efa6525884bc7277bff9e1d018dfa368c4
+            "assets/widgets/variants/16/clock.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/clock.svg")
             }
             // sha256: 0c4333f487465f9d472e2090c2432b949c4a5aa8b9d4e817ffae700b6d1e97c6
             "assets/widgets/variants/16/dock-panel.svg" => {

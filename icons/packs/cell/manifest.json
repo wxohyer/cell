@@ -3708,6 +3708,38 @@
       "license": "Cell-owned"
     },
     {
+      "name": "widgets/clock",
+      "category": "widgets",
+      "tags": [
+        "clock",
+        "time",
+        "time-picker"
+      ],
+      "description": "Time picker clock",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/clock.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/clock.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "widgets/switch",
       "category": "widgets",
       "tags": [

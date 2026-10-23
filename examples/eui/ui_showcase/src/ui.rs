@@ -67,6 +67,7 @@ struct ShowcaseIds {
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
     text_input_demo: crate::text_input_demo::TextInputDemo,
+    time_picker_demo: crate::time_picker_demo::TimePickerDemo,
     icon_clipboard: Option<String>,
     last_icon_dpr: f32,
     last_vector_gpu: [u64; 6],
@@ -192,6 +193,7 @@ impl UiShowcase {
         )
         .expect("failed to build Cell EUI Showcase");
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
+        crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
         let font_resolution = declarative
             .runtime()
             .font_atlas()
@@ -243,6 +245,7 @@ impl UiShowcase {
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
+            time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
             icon_clipboard: None,
             last_icon_dpr: 0.0,
             last_vector_gpu: [0; 6],
@@ -1251,11 +1254,15 @@ impl EuiApplication for UiShowcase {
         let text_input_changed = self
             .text_input_demo
             .sync(&mut self.declarative, &frame.actions);
+        let time_picker_changed = self
+            .time_picker_demo
+            .sync(&mut self.declarative, &frame.actions);
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
         let mut changed = bindings_changed
             || button_changed
             || checkbox_changed
             || text_input_changed
+            || time_picker_changed
             || self.pending_model_sync
             || icon_changed;
         self.pending_model_sync = false;
@@ -1592,6 +1599,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
     .chain(crate::text_input_demo::initial_model())
+    .chain(crate::time_picker_demo::initial_model())
     .collect()
 }
 
@@ -2637,3 +2645,7 @@ mod plot_tests;
 #[cfg(test)]
 #[path = "checkbox_demo_tests.rs"]
 mod checkbox_demo_tests;
+
+#[cfg(test)]
+#[path = "time_picker_demo_tests.rs"]
+mod time_picker_demo_tests;

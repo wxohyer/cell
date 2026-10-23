@@ -172,3 +172,6 @@ Label { font-family: system-ui, sans-serif; }
 .text-input-demo { width: 190; }
 .text-input-demo-wide { width: 360; }
 .text-input-demo-multiline { width: 740; height: 76; }
+
+.time-picker-demo { width: 228; }
+.time-picker-demo-compact { width: 170; }

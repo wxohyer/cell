@@ -87,6 +87,154 @@ pub(super) fn validate_text_input_properties(element: &UiElement) -> Result<(), 
     Ok(())
 }
 
+/// Shared runtime/author parsing. Disabled lists are bounded comma-separated integers.
+pub(super) fn time_picker_disabled_values(
+    element: &UiElement,
+    name: &str,
+    limit: u8,
+) -> Result<Vec<u8>, DeclarativeError> {
+    let Some(value) = element.attribute(name) else {
+        return Ok(Vec::new());
+    };
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    if value.len() > 256 {
+        return Err(build_error(element, format!("{name} exceeds 256 bytes")));
+    }
+    let values = value
+        .split(',')
+        .map(|part| {
+            let part = part.trim();
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be comma-separated unsigned integers"),
+                ));
+            }
+            part.parse::<u8>()
+                .map_err(|_| build_error(element, format!("invalid {name} entry")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    TimePicker::validate_disabled_values(&values, limit)
+        .map_err(|error| build_error(element, error))?;
+    Ok(values)
+}
+pub(super) fn time_picker_status(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<crate::TextInputStatus, DeclarativeError> {
+    match property(element, style, "status").unwrap_or("none") {
+        "none" => Ok(crate::TextInputStatus::None),
+        "error" => Ok(crate::TextInputStatus::Error),
+        "warning" => Ok(crate::TextInputStatus::Warning),
+        _ => Err(build_error(
+            element,
+            "TimePicker status must be none, error, or warning",
+        )),
+    }
+}
+pub(super) fn time_picker_placement(
+    element: &UiElement,
+) -> Result<crate::TimePickerPlacement, DeclarativeError> {
+    use crate::TimePickerPlacement::*;
+    match element.attribute("placement").unwrap_or("bottom-left") {
+        "bottom-left" => Ok(BottomLeft),
+        "bottom-right" => Ok(BottomRight),
+        "top-left" => Ok(TopLeft),
+        "top-right" => Ok(TopRight),
+        _ => Err(build_error(
+            element,
+            "TimePicker placement must be bottom-left, bottom-right, top-left, or top-right",
+        )),
+    }
+}
+pub(super) fn time_picker_step(
+    element: &UiElement,
+    name: &str,
+    max: u8,
+) -> Result<Option<u8>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(build_error(
+                    element,
+                    format!("{name} must be an unsigned integer"),
+                ));
+            }
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|v| (1..=max).contains(v))
+                .ok_or_else(|| build_error(element, format!("{name} must be between 1 and {max}")))
+        })
+        .transpose()
+}
+pub(super) fn time_picker_value(
+    element: &UiElement,
+) -> Result<Option<TimeValue>, DeclarativeError> {
+    let Some(value) = element.attribute("value") else {
+        return Ok(None);
+    };
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let default_format = if text_input_bool(element, "use-12-hours")?.unwrap_or(false) {
+        "h:mm:ss a"
+    } else {
+        "HH:mm:ss"
+    };
+    let format = element.attribute("format").unwrap_or(default_format);
+    TimePicker::parse_value_with_format(value, format, TimeValue::MIDNIGHT)
+        .map(Some)
+        .ok_or_else(|| build_error(element, format!("invalid TimePicker value '{value}'")))
+}
+pub(super) fn validate_time_picker_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    for name in ["min", "max"] {
+        if element.attribute(name).is_some() {
+            return Err(build_error(
+                element,
+                format!("TimePicker {name} was never enforced; use disabled-hours/minutes/seconds"),
+            ));
+        }
+    }
+    time_picker_value(element)?;
+    if let Some(format) = element.attribute("format") {
+        TimePicker::validate_format(format).map_err(|error| build_error(element, error))?;
+    }
+    for name in [
+        "use-12-hours",
+        "allow-clear",
+        "show-now",
+        "need-confirm",
+        "open",
+        "disabled",
+        "input-read-only",
+        "change-on-scroll",
+        "hide-disabled-options",
+    ] {
+        text_input_bool(element, name)?;
+    }
+    for (name, max) in [("hour-step", 24), ("minute-step", 60), ("second-step", 60)] {
+        time_picker_step(element, name, max)?;
+    }
+    for (name, limit) in [
+        ("disabled-hours", 24),
+        ("disabled-minutes", 60),
+        ("disabled-seconds", 60),
+    ] {
+        time_picker_disabled_values(element, name, limit)?;
+    }
+    for name in ["prefix-icon", "suffix-icon"] {
+        if let Some(value) = element.attribute(name) {
+            parse_icon_reference(value, element, name)?;
+        }
+    }
+    time_picker_placement(element)?;
+    Ok(())
+}
+
 /// Grouped preset schema is deliberately data-only; it never embeds executable UI.
 fn color_picker_preset_color(
     element: &UiElement,
@@ -1939,75 +2087,68 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<TimePicker, DeclarativeError> {
+        validate_time_picker_properties(element)?;
+        styles::validate_time_picker_style(element, style)?;
         let mut picker = TimePicker::new();
-        if let Some(value) = element.attribute("value") {
-            picker.set_value(Some(TimeValue::parse(value).ok_or_else(|| {
-                build_error(element, format!("invalid TimePicker value '{value}'"))
-            })?));
+        if element.attribute("value").is_some() {
+            picker.set_value(time_picker_value(element)?);
         }
-        let explicit_format = property(element, style, "format");
-        if let Some(value) = explicit_format {
-            picker.set_format(value);
+        picker.set_use12_hours(text_input_bool(element, "use-12-hours")?.unwrap_or(false));
+        if let Some(value) = element.attribute("format") {
+            picker
+                .try_set_format(value)
+                .map_err(|error| build_error(element, error))?;
         }
-        if let Some(value) = property(element, style, "placeholder") {
+        if let Some(value) = element.attribute("placeholder") {
             picker.set_placeholder(value);
         }
-        if let Some(value) = u64_property(element, style, "hour-step")? {
-            if !(1..=24).contains(&value) {
-                return Err(build_error(element, "hour-step must be between 1 and 24"));
-            }
-            picker.set_hour_step(value as u8);
+        if let Some(value) = time_picker_step(element, "hour-step", 24)? {
+            picker.set_hour_step(value);
         }
-        if let Some(value) = u64_property(element, style, "minute-step")? {
-            if !(1..=60).contains(&value) {
-                return Err(build_error(element, "minute-step must be between 1 and 60"));
-            }
-            picker.set_minute_step(value as u8);
+        if let Some(value) = time_picker_step(element, "minute-step", 60)? {
+            picker.set_minute_step(value);
         }
-        if let Some(value) = u64_property(element, style, "second-step")? {
-            if !(1..=60).contains(&value) {
-                return Err(build_error(element, "second-step must be between 1 and 60"));
-            }
-            picker.set_second_step(value as u8);
+        if let Some(value) = time_picker_step(element, "second-step", 60)? {
+            picker.set_second_step(value);
         }
-        let use12_hours = bool_property(element, style, "use-12-hours")?.unwrap_or(false);
-        if use12_hours && explicit_format.is_none() {
-            picker.set_format("h:mm:ss a");
+        picker.set_allow_clear(text_input_bool(element, "allow-clear")?.unwrap_or(true));
+        picker.set_show_now(text_input_bool(element, "show-now")?.unwrap_or(true));
+        picker.set_need_confirm(text_input_bool(element, "need-confirm")?.unwrap_or(true));
+        picker.set_input_read_only(text_input_bool(element, "input-read-only")?.unwrap_or(false));
+        picker.set_change_on_scroll(text_input_bool(element, "change-on-scroll")?.unwrap_or(false));
+        picker.set_hide_disabled_options(
+            text_input_bool(element, "hide-disabled-options")?.unwrap_or(false),
+        );
+        picker.set_placement(time_picker_placement(element)?);
+        picker
+            .set_disabled_hours(time_picker_disabled_values(element, "disabled-hours", 24)?)
+            .map_err(|error| build_error(element, error))?;
+        picker
+            .set_disabled_minutes(time_picker_disabled_values(
+                element,
+                "disabled-minutes",
+                60,
+            )?)
+            .map_err(|error| build_error(element, error))?;
+        picker
+            .set_disabled_seconds(time_picker_disabled_values(
+                element,
+                "disabled-seconds",
+                60,
+            )?)
+            .map_err(|error| build_error(element, error))?;
+        if let Some(value) = element.attribute("prefix") {
+            picker.set_prefix(value);
         }
-        picker.set_use12_hours(use12_hours);
-        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
-        picker.set_show_now(bool_property(element, style, "show-now")?.unwrap_or(false));
-        picker.set_need_confirm(bool_property(element, style, "need-confirm")?.unwrap_or(false));
-        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
-        if bool_attribute(element, "disabled")?.unwrap_or(false) {
-            picker.set_enabled(false);
+        if let Some(value) = element.attribute("prefix-icon") {
+            picker.set_prefix_icon(parse_icon_reference(value, element, "prefix-icon")?);
         }
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "background",
-                "disabled-background",
-                "color",
-                "placeholder-color",
-                "border-color",
-                "focus-border-color",
-                "font-size",
-                "padding",
-                "corner-radius",
-                "popup-background",
-                "popup-border-color",
-                "selected-background",
-                "hover-background",
-                "column-width",
-                "row-height",
-                "visible-rows",
-            ],
-        ) {
-            styles::apply_time_picker_style(element, style, picker.style_mut())?;
+        if let Some(value) = element.attribute("suffix-icon") {
+            picker.set_suffix_icon(parse_icon_reference(value, element, "suffix-icon")?);
         }
+        picker.set_enabled(!text_input_bool(element, "disabled")?.unwrap_or(false));
+        picker.set_open(text_input_bool(element, "open")?.unwrap_or(false));
+        // Final style metadata is installed once by the registered adapter.
         Ok(picker)
     }
 

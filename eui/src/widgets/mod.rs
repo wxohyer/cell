@@ -146,7 +146,10 @@ pub use text_input::{
     TextInput, TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
     TextInputVariant,
 };
-pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
+pub use time_picker::{
+    TimePicker, TimePickerDisabledRules, TimePickerEvent, TimePickerPlacement, TimePickerSize,
+    TimePickerStatus, TimePickerStyle, TimePickerVariant, TimeValue,
+};
 pub use tree::{
     TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle,
 };

@@ -7,11 +7,18 @@ use serde_json::{Value, json};
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
-        "size" if tag == "TextInput" => Some(vec!["small", "medium", "middle", "large"]),
-        "variant" if tag == "TextInput" => {
+        "size" if matches!(tag, "TextInput" | "TimePicker") => {
+            Some(vec!["small", "medium", "middle", "large"])
+        }
+        "variant" if matches!(tag, "TextInput" | "TimePicker") => {
             Some(vec!["outlined", "filled", "borderless", "underlined"])
         }
-        "status" if tag == "TextInput" => Some(vec!["none", "error", "warning"]),
+        "status" if matches!(tag, "TextInput" | "TimePicker") => {
+            Some(vec!["none", "error", "warning"])
+        }
+        "placement" if tag == "TimePicker" => {
+            Some(vec!["bottom-left", "bottom-right", "top-left", "top-right"])
+        }
         "count-mode" if tag == "TextInput" => Some(vec!["utf16", "graphemes"]),
         "font-weight" => Some(vec!["regular", "semibold"]),
         "text-align" => Some(vec!["left", "center", "right"]),
@@ -41,9 +48,34 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             | "checked"
             | "autoplay"
             | "loop"
+            | "use-12-hours"
+            | "show-now"
+            | "need-confirm"
+            | "open"
+            | "input-read-only"
+            | "change-on-scroll"
+            | "hide-disabled-options"
     ) {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
+    } else if tag == "TimePicker" && matches!(key, "hour-step" | "minute-step" | "second-step") {
+        v["literal_type"] = json!("Integer");
+        v["minimum"] = json!(1);
+        v["maximum"] = json!(if key == "hour-step" { 24 } else { 60 });
+    } else if tag == "TimePicker"
+        && matches!(
+            key,
+            "disabled-hours" | "disabled-minutes" | "disabled-seconds"
+        )
+    {
+        v["literal_type"] = json!("IntegerList");
+        v["syntax"] = json!(
+            "comma-separated bounded unsigned integers; empty clears; hours 0..23, minutes/seconds 0..59"
+        );
+    } else if tag == "TimePicker" && key == "format" {
+        v["syntax"] = json!(
+            "bounded core TimePicker format: H/HH/h/hh, m/mm, s/ss and a/A with literal separators"
+        );
     } else if tag == "TextInput" && matches!(key, "max-length" | "count-max") {
         v["literal_type"] = json!("NonnegativeInteger");
         v["minimum"] = json!(0);
@@ -54,7 +86,9 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             "count-mode units"
         });
         v["syntax"] = json!("digits only; no sign, fraction, exponent, whitespace, or px suffix");
-    } else if tag == "TextInput" && matches!(key, "prefix-icon" | "suffix-icon") {
+    } else if matches!(tag, "TextInput" | "TimePicker")
+        && matches!(key, "prefix-icon" | "suffix-icon")
+    {
         v["literal_type"] = json!("IconRef");
         v["syntax"] = json!("registered pack/path key; empty clears the icon");
     } else if tag == "Plot" && matches!(key, "x-min" | "x-max" | "y-min" | "y-max") {
@@ -161,6 +195,39 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn time_picker_catalog_matches_runtime_and_has_no_fictitious_bounds() {
+        let registry = WidgetFactoryRegistry::new();
+        let properties = allowed_properties(&registry, "TimePicker");
+        let fields = properties["attributes"].as_array().unwrap();
+        for (key, kind) in [
+            ("size", "Enum"),
+            ("variant", "Enum"),
+            ("status", "Enum"),
+            ("placement", "Enum"),
+            ("need-confirm", "Boolean"),
+            ("input-read-only", "Boolean"),
+            ("change-on-scroll", "Boolean"),
+            ("hour-step", "Integer"),
+            ("disabled-hours", "IntegerList"),
+            ("prefix-icon", "IconRef"),
+        ] {
+            let field = fields
+                .iter()
+                .find(|field| field["field"] == format!("attribute.{key}"))
+                .unwrap();
+            assert_eq!(field["literal_type"], kind);
+        }
+        for key in ["min", "max", "width", "height", "bind"] {
+            assert!(
+                !fields
+                    .iter()
+                    .any(|field| field["field"] == format!("attribute.{key}")),
+                "{key}"
+            );
+        }
+    }
+
     #[test]
     fn text_input_catalog_matches_the_registered_author_contract() {
         let registry = WidgetFactoryRegistry::new();

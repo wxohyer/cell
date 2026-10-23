@@ -154,6 +154,12 @@ pub trait Widget: Any {
     fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
         self.descendant_clipboard_edited(source)
     }
+    /// Synchronizes a composite after an explicit semantic clear of a child.
+    /// An empty SetValue remains an ordinary edit. Existing composites retain
+    /// their previous semantic-edit notification through this default.
+    fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
+        self.descendant_semantics_edited(source)
+    }
     /// Called only after the host confirms copying this captured text.
     fn clipboard_copy_completed(&mut self, _text: &str) -> WidgetUpdate {
         WidgetUpdate::default()
@@ -208,6 +214,14 @@ pub trait Widget: Any {
     fn render(&self, renderer: &mut Renderer);
     /// Describes a visible portal/overlay owned by this widget, if any.
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        None
+    }
+    /// Visible inline trigger for this overlay, in the owner's retained coordinates.
+    ///
+    /// Scene translates and clips this rectangle against ancestor hit boundaries.
+    /// Pointer presses here keep the popup open and route through the real child
+    /// path. This does not enlarge popup bounds or change pointer blocking.
+    fn overlay_trigger_bounds(&self) -> Option<Rect> {
         None
     }
     /// Additional retained roots allowed by this overlay's modal focus scope.

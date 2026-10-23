@@ -1,37 +1,43 @@
-//! 时间选择框：输入框与时分秒浮层面板。
-
-use math::{Color32, CornerRadii, Rect, Vec2};
-use uuid::Uuid;
-use web_time::{SystemTime, UNIX_EPOCH};
-
+//! Single time field. TextInput owns editing/IME/clipboard; this composite owns
+//! only committed time, a cancellable draft, and the existing Scene popup.
+mod format;
+mod rules;
+pub use super::text_input::{
+    TextInputSize as TimePickerSize, TextInputStatus as TimePickerStatus,
+    TextInputVariant as TimePickerVariant,
+};
 use super::{
-    UiAction, UiActionKind, UiActionValue,
+    TextInput, TextInputStyle, UiAction, UiActionKind, UiActionValue,
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
-        estimate_text_size,
+        EventContext, EventState, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
+        UiEventPhase, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
+    frame::Shadow,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
+use chrono::Timelike;
+use format::TimeFormat;
+use math::{Color32, CornerRadii, Rect, Vec2};
+pub use rules::TimePickerDisabledRules;
+use uuid::Uuid;
 
-/// 无日期的时分秒值。
+/// A date-free local wall-clock value, independent of display format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TimeValue {
     hour: u8,
     minute: u8,
     second: u8,
 }
-
 impl TimeValue {
     pub const MIDNIGHT: Self = Self {
         hour: 0,
         minute: 0,
         second: 0,
     };
-
     pub fn from_hms(hour: u8, minute: u8, second: u8) -> Option<Self> {
         (hour < 24 && minute < 60 && second < 60).then_some(Self {
             hour,
@@ -39,77 +45,73 @@ impl TimeValue {
             second,
         })
     }
-
     pub const fn hour(self) -> u8 {
         self.hour
     }
-
     pub const fn minute(self) -> u8 {
         self.minute
     }
-
     pub const fn second(self) -> u8 {
         self.second
     }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        let value = value.trim();
-        if value.is_empty() {
+    /// Strict H:mm[:ss] / h:mm[:ss] am|pm. Components contain one or two ASCII
+    /// digits. Bare hours, signs, extra segments and trailing text are rejected.
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.len() > 64 {
             return None;
         }
-        let mut suffix = None;
-        let mut numbers = Vec::new();
-        let mut current = String::new();
-        for character in value.chars() {
-            if character.is_ascii_digit() {
-                current.push(character);
-            } else if !current.is_empty() {
-                numbers.push(current.parse::<u8>().ok()?);
-                current.clear();
-            }
-            if character.is_ascii_alphabetic() {
-                suffix.get_or_insert(String::new()).push(character);
-            }
-        }
-        if !current.is_empty() {
-            numbers.push(current.parse::<u8>().ok()?);
-        }
-        let mut hour = *numbers.first()?;
-        let minute = *numbers.get(1).unwrap_or(&0);
-        let second = *numbers.get(2).unwrap_or(&0);
-        if let Some(suffix) = suffix {
-            let suffix = suffix.to_ascii_lowercase();
-            if suffix == "pm" {
-                if hour < 12 {
-                    hour = hour.saturating_add(12);
-                }
-            } else if suffix == "am" {
-                if hour == 12 {
-                    hour = 0;
-                }
+        let text = text.trim();
+        let (body, period) = if text.len() >= 2 {
+            let tail = text.get(text.len() - 2..)?;
+            if tail.eq_ignore_ascii_case("am") || tail.eq_ignore_ascii_case("pm") {
+                (
+                    text.get(..text.len() - 2)?.trim_end(),
+                    Some(tail.eq_ignore_ascii_case("pm")),
+                )
             } else {
+                (text, None)
+            }
+        } else {
+            (text, None)
+        };
+        let mut nums = body.split(':');
+        fn number(s: &str) -> Option<u8> {
+            if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
+                None
+            } else {
+                s.parse().ok()
+            }
+        }
+        let mut h = number(nums.next()?)?;
+        let m = number(nums.next()?)?;
+        let s = match nums.next() {
+            Some(s) => number(s)?,
+            None => 0,
+        };
+        if nums.next().is_some() {
+            return None;
+        }
+        if let Some(pm) = period {
+            if !(1..=12).contains(&h) {
                 return None;
             }
+            h = h % 12 + if pm { 12 } else { 0 };
         }
-        Self::from_hms(hour, minute, second)
+        Self::from_hms(h, m, s)
     }
-
-    fn now_utc() -> Self {
-        let seconds = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            % 86_400;
-        Self::from_hms(
-            (seconds / 3_600) as u8,
-            ((seconds % 3_600) / 60) as u8,
-            (seconds % 60) as u8,
-        )
-        .unwrap_or(Self::MIDNIGHT)
+    pub fn canonical_string(self) -> String {
+        format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
+    }
+    pub fn now_local() -> Self {
+        let now = chrono::Local::now();
+        Self {
+            hour: now.hour() as u8,
+            minute: now.minute() as u8,
+            second: now.second() as u8,
+        }
     }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimePickerEvent {
     #[default]
     None,
@@ -118,7 +120,14 @@ pub enum TimePickerEvent {
     Changed(TimeValue),
     Cleared,
 }
-
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimePickerPlacement {
+    #[default]
+    BottomLeft,
+    BottomRight,
+    TopLeft,
+    TopRight,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimeColumn {
     Hour,
@@ -126,26 +135,39 @@ enum TimeColumn {
     Second,
     Meridiem,
 }
-
+impl TimeColumn {
+    fn slot(self) -> usize {
+        match self {
+            Self::Hour => 0,
+            Self::Minute => 1,
+            Self::Second => 2,
+            Self::Meridiem => 3,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TimeItem {
     column: TimeColumn,
     value: u8,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressTarget {
+    Item(TimeItem),
+    Now,
+    Confirm,
+}
 
 #[derive(Clone, Debug)]
 pub struct TimePicker {
     id: WidgetId,
-    bounds: Rect,
-    popup_bounds: Rect,
-    available_bounds: Option<Rect>,
-    field_bounds: Rect,
-    clear_bounds: Rect,
-    confirm_bounds: Rect,
+    input: TextInput,
     style: TimePickerStyle,
+    theme: Theme,
     value: Option<TimeValue>,
     draft: TimeValue,
     format: String,
+    parsed_format: TimeFormat,
+    explicit_format: bool,
     placeholder: String,
     hour_step: u8,
     minute_step: u8,
@@ -154,159 +176,231 @@ pub struct TimePicker {
     allow_clear: bool,
     show_now: bool,
     need_confirm: bool,
-    enabled: bool,
+    change_on_scroll: bool,
+    hide_disabled_options: bool,
+    rules: TimePickerDisabledRules,
+    placement: TimePickerPlacement,
+    size: TimePickerSize,
+    variant: TimePickerVariant,
+    status: TimePickerStatus,
     open: bool,
+    popup_bounds: Rect,
+    available_bounds: Option<Rect>,
     hovered: Option<TimeItem>,
+    pressed: Option<PressTarget>,
+    scroll: [f32; 4],
+    active_column: usize,
+    panel_navigation: bool,
+    text_dirty: bool,
+    text_error: bool,
+    child_clear_down: bool,
+    blur_had_composition: bool,
+    enter_pressed: bool,
     pointer_down: bool,
+    legacy_input_pointer: bool,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
-
 impl Default for TimePicker {
     fn default() -> Self {
         Self::new()
     }
 }
-
 impl TimePicker {
     pub fn new() -> Self {
-        Self::themed(TimePickerStyle::from_theme(&Theme::default()), true)
+        Self::themed(TimePickerStyle::default(), true)
     }
-
     pub fn with_style(style: TimePickerStyle) -> Self {
         Self::themed(style, false)
     }
-
     fn themed(style: TimePickerStyle, theme_managed: bool) -> Self {
-        Self {
+        let mut input = TextInput::with_style(style.input);
+        input.set_submit_on_blur(false);
+        input.set_max_length(Some(256));
+        input.set_allow_clear(true);
+        input.set_placeholder("请选择时间");
+        input.set_suffix_icon(Some(crate::IconRef::from_static("cell/widgets/clock")));
+        let mut result = Self {
             id: Uuid::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            popup_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            available_bounds: None,
-            field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            clear_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            confirm_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            input,
             style,
+            theme: Theme::default(),
             value: None,
             draft: TimeValue::MIDNIGHT,
-            format: "HH:mm:ss".to_string(),
-            placeholder: "请选择时间".to_string(),
+            format: "HH:mm:ss".into(),
+            parsed_format: TimeFormat::parse("HH:mm:ss").expect("default format"),
+            explicit_format: false,
+            placeholder: "请选择时间".into(),
             hour_step: 1,
             minute_step: 1,
             second_step: 1,
             use12_hours: false,
             allow_clear: true,
-            show_now: false,
-            need_confirm: false,
-            enabled: true,
+            show_now: true,
+            need_confirm: true,
+            change_on_scroll: false,
+            hide_disabled_options: false,
+            rules: TimePickerDisabledRules::default(),
+            placement: TimePickerPlacement::default(),
+            size: TimePickerSize::default(),
+            variant: TimePickerVariant::default(),
+            status: TimePickerStatus::default(),
             open: false,
+            popup_bounds: zero_rect(),
+            available_bounds: None,
             hovered: None,
+            pressed: None,
+            scroll: [0.; 4],
+            active_column: 0,
+            panel_navigation: false,
+            text_dirty: false,
+            text_error: false,
+            child_clear_down: false,
+            blur_had_composition: false,
+            enter_pressed: false,
             pointer_down: false,
+            legacy_input_pointer: false,
             theme_managed,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
-        }
+        };
+        result.sync_input_style();
+        result
     }
-
+    pub fn input_id(&self) -> WidgetId {
+        self.input.id()
+    }
+    pub fn text(&self) -> &str {
+        self.input.text()
+    }
     pub fn value(&self) -> Option<TimeValue> {
         self.value
     }
-
+    pub fn draft_value(&self) -> TimeValue {
+        self.draft
+    }
+    pub fn has_text_error(&self) -> bool {
+        self.text_error
+    }
+    pub fn formatted_value(&self) -> String {
+        self.value.map(|v| self.format_value(v)).unwrap_or_default()
+    }
+    pub fn canonical_value(&self) -> String {
+        self.value
+            .map(TimeValue::canonical_string)
+            .unwrap_or_default()
+    }
+    /// Canonical text wins; legacy display strings use the same bounded format
+    /// parser as editing. Host projection intentionally ignores disabled rules.
+    pub fn parse_value_with_format(text: &str, format: &str, base: TimeValue) -> Option<TimeValue> {
+        TimeValue::parse(text).or_else(|| TimeFormat::parse(format).ok()?.parse_value(text, base))
+    }
+    pub fn parse_value_for_binding(&self, text: &str) -> Option<TimeValue> {
+        TimeValue::parse(text).or_else(|| {
+            self.parsed_format
+                .parse_value(text, self.value.unwrap_or(TimeValue::MIDNIGHT))
+        })
+    }
+    pub(crate) fn format_value_for_binding(&self, value: TimeValue) -> String {
+        value.canonical_string()
+    }
     pub fn set_value(&mut self, value: Option<TimeValue>) {
-        if self.value != value {
-            self.value = value;
-            self.draft = value.unwrap_or(TimeValue::MIDNIGHT);
-            self.dirty = true;
+        if self.value == value {
+            return;
         }
+        self.value = value;
+        self.draft = value.unwrap_or(TimeValue::MIDNIGHT);
+        self.retire_draft();
+        self.restore_text();
+        self.align_scroll();
+        self.dirty = true;
     }
-
-    pub fn set_format(&mut self, format: impl Into<String>) {
+    pub fn validate_format(value: &str) -> Result<(), String> {
+        TimeFormat::parse(value).map(|_| ())
+    }
+    pub fn try_set_format(&mut self, format: impl Into<String>) -> Result<(), String> {
         let format = format.into();
-        if !format.trim().is_empty() && self.format != format {
+        let parsed = TimeFormat::parse(&format)?;
+        self.explicit_format = true;
+        if self.format != format {
             self.format = format;
-            self.dirty = true;
+            self.parsed_format = parsed;
+            self.retire_draft();
+            self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
+            self.restore_text();
+            self.align_scroll();
             self.update_popup_bounds();
+            self.dirty = true;
         }
+        Ok(())
     }
-
+    pub fn set_format(&mut self, value: impl Into<String>) {
+        let _ = self.try_set_format(value);
+    }
     pub fn format(&self) -> &str {
         &self.format
     }
-
-    pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
-        let placeholder = placeholder.into();
-        if self.placeholder != placeholder {
-            self.placeholder = placeholder;
-            self.dirty = true;
-        }
+    pub fn set_placeholder(&mut self, value: impl Into<String>) {
+        self.placeholder = value.into();
+        self.input.set_placeholder(self.placeholder.clone());
     }
-
     pub fn placeholder(&self) -> &str {
         &self.placeholder
     }
-
     pub fn set_hour_step(&mut self, step: u8) {
-        if (1..=24).contains(&step) && self.hour_step != step {
+        if (1..=24).contains(&step) && step != self.hour_step {
             self.hour_step = step;
-            self.update_popup_bounds();
-            self.dirty = true;
+            self.options_changed();
         }
     }
-
     pub fn set_minute_step(&mut self, step: u8) {
-        if (1..=60).contains(&step) && self.minute_step != step {
+        if (1..=60).contains(&step) && step != self.minute_step {
             self.minute_step = step;
-            self.update_popup_bounds();
-            self.dirty = true;
+            self.options_changed();
         }
     }
-
     pub fn set_second_step(&mut self, step: u8) {
-        if (1..=60).contains(&step) && self.second_step != step {
+        if (1..=60).contains(&step) && step != self.second_step {
             self.second_step = step;
-            self.update_popup_bounds();
-            self.dirty = true;
+            self.options_changed();
         }
     }
-
     pub fn hour_step(&self) -> u8 {
         self.hour_step
     }
-
     pub fn minute_step(&self) -> u8 {
         self.minute_step
     }
-
     pub fn second_step(&self) -> u8 {
         self.second_step
     }
-
     pub fn set_use12_hours(&mut self, value: bool) {
-        if self.use12_hours != value {
-            self.use12_hours = value;
-            self.update_popup_bounds();
-            self.dirty = true;
+        if self.use12_hours == value {
+            return;
         }
+        self.use12_hours = value;
+        if !self.explicit_format {
+            self.format = if value { "h:mm:ss a" } else { "HH:mm:ss" }.into();
+            self.parsed_format = TimeFormat::parse(&self.format).expect("default format");
+            self.retire_draft();
+            self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
+            self.restore_text();
+        }
+        self.options_changed();
     }
-
     pub fn use12_hours(&self) -> bool {
         self.use12_hours
     }
-
     pub fn set_allow_clear(&mut self, value: bool) {
-        if self.allow_clear != value {
-            self.allow_clear = value;
-            self.dirty = true;
-        }
+        self.allow_clear = value;
+        self.input.set_allow_clear(value);
     }
-
     pub fn allow_clear(&self) -> bool {
         self.allow_clear
     }
-
     pub fn set_show_now(&mut self, value: bool) {
         if self.show_now != value {
             self.show_now = value;
@@ -314,121 +408,306 @@ impl TimePicker {
             self.dirty = true;
         }
     }
-
     pub fn show_now(&self) -> bool {
         self.show_now
     }
-
     pub fn set_need_confirm(&mut self, value: bool) {
         if self.need_confirm != value {
             self.need_confirm = value;
+            self.cancel_session();
             self.update_popup_bounds();
             self.dirty = true;
         }
     }
-
     pub fn need_confirm(&self) -> bool {
         self.need_confirm
     }
-
-    pub fn set_enabled(&mut self, value: bool) {
-        if self.enabled != value {
-            self.enabled = value;
-            if !value {
-                self.open = false;
-                self.hovered = None;
-            }
-            self.dirty = true;
+    pub fn set_change_on_scroll(&mut self, value: bool) {
+        self.change_on_scroll = value;
+    }
+    pub fn change_on_scroll(&self) -> bool {
+        self.change_on_scroll
+    }
+    pub fn set_hide_disabled_options(&mut self, value: bool) {
+        if self.hide_disabled_options != value {
+            self.hide_disabled_options = value;
+            self.options_changed();
         }
     }
-
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
+    pub fn hide_disabled_options(&self) -> bool {
+        self.hide_disabled_options
     }
-
-    pub fn is_open(&self) -> bool {
-        self.open
+    pub fn disabled_rules(&self) -> &TimePickerDisabledRules {
+        &self.rules
     }
-
-    pub fn set_open(&mut self, open: bool) {
-        if self.open != open {
-            self.open = open;
-            if open {
-                self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
-            }
+    pub fn validate_disabled_values(values: &[u8], limit: u8) -> Result<(), String> {
+        TimePickerDisabledRules::validate_values(values, limit)
+    }
+    pub fn try_set_disabled_rules(&mut self, rules: TimePickerDisabledRules) -> Result<(), String> {
+        rules.validate()?;
+        if rules != self.rules {
+            self.rules = rules;
+            self.options_changed();
+        }
+        Ok(())
+    }
+    pub fn set_disabled_hours(&mut self, values: Vec<u8>) -> Result<(), String> {
+        let mut rules = self.rules.clone();
+        rules.hours = values;
+        self.try_set_disabled_rules(rules)
+    }
+    pub fn set_disabled_minutes(&mut self, values: Vec<u8>) -> Result<(), String> {
+        let mut rules = self.rules.clone();
+        rules.minutes = values;
+        self.try_set_disabled_rules(rules)
+    }
+    pub fn set_disabled_seconds(&mut self, values: Vec<u8>) -> Result<(), String> {
+        let mut rules = self.rules.clone();
+        rules.seconds = values;
+        self.try_set_disabled_rules(rules)
+    }
+    pub fn set_placement(&mut self, value: TimePickerPlacement) {
+        if self.placement != value {
+            self.placement = value;
             self.update_popup_bounds();
             self.dirty = true;
         }
     }
-
+    pub fn placement(&self) -> TimePickerPlacement {
+        self.placement
+    }
+    pub fn set_input_read_only(&mut self, value: bool) {
+        self.input.set_read_only(value);
+    }
+    pub fn input_read_only(&self) -> bool {
+        self.input.is_read_only()
+    }
+    pub fn set_prefix(&mut self, value: impl Into<String>) {
+        self.input.set_prefix(value);
+    }
+    pub fn prefix(&self) -> Option<&str> {
+        self.input.prefix()
+    }
+    pub fn set_prefix_icon(&mut self, value: Option<crate::IconRef>) {
+        self.input.set_prefix_icon(value);
+    }
+    pub fn prefix_icon(&self) -> Option<&crate::IconRef> {
+        self.input.prefix_icon()
+    }
+    pub fn set_suffix_icon(&mut self, value: Option<crate::IconRef>) {
+        self.input.set_suffix_icon(value);
+    }
+    pub fn suffix_icon(&self) -> Option<&crate::IconRef> {
+        self.input.suffix_icon()
+    }
+    pub fn size(&self) -> TimePickerSize {
+        self.size
+    }
+    pub fn variant(&self) -> TimePickerVariant {
+        self.variant
+    }
+    pub fn status(&self) -> TimePickerStatus {
+        self.status
+    }
+    pub fn set_size(&mut self, value: TimePickerSize) {
+        if self.size != value {
+            self.size = value;
+            let preset = TimePickerStyle::from_theme_with(&self.theme, self.size, self.variant);
+            self.style.size.y = preset.size.y;
+            self.style.font_size = preset.font_size;
+            self.style.padding = preset.padding;
+            self.style.corner_radii = preset.corner_radii;
+            self.sync_input_style();
+            self.layout_dirty = true;
+        }
+    }
+    pub fn set_variant(&mut self, value: TimePickerVariant) {
+        if self.variant != value {
+            self.variant = value;
+            self.sync_input_style();
+            self.dirty = true;
+        }
+    }
+    pub fn set_status(&mut self, value: TimePickerStatus) {
+        self.status = value;
+        self.sync_status();
+    }
+    pub fn set_enabled(&mut self, value: bool) {
+        if self.input.is_enabled() != value {
+            if !value {
+                self.cancel_session();
+                self.open = false;
+            }
+            self.input.set_enabled(value);
+            self.dirty = true;
+        }
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.input.is_enabled()
+    }
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn set_open(&mut self, open: bool) {
+        let open = open && self.is_enabled();
+        if self.open == open {
+            if !open {
+                self.cancel_session();
+                self.dirty = true;
+            }
+            return;
+        }
+        if open {
+            if !self.text_dirty && !self.input.has_pending_composition() {
+                self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
+                self.retire_draft();
+                self.restore_text();
+            }
+            self.pressed = None;
+            self.hovered = None;
+            self.panel_navigation = false;
+            self.align_scroll();
+            self.open = true;
+        } else {
+            self.open = false;
+            self.cancel_session();
+        }
+        self.update_popup_bounds();
+        self.dirty = true;
+    }
     pub fn style(&self) -> &TimePickerStyle {
         &self.style
     }
-
     pub fn style_mut(&mut self) -> &mut TimePickerStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
-        self.dirty = true;
         self.layout_dirty = true;
+        self.dirty = true;
         &mut self.style
     }
-
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
     }
-
     pub fn set_available_bounds(&mut self, bounds: Rect) {
         if self.available_bounds != Some(bounds) {
             self.available_bounds = Some(bounds);
             self.update_popup_bounds();
+            self.dirty = true;
         }
     }
-
+    pub fn is_user_value_allowed(&self, value: TimeValue) -> bool {
+        self.rules.allows(value)
+    }
+    /// Testable admission for the sampled local "Now" value. Confirmation keeps
+    /// this exact sample instead of sampling the clock again on OK.
+    pub fn select_now_value(&mut self, value: TimeValue) -> bool {
+        if !self.is_enabled() || !self.is_user_value_allowed(value) {
+            return false;
+        }
+        self.draft = value;
+        self.text_dirty = false;
+        self.text_error = false;
+        self.input.set_text(self.format_value(value));
+        self.sync_status();
+        self.align_scroll();
+        self.dirty = true;
+        true
+    }
+    fn format_value(&self, value: TimeValue) -> String {
+        self.parsed_format.format(value)
+    }
+    fn retire_draft(&mut self) {
+        self.pressed = None;
+        self.hovered = None;
+        self.pointer_down = false;
+        self.legacy_input_pointer = false;
+        self.child_clear_down = false;
+        self.panel_navigation = false;
+        self.text_dirty = false;
+        self.text_error = false;
+        self.input.retire_edit_session(true);
+        self.sync_status();
+    }
+    fn restore_text(&mut self) {
+        let text = self.formatted_value();
+        self.input.set_text_silent(text);
+        self.text_dirty = false;
+        self.text_error = false;
+        self.sync_status();
+    }
+    fn cancel_session(&mut self) {
+        self.retire_draft();
+        self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
+        self.restore_text();
+    }
+    fn options_changed(&mut self) {
+        if self.text_dirty && !self.input.has_pending_composition() {
+            self.text_error = !self.input.text().trim().is_empty()
+                && self
+                    .parse_input()
+                    .is_none_or(|v| !self.is_user_value_allowed(v));
+            self.sync_status();
+        }
+        self.pressed = None;
+        self.hovered = None;
+        self.align_scroll();
+        self.update_popup_bounds();
+        self.dirty = true;
+    }
+    fn sync_status(&mut self) {
+        self.input.set_status(if self.text_error {
+            TimePickerStatus::Error
+        } else {
+            self.status
+        });
+    }
+    fn sync_input_style(&mut self) {
+        let mut style = self.style.input;
+        style.min_size = self.style.size;
+        style.padding = self.style.padding;
+        style.font_size = self.style.font_size;
+        style.text_color = self.style.text_color;
+        style.placeholder_color = self.style.placeholder_color;
+        style.background = self.style.background;
+        style.background_disabled = self.style.disabled_background;
+        style.border_color = self.style.border_color;
+        style.border_focus = self.style.focus_border_color;
+        style.border_width = self.style.border_width;
+        style.corner_radii = self.style.corner_radii;
+        self.input
+            .set_declarative_style_with(style, self.size, self.variant);
+        self.input.set_composite_decorations(
+            Some(self.style.icon_color),
+            Some(self.style.clear_color),
+            true,
+        );
+        self.sync_status();
+    }
     fn visible_columns(&self) -> Vec<TimeColumn> {
-        let mut columns = vec![TimeColumn::Hour, TimeColumn::Minute];
-        if self.format.contains('s') {
-            columns.push(TimeColumn::Second);
+        let f = &self.parsed_format;
+        let mut c = Vec::with_capacity(4);
+        if f.has('H') || f.has('h') {
+            c.push(TimeColumn::Hour);
         }
-        if self.is_12_hour_format() {
-            columns.push(TimeColumn::Meridiem);
+        if f.has('m') {
+            c.push(TimeColumn::Minute);
         }
-        columns
+        if f.has('s') {
+            c.push(TimeColumn::Second);
+        }
+        if f.twelve() {
+            c.push(TimeColumn::Meridiem);
+        }
+        c
     }
-
-    fn is_12_hour_format(&self) -> bool {
-        self.use12_hours
-            || self.format.contains('h')
-            || self.format.contains('A')
-            || self.format.contains('a')
-    }
-
-    fn values_for(&self, column: TimeColumn) -> Vec<u8> {
+    fn item_value(&self, column: TimeColumn) -> u8 {
         match column {
-            TimeColumn::Hour if self.is_12_hour_format() => (1..=12)
-                .step_by(self.hour_step as usize)
-                .map(|value| value as u8)
-                .collect(),
-            TimeColumn::Hour => (0..24)
-                .step_by(self.hour_step as usize)
-                .map(|value| value as u8)
-                .collect(),
-            TimeColumn::Minute => (0..60)
-                .step_by(self.minute_step as usize)
-                .map(|value| value as u8)
-                .collect(),
-            TimeColumn::Second => (0..60)
-                .step_by(self.second_step as usize)
-                .map(|value| value as u8)
-                .collect(),
-            TimeColumn::Meridiem => vec![0, 1],
-        }
-    }
-
-    fn selected_item_value(&self, column: TimeColumn) -> u8 {
-        match column {
-            TimeColumn::Hour if self.is_12_hour_format() => {
-                let hour = self.draft.hour % 12;
-                if hour == 0 { 12 } else { hour }
+            TimeColumn::Hour if self.parsed_format.twelve() => {
+                if self.draft.hour % 12 == 0 {
+                    12
+                } else {
+                    self.draft.hour % 12
+                }
             }
             TimeColumn::Hour => self.draft.hour,
             TimeColumn::Minute => self.draft.minute,
@@ -436,301 +715,514 @@ impl TimePicker {
             TimeColumn::Meridiem => u8::from(self.draft.hour >= 12),
         }
     }
-
-    fn update_popup_bounds(&mut self) {
-        if !self.open {
-            self.popup_bounds = Rect::from_min_max(self.bounds.max, self.bounds.max);
-            self.confirm_bounds = self.popup_bounds;
-            return;
+    fn candidate(&self, item: TimeItem) -> TimeValue {
+        let mut v = self.draft;
+        match item.column {
+            TimeColumn::Hour if self.parsed_format.twelve() => {
+                v.hour = item.value % 12 + if v.hour >= 12 { 12 } else { 0 }
+            }
+            TimeColumn::Hour => v.hour = item.value,
+            TimeColumn::Minute => v.minute = item.value,
+            TimeColumn::Second => v.second = item.value,
+            TimeColumn::Meridiem => v.hour = v.hour % 12 + if item.value == 1 { 12 } else { 0 },
         }
-        let columns = self.visible_columns().len() as f32;
-        let footer = if self.show_now || self.need_confirm {
+        v
+    }
+    fn item_enabled(&self, item: TimeItem) -> bool {
+        let v = self.candidate(item);
+        match item.column {
+            TimeColumn::Hour | TimeColumn::Meridiem => !self.rules.hour_disabled(v.hour),
+            TimeColumn::Minute => !self.rules.minute_disabled(v.hour, v.minute),
+            TimeColumn::Second => !self.rules.second_disabled(v.hour, v.minute, v.second),
+        }
+    }
+    fn values_for(&self, column: TimeColumn) -> Vec<u8> {
+        let values: Vec<u8> = match column {
+            TimeColumn::Hour if self.parsed_format.twelve() => (0..12)
+                .step_by(self.hour_step as usize)
+                .map(|h| if h == 0 { 12 } else { h })
+                .collect(),
+            TimeColumn::Hour => (0..24).step_by(self.hour_step as usize).collect(),
+            TimeColumn::Minute => (0..60).step_by(self.minute_step as usize).collect(),
+            TimeColumn::Second => (0..60).step_by(self.second_step as usize).collect(),
+            TimeColumn::Meridiem => vec![0, 1],
+        };
+        if self.hide_disabled_options {
+            values
+                .into_iter()
+                .filter(|value| {
+                    self.item_enabled(TimeItem {
+                        column,
+                        value: *value,
+                    })
+                })
+                .collect()
+        } else {
+            values
+        }
+    }
+    fn footer_height(&self) -> f32 {
+        if self.need_confirm || self.show_now {
             self.style.footer_height
         } else {
-            0.0
-        };
-        let width = self.style.popup_padding.x * 2.0 + columns * self.style.column_width;
-        let height = self.style.popup_padding.y * 2.0
-            + self.style.row_height * self.style.visible_rows as f32
-            + footer;
-        let width = width.max(self.bounds.width());
-        let mut min = Vec2::new(self.bounds.min.x, self.bounds.max.y + self.style.popup_gap);
-        if let Some(viewport) = self.available_bounds {
-            if min.y + height > viewport.max.y
-                && self.bounds.min.y - self.style.popup_gap - height >= viewport.min.y
-            {
-                min.y = self.bounds.min.y - self.style.popup_gap - height;
-            }
-            min.x = min
-                .x
-                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+            0.
         }
-        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
-        self.confirm_bounds = Rect::from_min_max(
-            Vec2::new(
-                self.popup_bounds.max.x - self.style.confirm_width - self.style.popup_padding.x,
-                self.popup_bounds.max.y - self.style.footer_height + 4.0,
-            ),
-            Vec2::new(
-                self.popup_bounds.max.x - self.style.popup_padding.x,
-                self.popup_bounds.max.y - 4.0,
-            ),
-        );
     }
-
+    fn update_popup_bounds(&mut self) {
+        if !self.open {
+            self.popup_bounds = zero_rect();
+            return;
+        }
+        let requested = Vec2::new(
+            self.visible_columns().len() as f32 * self.style.column_width
+                + self.style.popup_padding.x * 2.,
+            self.style.row_height * self.style.visible_rows.max(1) as f32
+                + self.style.popup_padding.y * 2.
+                + self.footer_height(),
+        );
+        let mut size = requested;
+        let field = self.input.bounds();
+        let top = matches!(
+            self.placement,
+            TimePickerPlacement::TopLeft | TimePickerPlacement::TopRight
+        );
+        let right = matches!(
+            self.placement,
+            TimePickerPlacement::BottomRight | TimePickerPlacement::TopRight
+        );
+        let mut min = Vec2::new(
+            if right {
+                field.max.x - size.x
+            } else {
+                field.min.x
+            },
+            if top {
+                field.min.y - self.style.popup_gap - size.y
+            } else {
+                field.max.y + self.style.popup_gap
+            },
+        );
+        if let Some(v) = self.available_bounds {
+            size = Vec2::new(
+                size.x.min(v.width().max(0.)),
+                size.y.min(v.height().max(0.)),
+            );
+            let below = v.max.y - field.max.y - self.style.popup_gap;
+            let above = field.min.y - v.min.y - self.style.popup_gap;
+            let place_top = if top {
+                above >= size.y || above > below
+            } else {
+                below < size.y && above > below
+            };
+            min.y = if place_top {
+                field.min.y - self.style.popup_gap - size.y
+            } else {
+                field.max.y + self.style.popup_gap
+            };
+            min.x = if right {
+                field.max.x - size.x
+            } else {
+                field.min.x
+            };
+            min.x = min.x.clamp(v.min.x, (v.max.x - size.x).max(v.min.x));
+            min.y = min.y.clamp(v.min.y, (v.max.y - size.y).max(v.min.y));
+        }
+        self.popup_bounds = Rect::from_min_max(min, min + size);
+        self.clamp_scroll();
+    }
     fn column_rect(&self, index: usize) -> Rect {
-        let x = self.popup_bounds.min.x
-            + self.style.popup_padding.x
-            + index as f32 * self.style.column_width;
+        let p = self.popup_bounds;
+        let count = self.visible_columns().len().max(1);
+        let width = ((p.width() - self.style.popup_padding.x * 2.).max(0.) / count as f32)
+            .min(self.style.column_width);
+        let x = p.min.x + self.style.popup_padding.x.min(p.width() * 0.5) + index as f32 * width;
+        let y = p.min.y + self.style.popup_padding.y.min(p.height() * 0.5);
         Rect::from_min_max(
-            Vec2::new(x, self.popup_bounds.min.y + self.style.popup_padding.y),
+            Vec2::new(x, y),
             Vec2::new(
-                x + self.style.column_width,
-                self.popup_bounds.max.y
-                    - self.style.popup_padding.y
-                    - if self.show_now || self.need_confirm {
-                        self.style.footer_height
-                    } else {
-                        0.0
-                    },
+                x + width,
+                (p.max.y - self.style.popup_padding.y - self.footer_height()).max(y),
             ),
         )
     }
-
-    fn visible_item(&self, column: TimeColumn, index: usize) -> Option<u8> {
-        let values = self.values_for(column);
-        let selected = self.selected_item_value(column);
-        let selected_index = values
-            .iter()
-            .position(|value| *value == selected)
-            .unwrap_or(0);
-        let half = self.style.visible_rows / 2;
-        let start = selected_index
-            .saturating_sub(half)
-            .min(values.len().saturating_sub(self.style.visible_rows));
-        values.get(start + index).copied()
+    fn confirm_bounds(&self) -> Rect {
+        let p = self.popup_bounds;
+        let y = (p.max.y - self.footer_height() + 4.).max(p.min.y);
+        Rect::from_min_max(
+            Vec2::new(
+                (p.max.x - self.style.confirm_width - self.style.popup_padding.x).max(p.min.x),
+                y,
+            ),
+            Vec2::new(
+                (p.max.x - self.style.popup_padding.x).max(p.min.x),
+                (p.max.y - 4.).max(y),
+            ),
+        )
     }
-
-    fn hit_test_item(&self, position: Vec2) -> Option<TimeItem> {
-        if !rect_contains(self.popup_bounds, position) {
-            return None;
+    fn now_bounds(&self) -> Rect {
+        let p = self.popup_bounds;
+        let y = (p.max.y - self.footer_height() + 4.).max(p.min.y);
+        Rect::from_min_max(
+            Vec2::new(p.min.x + self.style.popup_padding.x.min(p.width()), y),
+            Vec2::new(
+                (p.min.x + self.style.popup_padding.x + self.style.confirm_width).min(p.max.x),
+                (p.max.y - 4.).max(y),
+            ),
+        )
+    }
+    fn clamp_scroll(&mut self) {
+        for (i, c) in self.visible_columns().into_iter().enumerate() {
+            let max = (self.values_for(c).len() as f32 * self.style.row_height
+                - self.column_rect(i).height())
+            .max(0.);
+            self.scroll[c.slot()] = self.scroll[c.slot()].clamp(0., max);
         }
-        let columns = self.visible_columns();
-        for (index, column) in columns.iter().copied().enumerate() {
-            let rect = self.column_rect(index);
-            if !rect_contains(rect, position) {
-                continue;
-            }
-            let row = ((position.y - rect.min.y) / self.style.row_height).floor() as usize;
-            if row < self.style.visible_rows {
-                return self
-                    .visible_item(column, row)
-                    .map(|value| TimeItem { column, value });
+    }
+    fn align_scroll(&mut self) {
+        for c in self.visible_columns() {
+            let values = self.values_for(c);
+            let n = values
+                .iter()
+                .position(|v| *v == self.item_value(c))
+                .unwrap_or(0);
+            self.scroll[c.slot()] = n.saturating_sub(2) as f32 * self.style.row_height;
+        }
+        if self.open {
+            self.clamp_scroll();
+        }
+    }
+    fn hit_item(&self, position: Vec2) -> Option<TimeItem> {
+        for (i, c) in self.visible_columns().into_iter().enumerate() {
+            let r = self.column_rect(i);
+            if rect_contains(r, position) {
+                let index = ((position.y - r.min.y + self.scroll[c.slot()]) / self.style.row_height)
+                    .floor() as usize;
+                return self.values_for(c).get(index).map(|v| TimeItem {
+                    column: c,
+                    value: *v,
+                });
             }
         }
         None
     }
-
-    fn set_draft_item(&mut self, item: TimeItem) {
-        let mut value = self.draft;
-        match item.column {
-            TimeColumn::Hour if self.is_12_hour_format() => {
-                let pm = value.hour >= 12;
-                value.hour = if item.value == 12 { 0 } else { item.value };
-                if pm {
-                    value.hour = value.hour.saturating_add(12);
-                }
-            }
-            TimeColumn::Hour => value.hour = item.value,
-            TimeColumn::Minute => value.minute = item.value,
-            TimeColumn::Second => value.second = item.value,
-            TimeColumn::Meridiem => {
-                let hour = value.hour % 12;
-                value.hour = if item.value == 1 {
-                    hour.saturating_add(12)
-                } else {
-                    hour
-                };
-            }
+    fn hit_press(&self, p: Vec2) -> Option<PressTarget> {
+        if !self.open {
+            return None;
         }
-        if self.draft != value {
+        if let Some(item) = self.hit_item(p) {
+            return self.item_enabled(item).then_some(PressTarget::Item(item));
+        }
+        if self.show_now && rect_contains(self.now_bounds(), p) {
+            return Some(PressTarget::Now);
+        }
+        if self.need_confirm && rect_contains(self.confirm_bounds(), p) {
+            return Some(PressTarget::Confirm);
+        }
+        None
+    }
+    fn sync_edited_text(&mut self) {
+        self.panel_navigation = false;
+        self.text_dirty = true;
+        if self.input.has_pending_composition() {
+            return;
+        }
+        if self.input.text().trim().is_empty() {
+            self.text_error = false;
+        } else if let Some(value) = self.parse_input() {
             self.draft = value;
-            self.dirty = true;
-        }
-    }
-
-    fn commit_draft(&mut self) -> Option<TimePickerEvent> {
-        let value = Some(self.draft);
-        if self.value != value {
-            self.value = value;
-            self.dirty = true;
-            Some(TimePickerEvent::Changed(self.draft))
+            self.text_error = !self.is_user_value_allowed(value);
         } else {
-            None
+            self.text_error = true;
         }
+        self.sync_status();
+        self.dirty = true;
     }
-
-    fn format_value(&self, value: TimeValue) -> String {
-        let mut result = String::new();
-        let chars: Vec<char> = self.format.chars().collect();
-        let mut index = 0;
-        while index < chars.len() {
-            let remaining = &chars[index..];
-            if remaining.starts_with(&['H', 'H']) {
-                result.push_str(&format!("{:02}", value.hour));
-                index += 2;
-            } else if remaining.starts_with(&['h', 'h']) {
-                let hour = match value.hour % 12 {
-                    0 => 12,
-                    hour => hour,
-                };
-                result.push_str(&format!("{hour:02}"));
-                index += 2;
-            } else if remaining[0] == 'H' || remaining[0] == 'h' {
-                let hour = if remaining[0] == 'h' {
-                    match value.hour % 12 {
-                        0 => 12,
-                        hour => hour,
+    fn parse_input(&self) -> Option<TimeValue> {
+        self.parsed_format
+            .parse_value(self.input.text(), self.draft)
+            .or_else(|| {
+                TimeValue::parse(self.input.text()).map(|mut v| {
+                    if !self.parsed_format.has('s') {
+                        v.second = self.draft.second;
                     }
-                } else {
-                    value.hour
-                };
-                result.push_str(&hour.to_string());
-                index += 1;
-            } else if remaining.starts_with(&['m', 'm']) {
-                result.push_str(&format!("{:02}", value.minute));
-                index += 2;
-            } else if remaining[0] == 'm' {
-                result.push_str(&value.minute.to_string());
-                index += 1;
-            } else if remaining.starts_with(&['s', 's']) {
-                result.push_str(&format!("{:02}", value.second));
-                index += 2;
-            } else if remaining[0] == 's' {
-                result.push_str(&value.second.to_string());
-                index += 1;
-            } else if remaining[0] == 'A' {
-                result.push_str(if value.hour >= 12 { "PM" } else { "AM" });
-                index += 1;
-            } else if remaining[0] == 'a' {
-                result.push_str(if value.hour >= 12 { "pm" } else { "am" });
-                index += 1;
-            } else {
-                result.push(remaining[0]);
-                index += 1;
-            }
-        }
-        result
+                    if !self.parsed_format.has('m') {
+                        v.minute = self.draft.minute;
+                    }
+                    if !self.parsed_format.has('H') && !self.parsed_format.has('h') {
+                        v.hour = self.draft.hour;
+                    }
+                    v
+                })
+            })
     }
-
-    pub(crate) fn format_value_for_binding(&self, value: TimeValue) -> String {
-        self.format_value(value)
+    fn changed_action(&self, value: TimeValue) -> UiAction {
+        UiAction::new(self.id, UiActionKind::ValueChanged).with_value(UiActionValue::Time {
+            hour: value.hour,
+            minute: value.minute,
+            second: value.second,
+        })
     }
-
-    pub fn update_interaction(&mut self, interaction: EventState) -> TimePickerEvent {
-        if !self.enabled {
-            return TimePickerEvent::None;
+    fn clear_value(&mut self) -> WidgetUpdate {
+        let mut out = WidgetUpdate::default();
+        if self.value.take().is_some() {
+            out.actions
+                .push(UiAction::new(self.id, UiActionKind::ValueChanged));
         }
-        if interaction.activate && interaction.focus && !self.open {
-            self.open = true;
-            self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
-            self.update_popup_bounds();
-            self.dirty = true;
-            return TimePickerEvent::Opened;
+        out.actions
+            .push(UiAction::new(self.id, UiActionKind::Cleared));
+        out.actions.extend(self.close_with(false).actions);
+        self.align_scroll();
+        out
+    }
+    fn commit_current(&mut self) -> Option<WidgetUpdate> {
+        if self.input.has_pending_composition() {
+            return None;
         }
-
-        let Some(pointer) = interaction.pointer else {
-            self.pointer_down = false;
-            self.hovered = None;
-            return TimePickerEvent::None;
+        if self.text_dirty && self.input.text().trim().is_empty() {
+            return Some(self.clear_value());
+        }
+        let value = if self.text_dirty {
+            self.parse_input()
+        } else {
+            Some(self.draft)
         };
-        let just_pressed = pointer.pressed && !self.pointer_down;
-        let just_released = pointer.released;
-        self.pointer_down = pointer.pressed;
-        let in_field = rect_contains(self.field_bounds, pointer.position);
-        let in_clear = self.allow_clear
-            && self.value.is_some()
-            && rect_contains(self.clear_bounds, pointer.position);
-
-        if just_pressed {
-            if in_field {
-                if in_clear {
-                    self.value = None;
-                    self.draft = TimeValue::MIDNIGHT;
-                    self.open = false;
-                    self.update_popup_bounds();
-                    self.dirty = true;
-                    return TimePickerEvent::Cleared;
-                }
-                self.open = !self.open;
-                if self.open {
-                    self.draft = self.value.unwrap_or(TimeValue::MIDNIGHT);
-                }
-                self.update_popup_bounds();
-                self.hovered = None;
-                self.dirty = true;
-                return if self.open {
-                    TimePickerEvent::Opened
-                } else {
-                    TimePickerEvent::Closed
-                };
-            }
-            if self.open && self.show_now && rect_contains(self.now_bounds(), pointer.position) {
-                self.draft = TimeValue::now_utc();
-                self.dirty = true;
-                if !self.need_confirm {
-                    let event = self.commit_draft();
-                    self.open = false;
-                    self.update_popup_bounds();
-                    return event.unwrap_or(TimePickerEvent::Closed);
-                }
-            } else if self.open
-                && self.need_confirm
-                && rect_contains(self.confirm_bounds, pointer.position)
-            {
-                let event = self.commit_draft();
-                self.open = false;
-                self.update_popup_bounds();
-                self.dirty = true;
-                return event.unwrap_or(TimePickerEvent::Closed);
-            } else if self.open && !rect_contains(self.popup_bounds, pointer.position) {
-                self.open = false;
-                self.update_popup_bounds();
-                self.hovered = None;
-                self.dirty = true;
-                return TimePickerEvent::Closed;
-            }
+        let Some(value) = value.filter(|v| self.is_user_value_allowed(*v)) else {
+            self.text_error = true;
+            self.sync_status();
+            self.dirty = true;
+            return None;
+        };
+        let mut out = WidgetUpdate::default();
+        if self.value != Some(value) {
+            self.value = Some(value);
+            out.actions.push(self.changed_action(value));
         }
-
-        if self.open {
-            self.hovered = self.hit_test_item(pointer.position);
-            if just_released && let Some(item) = self.hovered {
-                self.set_draft_item(item);
-                if !self.need_confirm {
-                    let event = self.commit_draft();
-                    self.open = false;
-                    self.update_popup_bounds();
-                    self.hovered = None;
-                    self.dirty = true;
-                    return event.unwrap_or(TimePickerEvent::Closed);
-                }
-                return TimePickerEvent::None;
-            }
-        }
-        TimePickerEvent::None
+        self.draft = value;
+        self.text_dirty = false;
+        self.text_error = false;
+        self.input.set_text(self.format_value(value));
+        self.sync_status();
+        self.dirty = true;
+        Some(out)
     }
-
-    fn now_bounds(&self) -> Rect {
-        Rect::from_min_max(
-            Vec2::new(
-                self.popup_bounds.min.x + self.style.popup_padding.x,
-                self.popup_bounds.max.y - self.style.footer_height + 4.0,
-            ),
-            Vec2::new(
-                self.popup_bounds.min.x + self.style.popup_padding.x + self.style.confirm_width,
-                self.popup_bounds.max.y - 4.0,
-            ),
-        )
+    fn close_with(&mut self, commit: bool) -> WidgetUpdate {
+        let mut out = if commit && self.text_dirty {
+            self.commit_current().unwrap_or_default()
+        } else {
+            WidgetUpdate::default()
+        };
+        let was_open = self.open;
+        self.open = false;
+        self.cancel_session();
+        self.update_popup_bounds();
+        if was_open {
+            out.actions
+                .push(UiAction::new(self.id, UiActionKind::Closed));
+        }
+        self.dirty = true;
+        out
+    }
+    fn activate_press(&mut self, target: PressTarget) -> WidgetUpdate {
+        match target {
+            PressTarget::Confirm => {
+                if let Some(mut out) = self.commit_current() {
+                    out.actions.extend(self.close_with(false).actions);
+                    out
+                } else {
+                    WidgetUpdate::default()
+                }
+            }
+            PressTarget::Now => {
+                if self.select_now_value(TimeValue::now_local()) && !self.need_confirm {
+                    self.commit_current().unwrap_or_default()
+                } else {
+                    WidgetUpdate::default()
+                }
+            }
+            PressTarget::Item(item) => {
+                if !self.item_enabled(item) {
+                    return WidgetUpdate::default();
+                }
+                self.draft = self.candidate(item);
+                self.text_dirty = false;
+                self.text_error = false;
+                self.input.set_text(self.format_value(self.draft));
+                self.sync_status();
+                self.panel_navigation = true;
+                self.pressed = None;
+                self.clamp_scroll();
+                self.dirty = true;
+                if self.need_confirm {
+                    WidgetUpdate::default()
+                } else {
+                    self.commit_current().unwrap_or_default()
+                }
+            }
+        }
+    }
+    fn navigate(&mut self, delta: isize) -> WidgetUpdate {
+        let cols = self.visible_columns();
+        if cols.is_empty() {
+            return WidgetUpdate::default();
+        }
+        self.active_column = self.active_column.min(cols.len() - 1);
+        let c = cols[self.active_column];
+        let values = self
+            .values_for(c)
+            .into_iter()
+            .filter(|v| {
+                self.item_enabled(TimeItem {
+                    column: c,
+                    value: *v,
+                })
+            })
+            .collect::<Vec<_>>();
+        if values.is_empty() {
+            return WidgetUpdate::default();
+        }
+        let index = values.iter().position(|v| *v == self.item_value(c));
+        let next = match index {
+            Some(i) => (i as isize + delta).rem_euclid(values.len() as isize) as usize,
+            None => {
+                if delta < 0 {
+                    values.len() - 1
+                } else {
+                    0
+                }
+            }
+        };
+        let out = self.activate_press(PressTarget::Item(TimeItem {
+            column: c,
+            value: values[next],
+        }));
+        self.align_scroll();
+        out
+    }
+    fn scroll_at(&mut self, p: Vec2, delta: Vec2) -> Option<WidgetUpdate> {
+        if !self.open || !self.is_enabled() {
+            return None;
+        }
+        let cols = self.visible_columns();
+        for (i, c) in cols.into_iter().enumerate() {
+            let rect = self.column_rect(i);
+            if !rect_contains(rect, p) {
+                continue;
+            }
+            let values = self.values_for(c);
+            let max = (values.len() as f32 * self.style.row_height - rect.height()).max(0.);
+            let old = self.scroll[c.slot()];
+            let next = (old - delta.y).clamp(0., max);
+            self.scroll[c.slot()] = next;
+            self.hovered = None;
+            self.pressed = None;
+            self.dirty |= old != next;
+            let mut out = WidgetUpdate::default();
+            if self.change_on_scroll && old != next {
+                let n = (next / self.style.row_height).round() as usize;
+                if let Some(value) = values.get(n).copied() {
+                    out = self.activate_press(PressTarget::Item(TimeItem { column: c, value }));
+                }
+            }
+            return Some(out);
+        }
+        None
+    }
+    /// Legacy aggregate-state entry point. It retains pointer open/close,
+    /// matching-release clear, outside cancellation and panel selection over the
+    /// same draft/value helpers. It is not a focus, IME or clipboard router.
+    /// Scene routing preserves every resulting action (e.g. Changed + Closed).
+    #[deprecated(note = "Use UiScene/UiRuntime routing for text, focus and complete action output")]
+    pub fn update_interaction(&mut self, state: EventState) -> TimePickerEvent {
+        let out = self.interaction_update(state);
+        out.actions
+            .iter()
+            .find_map(|a| match (&a.kind, &a.value) {
+                (
+                    UiActionKind::ValueChanged,
+                    UiActionValue::Time {
+                        hour,
+                        minute,
+                        second,
+                    },
+                ) => TimeValue::from_hms(*hour, *minute, *second).map(TimePickerEvent::Changed),
+                (UiActionKind::Cleared, _) => Some(TimePickerEvent::Cleared),
+                _ => None,
+            })
+            .or_else(|| {
+                out.actions.iter().find_map(|a| match a.kind {
+                    UiActionKind::Opened => Some(TimePickerEvent::Opened),
+                    UiActionKind::Closed => Some(TimePickerEvent::Closed),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default()
+    }
+    fn interaction_update(&mut self, state: EventState) -> WidgetUpdate {
+        if !self.is_enabled() {
+            return WidgetUpdate::default();
+        }
+        if state.activate && state.focus && !self.open {
+            self.set_open(true);
+            return WidgetUpdate::default()
+                .with_action(UiAction::new(self.id, UiActionKind::Opened));
+        }
+        let Some(p) = state.pointer else {
+            if self.legacy_input_pointer {
+                self.input.retire_edit_session(false);
+            }
+            self.legacy_input_pointer = false;
+            self.pressed = None;
+            self.pointer_down = false;
+            return WidgetUpdate::default();
+        };
+        let down = p.pressed && !self.pointer_down;
+        self.pointer_down = p.pressed;
+        if self.legacy_input_pointer {
+            let event = self.input.update_interaction(state.clone());
+            if p.released {
+                self.legacy_input_pointer = false;
+            }
+            return if event.cleared {
+                self.clear_value()
+            } else {
+                WidgetUpdate::default()
+            };
+        }
+        if down {
+            if self
+                .input
+                .composite_clear_bounds()
+                .is_some_and(|rect| rect_contains(rect, p.position))
+            {
+                self.legacy_input_pointer = true;
+                self.input.update_interaction(state.clone());
+                return WidgetUpdate::default();
+            }
+            if rect_contains(self.input.bounds(), p.position) {
+                let open = !self.open;
+                self.set_open(open);
+                return WidgetUpdate::default().with_action(UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Opened
+                    } else {
+                        UiActionKind::Closed
+                    },
+                ));
+            }
+            if self.open && !rect_contains(self.popup_bounds, p.position) {
+                return self.close_with(!self.need_confirm);
+            }
+            self.pressed = self.hit_press(p.position);
+        }
+        self.hovered = self.hit_item(p.position);
+        if p.released {
+            let press = self.pressed.take();
+            if let Some(target) = press.filter(|t| Some(*t) == self.hit_press(p.position)) {
+                return self.activate_press(target);
+            }
+        }
+        WidgetUpdate::default()
     }
 }
 
@@ -738,302 +1230,525 @@ impl Widget for TimePicker {
     fn id(&self) -> WidgetId {
         self.id
     }
-
-    fn apply_event_state(
-        &mut self,
-        interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = TimePicker::update_interaction(self, interaction);
-        let action = match event {
-            TimePickerEvent::None => return WidgetUpdate::default(),
-            TimePickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
-            TimePickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
-            TimePickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
-            TimePickerEvent::Changed(value) => UiAction::new(self.id, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Time {
-                    hour: value.hour(),
-                    minute: value.minute(),
-                    second: value.second(),
-                }),
-        };
-        WidgetUpdate::default().with_action(action)
+    fn preferred_size(&self) -> Vec2 {
+        self.style.size
     }
-
-    fn is_focusable(&self) -> bool {
-        self.enabled
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.sync_input_style();
+        self.input.layout(origin, max_size);
+        self.update_popup_bounds();
+        self.layout_dirty = false;
     }
-
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.sync_input_style();
+        self.input.arrange_in_slot(rect);
+        self.update_popup_bounds();
+        self.layout_dirty = false;
+    }
+    fn bounds(&self) -> Rect {
+        self.input.bounds()
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.render_widget(&self.input);
+    }
     fn is_enabled(&self) -> bool {
-        self.enabled
+        self.input.is_enabled()
     }
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::ComboBox,
             label: Some(self.placeholder.clone()),
-            value: self.value.map(|value| self.format_value(value)),
+            value: Some(self.formatted_value()),
             expanded: Some(self.open),
-            ..WidgetSemantics::default()
+            ..Default::default()
         }
     }
-
-    fn preferred_size(&self) -> Vec2 {
-        self.style.size
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        v(&self.input);
     }
-
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
-        );
-        self.field_bounds = Rect::from_min_max(origin, origin + size);
-        self.bounds = self.field_bounds;
-        let clear_width = if self.allow_clear { 26.0 } else { 0.0 };
-        self.clear_bounds = Rect::from_min_max(
-            Vec2::new(
-                self.field_bounds.max.x - clear_width,
-                self.field_bounds.min.y,
-            ),
-            self.field_bounds.max,
-        );
-        self.update_popup_bounds();
-        self.layout_dirty = false;
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        v(&mut self.input);
     }
-
-    fn bounds(&self) -> Rect {
-        self.bounds
+    fn apply_event_state(
+        &mut self,
+        state: EventState,
+        _delta: f32,
+        _motion: MotionTheme,
+    ) -> WidgetUpdate {
+        self.interaction_update(state)
     }
-
-    fn render(&self, renderer: &mut Renderer) {
-        let text = self
-            .value
-            .map(|value| self.format_value(value))
-            .unwrap_or_else(|| self.placeholder.clone());
-        let text_color = if self.value.is_some() {
-            self.style.text_color
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source == self.input.id() {
+            self.sync_edited_text();
+        }
+        WidgetUpdate::default()
+    }
+    fn descendant_semantics_cleared(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source == self.input.id() {
+            self.clear_value()
         } else {
-            self.style.placeholder_color
-        };
-        renderer.draw_rounded_rect(
-            self.field_bounds,
-            self.style.corner_radii,
-            Some(if self.enabled {
-                self.style.background
-            } else {
-                self.style.disabled_background
-            }),
-            Some(StrokeStyle::new(
-                if self.open {
-                    self.style.focus_border_color
-                } else {
-                    self.style.border_color
-                },
-                self.style.border_width,
-            )),
-        );
-        let text_size = estimate_text_size(&text, self.style.font_size);
-        renderer.draw_text(
-            Vec2::new(
-                self.field_bounds.min.x + self.style.padding.x,
-                self.field_bounds.min.y + (self.field_bounds.height() - text_size.y) * 0.5,
-            ),
-            &text,
-            text_color,
-            self.style.font_size,
-            None,
-        );
-        if self.allow_clear && self.value.is_some() {
-            let clear = "×";
-            let size = estimate_text_size(clear, self.style.font_size);
-            renderer.draw_text(
-                Vec2::new(
-                    self.clear_bounds.min.x + (self.clear_bounds.width() - size.x) * 0.5,
-                    self.clear_bounds.min.y + (self.clear_bounds.height() - size.y) * 0.5,
-                ),
-                clear,
-                self.style.clear_color,
-                self.style.font_size,
-                None,
-            );
+            WidgetUpdate::default()
         }
-        let arrow = if self.open { "⌃" } else { "⌄" };
-        let arrow_size = estimate_text_size(arrow, self.style.font_size);
-        renderer.draw_text(
-            Vec2::new(
-                self.field_bounds.max.x - self.style.padding.x - arrow_size.x,
-                self.field_bounds.min.y + (self.field_bounds.height() - arrow_size.y) * 0.5,
-            ),
-            arrow,
-            self.style.icon_color,
-            self.style.font_size,
-            None,
-        );
     }
-
+    fn retire_text_edit_session(&mut self, suppress: bool) {
+        self.open = false;
+        self.cancel_session();
+        self.input.retire_edit_session(suppress);
+        self.update_popup_bounds();
+    }
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.popup_bounds().map(|bounds| {
-            super::overlay::OverlayDescriptor::popup(
+        self.open.then(|| {
+            let descriptor = super::overlay::OverlayDescriptor::popup(
                 super::overlay::OverlayKind::TimePicker,
-                bounds,
-            )
+                self.popup_bounds,
+            );
+            descriptor
         })
     }
-
+    fn overlay_trigger_bounds(&self) -> Option<Rect> {
+        Some(self.input.bounds())
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
     fn dismiss_overlay(
         &mut self,
-        _reason: super::overlay::OverlayDismissReason,
+        reason: super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
         if !self.open {
             return None;
         }
-        self.set_open(false);
-        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
+        Some(self.close_with(
+            !self.need_confirm && reason == super::overlay::OverlayDismissReason::OutsidePointer,
+        ))
     }
-
-    fn prepare_overlay(&mut self, viewport: Rect) {
-        self.set_available_bounds(viewport);
-    }
-
     fn render_overlay(&self, renderer: &mut Renderer) {
         render_time_picker_popup(self, renderer);
     }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
+    fn accepts_wheel_input_at(&self, p: Vec2) -> bool {
+        self.open
+            && self.is_enabled()
+            && self
+                .visible_columns()
+                .iter()
+                .enumerate()
+                .any(|(i, _)| rect_contains(self.column_rect(i), p))
     }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
     fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.input.is_dirty()
     }
-
-    fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        if self.layout_dirty {
-            crate::WidgetInvalidation::Layout
-        } else if self.dirty {
-            super::widget::WidgetInvalidation::Paint
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty || self.input.invalidation().needs_layout() {
+            WidgetInvalidation::Layout
+        } else if self.dirty || self.input.invalidation().needs_paint() {
+            WidgetInvalidation::Paint
         } else {
-            super::widget::WidgetInvalidation::Clean
+            WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
+        self.input.mark_clean();
     }
-
+    fn needs_frame(&self) -> bool {
+        self.input.needs_frame()
+    }
     fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
         if self.theme_managed {
-            self.apply_resolved_style(TimePickerStyle::from_theme(theme));
+            self.apply_resolved_style(TimePickerStyle::from_theme_with(
+                theme,
+                self.size,
+                self.variant,
+            ));
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !self.is_enabled() {
+            return;
+        }
+        let capture = ctx.phase() == UiEventPhase::Capture;
+        let target = ctx.phase() == UiEventPhase::Target;
+        let bubble = ctx.phase() == UiEventPhase::Bubble;
+        // Intercept only explicit panel navigation and confirmation. Ordinary
+        // caret motion, editing, IME and clipboard keep their real TextInput path.
+        if capture {
+            match &event.kind {
+                UiEventKind::KeyState {
+                    key: input::UiInputKey::Enter,
+                    pressed: false,
+                    ..
+                } => {
+                    self.enter_pressed = false;
+                }
+                UiEventKind::FocusNavigation(_) => {
+                    ctx.apply_widget_update(self.close_with(!self.need_confirm));
+                    ctx.request_paint();
+                }
+                UiEventKind::Key(key) => {
+                    if key.key == UiKey::Escape
+                        && (self.open || self.text_dirty || self.input.has_pending_composition())
+                    {
+                        ctx.apply_widget_update(self.close_with(false));
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    if self.input.has_pending_composition() {
+                        return;
+                    }
+                    match key.key {
+                        UiKey::ArrowDown if !key.modifiers.command && !key.modifiers.control => {
+                            let opened = !self.open;
+                            if opened {
+                                self.set_open(true);
+                                ctx.emit_action(UiActionKind::Opened);
+                            }
+                            self.panel_navigation = true;
+                            if !opened && !key.modifiers.alt {
+                                ctx.apply_widget_update(self.navigate(1));
+                            }
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        }
+                        UiKey::ArrowUp if self.open && self.panel_navigation => {
+                            ctx.apply_widget_update(self.navigate(-1));
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        }
+                        UiKey::ArrowLeft | UiKey::ArrowRight
+                            if self.open && self.panel_navigation =>
+                        {
+                            let count = self.visible_columns().len();
+                            if count > 0 {
+                                self.active_column = if key.key == UiKey::ArrowRight {
+                                    (self.active_column + 1) % count
+                                } else {
+                                    (self.active_column + count - 1) % count
+                                };
+                            }
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        }
+                        UiKey::Enter => {
+                            if !self.enter_pressed {
+                                self.enter_pressed = true;
+                                if let Some(mut out) = self.commit_current() {
+                                    out.actions.extend(self.close_with(false).actions);
+                                    ctx.apply_widget_update(out);
+                                }
+                                ctx.request_paint();
+                            }
+                            ctx.stop_propagation();
+                        }
+                        _ => {}
+                    }
+                }
+                UiEventKind::Focus(focus) if focus.kind == super::widget::UiFocusEventKind::Out => {
+                    self.blur_had_composition = self.input.has_pending_composition();
+                }
+                UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down => {
+                    self.panel_navigation = false;
+                    let clear_down = self
+                        .input
+                        .composite_clear_bounds()
+                        .is_some_and(|rect| rect_contains(rect, pointer.position));
+                    if !self.open && !clear_down {
+                        self.set_open(true);
+                        ctx.emit_action(UiActionKind::Opened);
+                    }
+                    self.child_clear_down = clear_down;
+                }
+                _ => {}
+            }
+            return;
+        }
+        if !target && !bubble {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) if target => {
+                self.hovered = self.hit_item(pointer.position);
+                self.dirty = true;
+                match pointer.kind {
+                    PointerEventKind::Down => {
+                        if rect_contains(self.input.bounds(), pointer.position) {
+                            if self.open {
+                                ctx.apply_widget_update(self.close_with(!self.need_confirm));
+                            } else {
+                                self.set_open(true);
+                                ctx.emit_action(UiActionKind::Opened);
+                            }
+                            ctx.request_focus_for(self.input.id());
+                        } else {
+                            self.pressed = self.hit_press(pointer.position);
+                            if self.pressed.is_some() {
+                                ctx.capture_pointer();
+                            }
+                        }
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    PointerEventKind::Up => {
+                        let pressed = self.pressed.take();
+                        ctx.release_pointer();
+                        if let Some(pressed) =
+                            pressed.filter(|v| Some(*v) == self.hit_press(pointer.position))
+                        {
+                            ctx.apply_widget_update(self.activate_press(pressed));
+                        }
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    PointerEventKind::Cancel => {
+                        self.pressed = None;
+                        self.child_clear_down = false;
+                        self.hovered = None;
+                        ctx.release_pointer();
+                        ctx.request_paint();
+                    }
+                    _ => {
+                        ctx.request_paint();
+                    }
+                }
+            }
+            UiEventKind::Pointer(pointer) if bubble => match pointer.kind {
+                PointerEventKind::Down => {
+                    if !self.open && !self.child_clear_down {
+                        self.set_open(true);
+                        ctx.emit_action(UiActionKind::Opened);
+                    }
+                    ctx.request_paint();
+                }
+                PointerEventKind::Up => {
+                    if self.child_clear_down && self.input.text().is_empty() && self.allow_clear {
+                        ctx.apply_widget_update(self.clear_value());
+                        ctx.request_focus_for(self.input.id());
+                        ctx.request_paint();
+                    }
+                    self.child_clear_down = false;
+                }
+                PointerEventKind::Cancel => {
+                    self.child_clear_down = false;
+                    self.pressed = None;
+                }
+                _ => {}
+            },
+            UiEventKind::Text(_) if bubble => {
+                self.sync_edited_text();
+                ctx.request_paint();
+            }
+            UiEventKind::Command(command)
+                if bubble
+                    && matches!(
+                        command.command,
+                        super::widget::UiCommand::Cut | super::widget::UiCommand::Paste
+                    ) =>
+            {
+                self.sync_edited_text();
+                ctx.request_paint();
+            }
+            UiEventKind::Key(key)
+                if bubble && matches!(key.key, UiKey::Backspace | UiKey::Delete) =>
+            {
+                self.sync_edited_text();
+                ctx.request_paint();
+            }
+            UiEventKind::Ime(_) if bubble => {
+                self.panel_navigation = false;
+            }
+            UiEventKind::Focus(focus)
+                if bubble && focus.kind == super::widget::UiFocusEventKind::Out =>
+            {
+                let commit = !self.need_confirm && !self.blur_had_composition;
+                self.blur_had_composition = false;
+                self.enter_pressed = false;
+                let out = self.close_with(commit);
+                ctx.apply_widget_update(out);
+                ctx.request_paint();
+            }
+            UiEventKind::Wheel(wheel) if target || bubble => {
+                if let Some(out) = self.scroll_at(wheel.position, wheel.delta) {
+                    ctx.apply_widget_update(out);
+                    ctx.stop_propagation();
+                    ctx.request_paint();
+                }
+            }
+            _ => {}
         }
     }
 }
 
+fn draw_centered(renderer: &mut Renderer, rect: Rect, text: &str, color: Color32, size: f32) {
+    if rect.width() <= 0. || rect.height() <= 0. {
+        return;
+    }
+    // Measurement and paint share Renderer font ownership. Failure paints no
+    // guessed text and leaves font recovery to the existing font service.
+    if let Ok(measured) = renderer.measure_text_with_request(
+        text,
+        size,
+        Default::default(),
+        &crate::FontRequest::default(),
+    ) {
+        let origin = Vec2::new(
+            rect.min.x + (rect.width() - measured.bounds.width()) * 0.5,
+            rect.min.y + (rect.height() - measured.bounds.height()) * 0.5,
+        );
+        let _ = renderer.draw_measured_text(&measured, origin, color);
+    }
+}
 pub(crate) fn render_time_picker_popup(picker: &TimePicker, renderer: &mut Renderer) {
     if !picker.open {
         return;
     }
-    renderer.draw_rounded_rect(
+    let style = &picker.style;
+    renderer.draw_rounded_rect_with_shadow(
         picker.popup_bounds,
-        picker.style.popup_corner_radii,
-        Some(picker.style.popup_background),
+        style.popup_corner_radii,
+        Some(style.popup_background),
         Some(StrokeStyle::new(
-            picker.style.popup_border_color,
-            picker.style.border_width,
+            style.popup_border_color,
+            style.border_width,
         )),
+        Some(style.popup_shadow),
     );
-    for (index, column) in picker.visible_columns().iter().copied().enumerate() {
+    renderer.push_clip(picker.popup_bounds);
+    for (index, column) in picker.visible_columns().into_iter().enumerate() {
         let rect = picker.column_rect(index);
-        for row in 0..picker.style.visible_rows {
-            let Some(value) = picker.visible_item(column, row) else {
-                continue;
-            };
+        renderer.push_clip(rect);
+        let values = picker.values_for(column);
+        let offset = picker.scroll[column.slot()];
+        let start = (offset / style.row_height).floor() as usize;
+        for (row, value) in values.iter().copied().enumerate().skip(start) {
+            let y = rect.min.y + row as f32 * style.row_height - offset;
+            if y >= rect.max.y {
+                break;
+            }
             let row_rect = Rect::from_min_max(
-                Vec2::new(
-                    rect.min.x,
-                    rect.min.y + row as f32 * picker.style.row_height,
-                ),
-                Vec2::new(
-                    rect.max.x,
-                    rect.min.y + (row + 1) as f32 * picker.style.row_height,
-                ),
+                Vec2::new(rect.min.x + 3., y),
+                Vec2::new((rect.max.x - 3.).max(rect.min.x + 3.), y + style.row_height),
             );
             let item = TimeItem { column, value };
-            let selected = value == picker.selected_item_value(column);
-            let fill = if picker.hovered == Some(item) {
-                picker.style.item_hover_background
-            } else if selected {
-                picker.style.item_selected_background
+            let enabled = picker.item_enabled(item);
+            let selected = value == picker.item_value(column);
+            let fill = if selected {
+                Some(style.item_selected_background)
+            } else if enabled && picker.hovered == Some(item) {
+                Some(style.item_hover_background)
             } else {
-                picker.style.popup_background
+                None
             };
-            renderer.draw_rect(row_rect, Some(fill), None);
+            if let Some(fill) = fill {
+                renderer.draw_rounded_rect(row_rect, CornerRadii::same(4.), Some(fill), None);
+            }
             let label = match column {
-                TimeColumn::Hour | TimeColumn::Minute | TimeColumn::Second => {
-                    format!("{value:02}")
-                }
                 TimeColumn::Meridiem => {
-                    if value == 1 {
-                        "PM".to_string()
+                    if value == 0 {
+                        "上午".to_owned()
                     } else {
-                        "AM".to_string()
+                        "下午".to_owned()
                     }
                 }
+                _ => format!("{value:02}"),
             };
-            let size = estimate_text_size(&label, picker.style.font_size);
-            renderer.draw_text(
-                Vec2::new(
-                    row_rect.min.x + (row_rect.width() - size.x) * 0.5,
-                    row_rect.min.y + (row_rect.height() - size.y) * 0.5,
-                ),
+            draw_centered(
+                renderer,
+                row_rect,
                 &label,
-                picker.style.text_color,
-                picker.style.font_size,
+                if enabled {
+                    style.text_color
+                } else {
+                    style.disabled_color
+                },
+                style.font_size,
+            );
+        }
+        renderer.pop_clip();
+        if index > 0 {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x, rect.min.y),
+                    Vec2::new(rect.min.x + 1., rect.max.y),
+                ),
+                Some(style.popup_border_color),
                 None,
             );
         }
     }
     if picker.show_now || picker.need_confirm {
+        let y = (picker.popup_bounds.max.y - picker.footer_height()).max(picker.popup_bounds.min.y);
+        renderer.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(picker.popup_bounds.min.x, y),
+                Vec2::new(picker.popup_bounds.max.x, y + 1.),
+            ),
+            Some(style.popup_border_color),
+            None,
+        );
         if picker.show_now {
-            let size = estimate_text_size("此刻", picker.style.footer_font_size);
-            let rect = picker.now_bounds();
-            renderer.draw_text(
-                Vec2::new(rect.min.x, rect.min.y + (rect.height() - size.y) * 0.5),
+            draw_centered(
+                renderer,
+                picker.now_bounds(),
                 "此刻",
-                picker.style.accent_color,
-                picker.style.footer_font_size,
-                None,
+                if picker.is_user_value_allowed(TimeValue::now_local()) {
+                    style.accent_color
+                } else {
+                    style.disabled_color
+                },
+                style.footer_font_size,
             );
         }
         if picker.need_confirm {
-            let size = estimate_text_size("确定", picker.style.footer_font_size);
+            let valid = !picker.text_error
+                && !picker.input.has_pending_composition()
+                && picker.is_user_value_allowed(picker.draft);
             renderer.draw_rounded_rect(
-                picker.confirm_bounds,
-                CornerRadii::same(4.0),
-                Some(picker.style.accent_color),
+                picker.confirm_bounds(),
+                CornerRadii::same(4.),
+                Some(if valid {
+                    style.accent_color
+                } else {
+                    style.item_hover_background
+                }),
                 None,
             );
-            renderer.draw_text(
-                Vec2::new(
-                    picker.confirm_bounds.min.x + (picker.confirm_bounds.width() - size.x) * 0.5,
-                    picker.confirm_bounds.min.y + (picker.confirm_bounds.height() - size.y) * 0.5,
-                ),
+            draw_centered(
+                renderer,
+                picker.confirm_bounds(),
                 "确定",
-                picker.style.confirm_text_color,
-                picker.style.footer_font_size,
-                None,
+                if valid {
+                    style.confirm_text_color
+                } else {
+                    style.disabled_color
+                },
+                style.footer_font_size,
             );
         }
     }
+    renderer.pop_clip();
 }
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimePickerStyle {
+    pub input: TextInputStyle,
+    pub popup_shadow: Shadow,
+    pub disabled_color: Color32,
     pub size: Vec2,
     pub padding: Vec2,
     pub font_size: f32,
@@ -1069,7 +1784,15 @@ impl TimePickerStyle {
         let palette = theme.palette;
         let metrics = theme.metrics;
         Self {
-            size: Vec2::new(190.0, metrics.control_height),
+            input: TextInputStyle::from_theme(theme),
+            popup_shadow: Shadow {
+                offset: Vec2::new(0., 4.),
+                spread: 0.,
+                blur: 12.,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 48),
+            },
+            disabled_color: super::visual::multiply_alpha(palette.muted, 0.45),
+            size: Vec2::new(190.0, 32.0),
             padding: Vec2::new(12.0, 0.0),
             font_size: theme.typography.text.font_size,
             text_color: palette.text,
@@ -1087,11 +1810,11 @@ impl TimePickerStyle {
             popup_corner_radii: CornerRadii::same(metrics.overlay_corner_radius),
             popup_padding: Vec2::new(8.0, 8.0),
             popup_gap: 6.0,
-            column_width: 52.0,
+            column_width: 56.0,
             row_height: 28.0,
-            visible_rows: 7,
+            visible_rows: 8,
             item_hover_background: palette.surface,
-            item_selected_background: palette.accent,
+            item_selected_background: super::visual::multiply_alpha(palette.accent, 0.14),
             footer_height: 36.0,
             confirm_width: 48.0,
             footer_font_size: 13.0,
@@ -1118,6 +1841,7 @@ impl TimePicker {
         }
         self.layout_dirty |= !self.style.same_layout(&style);
         self.style = style;
+        self.sync_input_style();
         self.dirty = true;
     }
     pub(crate) fn set_declarative_style(&mut self, style: TimePickerStyle) {
@@ -1129,7 +1853,8 @@ impl TimePicker {
 
 impl TimePickerStyle {
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
-        self.size == other.size
+        self.input.same_layout(&other.input)
+            && self.size == other.size
             && self.padding == other.padding
             && self.font_size == other.font_size
             && self.border_width == other.border_width
@@ -1152,106 +1877,41 @@ impl TimePicker {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::widgets::widget::{EventState, PointerState};
-    use crate::widgets::{Panel, UiInput, UiScene};
-
-    #[test]
-    fn parses_and_formats_24_hour_values() {
-        let mut picker = TimePicker::new();
-        picker.set_value(Some(TimeValue::from_hms(13, 30, 56).unwrap()));
-        assert_eq!(picker.format_value(picker.value().unwrap()), "13:30:56");
-        assert_eq!(TimeValue::parse("13:30:56"), picker.value());
-    }
-
-    #[test]
-    fn parses_12_hour_suffix() {
-        assert_eq!(TimeValue::parse("12:05 AM"), TimeValue::from_hms(0, 5, 0));
-        assert_eq!(
-            TimeValue::parse("1:05:09 pm"),
-            TimeValue::from_hms(13, 5, 9)
-        );
-    }
-
-    #[test]
-    fn selecting_a_minute_emits_changed_and_closes() {
-        let mut picker = TimePicker::new();
-        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
-        let press = EventState {
-            pointer: Some(PointerState {
-                position: Vec2::new(10.0, 10.0),
-                pressed: true,
-                released: false,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(picker.update_interaction(press), TimePickerEvent::Opened);
-        let popup_minute_x = picker.popup_bounds.min.x + picker.style.popup_padding.x + 52.0 + 12.0;
-        let popup_minute_y =
-            picker.popup_bounds.min.y + picker.style.popup_padding.y + 3.0 * 28.0 + 12.0;
-        let release = EventState {
-            pointer: Some(PointerState {
-                position: Vec2::new(popup_minute_x, popup_minute_y),
-                pressed: false,
-                released: true,
-            }),
-            ..Default::default()
-        };
-        assert!(matches!(
-            picker.update_interaction(release),
-            TimePickerEvent::Changed(_)
-        ));
-        assert!(!picker.is_open());
-    }
-
-    #[test]
-    fn popup_stays_inside_available_bounds_near_right_edge() {
-        let mut picker = TimePicker::new();
-        picker.layout(Vec2::new(760.0, 40.0), Vec2::new(190.0, 36.0));
-        picker.set_open(true);
-        picker.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(900.0, 600.0)));
-
-        let popup = picker.popup_bounds().unwrap();
-        assert!(popup.max.x <= 900.0);
-        assert!(popup.min.x < picker.field_bounds.min.x);
-    }
-
-    #[test]
-    fn scene_dispatches_pointer_to_time_picker() {
-        let picker = TimePicker::new();
-        let picker_id = picker.id();
-        let mut root = Panel::new();
-        root.push(picker);
-        let mut scene = UiScene::new(root);
-        let frame = scene.update(
-            Vec2::new(300.0, 200.0),
-            UiInput {
-                pointer: Some(PointerState {
-                    position: Vec2::new(20.0, 20.0),
-                    pressed: true,
-                    released: false,
-                }),
-                pointer_pressed: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            frame.actions,
-            vec![UiAction::new(picker_id, UiActionKind::Opened)]
-        );
-    }
-
-    #[test]
-    fn managed_time_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds() {
-        let mut picker = TimePicker::new();
-        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
-        picker.set_open(true);
-        assert_eq!(picker.bounds().height(), picker.style().size.y);
-
-        picker.apply_theme(&Theme::light());
-        assert_eq!(picker.style().background, Theme::light().palette.field);
-        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Paint);
+impl TimePickerStyle {
+    pub fn from_theme_with(
+        theme: &Theme,
+        size: TimePickerSize,
+        variant: TimePickerVariant,
+    ) -> Self {
+        let mut style = Self::from_theme(theme);
+        let input = TextInputStyle::from_theme_with(theme, size, variant);
+        style.size.y = input.min_size.y;
+        style.padding = input.padding;
+        style.font_size = input.font_size;
+        style.corner_radii = input.corner_radii;
+        style.input = input;
+        style
     }
 }
+impl TimePicker {
+    pub(crate) fn set_declarative_style_with(
+        &mut self,
+        style: TimePickerStyle,
+        size: TimePickerSize,
+        variant: TimePickerVariant,
+        status: TimePickerStatus,
+    ) {
+        let metadata = self.size != size || self.variant != variant;
+        self.size = size;
+        self.variant = variant;
+        self.status = status;
+        self.set_declarative_style(style);
+        self.sync_input_style();
+        self.dirty |= metadata;
+    }
+}
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+#[cfg(test)]
+mod tests;

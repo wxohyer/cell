@@ -386,9 +386,9 @@ pub fn layout_bypass(key: &str) -> bool {
         )
 }
 fn text_input_size_field(tag: &str, key: &str) -> bool {
-    tag == "TextInput" && key == "size"
+    matches!(tag, "TextInput" | "TimePicker") && key == "size"
 }
-/// TextInput's size is an enum preset, not external geometry. The owning parser
+/// TextInput and TimePicker size are enum presets, not external geometry. The owning parser
 /// still rejects vectors and invalid enum values before an author candidate applies.
 pub fn bypass_attribute_for(tag: &str, key: &str) -> bool {
     bypass_attribute(key) && !text_input_size_field(tag, key)
@@ -560,5 +560,88 @@ mod text_input_tests {
         ] {
             assert!(validate(&[], css).is_err(), "author accepted {css}");
         }
+    }
+}
+
+#[cfg(test)]
+mod time_picker_tests {
+    use super::*;
+    fn validate(attributes: &[(&str, &str)], stylesheet: &str) -> Result<(), LayoutError> {
+        let mut node: UiLayoutNode<String> = UiLayoutNode::new("TimePicker");
+        node.attributes = attributes
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        let root = node.id;
+        let nodes = BTreeMap::from([(root, node)]);
+        UiTree {
+            root,
+            nodes: &nodes,
+            title: "TimePicker",
+            stylesheet,
+        }
+        .validate(&crate::author_registry(), LayoutBudget::default())
+    }
+    #[test]
+    fn time_picker_author_shares_legacy_format_value_and_ambiguity_validation() {
+        for (format, value) in [("HH.mm.ss", "13.30.56"), ("HH时mm分ss秒", "13时30分56秒")] {
+            let result = validate(&[("format", format), ("value", value)], "");
+            assert!(result.is_ok(), "{format}: {result:?}");
+        }
+        for format in ["Hmm", "mss"] {
+            assert!(validate(&[("format", format)], "").is_err(), "{format}");
+        }
+        assert!(validate(&[("format", "HH.mm.ss"), ("value", "13.99.56")], "").is_err());
+    }
+
+    #[test]
+    fn time_picker_author_uses_runtime_contract_without_geometry_bypass() {
+        assert!(!bypass_attribute_for("TimePicker", "size"));
+        let result = validate(
+            &[
+                ("value", "13:30:56"),
+                ("format", "HH:mm"),
+                ("size", "large"),
+                ("variant", "filled"),
+                ("status", "warning"),
+                ("need-confirm", "true"),
+                ("disabled-hours", "0,1,2"),
+                ("placement", "top-right"),
+            ],
+            "",
+        );
+        assert!(result.is_ok(), "{result:?}");
+        for (name, value) in [
+            ("value", "1::2"),
+            ("format", "bad"),
+            ("size", "100 20"),
+            ("variant", "flat"),
+            ("status", "success"),
+            ("need-confirm", "1"),
+            ("input-read-only", "yes"),
+            ("hour-step", "0"),
+            ("minute-step", "61"),
+            ("second-step", "1.5"),
+            ("disabled-hours", "24"),
+            ("disabled-seconds", "60"),
+            ("placement", "left"),
+            ("width", "220"),
+            ("height", "40"),
+        ] {
+            assert!(validate(&[(name, value)], "").is_err(), "{name}={value}");
+        }
+        for css in [
+            "TimePicker { size: huge; }",
+            "TimePicker { variant: flat; }",
+            "TimePicker { row-height: -1; }",
+            "TimePicker { font-size: NaN; }",
+        ] {
+            assert!(validate(&[], css).is_err(), "{css}");
+        }
+        let result = validate(
+            &[("background", "token(color.field)")],
+            "TimePicker { size: small; variant: underlined; }",
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 }

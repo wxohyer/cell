@@ -126,6 +126,8 @@ pub struct OverlayEntry {
     pub owner: WidgetId,
     pub kind: OverlayKind,
     pub bounds: Rect,
+    /// Optional inline trigger after scene translation and ancestor clipping.
+    pub trigger_bounds: Option<Rect>,
     pub pointer_policy: OverlayPointerPolicy,
     pub dismiss_policy: OverlayDismissPolicy,
     pub focus_scope: bool,
@@ -161,6 +163,14 @@ impl OverlayDescriptor {
 }
 
 impl OverlayEntry {
+    pub(crate) fn trigger_contains(&self, position: Vec2) -> bool {
+        self.trigger_bounds.is_some_and(|bounds| {
+            bounds.max.x > bounds.min.x
+                && bounds.max.y > bounds.min.y
+                && rect_contains(bounds, position)
+        })
+    }
+
     pub fn blocks_pointer(&self, position: Vec2) -> bool {
         match self.pointer_policy {
             OverlayPointerPolicy::PassThrough => false,
@@ -229,6 +239,16 @@ impl OverlayManager {
         descriptor: OverlayDescriptor,
         context: &[u32],
     ) -> Vec<u32> {
+        self.register_descriptor_with_trigger(owner, descriptor, context, None)
+    }
+
+    pub(crate) fn register_descriptor_with_trigger(
+        &mut self,
+        owner: WidgetId,
+        descriptor: OverlayDescriptor,
+        context: &[u32],
+        trigger_bounds: Option<Rect>,
+    ) -> Vec<u32> {
         let mut stacking_path = if matches!(
             descriptor.kind.layer(),
             OverlayLayer::Message | OverlayLayer::Drag
@@ -244,6 +264,7 @@ impl OverlayManager {
             owner,
             kind: descriptor.kind,
             bounds: descriptor.bounds,
+            trigger_bounds,
             pointer_policy: descriptor.pointer_policy,
             dismiss_policy: descriptor.dismiss_policy,
             focus_scope: descriptor.focus_scope,
@@ -300,7 +321,9 @@ impl OverlayManager {
                     .dismiss_policy
                     .dismisses(OverlayDismissReason::OutsidePointer)
             })
-            .filter(|entry| !rect_contains(entry.bounds, position))
+            .filter(|entry| {
+                !rect_contains(entry.bounds, position) && !entry.trigger_contains(position)
+            })
     }
 }
 
@@ -387,6 +410,91 @@ mod tests {
                 .topmost_outside_pointer_dismissible(Vec2::splat(180.0))
                 .map(|entry| entry.kind),
             Some(OverlayKind::Popconfirm)
+        );
+    }
+
+    #[test]
+    fn descriptor_registration_without_trigger_keeps_outside_dismissal() {
+        let mut overlays = OverlayManager::default();
+        let owner = Uuid::new_v4();
+        overlays.register_descriptor(
+            owner,
+            OverlayDescriptor::popup(
+                OverlayKind::CustomPopup,
+                Rect::from_min_max(Vec2::new(20.0, 60.0), Vec2::new(120.0, 160.0)),
+            ),
+            &[],
+        );
+        assert_eq!(overlays.entries()[0].trigger_bounds, None);
+        assert_eq!(
+            overlays
+                .topmost_outside_pointer_dismissible(Vec2::new(30.0, 30.0))
+                .map(|e| e.owner),
+            Some(owner)
+        );
+    }
+
+    #[test]
+    fn trigger_exception_is_precise_and_keeps_block_all_and_topmost_order() {
+        let mut overlays = OverlayManager::default();
+        let parent = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let popup = Rect::from_min_max(Vec2::new(20.0, 60.0), Vec2::new(120.0, 160.0));
+        let trigger = Rect::from_min_max(Vec2::new(20.0, 10.0), Vec2::new(120.0, 40.0));
+        let context = overlays.register_descriptor(
+            parent,
+            OverlayDescriptor::popup(OverlayKind::CustomPopup, popup),
+            &[],
+        );
+        overlays.register_descriptor_with_trigger(
+            child,
+            OverlayDescriptor::popup(OverlayKind::CustomPopup, popup),
+            &context,
+            Some(trigger),
+        );
+        overlays.finish();
+        for point in [Vec2::new(30.0, 20.0), Vec2::new(30.0, 80.0)] {
+            assert!(
+                overlays
+                    .topmost_outside_pointer_dismissible(point)
+                    .is_none()
+            );
+            assert_eq!(
+                overlays.topmost_blocking(point).map(|e| e.owner),
+                Some(child)
+            );
+        }
+        // The gap between the field and panel remains outside; no union rectangle.
+        for point in [Vec2::new(30.0, 50.0), Vec2::new(200.0, 200.0)] {
+            assert_eq!(
+                overlays
+                    .topmost_outside_pointer_dismissible(point)
+                    .map(|e| e.owner),
+                Some(child)
+            );
+            assert_eq!(
+                overlays.topmost_blocking(point).map(|e| e.owner),
+                Some(child)
+            );
+        }
+    }
+
+    #[test]
+    fn fully_clipped_trigger_never_exempts_a_boundary_point() {
+        let mut overlays = OverlayManager::default();
+        overlays.register_descriptor_with_trigger(
+            Uuid::new_v4(),
+            OverlayDescriptor::popup(
+                OverlayKind::CustomPopup,
+                Rect::from_min_max(Vec2::splat(40.0), Vec2::splat(80.0)),
+            ),
+            &[],
+            Some(Rect::from_min_max(Vec2::ZERO, Vec2::new(20.0, 0.0))),
+        );
+        assert!(
+            overlays
+                .topmost_outside_pointer_dismissible(Vec2::new(10.0, 0.0))
+                .is_some()
         );
     }
 

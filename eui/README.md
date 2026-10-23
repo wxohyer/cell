@@ -98,7 +98,11 @@ Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)�
 软目标收敛，只回收空闲 owner，活跃租约可使总数超出目标。注册、测量、绘制及 manager 退役负责
 收敛；`trim_unused_backend_faces` 在明确的空闲／内存压力边界回收可释放 owner。
 `backend_cache_stats` 报告 metadata、source access、shaper、hinting、outline、raster 及
-scratch 高水位；兼容入口 `parsed_font_cache_stats` 的旧 Fontdue 计数保持零。
+scratch 高水位，`backend_residency` 报告真实 owner/lease。旧 `FontCacheStats`、
+`parsed_font_cache_stats` 和 `trim_unused_parsed_fonts` 已删除；统计直接使用 `BackendCacheStats` /
+`backend_cache_stats`，显式回收使用 `trim_unused_backend_faces`。迁移边界见[字体 API](docs/fonts.md)。
+探针逐 stage 写磁盘 spool，再用固定缓冲输出完整 schema 1 报告；历史 parsed 零字段仅留在
+探针序列化出口，实际进程采样和旧失败记录继续独立保留。
 第三方内部 heap 和分配器开销并非硬预算，不把逻辑额度冒称进程内存上限。
 
 逻辑测量服务只保存 `Arc<MeasuredText>` 与共享编辑几何，不拥有像素图集。Scene 和 Renderer

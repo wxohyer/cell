@@ -1,3 +1,6 @@
+#[path = "report.rs"]
+pub mod report;
+
 use eui::{
     FontAtlas, FontFamily, FontFamilyList, FontManager, FontRequest, FontRole, FontStyle,
     FontWeight, Renderer, TextLayoutOptions, font::TextLayout,
@@ -305,7 +308,6 @@ pub fn hold(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
-    let p = manager.parsed_font_cache_stats();
     let backend = manager.backend_cache_stats();
     let residency = manager.backend_residency();
     let sources = manager.source_memory_stats();
@@ -331,6 +333,7 @@ pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
                 "opaque_glyph_bookkeeping_bytes":memory.opaque_glyph_bookkeeping_bytes,
                 "raster_journal_peak_bytes":memory.raster_journal_peak_bytes,"live_raster_journal_bytes":memory.live_raster_journal_bytes}})
     });
+    // Schema 1 compatibility only: these retired Fontdue fields are not production counters.
     json!({"registered_faces":manager.database().len(),"backend_name":manager.backend_name(),
         "source_memory":{"registered_faces":sources.registered_faces,"source_faces":sources.source_faces,
             "static_owners":sources.static_owners,"static_bytes":sources.static_bytes,
@@ -355,9 +358,9 @@ pub fn snapshot(manager: &FontManager, atlas: Option<&FontAtlas>) -> Value {
             "unopened_evictions":backend.unopened_evictions,"opened_unprepared_evictions":backend.opened_unprepared_evictions,
             "prepared_evictions":backend.prepared_evictions,"auto_sweeps_deferred":backend.auto_sweeps_deferred,
             "draw_scratch_peak":backend.draw_scratch_peak,"rgba_peak":backend.rgba_peak,"path_peak":backend.path_peak},
-        "parsed_faces_retired":true,"parsed_faces":{"ready":p.ready_faces,
-        "inflight":p.inflight,"hits":p.hits,"parses":p.parses,"failures":p.failures,
-        "evictions":p.evictions,"parse_microseconds":p.parse_microseconds},"atlas":atlas})
+        "parsed_faces_retired":true,"parsed_faces":{"ready":0,
+        "inflight":0,"hits":0,"parses":0,"failures":0,
+        "evictions":0,"parse_microseconds":0},"atlas":atlas})
 }
 fn rect(r: Rect) -> Value {
     json!({"min":[r.min.x,r.min.y],"max":[r.max.x,r.max.y]})

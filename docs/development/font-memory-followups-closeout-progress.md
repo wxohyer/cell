@@ -11,8 +11,8 @@
 | --- | --- | --- | --- |
 | C1 Button 最终样式一次应用 | 已完成 | 自动回归、Native 两态视觉、Web 主题运行；限制见下 | `1be3ac7c` |
 | C2 Plot 合同回归 | 已完成 | 22 独立测试通过；正式 Native Player VM 实际参数更新 | `34b6d03f` |
-| C3 Inspector 有界观察 | 已完成 | EUI 1068、Scene 66、components 318、GPU 1；Native 观察与重开完成，Web 导入受限 | 本节随 C3 提交 |
-| C4 流式报告与旧接口清理 | 隔离候选已冻结，待整合 | 隔离测试及报告对比通过；最终集成采样待做 | 待提交 |
+| C3 Inspector 有界观察 | 已完成 | EUI 1068、Scene 66、components 318、GPU 1；Native/Web 字段观察与重开完成，平台限制分列 | `750910f2` |
+| C4 流式报告与旧接口清理 | 已完成 | 探针、完整报告、十轮采样、Native/Web Showcase、Editor 5 项及 wasm 均通过 | 本页随 C4 提交 |
 
 原始生成物统一在 `/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/`。
 旧字体性能、生命周期与平台验收证据保留原来源，不自动换绑新源码或新二进制。
@@ -79,11 +79,90 @@ Scene-only Web 音频 Adapter 的现有 wasm-bindgen 依赖改由 scene 自己�
 Project revision=6、Document revision=4、dirty=false、author cursor=0、Undo/Redo=0/0；
 Content/project.json 未改变，重开后的完整语义快照相同。
 
-Web 构建、启动与 DPR2 Canvas 已验证；正式目录导入被工具取消，尚未得到实际 Cube 项目。
-工具要求 Chrome 扩展启用文件网址访问权限，IAB 替代不可用；用户决定未返回前不更改持久权限，
+Web 构建、启动与 DPR2 Canvas 已验证；早期正式目录导入被工具取消，未能通过该入口导入 Cube 项目。
+工具要求 Chrome 扩展启用文件网址访问权限，IAB 替代不可用。用户已允许开启，
+但浏览器工具策略拒绝 chrome://extensions/ 并禁止替代路径绕过；用户随后确认已手动开启。
+新 Chrome provider/tab 上正式目录导入仍显示取消，不能继续归因为权限未开；随后通过正式新建项目入口完成实际验收，见下。
 不将启动截图或编译结果冒充 Web 字段、作者状态与重开验收。Hidden/新 modal 场景仅有自动化覆盖。
 主代理已查看展开、折叠、重开三张截图；折叠图中 Cube 消失早于折叠动作，
 发生在首次 DPR 误校准滚轮落到场景视口之后，支持相机缩放解释；无相机矩阵，
 该图只用于 Inspector 折叠观察，不作为隔离的 3D 渲染对照。原始与签名二进制 SHA 分列，
 Mach-O 17 个 sections 内容一致，实际执行签名包校验通过。
 细分来源与原始证据见[C3 回执](evidence/font-memory-closeout-2026-10-23/c3.json)。
+
+用户开启权限后，正常 NewProject→NewScene→Hierarchy 添加 Cube→SaveScene 创建独立 Web QA，
+不复用 Native 项目、不写入 IndexedDB 内部状态。保存后长度 2、Document revision=2、Project revision=3、
+dirty=false，正文 digest e1874c8742f0fd13f86b86da992183d23235482d45baf73ee7a7f6efe467acdf。
+有界可见中心命中同字段，原 Input batch1271 的 Enter/Move 命中该 Widget；滚动后几何正确更新。
+稳定折叠与切换实体后旧 ID 返回 RootUnavailable，展开恢复同一保留 Widget。
+正常 reload→OpenProject→同 Scene→同 Cube 后，四类持久身份、digest、revision、dirty 与数值均保持，
+运行时 Widget 为新身份；reopen sequence52 与实际 mesh batch51 对应，健康提交且非旧 UI。
+Web 私有 hook 的只读前后 focus/selection 与来源投影相同；完整 Session history/cursor 未公开，
+因此不能将上述投影证明扩称 Native 的完整 Session 查询验收。原目录导入仍未通过。
+Low 验证精确 tab 截图；一张误捕 Chrome New Tab 的 CG 折叠图已明确排除、原错保留，
+主代理复核正确滚动图及结构化证据。精确折叠/重开图保存在 CUA 工具记录中，无虚构本机 raster/SHA。
+本 Web Editor 使用绑定 C1+C3 的私有只读 QA 构建，最终 C4 Native/Web Showcase 另行重新构建验收。
+
+
+## C4：流式报告与旧诊断接口清理
+
+探针逐 stage 写入任务临时目录并释放 Value，首份 geometry 同样写入独立 spool 后释放。
+最终文件与 stdout REPORT 用固定 8 KiB 缓冲读取，删除累积历史 Vec<Value> 和完整报告复制路径。
+schema_version=1、字段、stage 顺序、几何、owner/cache 统计与原 stdout 事件语义保留；
+文件从 pretty JSON 改为紧凑 JSON 加换行。临时目录遵循 std::env::temp_dir()，本次 TMPDIR 全部位于任务目录。
+正常成功/错误返回关闭文件并清理 spool；强杀不保证 Drop，最终文件写入失败仍可能保留部分文件，
+沿用原输出行为，不声称原子发布或零分配开销。
+
+删除已退役的 FontCacheStats、BackendFaceCache::stats()、FontManager::parsed_font_cache_stats()
+及相应导出，正式统计使用 BackendCacheStats/backend_cache_stats()；
+删除 trim_unused_parsed_fonts() 别名，使用原 trim_unused_backend_faces()。
+仓库内消费者迁移为真实后端计数回归；schema 1 的 retired 标志和旧零字段只保留在序列化出口。
+这属于已批准的公开 Rust API 收敛，仓库外调用方需按[字体接口说明](../../eui/docs/fonts.md)迁移。
+仍有效的 candidate 回归、ignored 冷探针、Unicode 断行数据、LICENSE/NOTICE 和历史证据保留。
+
+隔离候选先完成报告器 5 项、字体 136 项（7 ignored）及六模式完整报告 A/B；
+最终集成源重新构建后，报告器 5/5、字体 136/136（7 ignored）和六模式完整 A/B 均通过；
+独立 High 只读审查未发现阻断。旧结论不自动换绑最终二进制。十轮内存采用相同工作负载、
+cycle 2→10 低水位增长 <5% 且 <20,000,000 bytes，两条门槛同时满足才计通过。
+
+最终新旧 CPU 探针采用同普通 release、相同 10 cycles / 4 atlases / mixed / size18 / DPR1 / width360 / repeat30，
+每轮 live/drop 各 2000ms，不手动 trim。两组各 10/10 采样均在同一 drop 窗口内完成，退出码 0：
+
+| 整进程指标（cycle 2→10） | old52 原探针 | C4 最终探针 |
+| --- | --- | --- |
+| footprint | 4,702,712 → 6,455,800 B | 3,998,200 → 4,030,968 B |
+| footprint 净增 | 1,753,088 B / 37.278% | 32,768 B / 0.8196% |
+| 两条低水位门槛 | 不通过，原失败保留 | 通过 |
+| RSS 净变化 | +770,048 B | −524,288 B |
+
+完整 171 stages、几何/owner/cache 统计和 104 条 stdout 记录按预登记排除项及 UUID 双射比较相等。
+各 drop 的 active scopes/leased faces=0，ready/idle faces=3，owner value bytes=6096，
+shaper owners/hint instances=2；每轮 live 仍有 4 atlas。没有过滤统计或用估算减法修饰物理测量。
+磁盘报告为 old710,580/new413,685 bytes（pretty→compact），不是丢字段；spool 在两组后均清理。
+瞬时 Value、I/O、分配器和后端页面均计入整进程，未独立量化各自贡献；本门不替代完整产品生命周期。
+
+最终 Showcase 普通 Release Native 实际完成完整中文输入、末尾三个字符的选区替换、
+InputNumber 42→43 文本确认→44 单次 spinner、公式 x²+1 Ready→错误清空旧式→恢复求根式 Ready，
+Dark→Light→Dark 的输入值/公式保持。主代理查看相关截图，PID21513 正常退出并消失。
+选区功能由精确替换结果证明，保存截图未独立证明选区高亮；真实 IME 未包含。
+来源、原始报告与细分结果见[C4 回执](evidence/font-memory-closeout-2026-10-23/c4.json)。
+
+最终 Web Showcase Trunk 构建通过，在 1710×896 / DPR2 实际 Canvas 上完成同一套 CJK、
+部分选区替换、42→43→44、公式 Ready→Error→恢复和 Dark→Light→Dark 流程。
+蓝色 123 选区和替换后的完整字符串均观察到；主代理复核选区、浅色输入与错误/恢复公式截图。
+浏览器 error/warn 记录为空，自有标签及 18766 静态服务已正常关闭。
+Native 使用系统 PingFang SC，Web 使用内置 Cell SimSun Fallback，平台字体来源分别记录。
+
+最终 Editor 字体调用方回归使用当前集成源码编译，正式签名 function helper 来源、依赖源码、
+编译期 pin 和运行前后 SHA 均复核；单线程实际执行 5/5 通过（1692 filtered，3.89s），
+覆盖材质/配方故障退休预览 Draft、字体命令复用真实预览、保留已确认编辑并消费迟到保存、
+以及真实焦点保持下的未确认参数退休。没有用零匹配筛选或运行时 pin 回退代替验证。
+Editor 首次测试构建 1902.56s 成功，普通 release/JOBS2，未换 profile 或重复重建。
+最终 Showcase 单测 56 通过、1 ignored；GPU 222 个相关文件与 FontAtlas 生产实现范围逐字节相同，
+沿用 C3 实际 GPU 提交/回读 1 项通过，未伪称 C4 重新运行 GPU。
+
+最终 eui / eui_components / eui_winit / render / ui_showcase / scene_editor_frontend / cell_player
+（cell_player/hosts）七包 wasm 检查通过，退出码 0，耗时 12.88s。
+最终集成源码 fmt、880 Markdown 文档、依赖边界与 diff 检查通过。全部自有应用、测试标签和服务已关闭。
+四阶段收尾均已完成；这轮提交保存在独立收尾分支，没有再次合入 main 或推送远端。
+原 F0–F4 的完整产品生命周期、真实 IME、跨显示器 DPR、音频听觉等未验范围仍按原验收记录保留。

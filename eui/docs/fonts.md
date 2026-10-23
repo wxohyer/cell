@@ -142,8 +142,13 @@ Label { font-family: system-ui, sans-serif; }
 
 公开 `TextLayout` 仍是带 UV 的绘制结果。逻辑 LRU、atlas bitmap 和调用方持有的布局分别
 记账；逻辑 cache 默认最多 4096 项、256k glyph、32 MiB 估算 payload，Scene 外共用服务
-降为 2 MiB。`backend_cache_stats` 是当前后端诊断入口；旧 `parsed_font_cache_stats`
-只保留兼容零计数，`trim_unused_parsed_fonts` 兼容转发到 backend owner trim。
+降为 2 MiB。`backend_cache_stats` 是当前后端诊断入口，`backend_residency` 报告实际 owner/lease
+驻留。C4 删除了恒为零的 `FontCacheStats`、`BackendFaceCache::stats()` 和
+`FontManager::parsed_font_cache_stats()`，仓库外消费者须迁移到 `BackendCacheStats` 与
+`FontManager::backend_cache_stats()`，不能把新后端计数塞进旧 Fontdue 字段。
+`FontManager::trim_unused_parsed_fonts()` 同时删除，显式闲置／压力回收直接调用既有
+`FontManager::trim_unused_backend_faces()`。这是公开 Rust API 的名称收敛，外部调用方需同步迁移；
+探针 schema 1 的旧零字段只在序列化兼容出口保留。
 
 来源 UUID／TTC index 与 glyph instance 共同决定像素身份。坏表在显式注册时报错，坏 glyph
 在首用时报错；来源暂不可用、分配或预算失败可在消费错误后重试。整帧 Host 错误门仍负责
@@ -171,8 +176,10 @@ content epoch、limits 和来源 UUID／TTC index；原项已逐出或资格改�
 
 `backend_residency`、`source_memory_stats` 和逻辑 measurement residency 分别呈现活动 scope、
 lease／idle face、shaper／hint owner、来源字节与 projection 费用。静态字库与暖缓存可能合法保留；
-`opaque_heap_bytes=None` 表示不可观测，不能写成0。公开 JSON 报告的历史 Value 自身也会占内存，
-所以原保留式 probe 与流式观察控制分别报告，不用控制组覆盖原生命周期失败。
+`opaque_heap_bytes=None` 表示不可观测，不能写成0。公开探针现以磁盘 spool 保存 stage 和几何，
+固定缓冲输出完整报告，当前 Value 在输出后释放；单次分配与 I/O 开销仍须单列。
+新候选须重新运行全报告对比与进程采样，不能用历史流式控制覆盖旧生命周期失败；
+具体输出、清理和验证约定见[字体内存探针](font-memory-probe.md)。
 
 ## Hint 程序兼容
 

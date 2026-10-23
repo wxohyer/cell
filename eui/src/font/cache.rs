@@ -9,18 +9,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-/// Compatibility diagnostic for the retired Fontdue cache. Its counters remain zero;
-/// use BackendCacheStats for the actual production backend.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct FontCacheStats {
-    pub ready_faces: usize,
-    pub inflight: usize,
-    pub hits: u64,
-    pub parses: u64,
-    pub failures: u64,
-    pub evictions: u64,
-    pub parse_microseconds: u64,
-}
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BackendCacheStats {
     pub metadata_faces: usize,
@@ -302,9 +290,6 @@ impl BackendFaceCache {
             count += 1;
         }
         count
-    }
-    pub fn stats(&self) -> FontCacheStats {
-        FontCacheStats::default()
     }
     pub fn backend_stats(&self) -> BackendCacheStats {
         let state = self

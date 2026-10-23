@@ -32,7 +32,7 @@ Saved PR6、原 fresh cursor0、fully published；全程 CG0、字体注入0，�
 原字体故障验收使用具体 Native 控件的 AX/窗口图像与实际输入轨迹核对目标，
 原记录保留，不回写为通用查询通过。后续 C3 已补齐实际 Cube 字段包装链的有界访问、
 逐项正文裁剪和 InputNumber 只读语义；集成回归及本次 Native 观察/正常重开已通过。
-Web 项目导入仍受工具环境限制，平台结论分列，见[收尾实施记录](font-memory-followups-closeout-progress.md#c3inspector-有界观察)。
+Web 通过正式新建 QA 项目完成字段观察与重开，目录导入和完整 Session 查询仍有明确限制；平台结论分列，见[收尾实施记录](font-memory-followups-closeout-progress.md#c3inspector-有界观察)。
 
 ## 公开探针报告保留与内存观测
 
@@ -42,6 +42,10 @@ Web 项目导入仍受工具环境限制，平台结论分列，见[收尾实施
 不修改已冻结CLI工作负载来重写本轮通过，不把控制组结果覆盖原失败，也不将物理差额
 未经分配归因全部归为字体缓存。详见
 [资源对照](evidence/font-memory-f3-2026-10-23/coordinate-owner-resources-r1.json)。
+
+后续 C4 已删除历史报告 Value 累积与最终整份复制，改为逐 stage spool 和有界回读，
+同时移除恒零旧诊断生产接口。原失败报告保留，最终集成十轮实测独立归档；
+验收状态见[收尾实施记录](font-memory-followups-closeout-progress.md#c4流式报告与旧诊断接口清理)。
 
 ## 自动化窗口与选中态观察限制
 

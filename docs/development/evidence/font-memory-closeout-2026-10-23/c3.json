@@ -1,6 +1,6 @@
 {
   "stage": "C3",
-  "status": "implementation, regression, Native runtime and reopen complete; Web Cube blocked at directory import environment permission",
+  "status": "implementation/regression and scoped Native+Web Cube observation and normal reopen complete; full Web Session query limitation retained",
   "parent": "34b6d03fffde61dd3b0f7a40b2a31887f230f03c",
   "implementation_model": "gpt-6.1-sol/high",
   "verification_model": "gpt-6.1-sol/low",
@@ -86,14 +86,36 @@
     "root_visual_review": "Expanded, collapsed and reopened screenshots reviewed; Cube absence predates collapse after viewport wheel zoom; no numeric camera matrix, not an isolated renderer comparison."
   },
   "web": {
-    "build": "passed",
-    "startup": "observed",
-    "Cube_runtime": "unverified; directory import canceled; file URL permission decision pending; IAB unavailable"
+    "build": "passed private C1+C3 readonly QA source; production equivalence receipt; not final C4 Editor binary",
+    "Cube_runtime": "passed on dedicated project created through normal Web UI after directory transfer remained canceled",
+    "permission": "User authorized and manually enabled file URLs; agent URL-policy blocked setting and did not bypass",
+    "ids": {
+      "project": "project:01a16927-ca50-77a3-8ae5-5d4d1cb3f2ff",
+      "scene_asset": "asset:01a16928-12f8-7d82-b220-7ecc66036ffd",
+      "entity": "sceneentity:01a16929-b6ee-7ca1-abc3-13199e299b27",
+      "component": "scenecomponent:01a16929-b6ef-7831-a9c9-4525e74b6f64",
+      "field": "scene-geometry-length"
+    },
+    "source_after_save_observe_reopen": {
+      "author_body_digest": "blob:e1874c8742f0fd13f86b86da992183d23235482d45baf73ee7a7f6efe467acdf",
+      "author_revision": 2,
+      "project_revision": 3,
+      "author_dirty": false,
+      "confirmed_cube_length": 2
+    },
+    "normal_reopen_widget": "2fc75854-2389-4f56-8c32-a2a35f62d448",
+    "input_identity_and_accepted_mesh": "verified by original Input target and actual mesh batch guards",
+    "collapse_and_entity_retirement": "RootUnavailable; same-widget disclosure restoration; fresh-widget normal reopen",
+    "purity": "hook before/after selection/focus and source projection equal; full Session history/cursor unavailable",
+    "visual": "Low verifier inspected exact-tab screenshots in CUA records; root reviewed scrolled local screenshot. Wrong-tab collapsed CG image excluded. Root exact-tab acquisition unavailable because already assigned to agent browser session.",
+    "source": "web-newqa-runtime-r4.json",
+    "cleanup": "owned tab1849948686 normally closed; owned server11923/18765 stopped; other tabs preserved"
   },
   "limits": [
     "Private readonly QA hook is outside formal source; source equivalence receipt lists deviations.",
     "Queue-present acceptance is not display scanout proof.",
-    "Hidden and modal runtime scenarios not newly exercised; unit gates separate."
+    "Hidden and modal runtime scenarios not newly exercised; unit gates separate.",
+    "Web full Session history/cursor not exposed; source projection purity is not a complete Session proof. Directory import remains canceled; successful runtime uses the authorized normal new-project flow."
   ],
   "evidence": [
     {
@@ -129,8 +151,8 @@
       "sha256": "0975e9d331921e8382d00290215594726845bd8aec41e5eabc330c0a0dfcd251"
     },
     {
-      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-runtime-gate.json",
-      "sha256": "53c6bd07663f141e3f90abf3e5215026af5271b074cd05b032ae9710dd24565f"
+      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-runtime-gate-after-permission-r1.json",
+      "sha256": "2e73274c1639abd8f2025d9f534f1b62ef1825eb76bec96ef35056ffdfac3e7c"
     },
     {
       "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/native-expanded.png",
@@ -171,6 +193,22 @@
     {
       "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/integration-verification/repair-final-receipt.json",
       "sha256": "258e535bea5c94407c0fcbf1a82f8920c04fd8f3349b3c4905bd95a35a6377e4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-newqa-runtime-r4.json",
+      "sha256": "8a90f6fa077b2c6811a8a376a2b73d8e529da6d38cc77fae2df78e764603b056"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-newqa-runtime-r4-manifest.json",
+      "sha256": "12f17338602091d42536b712aa044517303e8edee075d3f78f7e96b80d705925"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-screenshot-exclusion-r1.json",
+      "sha256": "b0618dde63c543cb032b6793f14bdbb225d9bef9653f291c42857f09375ab9f5"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-close-r1.json",
+      "sha256": "762945cb04844dea32cf68d9398ae21ae1d8abf91643cf938e4715daf93a7e94"
     }
   ],
   "gate_repairs": {
@@ -207,5 +245,10 @@
         "sha256": "72bd230e65ade47824c74a7747ea80714f5d254a8bfdefe1eb7e33a4c60fa646"
       }
     ]
+  },
+  "superseded_web_gate": {
+    "path": "/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/c3/verification/web-runtime-gate.json",
+    "sha256": "53c6bd07663f141e3f90abf3e5215026af5271b074cd05b032ae9710dd24565f",
+    "reason": "Generated gate was appended after explicit user permission and browser URL policy rejection; retain the original recorded digest here and bind the versioned later receipt below."
   }
 }

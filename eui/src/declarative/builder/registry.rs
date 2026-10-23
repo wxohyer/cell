@@ -484,6 +484,9 @@ impl WidgetFactoryRegistry {
                 styles::text_input_variant(element, &ResolvedStyle::default())?;
                 builtins::time_picker_status(element, &ResolvedStyle::default())?;
             }
+            if element.tag == "Switch" {
+                builtins::validate_switch_properties(element)?;
+            }
             return Ok(());
         }
         Err(DeclarativeError::InvalidWidgetDescriptor {
@@ -499,20 +502,22 @@ impl WidgetFactoryRegistry {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<(), DeclarativeError> {
-        if matches!(element.tag.as_str(), "TextInput" | "TimePicker") {
+        if matches!(element.tag.as_str(), "TextInput" | "TimePicker" | "Switch") {
             // Match the builder's XML-over-CSS precedence and token resolution.
             let theme = Theme::default();
             let mut resolved = style.clone();
             let mut element = element.clone();
             for name in styles::supported_fields(&element.tag) {
                 if let Some(value) = element.attribute(name).map(str::to_owned) {
-                    resolved.override_attribute(name, &value, &theme)?;
+                    override_widget_attribute(&mut resolved, &element.tag, name, &value, &theme)?;
                     if let Some(value) = resolved.get(name) {
                         element.attributes.insert((*name).into(), value.into());
                     }
                 }
             }
-            if element.tag == "TimePicker" {
+            if element.tag == "Switch" {
+                styles::validate_switch_style(&element, &resolved)?;
+            } else if element.tag == "TimePicker" {
                 styles::validate_time_picker_style(&element, &resolved)?;
             } else {
                 styles::validate_text_input_style(&element, &resolved)?;
@@ -1485,7 +1490,19 @@ impl WidgetFactoryRegistry {
             Some(Checked),
             Some(switch_binding()),
             build_switch,
-            &["checked", "disabled", "bind"],
+            &[
+                "checked",
+                "disabled",
+                "bind",
+                "size",
+                "loading",
+                "read-only",
+                "checked-text",
+                "unchecked-text",
+                "checked-icon",
+                "unchecked-icon",
+                "semantics-label"
+            ],
             &[ValueChanged],
             NoChildren
         );

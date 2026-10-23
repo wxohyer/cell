@@ -1097,6 +1097,168 @@ fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_valu
 }
 
 #[test]
+fn switch_batch_uses_one_project_history_step_rejects_geometry_and_cold_reopens() {
+    use ui_editor::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = UiProjectAdapter::new();
+        let root = UiProjectAdapter::initial_root(f.asset);
+        let create = f.action(
+            root,
+            "ui.widget_create",
+            BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("Switch".into()))]),
+            0,
+        );
+        f.execute(create).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let document = adapter.decode_layout(&before).unwrap();
+        let switch = document.nodes[&root].children[0].child;
+        let changes = [
+            ("size", "small"),
+            ("checked", "true"),
+            ("disabled", "true"),
+            ("loading", "true"),
+            ("read-only", "true"),
+            ("checked-text", "  通知开启  "),
+            ("unchecked-text", "通知关闭"),
+            ("checked-icon", "cell/actions/save"),
+            ("unchecked-icon", "none"),
+            ("semantics-label", "通知设置"),
+            ("on-color", "#336699"),
+        ];
+        let plan = UiAuthorCommandPlan::properties_set(
+            Some(f.asset),
+            changes
+                .iter()
+                .map(|(key, value)| UiPropertyEdit {
+                    node: switch,
+                    property: format!("attribute.{key}"),
+                    value: SemanticValue::Text((*value).into()),
+                })
+                .collect(),
+        )
+        .unwrap();
+        let history = f.session.history_state().undo_len;
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let command = f.action(plan.target, plan.operation, plan.arguments, revision);
+        f.execute(command).await;
+        let accepted = f.session.state().working_copies[&f.asset].bytes.clone();
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].revision,
+            revision + 1
+        );
+        let after = adapter.decode_layout(&accepted).unwrap();
+        for (key, value) in changes {
+            assert_eq!(after.nodes[&switch].attributes[key], value);
+        }
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, accepted);
+
+        // Planner allows the enum key; the owning tag/parser remains authoritative.
+        for (node, key, value, status, code) in [
+            (
+                switch,
+                "size",
+                "42 24",
+                ProjectCommandStatus::Rejected,
+                cell_project::ProjectErrorCode::AdapterFailure,
+            ),
+            (
+                root,
+                "size",
+                "small",
+                ProjectCommandStatus::Unsupported,
+                cell_project::ProjectErrorCode::Unsupported,
+            ),
+            (
+                switch,
+                "loading",
+                "yes",
+                ProjectCommandStatus::Rejected,
+                cell_project::ProjectErrorCode::AdapterFailure,
+            ),
+            (
+                switch,
+                "checked-icon",
+                "bad key",
+                ProjectCommandStatus::Rejected,
+                cell_project::ProjectErrorCode::AdapterFailure,
+            ),
+            (
+                switch,
+                "disabled-opacity",
+                "2",
+                ProjectCommandStatus::Rejected,
+                cell_project::ProjectErrorCode::AdapterFailure,
+            ),
+        ] {
+            let plan = UiAuthorCommandPlan::properties_set(
+                Some(f.asset),
+                vec![
+                    UiPropertyEdit {
+                        node: switch,
+                        property: "attribute.checked-text".into(),
+                        value: SemanticValue::Text("must not apply".into()),
+                    },
+                    UiPropertyEdit {
+                        node,
+                        property: format!("attribute.{key}"),
+                        value: SemanticValue::Text(value.into()),
+                    },
+                ],
+            )
+            .unwrap();
+            let revision = f.session.state().working_copies[&f.asset].revision;
+            let command = f.action(plan.target, plan.operation, plan.arguments, revision);
+            let request = f.request(command);
+            let state = f.session.state().clone();
+            let history = f.session.history_state();
+            let project_revision = f.session.revision();
+            let result = f.session.execute(&request).await;
+            assert_eq!(result.status, status, "{node} {key}={value}");
+            assert_eq!(
+                result.diagnostics.len(),
+                1,
+                "{node} {key}={value}: {:?}",
+                result.diagnostics
+            );
+            assert_eq!(result.diagnostics[0].code, code, "{node} {key}={value}");
+            assert_eq!(f.session.state(), &state);
+            assert_eq!(f.session.history_state(), history);
+            assert_eq!(f.session.revision(), project_revision);
+        }
+        f.execute(ProjectCommand::SaveAll).await;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(940_500),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
+            .unwrap();
+        let copy = &reopened.state().working_copies[&f.asset];
+        assert!(!copy.dirty);
+        let document = adapter.decode_layout(&copy.bytes).unwrap();
+        for (key, value) in changes {
+            assert_eq!(document.nodes[&switch].attributes[key], value);
+        }
+        let lowered = document
+            .to_ir(&Default::default(), Default::default())
+            .unwrap();
+        lowered
+            .document
+            .build(&Default::default(), &Default::default())
+            .unwrap();
+    });
+}
+
+#[test]
 fn property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reopen() {
     use ui_editor::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
     pollster::block_on(async {

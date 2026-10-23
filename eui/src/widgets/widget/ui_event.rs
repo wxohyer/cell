@@ -87,8 +87,8 @@ pub enum UiEventKind {
     /// Device-independent keyboard-focus traversal, delegated before the outer ring.
     FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),
-    /// Ordered normalized character edges and named-key releases for UI adapters.
-    /// Named key-down remains on Key. Text editing remains on Text/IME;
+    /// Ordered character edges, named-key releases and Enter/Space repeat metadata.
+    /// Named key-down activation remains on Key. Text editing remains on Text/IME;
     /// domain use cases must not consume these low-level UI notifications.
     KeyState {
         key: input::UiInputKey,

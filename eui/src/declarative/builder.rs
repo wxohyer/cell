@@ -66,6 +66,22 @@ pub use layout_validation::{
     validate_layout_document,
 };
 use registry::*;
+
+/// One XML literal-text decision shared by real construction and pure validation.
+fn override_widget_attribute(
+    style: &mut ResolvedStyle,
+    tag: &str,
+    name: &str,
+    value: &str,
+    theme: &Theme,
+) -> Result<(), DeclarativeError> {
+    if tag == "Switch" && matches!(name, "checked-text" | "unchecked-text" | "semantics-label") {
+        style.override_literal_attribute(name, value);
+        Ok(())
+    } else {
+        style.override_attribute(name, value, theme)
+    }
+}
 pub use registry::{
     DeclarativeImageResource, LayoutChildTopology, LayoutUnit, SlotFieldDescriptor, SlotFieldType,
     SlotParentKind, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
@@ -763,7 +779,7 @@ impl Builder<'_> {
                     && styles::supported_fields(&element.tag).contains(&name.as_str()))
                 || style.sources().contains_key(name)
             {
-                style.override_attribute(name, value, self.theme)?;
+                override_widget_attribute(&mut style, &element.tag, name, value, self.theme)?;
                 if let Some(resolved) = style.get(name)
                     && resolved != value
                 {

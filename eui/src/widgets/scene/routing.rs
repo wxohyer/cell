@@ -245,8 +245,20 @@ pub(super) fn semantic_input_events(
     let submit = text_edit.is_some_and(|edit| edit.submit);
     if submit {
         events.push(key_event(UiKey::Enter, 1, modifiers));
+        events.push(UiEventKind::KeyState {
+            key: input::UiInputKey::Enter,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        });
     } else if activate {
         events.push(key_event(UiKey::Space, 1, modifiers));
+        events.push(UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        });
     }
     if cancel {
         events.push(key_event(UiKey::Escape, 1, modifiers));

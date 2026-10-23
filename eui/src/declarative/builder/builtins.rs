@@ -1,5 +1,128 @@
 use super::*;
 
+/// Parsed once for both real construction and font-free author validation.
+pub(super) struct SwitchParameters {
+    pub size: crate::SwitchSize,
+    loading: bool,
+    read_only: bool,
+    checked_text: String,
+    unchecked_text: String,
+    checked_icon: Option<IconRef>,
+    unchecked_icon: Option<IconRef>,
+    semantics_label: Option<String>,
+}
+
+impl SwitchParameters {
+    /// A theme/color refresh must not reset a Host's undeclared runtime configuration.
+    /// Removing a previously declared field still restores that field's default.
+    pub(super) fn inherit_undeclared(
+        &mut self,
+        control: &Switch,
+        style: &ResolvedStyle,
+        previous_declared: u16,
+    ) -> u16 {
+        let mut declared = 0;
+        for (index, name) in [
+            "size",
+            "loading",
+            "read-only",
+            "checked-text",
+            "unchecked-text",
+            "checked-icon",
+            "unchecked-icon",
+            "semantics-label",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bit = 1 << index;
+            if style.get(name).is_some() {
+                declared |= bit;
+            } else if previous_declared & bit == 0 {
+                match name {
+                    "size" => self.size = control.size(),
+                    "loading" => self.loading = control.is_loading(),
+                    "read-only" => self.read_only = control.is_read_only(),
+                    "checked-text" => self.checked_text = control.checked_text().into(),
+                    "unchecked-text" => self.unchecked_text = control.unchecked_text().into(),
+                    "checked-icon" => self.checked_icon = control.checked_icon().cloned(),
+                    "unchecked-icon" => self.unchecked_icon = control.unchecked_icon().cloned(),
+                    "semantics-label" => {
+                        self.semantics_label = control.semantics_label().map(str::to_owned)
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        declared
+    }
+
+    pub(super) fn apply(self, control: &mut Switch) {
+        control.set_size(self.size);
+        control.set_loading(self.loading);
+        control.set_read_only(self.read_only);
+        control.set_checked_text(self.checked_text);
+        control.set_unchecked_text(self.unchecked_text);
+        control.set_checked_icon(self.checked_icon);
+        control.set_unchecked_icon(self.unchecked_icon);
+        control.set_semantics_label(self.semantics_label);
+    }
+}
+
+pub(super) fn switch_parameters(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<SwitchParameters, DeclarativeError> {
+    let size = crate::SwitchSize::parse(property(element, style, "size").unwrap_or("medium"))
+        .ok_or_else(|| build_error(element, "Switch size must be medium, default, or small"))?;
+    let text = |name| {
+        let value = property(element, style, name).unwrap_or("");
+        if value.len() > 1024 {
+            return Err(build_error(
+                element,
+                format!("{name} exceeds 1024 UTF-8 bytes"),
+            ));
+        }
+        Ok(value.to_owned())
+    };
+    let icon = |name| match property(element, style, name) {
+        None | Some("none" | "") => Ok(None),
+        Some(value) => parse_icon_reference(value, element, name),
+    };
+    let boolean = |name| {
+        property(element, style, name)
+            .map(|value| match value {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(build_error(
+                    element,
+                    format!("{name} must be true or false"),
+                )),
+            })
+            .transpose()
+            .map(|value| value.unwrap_or(false))
+    };
+    Ok(SwitchParameters {
+        size,
+        loading: boolean("loading")?,
+        read_only: boolean("read-only")?,
+        checked_text: text("checked-text")?,
+        unchecked_text: text("unchecked-text")?,
+        checked_icon: icon("checked-icon")?,
+        unchecked_icon: icon("unchecked-icon")?,
+        semantics_label: property(element, style, "semantics-label")
+            .map(|_| text("semantics-label"))
+            .transpose()?,
+    })
+}
+
+pub(super) fn validate_switch_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+    switch_parameters(element, &ResolvedStyle::default())?;
+    bool_property(element, &ResolvedStyle::default(), "checked")?;
+    bool_attribute(element, "disabled")?;
+    Ok(())
+}
+
 pub(super) fn text_input_limit(
     element: &UiElement,
     name: &str,
@@ -3395,26 +3518,13 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<Switch, DeclarativeError> {
         let mut control = Switch::new();
+        switch_parameters(element, style)?.apply(&mut control);
         control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
         control.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
-        if has_any_property(
-            element,
-            style,
-            &[
-                "width",
-                "height",
-                "on-color",
-                "off-color",
-                "knob-color",
-                "knob-on-color",
-                "knob-size",
-                "knob-margin",
-                "corner-radius",
-                "border-color",
-                "border-width",
-            ],
-        ) {
-            styles::apply_switch_style(element, style, control.style_mut())?;
+        if has_any_property(element, style, styles::supported_fields("Switch")) {
+            let mut target = crate::SwitchStyle::from_theme_size(&Theme::default(), control.size());
+            styles::apply_switch_style(element, style, &mut target)?;
+            control.set_declarative_style(target);
         }
         Ok(control)
     }
@@ -3426,6 +3536,348 @@ mod author_parameter_tests {
 
     fn build(source: &str) -> Result<BuildOutput, DeclarativeError> {
         UiDocument::parse(source)?.build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+    }
+
+    #[test]
+    fn switch_xml_literal_text_precedes_css_survives_theme_and_reset_restores_css() {
+        let literal = "  token(no.such.token)  ";
+        let registry = WidgetFactoryRegistry::new();
+        let document = UiDocument::parse(&format!(r#"<Switch id="entry" checked-text="{literal}" unchecked-text="{literal}" semantics-label="{literal}"/>"#)).unwrap();
+        let sheet = StyleSheet::parse("Switch { checked-text: CSS on; unchecked-text: CSS off; semantics-label: CSS name; on-color: token(color.accent); }").unwrap();
+        registry.validate_author_properties(&document.root).unwrap();
+        registry
+            .validate_author_style(&document.root, &sheet.resolve(&document.root).unwrap())
+            .unwrap();
+        document.validate_authoring(&sheet, &registry).unwrap();
+        let descriptor = registry.descriptor("Switch").unwrap();
+        let (resolved, _, _) = super::super::layout_validation::resolve_layout(
+            &document.root,
+            &sheet,
+            &Theme::default(),
+            Some(&descriptor),
+        )
+        .unwrap();
+        for field in ["checked-text", "unchecked-text", "semantics-label"] {
+            assert_eq!(resolved.attribute(field), Some(literal));
+        }
+        let mut output = document.build(&sheet, &registry).unwrap();
+        let id = output.id("entry").unwrap();
+        for field in ["checked-text", "unchecked-text", "semantics-label"] {
+            assert_eq!(
+                output.style_source(id, field),
+                StyleSource::Literal(literal.into())
+            );
+        }
+        let mut scene = UiScene::from_boxed(output.take_root());
+        for theme in [Theme::light(), Theme::dark()] {
+            let patches = output.prepare_theme_styles(&scene, &theme).unwrap();
+            scene.set_theme(theme).unwrap();
+            output.apply_theme_styles(&mut scene, patches);
+            scene
+                .with_widget(id, |widget| {
+                    let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                    assert_eq!(control.checked_text(), literal);
+                    assert_eq!(control.unchecked_text(), literal);
+                    assert_eq!(control.semantics_label(), Some(literal));
+                    assert_eq!(control.style().background_on, theme.palette.accent);
+                })
+                .unwrap();
+        }
+        // Author reset removes only the chosen XML override and restores original CSS.
+        for (field, expected) in [
+            ("checked-text", "CSS on"),
+            ("unchecked-text", "CSS off"),
+            ("semantics-label", "CSS name"),
+        ] {
+            let mut reset = document.clone();
+            reset.root.attributes.remove(field);
+            reset.validate_authoring(&sheet, &registry).unwrap();
+            let mut output = reset.build(&sheet, &registry).unwrap();
+            let root = output.take_root();
+            let control = root.as_any().downcast_ref::<Switch>().unwrap();
+            let value = match field {
+                "checked-text" => control.checked_text(),
+                "unchecked-text" => control.unchecked_text(),
+                "semantics-label" => control.semantics_label().unwrap(),
+                _ => unreachable!(),
+            };
+            assert_eq!(value, expected);
+            assert_eq!(document.root.attribute(field), Some(literal));
+        }
+        // Trimming must not turn an over-budget whitespace-only XML value into an empty one.
+        for field in ["checked-text", "unchecked-text", "semantics-label"] {
+            let invalid =
+                UiDocument::parse(&format!("<Switch {field}=\"{}\"/>", " ".repeat(1025))).unwrap();
+            assert!(invalid.build(&StyleSheet::default(), &registry).is_err());
+            assert!(
+                invalid
+                    .validate_authoring(&StyleSheet::default(), &registry)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn switch_xml_and_css_share_bounded_content_size_and_interaction_parameters() {
+        let registry = WidgetFactoryRegistry::new();
+        for css in [false, true] {
+            let xml = if css {
+                r#"<Switch id="entry" class="state" checked="true"/>"#
+            } else {
+                r#"<Switch id="entry" checked="true" size="small" loading="true" read-only="true" checked-text="  开启  " unchecked-text="关闭" checked-icon="cell/actions/save" unchecked-icon="none" semantics-label="通知开关" font-size="11" content-margin="4" content-gap="3" icon-size="10" disabled-opacity="0.4"/>"#
+            };
+            let sheet = if css {
+                StyleSheet::parse(".state { size: small; loading: true; read-only: true; checked-text:   开启  ; unchecked-text: 关闭; checked-icon: cell/actions/save; unchecked-icon: none; semantics-label: 通知开关; font-size: 11; content-margin: 4; content-gap: 3; icon-size: 10; disabled-opacity: 0.4; }").unwrap()
+            } else {
+                StyleSheet::default()
+            };
+            let document = UiDocument::parse(xml).unwrap();
+            registry.validate_author_properties(&document.root).unwrap();
+            let resolved = sheet.resolve(&document.root).unwrap();
+            registry
+                .validate_author_style(&document.root, &resolved)
+                .unwrap();
+            let mut output = document.build(&sheet, &registry).unwrap();
+            let root = output.take_root();
+            let control = root.as_any().downcast_ref::<Switch>().unwrap();
+            assert_eq!(control.size(), crate::SwitchSize::Small);
+            assert_eq!(control.style().size, Vec2::new(28., 16.));
+            assert_eq!(control.style().knob_size, 12.);
+            assert_eq!(control.style().content_font_size, 11.);
+            assert_eq!(control.style().content_margin, 4.);
+            assert_eq!(control.style().content_gap, 3.);
+            assert_eq!(control.style().icon_size, 10.);
+            assert_eq!(control.style().disabled_opacity, 0.4);
+            assert!(control.checked() && control.is_enabled());
+            assert!(control.is_loading() && control.is_read_only());
+            assert_eq!(control.checked_text().trim(), "开启");
+            if !css {
+                assert_eq!(control.checked_text(), "  开启  ");
+            }
+            assert_eq!(control.unchecked_text(), "关闭");
+            assert!(control.checked_icon().is_some());
+            assert!(control.unchecked_icon().is_none());
+            assert_eq!(control.semantics().label.as_deref(), Some("通知开关"));
+        }
+    }
+
+    #[test]
+    fn switch_pure_and_runtime_parsers_reject_the_same_invalid_xml_and_css() {
+        let registry = WidgetFactoryRegistry::new();
+        for (name, value) in [
+            ("size", "large"),
+            ("size", "44 22"),
+            ("loading", "1"),
+            ("read-only", "TRUE"),
+            ("checked-icon", "bad key"),
+            ("unchecked-icon", "bad key"),
+            ("knob-size", "-1"),
+            ("content-margin", "-1"),
+            ("icon-size", "NaN"),
+            ("content-gap", "-1"),
+            ("font-size", "0"),
+            ("disabled-opacity", "1.1"),
+            ("focus-ring-width", "-1"),
+            ("focus-ring-gap", "-1"),
+        ] {
+            let xml = format!("<Switch {name}=\"{value}\"/>");
+            assert!(build(&xml).is_err(), "runtime accepted {xml}");
+            let doc = UiDocument::parse(&xml).unwrap();
+            assert!(
+                registry
+                    .validate_author_properties(&doc.root)
+                    .and_then(
+                        |_| registry.validate_author_style(&doc.root, &ResolvedStyle::default())
+                    )
+                    .is_err(),
+                "author accepted {xml}"
+            );
+            let sheet = StyleSheet::parse(&format!("Switch {{ {name}: {value}; }}")).unwrap();
+            let doc = UiDocument::parse("<Switch/>").unwrap();
+            assert!(
+                doc.build(&sheet, &registry).is_err(),
+                "runtime accepted CSS {name}: {value}"
+            );
+            assert!(
+                registry
+                    .validate_author_style(&doc.root, &sheet.resolve(&doc.root).unwrap())
+                    .is_err(),
+                "author accepted CSS {name}: {value}"
+            );
+        }
+        for name in ["checked-text", "unchecked-text", "semantics-label"] {
+            let value = "中".repeat(342);
+            assert!(build(&format!("<Switch {name}=\"{value}\"/>")).is_err());
+            let doc = UiDocument::parse("<Switch/>").unwrap();
+            let sheet = StyleSheet::parse(&format!("Switch {{ {name}: {value}; }}")).unwrap();
+            assert!(
+                registry
+                    .validate_author_style(&doc.root, &sheet.resolve(&doc.root).unwrap())
+                    .is_err()
+            );
+        }
+        for value in ["medium", "default", "small"] {
+            assert!(build(&format!("<Switch size=\"{value}\"/>")).is_ok());
+        }
+    }
+
+    #[test]
+    fn switch_explicit_rust_style_before_first_theme_preparation_is_preserved() {
+        let mut output = build(r#"<Switch id="entry"/>"#).unwrap();
+        let id = output.id("entry").unwrap();
+        let mut root = output.take_root();
+        let control = root.as_any_mut().downcast_mut::<Switch>().unwrap();
+        control.set_size(crate::SwitchSize::Small);
+        let style = control.style_mut();
+        style.size = Vec2::new(57., 25.);
+        style.knob_size = 13.;
+        style.background_on = Color32::from_rgb(19, 47, 83);
+        let before = *style;
+        let mut scene = UiScene::from_boxed(root);
+        for theme in [Theme::light(), Theme::dark()] {
+            let patches = output.prepare_theme_styles(&scene, &theme).unwrap();
+            scene.set_theme(theme).unwrap();
+            output.apply_theme_styles(&mut scene, patches);
+            scene
+                .with_widget(id, |widget| {
+                    let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                    assert_eq!(control.size(), crate::SwitchSize::Small);
+                    assert_eq!(control.style(), &before);
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn switch_undeclared_runtime_configuration_survives_theme_and_css_reset_restores_defaults() {
+        let mut output = build(r#"<Switch id="entry"/>"#).unwrap();
+        let id = output.id("entry").unwrap();
+        let mut scene = UiScene::from_boxed(output.take_root());
+        scene
+            .with_widget_mut(id, |widget| {
+                let control = widget.as_any_mut().downcast_mut::<Switch>().unwrap();
+                control.set_size(crate::SwitchSize::Small);
+                control.set_loading(true);
+                control.set_read_only(true);
+                control.set_checked_text("Host text");
+                control.set_semantics_label(Some("Host name".into()));
+            })
+            .unwrap();
+        let patches = output
+            .prepare_theme_styles(&scene, &Theme::light())
+            .unwrap();
+        scene.set_theme(Theme::light()).unwrap();
+        output.apply_theme_styles(&mut scene, patches);
+        scene
+            .with_widget(id, |widget| {
+                let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                assert_eq!(control.size(), crate::SwitchSize::Small);
+                assert_eq!(control.style().size, Vec2::new(28., 16.));
+                assert_eq!(control.style().background_on, Theme::light().palette.accent);
+                assert!(control.is_loading() && control.is_read_only());
+                assert_eq!(control.checked_text(), "Host text");
+                assert_eq!(control.semantics_label(), Some("Host name"));
+            })
+            .unwrap();
+        output
+            .update_style_field(
+                &mut scene,
+                id,
+                "loading",
+                StyleSource::Literal("true".into()),
+            )
+            .unwrap();
+        output
+            .update_style_field(&mut scene, id, "loading", StyleSource::Inherited)
+            .unwrap();
+        scene
+            .with_widget(id, |widget| {
+                let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                assert!(!control.is_loading());
+                assert!(control.is_read_only());
+                assert_eq!(control.size(), crate::SwitchSize::Small);
+                assert_eq!(control.checked_text(), "Host text");
+            })
+            .unwrap();
+        scene
+            .with_widget_mut(id, |widget| {
+                let style = widget
+                    .as_any_mut()
+                    .downcast_mut::<Switch>()
+                    .unwrap()
+                    .style_mut();
+                style.size = Vec2::new(51., 25.);
+                style.background_on = Color32::from_rgb(10, 20, 30);
+            })
+            .unwrap();
+        let patches = output.prepare_theme_styles(&scene, &Theme::dark()).unwrap();
+        scene.set_theme(Theme::dark()).unwrap();
+        output.apply_theme_styles(&mut scene, patches);
+        scene
+            .with_widget(id, |widget| {
+                let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                assert_eq!(control.style().size, Vec2::new(51., 25.));
+                assert_eq!(control.style().background_on, Color32::from_rgb(10, 20, 30));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn switch_theme_and_in_place_css_updates_preserve_enum_and_custom_geometry_atomically() {
+        let mut output =
+            build(r#"<Switch id="entry" size="small" width="42" height="24" checked-text="开"/>"#)
+                .unwrap();
+        let id = output.id("entry").unwrap();
+        let mut scene = UiScene::from_boxed(output.take_root());
+        for theme in [Theme::light(), Theme::dark()] {
+            let patches = output.prepare_theme_styles(&scene, &theme).unwrap();
+            scene.set_theme(theme).unwrap();
+            output.apply_theme_styles(&mut scene, patches);
+            scene
+                .with_widget(id, |widget| {
+                    let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                    assert_eq!(control.size(), crate::SwitchSize::Small);
+                    assert_eq!(control.style().size, Vec2::new(42., 24.));
+                    assert_eq!(control.style().knob_size, 12.);
+                    assert_eq!(control.style().background_on, theme.palette.accent);
+                    assert_eq!(control.checked_text(), "开");
+                })
+                .unwrap();
+        }
+        let before = scene
+            .with_widget(id, |widget| {
+                *widget.as_any().downcast_ref::<Switch>().unwrap().style()
+            })
+            .unwrap();
+        assert!(
+            output
+                .update_style_field(&mut scene, id, "size", StyleSource::Literal("large".into()))
+                .is_err()
+        );
+        scene
+            .with_widget(id, |widget| {
+                assert_eq!(
+                    widget.as_any().downcast_ref::<Switch>().unwrap().style(),
+                    &before
+                )
+            })
+            .unwrap();
+        output
+            .update_style_field(
+                &mut scene,
+                id,
+                "size",
+                StyleSource::Literal("medium".into()),
+            )
+            .unwrap();
+        scene
+            .with_widget(id, |widget| {
+                let control = widget.as_any().downcast_ref::<Switch>().unwrap();
+                assert_eq!(control.size(), crate::SwitchSize::Medium);
+                assert_eq!(control.style().size, Vec2::new(42., 24.));
+                assert_eq!(control.style().knob_size, 18.);
+            })
+            .unwrap();
     }
 
     #[test]

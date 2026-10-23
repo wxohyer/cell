@@ -576,6 +576,74 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
             text: false,
         },
     ];
+    definitions.push(AttributeDefinition {
+        key: "size",
+        label: "开关尺寸",
+        tags: &["Switch"],
+        choices: &[("medium", "默认 44×22"), ("small", "小 28×16")],
+        default: "medium",
+        text: false,
+    });
+    for (key, label) in [
+        ("checked", "开启"),
+        ("disabled", "禁用"),
+        ("read-only", "只读"),
+        ("loading", "加载中"),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["Switch"],
+            choices: &[("false", "否"), ("true", "是")],
+            default: "false",
+            text: false,
+        });
+    }
+    for (key, label) in [
+        ("checked-text", "开启文字"),
+        ("unchecked-text", "关闭文字"),
+        ("checked-icon", "开启图标"),
+        ("unchecked-icon", "关闭图标"),
+        ("semantics-label", "辅助功能名称"),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["Switch"],
+            choices: &[],
+            default: "",
+            text: true,
+        });
+    }
+    for (key, label) in [
+        ("font-size", "开关字号"),
+        ("color", "开关文字颜色"),
+        ("on-color", "开启背景"),
+        ("off-color", "关闭背景"),
+        ("knob-color", "关闭滑块颜色"),
+        ("knob-on-color", "开启滑块颜色"),
+        ("knob-size", "滑块尺寸"),
+        ("knob-margin", "滑块留边"),
+        ("content-margin", "内容留边"),
+        ("content-gap", "图文间距"),
+        ("icon-size", "图标尺寸"),
+        ("disabled-opacity", "禁用透明度"),
+        ("border-color", "边框颜色"),
+        ("border-width", "边框厚度"),
+        ("corner-radius", "圆角"),
+        ("focus-ring-color", "聚焦环颜色"),
+        ("focus-ring-width", "聚焦环宽度"),
+        ("focus-ring-gap", "聚焦环留边"),
+    ] {
+        definitions.push(AttributeDefinition {
+            key,
+            label,
+            tags: &["Switch"],
+            choices: &[],
+            default: "",
+            text: false,
+        });
+    }
     for (key, label, choices, default) in [
         (
             "size",
@@ -917,6 +985,61 @@ pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn switch_registered_attributes_project_literal_content_and_reset_sources() {
+        use super::*;
+        use ui_editor::layout_document::UiLayoutNode;
+        let mut node = UiLayoutNode::new("Switch");
+        node.attributes
+            .insert("checked-text".into(), "  多个值  ".into());
+        node.attributes.insert("size".into(), "small".into());
+        let document = LayoutDocument::new("Switch inspector", node);
+        let rows = project_inspector_fields(&document, Some(document.root), &[], false);
+        for key in [
+            "checked",
+            "disabled",
+            "loading",
+            "read-only",
+            "size",
+            "checked-text",
+            "unchecked-text",
+            "checked-icon",
+            "unchecked-icon",
+            "semantics-label",
+            "on-color",
+            "off-color",
+            "font-size",
+            "disabled-opacity",
+        ] {
+            assert!(
+                rows.iter().any(|row| row.key == format!("attribute.{key}")),
+                "missing {key}"
+            );
+        }
+        let text = rows
+            .iter()
+            .find(|row| row.key == "attribute.checked-text")
+            .unwrap();
+        assert_eq!(text.value, "  多个值  ");
+        let text = text.attribute.as_ref().unwrap();
+        assert!(text.literal_text && text.resettable);
+        assert_eq!(text.source, UiInspectorValueSource::Literal);
+        let size = rows.iter().find(|row| row.key == "attribute.size").unwrap();
+        assert_eq!(size.value, "small");
+        assert!(
+            size.attribute
+                .as_ref()
+                .unwrap()
+                .choices
+                .iter()
+                .any(|(key, _)| key == "medium")
+        );
+        let registry = eui::WidgetFactoryRegistry::new();
+        assert!(!attribute_is_supported(&registry, "Switch", "bind"));
+        assert!(!attribute_is_supported(&registry, "Switch", "width"));
+        assert!(!attribute_is_supported(&registry, "Label", "size"));
+    }
+
     #[test]
     fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
         use super::*;

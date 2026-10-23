@@ -50,6 +50,20 @@ Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁�
 由同一批选项派生；不维护另一套选择状态。Tab 聚焦，Space 松开切换一次，Enter 不切换。
 对应接口和范围见[Checkbox 合同](../../../eui/docs/checkbox.md)。
 
+## Switch
+
+`Data Entry` 页的“Switch · 即时开关与受控状态”通过正式声明式 Switch 展示 Medium 44 × 22、
+Small 28 × 16、中英文文案、正式图标、禁用开关、Loading 开关和只读状态。
+文案根据两态中较长内容扩展轨道宽度，切换时不跳宽；示例没有覆盖主题尺寸和圆柄。
+ID 统一为 `switch-demo-*`。Tab 聚焦，Space 松开或 Enter 切换，方向键左关闭、右开启，
+Escape 取消按压。只读可聚焦，禁用和 Loading 阻止切换。
+
+`switch-demo-controlled` 与 `switch-demo-mirror` 共享布尔绑定 `switch.value`；下方分别显示
+当前绑定值、真实 Change 次数和最后事件值。宿主开启／关闭／重置只修改绑定，不增加 Change。
+“设为 Loading／恢复可交互”直接修改这两个正式 Widget 的 Loading 状态，保留已确认布尔值；
+恢复由宿主按钮显式完成，没有计时器或模拟后台任务。主题与密度切换保留绑定和事件读数。
+本段说明演示入口，自动化测试、Native 运行与实际 Web 视觉验收仍需分别核对。
+
 ## DatePicker
 
 `Data Entry` 页首卡片展示单日期输入、显式确认、DD/MM/YYYY 双向绑定、日期范围、只读输入、

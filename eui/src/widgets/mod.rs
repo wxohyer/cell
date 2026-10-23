@@ -139,7 +139,7 @@ pub use slider::{
     Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
     SliderTooltipVisibility,
 };
-pub use switch::{Switch, SwitchEvent, SwitchStyle};
+pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{

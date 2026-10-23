@@ -113,7 +113,7 @@ impl<R: Clone> UiTree<'_, R> {
             if let Some(key) = resolved
                 .properties()
                 .keys()
-                .find(|key| layout_bypass(key) && !text_input_size_field(&node.tag, key))
+                .find(|key| layout_bypass(key) && !control_size_field(&node.tag, key))
             {
                 return Err(error(
                     format!("stylesheet.{key}"),
@@ -385,13 +385,63 @@ pub fn layout_bypass(key: &str) -> bool {
                 | "bottom"
         )
 }
-fn text_input_size_field(tag: &str, key: &str) -> bool {
-    matches!(tag, "TextInput" | "TimePicker") && key == "size"
+fn control_size_field(tag: &str, key: &str) -> bool {
+    matches!(tag, "TextInput" | "TimePicker" | "Switch") && key == "size"
 }
-/// TextInput and TimePicker size are enum presets, not external geometry. The owning parser
+
+#[cfg(test)]
+mod switch_author_tests {
+    use super::*;
+
+    fn validate(attributes: &[(&str, &str)], stylesheet: &str) -> Result<(), LayoutError> {
+        let mut node: UiLayoutNode<String> = UiLayoutNode::new("Switch");
+        node.attributes = attributes
+            .iter()
+            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .collect();
+        let root = node.id;
+        let nodes = BTreeMap::from([(root, node)]);
+        UiTree {
+            root,
+            nodes: &nodes,
+            title: "Switch",
+            stylesheet,
+        }
+        .validate(&crate::author_registry(), LayoutBudget::default())
+    }
+
+    #[test]
+    fn switch_enum_size_and_bounded_state_content_are_pure_author_properties() {
+        assert!(!bypass_attribute_for("Switch", "size"));
+        for tag in ["Label", "Frame", "SizeBox", "Unknown"] {
+            assert!(bypass_attribute_for(tag, "size"));
+        }
+        for value in ["small", "medium", "default"] {
+            assert!(validate(&[("size", value)], "").is_ok());
+            assert!(validate(&[], &format!("Switch {{ size: {value}; }}")).is_ok());
+        }
+        assert!(validate(&[("size", "42 24")], "").is_err());
+        assert!(validate(&[], "Switch { size: 42 24; }").is_err());
+        assert!(validate(&[], "Switch { size: small; checked-text: 开; unchecked-text: 关; loading: true; read-only: true; checked-icon: cell/actions/save; unchecked-icon: none; color: token(color.text); }").is_ok());
+        for (key, value) in [
+            ("loading", "yes"),
+            ("read-only", "1"),
+            ("checked-icon", "bad key"),
+            ("disabled-opacity", "2"),
+            ("content-gap", "-1"),
+            ("width", "44"),
+        ] {
+            assert!(validate(&[(key, value)], "").is_err(), "{key}={value}");
+        }
+        for key in ["checked-text", "unchecked-text", "semantics-label"] {
+            assert!(validate(&[(key, &"中".repeat(342))], "").is_err());
+        }
+    }
+}
+/// TextInput, TimePicker and Switch size are enum presets, not external geometry. The owning parser
 /// still rejects vectors and invalid enum values before an author candidate applies.
 pub fn bypass_attribute_for(tag: &str, key: &str) -> bool {
-    bypass_attribute(key) && !text_input_size_field(tag, key)
+    bypass_attribute(key) && !control_size_field(tag, key)
 }
 pub fn bypass_attribute(key: &str) -> bool {
     layout_bypass(key)

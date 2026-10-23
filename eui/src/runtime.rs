@@ -206,9 +206,10 @@ impl UiRuntime {
         self.scene.needs_frame()
     }
 
-    /// 请求触发激活事件（通常对应 Space/Enter）。
+    /// 请求一次完整激活；真实按下/松开由 UiInputCollector 单独表达。
     pub fn activate(&mut self) {
         self.push_key(UiInputKey::Space);
+        self.push_key_release(UiInputKey::Space);
     }
 
     /// Moves visible keyboard focus to the next focusable widget on the next update.
@@ -229,6 +230,7 @@ impl UiRuntime {
     /// 提交当前文本输入内容。
     pub fn submit_text(&mut self) {
         self.push_key(UiInputKey::Enter);
+        self.push_key_release(UiInputKey::Enter);
     }
 
     /// 向文本输入缓冲追加内容。
@@ -382,6 +384,14 @@ impl UiRuntime {
         });
     }
 
+    fn push_key_release(&mut self, key: UiInputKey) {
+        self.push_event(UiInputEventKind::Key {
+            key,
+            pressed: false,
+            repeat: false,
+        });
+    }
+
     fn push_focus(&mut self, focus: UiFocusRequest) {
         let mut transaction = self.idle_transaction();
         transaction.focus = Some(focus);
@@ -472,7 +482,9 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         }
         UiInputEventKind::Modifiers => semantic.push(UiEventKind::Modifiers(event.modifiers)),
         UiInputEventKind::Key {
-            key, pressed: true, ..
+            key,
+            pressed: true,
+            repeat,
         } => {
             let key = match key {
                 UiInputKey::Tab => {
@@ -502,6 +514,20 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 UiInputKey::F2 | UiInputKey::Character(_) => return None,
             };
             if let Some(key) = key {
+                // Gesture controls need the repeat edge independently of the
+                // operation count (which remains one for text/caret consumers).
+                if matches!(key, UiKey::Enter | UiKey::Space) {
+                    semantic.push(UiEventKind::KeyState {
+                        key: if key == UiKey::Enter {
+                            UiInputKey::Enter
+                        } else {
+                            UiInputKey::Space
+                        },
+                        pressed: true,
+                        repeat: *repeat,
+                        modifiers: event.modifiers,
+                    });
+                }
                 semantic.push(UiEventKind::Key(UiKeyEvent {
                     key,
                     repeat_count: 1,
@@ -529,7 +555,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             repeat,
         } => {
             // Named key releases are required to confirm held keyboard gestures.
-            // Key-down remains the existing UiKey event and is never emitted twice.
+            // Key-down remains one UiKey event; Enter/Space also carry the
+            // non-activating KeyState repeat metadata above.
             semantic.push(UiEventKind::KeyState {
                 key: key.clone(),
                 pressed: false,

@@ -1,22 +1,63 @@
-//! 二态开关控件，负责显示开关状态并产生切换事件。
+//! Immediate Boolean switch. All user input shares one guarded value transition.
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiActionKind, UiActionValue,
+    UiAction, UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
-    visual::lerp_color,
+    visual::{lerp_color, multiply_alpha},
     widget::{
-        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
-        WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+        CheckedState, EventContext, EventState, LayoutConstraints, PointerEventKind, SemanticsRole,
+        UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
 };
 use crate::{
+    IconRef,
+    font::{FontRequest, FontRole, TextLayoutOptions},
+    frame::Shadow,
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
+
+/// Visual presets; custom Rust styles and explicit width/height remain supported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwitchSize {
+    #[default]
+    Medium,
+    Small,
+}
+
+impl SwitchSize {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "medium" | "default" => Some(Self::Medium),
+            "small" => Some(Self::Small),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Medium => "medium",
+            Self::Small => "small",
+        }
+    }
+
+    fn apply(self, style: &mut SwitchStyle) {
+        let (width, height, knob, margin) = match self {
+            Self::Medium => (44., 22., 18., 9.),
+            Self::Small => (28., 16., 12., 6.),
+        };
+        style.size = Vec2::new(width, height);
+        style.corner_radii = CornerRadii::same(height * 0.5);
+        style.knob_size = knob;
+        style.knob_margin = 2.;
+        style.content_margin = margin;
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitchEvent {
@@ -25,19 +66,32 @@ pub enum SwitchEvent {
     Toggled(bool),
 }
 
+/// A two-state Boolean control. Loading and read-only never change its stored value.
 #[derive(Clone, Debug)]
-/// 表示开/关状态的二态控件。
 pub struct Switch {
     id: WidgetId,
     bounds: Rect,
     control_bounds: Rect,
     knob_bounds: Rect,
     style: SwitchStyle,
+    size: SwitchSize,
     checked: bool,
-    interaction: PressableState,
     enabled: bool,
+    loading: bool,
+    read_only: bool,
+    checked_text: String,
+    unchecked_text: String,
+    checked_icon: Option<IconRef>,
+    unchecked_icon: Option<IconRef>,
+    semantics_label: Option<String>,
+    interaction: PressableState,
+    space_pressed: bool,
+    enter_pressed: bool,
+    key_repeat: bool,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
+    spinner_phase: f32,
+    reduced_motion: bool,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -60,17 +114,31 @@ impl Switch {
     }
 
     fn themed(style: SwitchStyle, theme_managed: bool) -> Self {
+        let empty = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         Self {
             id: Uuid::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            control_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            knob_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            bounds: empty,
+            control_bounds: empty,
+            knob_bounds: empty,
             style,
+            size: SwitchSize::Medium,
             checked: false,
-            interaction: PressableState::default(),
             enabled: true,
+            loading: false,
+            read_only: false,
+            checked_text: String::new(),
+            unchecked_text: String::new(),
+            checked_icon: None,
+            unchecked_icon: None,
+            semantics_label: None,
+            interaction: PressableState::default(),
+            space_pressed: false,
+            enter_pressed: false,
+            key_repeat: false,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
+            spinner_phase: 0.,
+            reduced_motion: false,
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -81,13 +149,48 @@ impl Switch {
     pub fn checked(&self) -> bool {
         self.checked
     }
-
+    pub fn size(&self) -> SwitchSize {
+        self.size
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+    pub fn checked_text(&self) -> &str {
+        &self.checked_text
+    }
+    pub fn unchecked_text(&self) -> &str {
+        &self.unchecked_text
+    }
+    pub fn checked_icon(&self) -> Option<&IconRef> {
+        self.checked_icon.as_ref()
+    }
+    pub fn unchecked_icon(&self) -> Option<&IconRef> {
+        self.unchecked_icon.as_ref()
+    }
+    pub fn semantics_label(&self) -> Option<&str> {
+        self.semantics_label.as_deref()
+    }
+    pub fn control_bounds(&self) -> Rect {
+        self.control_bounds
+    }
     pub fn knob_bounds(&self) -> Rect {
         self.knob_bounds
     }
+    pub fn style(&self) -> &SwitchStyle {
+        &self.style
+    }
 
+    /// Silent host updates cancel an in-flight press when the value changes.
+    /// Reapplying the same binding value does not retire a valid user press.
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
+            self.cancel_press_preserving_focus();
             self.checked = checked;
             self.selection_motion.snap_to(checked);
             self.update_knob_bounds();
@@ -95,19 +198,85 @@ impl Switch {
         }
     }
 
+    pub fn set_size(&mut self, size: SwitchSize) {
+        if self.size != size {
+            self.size = size;
+            size.apply(&mut self.style);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
-            if !enabled {
-                self.interaction.reset();
-                self.interaction_motion.snap_to(false, false, false);
-            }
+            self.dirty = true;
+        }
+        if !enabled {
+            self.space_pressed = false;
+            self.enter_pressed = false;
+            self.dirty |= self.interaction.reset();
+            self.interaction_motion.snap_to(false, false, false);
+        }
+    }
+
+    pub fn set_loading(&mut self, loading: bool) {
+        if self.loading != loading {
+            self.loading = loading;
+            self.cancel_press_preserving_focus();
+            self.spinner_phase = 0.;
             self.dirty = true;
         }
     }
 
-    pub fn style(&self) -> &SwitchStyle {
-        &self.style
+    pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            self.cancel_press_preserving_focus();
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_checked_text(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.checked_text != text {
+            self.checked_text = text;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_unchecked_text(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.unchecked_text != text {
+            self.unchecked_text = text;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_checked_icon(&mut self, icon: Option<IconRef>) {
+        if self.checked_icon != icon {
+            self.checked_icon = icon;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_unchecked_icon(&mut self, icon: Option<IconRef>) {
+        if self.unchecked_icon != icon {
+            self.unchecked_icon = icon;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    /// An independent accessible name; visible on/off content is a state value.
+    pub fn set_semantics_label(&mut self, label: Option<String>) {
+        if self.semantics_label != label {
+            self.semantics_label = label;
+            self.dirty = true;
+        }
     }
 
     pub fn style_mut(&mut self) -> &mut SwitchStyle {
@@ -118,56 +287,178 @@ impl Switch {
         &mut self.style
     }
 
+    fn interactive(&self) -> bool {
+        self.enabled && !self.loading && !self.read_only
+    }
+
+    fn cancel_press_preserving_focus(&mut self) {
+        let focused = self.interaction.focused();
+        let visible = self.interaction.focus_visible();
+        let hovered = self.interaction.hovered();
+        self.dirty |= self.space_pressed || self.enter_pressed || self.interaction.pressed();
+        self.space_pressed = false;
+        self.enter_pressed = false;
+        self.interaction.reset();
+        self.interaction.set_focused(focused, visible);
+        self.interaction.set_hovered_value(hovered);
+        self.interaction_motion.snap_to(
+            self.interactive() && hovered,
+            false,
+            self.enabled && visible,
+        );
+    }
+
+    /// The sole user transition; directional commands are idempotent.
+    fn user_set_checked(&mut self, checked: bool) -> SwitchEvent {
+        if !self.interactive() || self.checked == checked {
+            return SwitchEvent::None;
+        }
+        self.checked = checked;
+        self.dirty = true;
+        SwitchEvent::Toggled(checked)
+    }
+
+    fn emit_user_change(&mut self, ctx: &mut EventContext<'_>, checked: bool) {
+        if let SwitchEvent::Toggled(value) = self.user_set_checked(checked) {
+            ctx.emit_action_value(UiActionKind::ValueChanged, UiActionValue::Bool(value));
+            ctx.request_paint();
+        }
+    }
+
+    fn content(&self, checked: bool) -> (&str, Option<&IconRef>) {
+        if checked {
+            (&self.checked_text, self.checked_icon.as_ref())
+        } else {
+            (&self.unchecked_text, self.unchecked_icon.as_ref())
+        }
+    }
+
+    fn content_size(&self, checked: bool) -> Vec2 {
+        let (text, icon) = self.content(checked);
+        let text_size = estimate_text_size_with_options(
+            text,
+            nonnegative(self.style.content_font_size),
+            &FontRequest::role(FontRole::Ui),
+            TextLayoutOptions::default(),
+        );
+        let icon_size = if icon.is_some() {
+            nonnegative(self.style.icon_size)
+        } else {
+            0.
+        };
+        let gap = if icon.is_some() && !text.is_empty() {
+            nonnegative(self.style.content_gap)
+        } else {
+            0.
+        };
+        Vec2::new(text_size.x + icon_size + gap, text_size.y.max(icon_size))
+    }
+
+    fn natural_size(&self) -> Vec2 {
+        let content_width = self.content_size(true).x.max(self.content_size(false).x);
+        let extra = if content_width > 0. {
+            content_width
+                + nonnegative(self.style.content_margin)
+                + nonnegative(self.style.knob_size)
+                + nonnegative(self.style.knob_margin) * 3.
+                + nonnegative(self.style.padding.x) * 2.
+        } else {
+            0.
+        };
+        Vec2::new(
+            nonnegative(self.style.size.x).max(extra),
+            nonnegative(self.style.size.y),
+        )
+    }
+
     fn update_control_bounds(&mut self) {
+        let natural = self.natural_size();
         let size = Vec2::new(
-            self.style.size.x.min(self.bounds.width()).max(0.),
-            self.style.size.y.min(self.bounds.height()).max(0.),
+            natural.x.min(self.bounds.width().max(0.)),
+            natural.y.min(self.bounds.height().max(0.)),
         );
         let origin = self.bounds.min + Vec2::new(0., (self.bounds.height() - size.y).max(0.) * 0.5);
         self.control_bounds = Rect::from_min_max(origin, origin + size);
+        if size.x <= 0. || size.y <= 0. {
+            self.cancel_press_preserving_focus();
+        }
         self.update_knob_bounds();
         self.layout_dirty = false;
     }
 
-    fn update_knob_bounds(&mut self) {
-        let padding = self.style.padding;
-        let track = Rect::from_min_max(
-            Vec2::new(
-                self.control_bounds.min.x + padding.x,
-                self.control_bounds.min.y + padding.y,
-            ),
-            Vec2::new(
-                self.control_bounds.max.x - padding.x,
-                self.control_bounds.max.y - padding.y,
-            ),
+    fn inner_track(&self) -> Rect {
+        let padding = Vec2::new(
+            nonnegative(self.style.padding.x).min(self.control_bounds.width() * 0.5),
+            nonnegative(self.style.padding.y).min(self.control_bounds.height() * 0.5),
         );
-        let knob_diameter = self
-            .style
-            .knob_size
-            .min((track.height() - self.style.knob_margin * 2.0).max(0.0))
-            .min(track.width().max(0.0));
-        let knob_size = Vec2::splat(knob_diameter);
-        let off_x = track.min.x + self.style.knob_margin;
-        let on_x = track.max.x - knob_diameter - self.style.knob_margin;
-        let knob_min_x = off_x + (on_x - off_x) * self.selection_motion.value();
-        let knob_min = Vec2::new(knob_min_x, track.min.y + self.style.knob_margin);
-        let knob_max = knob_min + knob_size;
-        let new_bounds = Rect::from_min_max(knob_min, knob_max);
-        if self.knob_bounds != new_bounds {
-            self.knob_bounds = new_bounds;
+        Rect::from_min_max(
+            self.control_bounds.min + padding,
+            self.control_bounds.max - padding,
+        )
+    }
+
+    fn update_knob_bounds(&mut self) {
+        let track = self.inner_track();
+        let mx = nonnegative(self.style.knob_margin).min(track.width() * 0.5);
+        let my = nonnegative(self.style.knob_margin).min(track.height() * 0.5);
+        let diameter = nonnegative(self.style.knob_size)
+            .min((track.height() - 2. * my).max(0.))
+            .min((track.width() - 2. * mx).max(0.));
+        let off_x = track.min.x + mx;
+        let on_x = (track.max.x - diameter - mx).max(off_x);
+        let origin = Vec2::new(
+            off_x + (on_x - off_x) * self.selection_motion.value(),
+            track.min.y + (track.height() - diameter) * 0.5,
+        );
+        let next = Rect::from_min_max(origin, origin + Vec2::splat(diameter));
+        if self.knob_bounds != next {
+            self.knob_bounds = next;
             self.dirty = true;
         }
     }
 
-    fn track_color(&self) -> Color32 {
-        if !self.enabled {
-            return self.style.background_disabled;
-        }
-        let off = lerp_color(
-            self.style.background_off,
-            self.style.background_off_hover,
-            self.interaction_motion.hover(),
+    fn content_bounds(&self, checked: bool) -> Rect {
+        let track = self.inner_track();
+        let end_margin = nonnegative(self.style.content_margin).min(track.width());
+        let knob_side = self.knob_bounds.width() + nonnegative(self.style.knob_margin) * 3.;
+        let (left, right) = if checked {
+            (
+                track.min.x + end_margin,
+                (track.max.x - knob_side).max(track.min.x + end_margin),
+            )
+        } else {
+            (
+                (track.min.x + knob_side).min(track.max.x - end_margin),
+                track.max.x - end_margin,
+            )
+        };
+        Rect::from_min_max(
+            Vec2::new(left, track.min.y),
+            Vec2::new(right.max(left), track.max.y),
+        )
+    }
+
+    fn icon_bounds(&self, checked: bool) -> Rect {
+        let area = self.content_bounds(checked);
+        let width = self.content_size(checked).x;
+        let diameter = nonnegative(self.style.icon_size).min(area.height());
+        let origin = Vec2::new(
+            area.min.x + (area.width() - width) * 0.5,
+            area.min.y + (area.height() - diameter) * 0.5,
         );
+        Rect::from_min_max(origin, origin + Vec2::splat(diameter))
+    }
+
+    fn track_color(&self) -> Color32 {
+        let off = if !self.enabled {
+            self.style.background_disabled
+        } else {
+            lerp_color(
+                self.style.background_off,
+                self.style.background_off_hover,
+                self.interaction_motion.hover(),
+            )
+        };
         let on = lerp_color(
             self.style.background_on,
             self.style.background_on_hover,
@@ -177,43 +468,47 @@ impl Switch {
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> SwitchEvent {
+        if interaction.pointer.is_some()
+            && (self.control_bounds.width() <= 0. || self.control_bounds.height() <= 0.)
+        {
+            self.cancel_press_preserving_focus();
+            return SwitchEvent::None;
+        }
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
             self.interaction.focus_visible(),
             self.interaction.pressed(),
         );
-        let response = self
-            .interaction
-            .update_legacy(self.bounds, self.enabled, interaction);
-        let after = (
-            self.interaction.hovered(),
-            self.interaction.focused(),
-            self.interaction.focus_visible(),
-            self.interaction.pressed(),
-        );
-        self.dirty |= before != after;
+        let response =
+            self.interaction
+                .update_legacy(self.control_bounds, self.interactive(), interaction);
+        self.dirty |= before
+            != (
+                self.interaction.hovered(),
+                self.interaction.focused(),
+                self.interaction.focus_visible(),
+                self.interaction.pressed(),
+            );
         if response == PressableResponse::Activated {
-            self.checked = !self.checked;
-            self.dirty = true;
-            SwitchEvent::Toggled(self.checked)
+            self.user_set_checked(!self.checked)
         } else {
             SwitchEvent::None
         }
     }
 
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
-        let interaction_changed = self.interaction_motion.update(
-            self.enabled && self.interaction.hovered(),
-            self.enabled && self.interaction.pressed(),
-            self.enabled && self.interaction.focus_visible(),
+        let changed = self.interaction_motion.update(
+            self.interactive() && self.interaction.hovered(),
+            self.interactive() && (self.interaction.pressed() || self.space_pressed),
+            self.enabled && !self.loading && self.interaction.focus_visible(),
             delta_seconds,
             theme,
         );
-        let selection_changed = self
+        let selected = self
             .selection_motion
             .update(self.checked, delta_seconds, theme);
-        if interaction_changed || selection_changed {
+        if changed || selected {
             self.update_knob_bounds();
             self.dirty = true;
         }
@@ -224,53 +519,262 @@ impl Widget for Switch {
     fn id(&self) -> WidgetId {
         self.id
     }
-
     fn is_focusable(&self) -> bool {
-        self.enabled
+        self.enabled && !self.loading
     }
-
     fn is_enabled(&self) -> bool {
         self.enabled
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let text = self.content(self.checked).0;
+        Ok(WidgetSemantics {
             role: SemanticsRole::Switch,
-            actions: vec![crate::SemanticsActionKind::Activate],
+            label: self
+                .semantics_label
+                .as_deref()
+                .map(|s| budget.copy_text(s))
+                .transpose()?,
+            value: (!text.is_empty())
+                .then(|| budget.copy_text(text))
+                .transpose()?,
+            description: self
+                .loading
+                .then(|| budget.copy_text("加载中"))
+                .transpose()?,
+            read_only: self.read_only,
             checked: Some(if self.checked {
                 CheckedState::True
             } else {
                 CheckedState::False
             }),
+            actions: if self.interactive() {
+                vec![crate::SemanticsActionKind::Activate]
+            } else {
+                Vec::new()
+            },
             ..WidgetSemantics::default()
-        }
+        })
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if self
-            .interaction
-            .handle_event(self.bounds, self.enabled, ctx, event)
-            == PressableResponse::Activated
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::KeyState {
+            key,
+            pressed: true,
+            repeat,
+            ..
+        } = &event.kind
+            && matches!(key, input::UiInputKey::Enter | input::UiInputKey::Space)
         {
-            self.checked = !self.checked;
+            self.key_repeat = *repeat;
+            return;
+        }
+        let key_repeat = if matches!(event.kind, UiEventKind::Key(_)) {
+            std::mem::take(&mut self.key_repeat)
+        } else {
+            false
+        };
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            if pointer.button != super::PointerButton::Primary {
+                return;
+            }
+            if self.control_bounds.width() <= 0. || self.control_bounds.height() <= 0. {
+                self.cancel_press_preserving_focus();
+                ctx.release_pointer();
+                ctx.request_paint();
+                return;
+            }
+            let active = self.interactive()
+                && contains(self.control_bounds, pointer.position)
+                && !matches!(
+                    pointer.kind,
+                    PointerEventKind::Leave | PointerEventKind::Cancel
+                );
+            ctx.set_cursor_icon(if active {
+                crate::CursorIcon::Pointer
+            } else {
+                crate::CursorIcon::Default
+            });
+        }
+        if let UiEventKind::Focus(focus) = &event.kind {
+            if focus.kind == UiFocusEventKind::Out {
+                self.cancel_press_preserving_focus();
+                ctx.release_pointer();
+            }
+            // Focus remains navigable in read-only state.
+            self.interaction
+                .handle_event(self.control_bounds, self.enabled, ctx, event);
             self.dirty = true;
-            ctx.request_paint();
-            ctx.emit_action_value(
-                UiActionKind::ValueChanged,
-                UiActionValue::Bool(self.checked),
+            return;
+        }
+        if !self.interactive() {
+            self.space_pressed = false;
+            self.enter_pressed = false;
+            if self.enabled
+                && !self.loading
+                && self.read_only
+                && let UiEventKind::Pointer(pointer) = &event.kind
+                && pointer.kind == PointerEventKind::Down
+                && contains(self.control_bounds, pointer.position)
+            {
+                ctx.request_focus();
+            }
+            ctx.release_pointer();
+            return;
+        }
+        let focused = self.interaction.focused() || ctx.is_focused();
+        match &event.kind {
+            UiEventKind::Key(key) if key.key == UiKey::Escape => {
+                if self.space_pressed || self.enter_pressed || self.interaction.pressed() {
+                    self.cancel_press_preserving_focus();
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Space => {
+                if ctx.is_semantic_activation() {
+                    self.cancel_press_preserving_focus();
+                    self.emit_user_change(ctx, !self.checked);
+                } else if focused && !self.space_pressed && !key_repeat {
+                    self.space_pressed = true;
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+                if focused || ctx.is_semantic_activation() {
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Space,
+                pressed: false,
+                ..
+            } => {
+                if self.space_pressed {
+                    self.space_pressed = false;
+                    self.dirty = true;
+                    if focused {
+                        self.emit_user_change(ctx, !self.checked);
+                    }
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::Key(key) if key.key == UiKey::Enter => {
+                if ctx.is_semantic_activation() || (focused && !self.enter_pressed && !key_repeat) {
+                    self.enter_pressed = !ctx.is_semantic_activation();
+                    self.emit_user_change(ctx, !self.checked);
+                }
+                if focused || ctx.is_semantic_activation() {
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Enter,
+                pressed: false,
+                ..
+            } => {
+                self.enter_pressed = false;
+                return;
+            }
+            UiEventKind::Key(key)
+                if focused && matches!(key.key, UiKey::ArrowLeft | UiKey::ArrowRight) =>
+            {
+                self.cancel_press_preserving_focus();
+                ctx.release_pointer();
+                self.emit_user_change(ctx, key.key == UiKey::ArrowRight);
+                ctx.stop_propagation();
+                return;
+            }
+            UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down => {
+                self.space_pressed = false;
+                self.enter_pressed = false;
+            }
+            UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel => {
+                self.space_pressed = false;
+                self.enter_pressed = false;
+            }
+            _ => {}
+        }
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        let response = self
+            .interaction
+            .handle_event(self.control_bounds, true, ctx, event);
+        self.dirty |= before
+            != (
+                self.interaction.hovered(),
+                self.interaction.focus_visible(),
+                self.interaction.pressed(),
             );
+        if response == PressableResponse::Activated {
+            self.emit_user_change(ctx, !self.checked);
         }
     }
 
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !matches!(action, crate::SemanticsAction::Activate) {
+            return None;
+        }
+        self.cancel_press_preserving_focus();
+        let update = match self.user_set_checked(!self.checked) {
+            SwitchEvent::Toggled(value) => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(value)),
+            ),
+            SwitchEvent::None => WidgetUpdate::default(),
+        };
+        Some(update)
+    }
+
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        self.advance_motion(delta_seconds, motion_theme);
+        let dt = if delta_seconds.is_finite() {
+            delta_seconds.max(0.)
+        } else {
+            0.
+        };
+        self.reduced_motion = !motion_theme.enabled || motion_theme.reduced_motion;
+        self.advance_motion(dt, motion_theme);
+        if self.loading && !self.reduced_motion && dt > 0. {
+            self.spinner_phase =
+                (self.spinner_phase + dt.min(0.1) * 5.).rem_euclid(std::f32::consts::TAU);
+            self.dirty = true;
+        }
         WidgetUpdate::default()
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.size
+        self.natural_size()
     }
-
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.natural_size())
+    }
     fn layout_support(&self) -> crate::layout::LayoutSupport {
         crate::layout::LayoutSupport::Slot
     }
@@ -281,84 +785,199 @@ impl Widget for Switch {
         }
         self.update_control_bounds();
     }
-
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
-        );
-        let new_bounds = Rect::from_min_max(origin, origin + size);
-        if self.bounds != new_bounds {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
-        self.update_control_bounds();
-        self.layout_dirty = false;
+        let size = self.measure(LayoutConstraints::loose(max_size));
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
-
     fn bounds(&self) -> Rect {
         self.bounds
     }
 
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if let Some(icon) = self.content(self.checked).1 {
+            collector.request(icon, self.icon_bounds(self.checked));
+        }
+    }
+
     fn render(&self, renderer: &mut Renderer) {
-        if self.interaction_motion.focus() > 0.0 {
-            let outset = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
-            let focus_bounds = Rect::from_min_max(
+        if self.control_bounds.width() <= 0. || self.control_bounds.height() <= 0. {
+            return;
+        }
+        let alpha = if !self.enabled || self.loading {
+            self.style.disabled_opacity.clamp(0., 1.)
+        } else {
+            1.
+        };
+        if self.enabled
+            && !self.loading
+            && self.interaction_motion.focus() > 0.
+            && self.style.focus_ring_width > 0.
+        {
+            let outset = nonnegative(self.style.focus_ring_gap)
+                + nonnegative(self.style.focus_ring_width) * 0.5;
+            let rect = Rect::from_min_max(
                 self.control_bounds.min - Vec2::splat(outset),
                 self.control_bounds.max + Vec2::splat(outset),
             );
-            let focus_alpha =
-                (self.style.focus_ring_color.a() as f32 * self.interaction_motion.focus()) as u8;
             renderer.draw_rounded_rect_aa(
-                focus_bounds,
-                CornerRadii::same(focus_bounds.height() * 0.5),
+                rect,
+                CornerRadii::same(rect.height() * 0.5),
                 None,
                 Some(StrokeStyle::new(
-                    self.style.focus_ring_color.with_alpha(focus_alpha),
+                    multiply_alpha(self.style.focus_ring_color, self.interaction_motion.focus()),
                     self.style.focus_ring_width,
                 )),
             );
         }
-        let track_color = self.track_color();
+        renderer.push_clip(self.bounds);
         renderer.draw_rounded_rect_aa(
             self.control_bounds,
             self.style.corner_radii,
-            Some(track_color),
-            self.style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+            Some(multiply_alpha(self.track_color(), alpha)),
+            self.style.border_color.map(|color| {
+                StrokeStyle::new(multiply_alpha(color, alpha), self.style.border_width)
+            }),
         );
-
-        let knob_color = lerp_color(
-            self.style.knob_color,
-            self.style.knob_color_on,
-            self.selection_motion.value(),
+        let area = self.content_bounds(self.checked);
+        let (text, icon) = self.content(self.checked);
+        let clip = if self.checked {
+            Rect::from_min_max(
+                area.min,
+                Vec2::new(
+                    area.max
+                        .x
+                        .min(self.knob_bounds.min.x - self.style.knob_margin)
+                        .max(area.min.x),
+                    area.max.y,
+                ),
+            )
+        } else {
+            Rect::from_min_max(
+                Vec2::new(
+                    area.min
+                        .x
+                        .max(self.knob_bounds.max.x + self.style.knob_margin)
+                        .min(area.max.x),
+                    area.min.y,
+                ),
+                area.max,
+            )
+        };
+        if clip.width() > 0. {
+            renderer.push_clip(clip);
+            let content_width = self.content_size(self.checked).x;
+            let start = area.min.x + (area.width() - content_width) * 0.5;
+            let icon_width = if icon.is_some() {
+                nonnegative(self.style.icon_size).min(area.height())
+            } else {
+                0.
+            };
+            let gap = if icon.is_some() && !text.is_empty() {
+                nonnegative(self.style.content_gap)
+            } else {
+                0.
+            };
+            let color = multiply_alpha(self.style.content_color, alpha);
+            if let Some(icon) = icon {
+                renderer.draw_icon(icon, self.icon_bounds(self.checked), color);
+            }
+            if !text.is_empty() {
+                let mut layout = renderer.layout_text_with_request(
+                    text,
+                    self.style.content_font_size,
+                    Vec2::new(start + icon_width + gap, area.min.y),
+                    None,
+                    &FontRequest::role(FontRole::Ui),
+                );
+                if let Some(first) = layout.glyphs.first() {
+                    let (mut min_y, mut max_y) = (first.rect.min.y, first.rect.max.y);
+                    for glyph in &layout.glyphs {
+                        min_y = min_y.min(glyph.rect.min.y);
+                        max_y = max_y.max(glyph.rect.max.y);
+                    }
+                    let dy = (area.min.y + area.max.y - min_y - max_y) * 0.5;
+                    for glyph in &mut layout.glyphs {
+                        glyph.rect.min.y += dy;
+                        glyph.rect.max.y += dy;
+                    }
+                    layout.origin.y += dy;
+                    layout.bounds.min.y += dy;
+                    layout.bounds.max.y += dy;
+                }
+                let _ = renderer.draw_text_layout(&layout, color);
+            }
+            renderer.pop_clip();
+        }
+        let knob_color = multiply_alpha(
+            lerp_color(
+                self.style.knob_color,
+                self.style.knob_color_on,
+                self.selection_motion.value(),
+            ),
+            alpha,
         );
-        let press_inset = self.interaction_motion.press() * 0.75;
-        let knob_bounds = Rect::from_min_max(
-            self.knob_bounds.min + Vec2::splat(press_inset),
-            self.knob_bounds.max - Vec2::splat(press_inset),
-        );
-        renderer.draw_rounded_rect_aa(
-            knob_bounds,
-            CornerRadii::same(knob_bounds.height() * 0.5),
-            Some(knob_color),
-            None,
-        );
+        // Press stretches toward the target while remaining inside the track.
+        let stretch = self.interaction_motion.press() * self.knob_bounds.width() * 0.15;
+        let track = self.inner_track();
+        let pressed = if self.checked {
+            Rect::from_min_max(
+                Vec2::new(
+                    (self.knob_bounds.min.x - stretch).max(track.min.x),
+                    self.knob_bounds.min.y,
+                ),
+                self.knob_bounds.max,
+            )
+        } else {
+            Rect::from_min_max(
+                self.knob_bounds.min,
+                Vec2::new(
+                    (self.knob_bounds.max.x + stretch).min(track.max.x),
+                    self.knob_bounds.max.y,
+                ),
+            )
+        };
+        if pressed.width() > 0. && pressed.height() > 0. {
+            let shadow = Shadow {
+                color: multiply_alpha(self.style.knob_shadow.color, alpha),
+                ..self.style.knob_shadow
+            };
+            renderer.draw_rounded_rect_with_shadow(
+                pressed,
+                CornerRadii::same(pressed.height() * 0.5),
+                Some(knob_color),
+                None,
+                Some(shadow),
+            );
+            if self.loading {
+                let center = (pressed.min + pressed.max) * 0.5;
+                let radius = (pressed.height() * 0.27).max(0.);
+                let points: Vec<_> = (0..20)
+                    .map(|i| {
+                        let angle = self.spinner_phase + i as f32 / 19. * 4.7;
+                        center + Vec2::new(angle.cos(), angle.sin()) * radius
+                    })
+                    .collect();
+                renderer.draw_polyline_aa(
+                    &points,
+                    StrokeStyle::new(
+                        multiply_alpha(self.style.background_on, alpha),
+                        (pressed.height() * 0.1).max(1.),
+                    ),
+                );
+            }
+        }
+        renderer.pop_clip();
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-
     fn is_dirty(&self) -> bool {
         self.dirty
     }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.layout_dirty {
             WidgetInvalidation::Layout
@@ -368,19 +987,19 @@ impl Widget for Switch {
             WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
     }
-
     fn needs_frame(&self) -> bool {
-        self.interaction_motion.is_active() || self.selection_motion.is_active()
+        self.interaction_motion.is_active()
+            || self.selection_motion.is_active()
+            || (self.loading && !self.reduced_motion)
     }
-
     fn apply_theme(&mut self, theme: &Theme) {
+        self.reduced_motion = !theme.motion.enabled || theme.motion.reduced_motion;
         if self.theme_managed {
-            self.apply_resolved_style(SwitchStyle::from_theme(theme));
+            self.apply_resolved_style(SwitchStyle::from_theme_size(theme, self.size));
         }
     }
 }
@@ -399,6 +1018,13 @@ pub struct SwitchStyle {
     pub knob_color_on: Color32,
     pub knob_size: f32,
     pub knob_margin: f32,
+    pub knob_shadow: Shadow,
+    pub content_font_size: f32,
+    pub content_color: Color32,
+    pub content_margin: f32,
+    pub icon_size: f32,
+    pub content_gap: f32,
+    pub disabled_opacity: f32,
     pub border_color: Option<Color32>,
     pub border_width: f32,
     pub focus_ring_color: Color32,
@@ -408,27 +1034,58 @@ pub struct SwitchStyle {
 
 impl SwitchStyle {
     pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_theme_size(theme, SwitchSize::Medium)
+    }
+    pub fn from_theme_size(theme: &Theme, size: SwitchSize) -> Self {
         let palette = theme.palette;
-        let metrics = theme.metrics;
-        Self {
-            size: Vec2::new(38.0, 22.0),
+        let mut style = Self {
+            size: Vec2::ZERO,
             padding: Vec2::ZERO,
-            corner_radii: CornerRadii::same(11.0),
+            corner_radii: CornerRadii::same(11.),
             background_on: palette.accent,
-            background_on_hover: lerp_color(palette.accent, palette.text, 0.12),
-            background_off: palette.field,
-            background_off_hover: palette.elevated,
-            background_disabled: palette.surface,
-            knob_color: palette.muted,
-            knob_color_on: palette.text,
-            knob_size: 16.0,
-            knob_margin: 3.0,
-            border_color: Some(palette.border),
-            border_width: 1.0,
+            background_on_hover: lerp_color(palette.accent, Color32::white(), 0.15),
+            background_off: multiply_alpha(palette.text, 0.25),
+            background_off_hover: multiply_alpha(palette.text, 0.45),
+            background_disabled: multiply_alpha(palette.text, 0.25),
+            knob_color: Color32::white(),
+            knob_color_on: Color32::white(),
+            knob_size: 18.,
+            knob_margin: 2.,
+            knob_shadow: Shadow {
+                offset: Vec2::new(0., 2.),
+                spread: 0.,
+                blur: 4.,
+                color: Color32::from_rgba_unmultiplied(0, 35, 11, 51),
+            },
+            content_font_size: 12.,
+            content_color: Color32::white(),
+            content_margin: 9.,
+            icon_size: 12.,
+            content_gap: 3.,
+            disabled_opacity: 0.65,
+            border_color: None,
+            border_width: 0.,
             focus_ring_color: palette.accent,
-            focus_ring_width: metrics.focus_ring_width,
-            focus_ring_gap: metrics.focus_ring_gap,
-        }
+            focus_ring_width: theme.metrics.focus_ring_width,
+            focus_ring_gap: theme.metrics.focus_ring_gap,
+        };
+        size.apply(&mut style);
+        style
+    }
+
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.corner_radii == other.corner_radii
+            && self.knob_size == other.knob_size
+            && self.knob_margin == other.knob_margin
+            && self.content_font_size == other.content_font_size
+            && self.content_margin == other.content_margin
+            && self.icon_size == other.icon_size
+            && self.content_gap == other.content_gap
+            && self.border_width == other.border_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
     }
 }
 
@@ -452,94 +1109,22 @@ impl Switch {
         self.declarative_managed = true;
         self.apply_resolved_style(style);
     }
-}
-
-impl SwitchStyle {
-    pub(crate) fn same_layout(&self, other: &Self) -> bool {
-        self.size == other.size
-            && self.padding == other.padding
-            && self.corner_radii == other.corner_radii
-            && self.knob_size == other.knob_size
-            && self.knob_margin == other.knob_margin
-            && self.border_width == other.border_width
-            && self.focus_ring_width == other.focus_ring_width
-            && self.focus_ring_gap == other.focus_ring_gap
-    }
-}
-
-impl Switch {
     pub(crate) fn declarative_style_owned(&self) -> bool {
-        !self.declarative_managed
+        !self.theme_managed && !self.declarative_managed
     }
+}
+
+fn nonnegative(value: f32) -> f32 {
+    if value.is_finite() { value.max(0.) } else { 0. }
+}
+fn contains(rect: Rect, point: Vec2) -> bool {
+    rect.width() > 0.
+        && rect.height() > 0.
+        && point.x >= rect.min.x
+        && point.x <= rect.max.x
+        && point.y >= rect.min.y
+        && point.y <= rect.max.y
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::widgets::PointerState;
-
-    #[test]
-    fn switch_uses_design_metrics_and_animates_toggle_position() {
-        let mut switch = Switch::new();
-        assert_eq!(switch.preferred_size(), Vec2::new(38.0, 22.0));
-        switch.layout(Vec2::ZERO, switch.preferred_size());
-        let off_x = switch.knob_bounds().min.x;
-        let center = Vec2::new(19.0, 11.0);
-
-        switch.update_interaction(EventState {
-            pointer: Some(PointerState {
-                position: center,
-                pressed: true,
-                released: false,
-            }),
-            ..EventState::default()
-        });
-        assert_eq!(
-            switch.update_interaction(EventState {
-                pointer: Some(PointerState {
-                    position: center,
-                    pressed: false,
-                    released: true,
-                }),
-                ..EventState::default()
-            }),
-            SwitchEvent::Toggled(true)
-        );
-
-        switch.advance_motion(0.08, MotionTheme::default());
-        let moving_x = switch.knob_bounds().min.x;
-        assert!(moving_x > off_x);
-        assert!(moving_x < 19.0);
-        assert!(switch.needs_frame());
-
-        switch.advance_motion(0.08, MotionTheme::default());
-        assert!((switch.knob_bounds().min.x - 19.0).abs() < 1.0e-4);
-        assert!(!switch.needs_frame());
-        assert_eq!(switch.invalidation(), WidgetInvalidation::Paint);
-    }
-
-    #[test]
-    fn managed_switch_follows_runtime_theme() {
-        let mut switch = Switch::new();
-        switch.apply_theme(&Theme::light());
-        assert_eq!(switch.style().background_on, Theme::light().palette.accent);
-        assert_eq!(switch.style().size, Vec2::new(38.0, 22.0));
-        assert_eq!(switch.style().knob_size, 16.0);
-    }
-    #[test]
-    fn switch_slot_keeps_exact_bounds_and_natural_track_knob_geometry() {
-        let mut w = Switch::new();
-        let size = w.style.size;
-        w.layout(Vec2::ZERO, Vec2::new(600., 200.));
-        assert_eq!(w.bounds().size(), size);
-        assert_eq!(w.control_bounds, w.bounds);
-        let rect = Rect::from_min_max(Vec2::new(100., 200.), Vec2::new(320., 256.));
-        w.arrange_in_slot(rect);
-        assert_eq!(w.bounds(), rect);
-        assert_eq!(w.control_bounds.size(), size);
-        assert_eq!(w.control_bounds.min.x, rect.min.x);
-        assert!(w.knob_bounds.min.x >= w.control_bounds.min.x);
-        assert!(w.knob_bounds.max.x <= w.control_bounds.max.x);
-        assert_eq!(w.layout_support(), crate::layout::LayoutSupport::Slot);
-    }
-}
+mod tests;

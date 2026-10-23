@@ -63,6 +63,65 @@ fn fields(value: &mut SemanticValue) -> &mut BTreeMap<SemanticName, SemanticValu
 }
 
 #[test]
+fn control_enum_size_batch_is_tag_checked_and_geometric_or_behavior_keys_stay_rejected() {
+    for tag in ["Switch", "TextInput", "TimePicker"] {
+        let (adapter, asset, mut doc, nodes) = fixture();
+        doc.nodes.get_mut(&nodes[0]).unwrap().tag = tag.into();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let action = request(
+            asset,
+            vec![edit(nodes[0], "attribute.size", text_value("small"))],
+        );
+        let result = adapter.apply_action(asset, &bytes, 5, &action).unwrap();
+        let after = adapter.decode_layout(&result.bytes).unwrap();
+        assert_eq!(after.nodes[&nodes[0]].attributes["size"], "small");
+        let mut clear = request(
+            asset,
+            vec![edit(nodes[0], "attribute.size", SemanticValue::Null)],
+        );
+        clear.expected_revision = Some(6);
+        assert!(
+            !adapter
+                .decode_layout(
+                    &adapter
+                        .apply_action(asset, &result.bytes, 6, &clear)
+                        .unwrap()
+                        .bytes
+                )
+                .unwrap()
+                .nodes[&nodes[0]]
+                .attributes
+                .contains_key("size")
+        );
+        for (target, value) in [(nodes[0], "44 22"), (nodes[1], "small")] {
+            let action = request(
+                asset,
+                vec![edit(target, "attribute.size", text_value(value))],
+            );
+            assert!(
+                adapter.apply_action(asset, &bytes, 5, &action).is_err(),
+                "{tag} {target} {value}"
+            );
+        }
+    }
+    let (_, asset, _, nodes) = fixture();
+    for key in [
+        "attribute.on-click",
+        "attribute.onClick",
+        "attribute.on-change",
+        "attribute.command",
+    ] {
+        assert!(
+            UiAuthorCommandPlan::properties_set(
+                Some(asset),
+                vec![edit(nodes[0], key, text_value("handler"))]
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn property_batch_swaps_names_and_clears_overrides_with_complete_bidirectional_diff() {
     let (adapter, asset, doc, nodes) = fixture();
     let bytes = adapter.encode_layout(&doc).unwrap();

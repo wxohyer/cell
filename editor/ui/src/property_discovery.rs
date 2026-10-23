@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
+        "size" if tag == "Switch" => Some(vec!["medium", "default", "small"]),
         "size" if matches!(tag, "TextInput" | "TimePicker") => {
             Some(vec!["small", "medium", "middle", "large"])
         }
@@ -46,6 +47,7 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             | "password-reveal"
             | "password-visible"
             | "checked"
+            | "loading"
             | "autoplay"
             | "loop"
             | "use-12-hours"
@@ -86,11 +88,48 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             "count-mode units"
         });
         v["syntax"] = json!("digits only; no sign, fraction, exponent, whitespace, or px suffix");
-    } else if matches!(tag, "TextInput" | "TimePicker")
-        && matches!(key, "prefix-icon" | "suffix-icon")
+    } else if (matches!(tag, "TextInput" | "TimePicker")
+        && matches!(key, "prefix-icon" | "suffix-icon"))
+        || (tag == "Switch" && matches!(key, "checked-icon" | "unchecked-icon"))
     {
         v["literal_type"] = json!("IconRef");
-        v["syntax"] = json!("registered pack/path key; empty clears the icon");
+        v["syntax"] = json!(if tag == "Switch" {
+            "registered pack/path key; empty or none clears the icon"
+        } else {
+            "registered pack/path key; empty clears the icon"
+        });
+    } else if tag == "Switch"
+        && matches!(key, "checked-text" | "unchecked-text" | "semantics-label")
+    {
+        v["literal_type"] = json!("Text");
+        v["max_utf8_bytes"] = json!(1024);
+        v["token_allowed"] = json!(false);
+        v["syntax"] = json!(
+            "raw UTF-8 author text; whitespace and token(...) text are preserved; stylesheet CSS follows CSS syntax"
+        );
+        v["validation"] = json!(
+            "registered Switch literal text; values exceeding 1024 UTF-8 bytes reject the whole candidate"
+        );
+    } else if tag == "Switch" && key == "disabled-opacity" {
+        v["literal_type"] = json!("FiniteNumber");
+        v["minimum"] = json!(0);
+        v["maximum"] = json!(1);
+    } else if tag == "Switch"
+        && matches!(
+            key,
+            "knob-size"
+                | "knob-margin"
+                | "content-margin"
+                | "content-gap"
+                | "icon-size"
+                | "focus-ring-width"
+                | "focus-ring-gap"
+        )
+    {
+        v["literal_type"] = json!("NonnegativeLength");
+        v["unit"] = json!("logical_pixels");
+        v["minimum"] = json!(0);
+        v["example"] = json!("3");
     } else if tag == "Plot" && matches!(key, "x-min" | "x-max" | "y-min" | "y-max") {
         v["literal_type"] = json!("FiniteNumber");
         v["range"] =
@@ -174,7 +213,7 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
         if bypass_attribute_for(tag, key)
             || key == "bind"
             || key.starts_with("bind-")
-            || key.starts_with("on-")
+            || (key.starts_with("on-") && key != "on-color")
             || key == "command"
         {
             continue;
@@ -191,6 +230,56 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
             json!("shared bounded formula parser; invalid author candidates are rejected");
     }
     result
+}
+
+#[cfg(test)]
+mod switch_property_tests {
+    use super::*;
+
+    #[test]
+    fn switch_discovery_matches_bounded_configuration_and_keeps_geometry_private() {
+        let properties = allowed_properties(&WidgetFactoryRegistry::new(), "Switch");
+        let fields = properties["attributes"].as_array().unwrap();
+        let field = |key: &str| {
+            fields
+                .iter()
+                .find(|field| field["field"] == format!("attribute.{key}"))
+                .unwrap()
+        };
+        assert_eq!(
+            field("size")["allowed"],
+            json!(["medium", "default", "small"])
+        );
+        for key in ["loading", "read-only", "checked", "disabled"] {
+            assert_eq!(field(key)["literal_type"], "Boolean");
+        }
+        for key in ["checked-text", "unchecked-text", "semantics-label"] {
+            assert_eq!(field(key)["max_utf8_bytes"], 1024);
+            assert_eq!(field(key)["token_allowed"], false);
+            assert_eq!(
+                field(key)["syntax"],
+                "raw UTF-8 author text; whitespace and token(...) text are preserved; stylesheet CSS follows CSS syntax"
+            );
+            assert_eq!(
+                field(key)["validation"],
+                "registered Switch literal text; values exceeding 1024 UTF-8 bytes reject the whole candidate"
+            );
+        }
+        assert_eq!(field("checked-icon")["literal_type"], "IconRef");
+        assert_eq!(field("disabled-opacity")["maximum"], 1);
+        assert_eq!(field("on-color")["literal_type"], "Color");
+        assert_eq!(field("on-color")["token_allowed"], true);
+        for key in ["size", "on-color"] {
+            assert_eq!(field(key)["batch_operation"], "ui.properties_set");
+        }
+        for key in ["width", "height", "bind", "on-click"] {
+            assert!(
+                !fields
+                    .iter()
+                    .any(|field| field["field"] == format!("attribute.{key}"))
+            );
+        }
+    }
 }
 #[cfg(test)]
 mod tests {

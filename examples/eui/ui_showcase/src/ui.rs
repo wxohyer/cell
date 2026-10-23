@@ -66,6 +66,7 @@ struct ShowcaseIds {
 
 pub struct UiShowcase {
     button_demo: crate::button_demo::ButtonDemo,
+    switch_demo: crate::switch_demo::SwitchDemo,
     text_input_demo: crate::text_input_demo::TextInputDemo,
     time_picker_demo: crate::time_picker_demo::TimePickerDemo,
     icon_clipboard: Option<String>,
@@ -192,6 +193,7 @@ impl UiShowcase {
             resources,
         )
         .expect("failed to build Cell EUI Showcase");
+        crate::switch_demo::SwitchDemo::configure(&mut declarative);
         crate::text_input_demo::TextInputDemo::configure(&mut declarative);
         crate::time_picker_demo::TimePickerDemo::configure(&mut declarative);
         let font_resolution = declarative
@@ -244,6 +246,7 @@ impl UiShowcase {
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
             button_demo: crate::button_demo::ButtonDemo::default(),
+            switch_demo: crate::switch_demo::SwitchDemo::default(),
             text_input_demo: crate::text_input_demo::TextInputDemo::default(),
             time_picker_demo: crate::time_picker_demo::TimePickerDemo::default(),
             icon_clipboard: None,
@@ -1251,6 +1254,7 @@ impl EuiApplication for UiShowcase {
         }
         let bindings_changed = self.declarative.capture_bindings(&frame);
         let button_changed = self.button_demo.sync(&mut self.declarative, &frame.actions);
+        let switch_changed = self.switch_demo.sync(&mut self.declarative, &frame.actions);
         let text_input_changed = self
             .text_input_demo
             .sync(&mut self.declarative, &frame.actions);
@@ -1260,6 +1264,7 @@ impl EuiApplication for UiShowcase {
         let checkbox_changed = crate::checkbox_demo::sync(&mut self.declarative, &frame.actions);
         let mut changed = bindings_changed
             || button_changed
+            || switch_changed
             || checkbox_changed
             || text_input_changed
             || time_picker_changed
@@ -1610,6 +1615,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     .into_iter()
     .chain(crate::checkbox_demo::initial_model())
     .chain(crate::button_demo::initial_model())
+    .chain(crate::switch_demo::initial_model())
     .chain(crate::text_input_demo::initial_model())
     .chain(crate::time_picker_demo::initial_model())
     .collect()
@@ -2686,3 +2692,7 @@ mod checkbox_demo_tests;
 #[cfg(test)]
 #[path = "time_picker_demo_tests.rs"]
 mod time_picker_demo_tests;
+
+#[cfg(test)]
+#[path = "switch_demo_tests.rs"]
+mod switch_demo_tests;

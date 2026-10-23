@@ -356,12 +356,40 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
             |style, target| apply_slider_style(&element("Slider"), style, target),
             Slider::declarative_style_owned,
         )),
-        "Switch" => Some(WidgetStyleAdapter::typed_with_setter(
-            Switch::style,
-            Switch::set_declarative_style,
-            |_, theme| crate::SwitchStyle::from_theme(theme),
-            |style, target| apply_switch_style(&element("Switch"), style, target),
-            Switch::declarative_style_owned,
+        "Switch" => Some(WidgetStyleAdapter::stateful(
+            |widget, style, theme, previous| {
+                let control = widget
+                    .as_any()
+                    .downcast_ref::<Switch>()
+                    .ok_or_else(|| build_error(&element("Switch"), "style target mismatch"))?;
+                let previous = previous
+                    .and_then(|value| value.downcast_ref::<(crate::SwitchStyle, bool, u16)>());
+                // set_size legitimately changes managed metrics; only explicit
+                // style ownership (style_mut/with_style) should freeze theme colors.
+                let owned = previous.is_some_and(|(_, owned, _)| *owned)
+                    || control.declarative_style_owned();
+                let element = element("Switch");
+                let mut parameters = builtins::switch_parameters(&element, style)?;
+                let declared = parameters.inherit_undeclared(
+                    control,
+                    style,
+                    previous.map_or(0, |(_, _, declared)| *declared),
+                );
+                let mut prepared = crate::SwitchStyle::from_theme_size(theme, parameters.size);
+                apply_switch_style(&element, style, &mut prepared)?;
+                if owned {
+                    prepared = *control.style();
+                }
+                Ok(PreparedWidgetStyle::new(move |widget| {
+                    let control = widget
+                        .as_any_mut()
+                        .downcast_mut::<Switch>()
+                        .expect("validated Switch");
+                    parameters.apply(control);
+                    control.set_declarative_style(prepared);
+                })
+                .with_state((prepared, owned, declared)))
+            },
         )),
         "ProgressBar" => Some(WidgetStyleAdapter::typed_with_setter(
             ProgressBar::style,
@@ -1953,13 +1981,30 @@ pub(super) fn apply_slider_style(
     Ok(())
 }
 
+pub(super) fn validate_switch_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    let parameters = builtins::switch_parameters(element, style)?;
+    let mut target = crate::SwitchStyle::from_theme_size(&Theme::default(), parameters.size);
+    apply_switch_style(element, style, &mut target)
+}
+
 pub(super) fn apply_switch_style(
     element: &UiElement,
     style: &ResolvedStyle,
     target: &mut crate::SwitchStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(value) = size(element, style)? {
-        target.size = value;
+    for (name, component) in [
+        ("width", &mut target.size.x),
+        ("height", &mut target.size.y),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if value < 0.0 {
+                return Err(build_error(element, format!("{name} must not be negative")));
+            }
+            *component = value;
+        }
     }
     if let Some(value) = color(element, style, "on-color")?.flatten() {
         target.background_on = value;
@@ -1976,10 +2021,16 @@ pub(super) fn apply_switch_style(
         target.knob_color_on = value;
     }
     if let Some(value) = number(element, style, "knob-size")? {
-        target.knob_size = value.max(0.0);
+        if value < 0.0 {
+            return Err(build_error(element, "knob-size must not be negative"));
+        }
+        target.knob_size = value;
     }
     if let Some(value) = number(element, style, "knob-margin")? {
-        target.knob_margin = value.max(0.0);
+        if value < 0.0 {
+            return Err(build_error(element, "knob-margin must not be negative"));
+        }
+        target.knob_margin = value;
     }
     if let Some(value) = number(element, style, "corner-radius")? {
         target.corner_radii = CornerRadii::same(value);
@@ -1989,6 +2040,38 @@ pub(super) fn apply_switch_style(
     }
     if let Some(value) = number(element, style, "border-width")? {
         target.border_width = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.content_font_size = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.content_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-ring-color")?.flatten() {
+        target.focus_ring_color = value;
+    }
+    for (name, target) in [
+        ("content-margin", &mut target.content_margin),
+        ("icon-size", &mut target.icon_size),
+        ("content-gap", &mut target.content_gap),
+        ("focus-ring-width", &mut target.focus_ring_width),
+        ("focus-ring-gap", &mut target.focus_ring_gap),
+    ] {
+        if let Some(value) = number(element, style, name)? {
+            if value < 0.0 {
+                return Err(build_error(element, format!("{name} must not be negative")));
+            }
+            *target = value;
+        }
+    }
+    if let Some(value) = number(element, style, "disabled-opacity")? {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(build_error(
+                element,
+                "disabled-opacity must be between 0 and 1",
+            ));
+        }
+        target.disabled_opacity = value;
     }
     Ok(())
 }
@@ -2765,6 +2848,14 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "handle-radius",
         ],
         "Switch" => &[
+            "size",
+            "loading",
+            "read-only",
+            "checked-text",
+            "unchecked-text",
+            "checked-icon",
+            "unchecked-icon",
+            "semantics-label",
             "border-color",
             "border-width",
             "corner-radius",
@@ -2776,6 +2867,15 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "off-color",
             "on-color",
             "width",
+            "font-size",
+            "color",
+            "content-margin",
+            "icon-size",
+            "content-gap",
+            "disabled-opacity",
+            "focus-ring-color",
+            "focus-ring-width",
+            "focus-ring-gap",
         ],
         "ProgressBar" => &["background", "border-color", "color", "height", "width"],
         "Divider" => &["color", "height", "width"],

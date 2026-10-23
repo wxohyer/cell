@@ -161,7 +161,7 @@
               <Label class="rail-section">BUTTON STATES</Label>
               <HBox class="demo-row"><Button text="默认"/><Button type="primary" text="主要"/><Button type="dashed" text="虚线"/><Button type="text" text="文本"/><Button text="禁用" disabled="true"/></HBox>
               <Label class="rail-section">FORM CONTROLS</Label>
-              <HBox class="demo-row"><TextInput class="demo-input" text="Print String"/><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><Switch class="demo-switch" checked="true"/><Slider class="demo-slider" min="0" max="100" value="62"/><Label class="value">62%</Label></HBox>
+              <HBox class="demo-row"><TextInput class="demo-input" text="Print String"/><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><Switch checked="true"/><Slider class="demo-slider" min="0" max="100" value="62"/><Label class="value">62%</Label></HBox>
               <HBox class="evidence-row"><Label class="pass-dot">●</Label><Label class="value">Automated</Label><Label class="pass">PASS</Label><Label class="pass-dot">●</Label><Label class="value">Desktop</Label><Label class="pass">RUNNING</Label><Label class="pending-dot">●</Label><Label class="value">Web</Label><Label class="pending" bind="runtime.web-state"/><Label class="pending-dot">●</Label><Label class="value">Visual</Label><Label class="pending">REVIEW</Label></HBox>
             </VBox></Frame>
           </VBox></Panel></Tab>
@@ -289,6 +289,28 @@
               <Label class="value">窄宽度与多行标签 · 不溢出、不截掉末行</Label>
               <SizeBox width="320"><Checkbox id="checkbox-demo-long" text="较长的中文标签与 English text 会根据可用宽度换行，方框与整段文字居中对齐。"/></SizeBox>
             </VBox></Frame>
+            <Frame id="switch-demo-card" class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Switch · 即时开关与受控状态</Label>
+              <Label class="value">Tab 聚焦，Space 松开 / Enter 切换一次；← 关闭、→ 开启，Escape 取消按压。修改立即生效。</Label>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">Medium · 44 × 22</Label><Switch id="switch-demo-medium" semantics-label="标准开关"/></VBox>
+                <VBox spacing="6"><Label class="value">Small · 28 × 16</Label><Switch id="switch-demo-small" size="small" checked="true" semantics-label="小号开关"/></VBox>
+                <VBox spacing="6"><Label class="value">中文 · 文案撑宽</Label><Switch id="switch-demo-text" checked="true" checked-text="已开启" unchecked-text="关闭" semantics-label="中文文案开关"/></VBox>
+                <VBox spacing="6"><Label class="value">Small · English</Label><Switch id="switch-demo-small-text" size="small" checked-text="ON" unchecked-text="OFF" semantics-label="小号英文开关"/></VBox>
+                <VBox spacing="6"><Label class="value">正式图标 + 文案</Label><Switch id="switch-demo-icon" checked="true" checked-text="开启" unchecked-text="关闭" checked-icon="cell/status/check" unchecked-icon="cell/actions/close" semantics-label="图标文案开关"/></VBox>
+                <VBox spacing="6"><Label class="value">Small · 图标</Label><Switch id="switch-demo-small-icon" size="small" checked-icon="cell/status/check" unchecked-icon="cell/actions/close" semantics-label="小号图标开关"/></VBox>
+              </HBox>
+              <HBox class="demo-row">
+                <VBox spacing="6"><Label class="value">Disabled · 关闭 / 开启</Label><HBox spacing="8"><Switch id="switch-demo-disabled-off" disabled="true" semantics-label="禁用关闭"/><Switch id="switch-demo-disabled-on" disabled="true" checked="true" semantics-label="禁用开启"/></HBox></VBox>
+                <VBox spacing="6"><Label class="value">Loading · 关闭 / 开启</Label><HBox spacing="8"><Switch id="switch-demo-loading-off" loading="true" semantics-label="加载关闭"/><Switch id="switch-demo-loading-on" loading="true" checked="true" semantics-label="加载开启"/></HBox></VBox>
+                <VBox spacing="6"><Label class="value">Readonly · 可聚焦 / 不切换</Label><Switch id="switch-demo-readonly" read-only="true" checked="true" semantics-label="只读开关"/></VBox>
+              </HBox>
+              <Label class="value">受控布尔绑定 · 两个开关共享值；计数只记录两个开关真实发出的 Change，宿主赋值不会增加。</Label>
+              <HBox class="demo-row"><Switch id="switch-demo-controlled" bind="switch.value" checked-text="开" unchecked-text="关" semantics-label="受控开关"/><Switch id="switch-demo-mirror" size="small" bind="switch.value" semantics-label="同步镜像开关"/><Label id="switch-demo-state" class="value" bind="switch.state"/></HBox>
+              <HBox class="demo-row"><Button id="switch-demo-host-on" class="demo-button" text="宿主开启"/><Button id="switch-demo-host-off" class="demo-button" text="宿主关闭"/><Button id="switch-demo-reset" class="demo-button" text="重置为开启"/><Button id="switch-demo-loading" class="demo-button" text="设为 Loading"/><Button id="switch-demo-ready" class="demo-button" text="恢复可交互"/></HBox>
+              <Label id="switch-demo-events" class="value" bind="switch.events"/>
+              <Label class="value">Loading 由宿主按钮显式进入 / 恢复，期间保留当前值并阻止切换；这里没有计时任务。</Label>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">TextInput · 尺寸、形态与输入合同</Label>
               <Label class="value">使用顶栏切换真实 Light / Dark 与密度。点击或 Tab 聚焦；Enter 提交，输入法确认不重复提交。</Label>
@@ -342,7 +364,7 @@
               <Label class="value">面板四方位 · 视口边缘自动翻转 / 夹紧；滚动至底边后打开。</Label>
               <HBox class="demo-row"><TimePicker id="time-picker-demo-bottom-left" class="time-picker-demo-compact" placement="bottom-left" placeholder="bottom-left"/><TimePicker id="time-picker-demo-bottom-right" class="time-picker-demo-compact" placement="bottom-right" placeholder="bottom-right"/><TimePicker id="time-picker-demo-top-left" class="time-picker-demo-compact" placement="top-left" placeholder="top-left"/><TimePicker id="time-picker-demo-top-right" class="time-picker-demo-compact" placement="top-right" placeholder="top-right"/></HBox>
             </VBox></Frame>
-            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Readonly · 可导航、可选择和复制</Label><TextInput class="wide-input" text="Read only · 只读文本" read-only="true"/><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">InputNumber · 文本选择与纵向步进</Label>
               <Label class="value">点击数字定位光标，拖选或全选后重输；悬停右侧按钮，单击或按住上下拖动调数。</Label>

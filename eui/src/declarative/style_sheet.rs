@@ -92,6 +92,13 @@ impl ResolvedStyle {
         self.sources.insert(name.to_owned(), source);
         Ok(())
     }
+
+    /// Display text is literal author data: preserve whitespace and token-like text.
+    pub(crate) fn override_literal_attribute(&mut self, name: &str, value: &str) {
+        self.properties.insert(name.to_owned(), value.to_owned());
+        self.sources
+            .insert(name.to_owned(), StyleSource::Literal(value.to_owned()));
+    }
 }
 
 #[derive(Clone, Debug)]

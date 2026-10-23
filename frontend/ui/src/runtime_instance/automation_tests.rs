@@ -5,6 +5,96 @@ fn target(instance: &RuntimeUiInstance, source: UiNodeId) -> RuntimeUiAutomation
         generation: instance.observe_automation().unwrap().generation,
     }
 }
+
+#[test]
+fn switch_disabled_loading_and_read_only_keep_runtime_model_and_automation_gates_on_rebuild() {
+    let registry = WidgetFactoryRegistry::new();
+    for gate in ["disabled", "loading", "read-only"] {
+        let mut node = UiLayoutNode::new("Switch");
+        node.attributes.insert(gate.into(), "true".into());
+        node.attributes.insert("size".into(), "small".into());
+        node.attributes.insert("checked".into(), "true".into());
+        node.attributes
+            .insert("semantics-label".into(), "通知开关".into());
+        let document = LayoutDocument::new("Switch gates", node);
+        let source = document.root;
+        let before = document.clone();
+        let prepared =
+            PreparedUiDocument::from_layout(&document, 3, &registry, LayoutBudget::default())
+                .unwrap();
+        let mut ui = instance(&prepared);
+        assert_eq!(ui.state().is_enabled(source).unwrap(), gate != "disabled");
+        let observation = ui.observe_automation().unwrap();
+        let observed = observation
+            .nodes
+            .iter()
+            .find(|node| node.source == source)
+            .unwrap();
+        assert_eq!(observed.label.as_deref(), Some("通知开关"));
+        assert!(
+            !observed
+                .actions
+                .contains(&RuntimeUiAutomationActionKind::Toggle)
+        );
+        assert!(
+            !observed
+                .actions
+                .contains(&RuntimeUiAutomationActionKind::SetValue)
+        );
+        assert!(
+            ui.perform_automation(&target(&ui, source), RuntimeUiAutomationAction::Toggle)
+                .is_err()
+        );
+        // Silent Host setters may update the Bool while all user mutation routes remain gated.
+        assert_eq!(
+            ui.set_value(source, UiValue::Bool(false)).unwrap(),
+            UiValue::Bool(false)
+        );
+        assert!(
+            ui.update(Vec2::new(480., 400.), UiInput::default())
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        let old = target(&ui, source);
+        ui.set_theme(Theme::light()).unwrap();
+        ui.rebuild_retaining_state(&registry).unwrap();
+        ui.arrange(Vec2::new(480., 400.)).unwrap();
+        assert_eq!(ui.get_value(source).unwrap(), UiValue::Bool(false));
+        assert_eq!(ui.state().is_enabled(source).unwrap(), gate != "disabled");
+        assert!(
+            ui.perform_automation(&old, RuntimeUiAutomationAction::Toggle)
+                .is_err()
+        );
+        let observation = ui.observe_automation().unwrap();
+        let observed = observation
+            .nodes
+            .iter()
+            .find(|node| node.source == source)
+            .unwrap();
+        assert!(
+            !observed
+                .actions
+                .contains(&RuntimeUiAutomationActionKind::Toggle)
+        );
+        assert!(
+            !observed
+                .actions
+                .contains(&RuntimeUiAutomationActionKind::SetValue)
+        );
+        ui.set_enabled(source, true).unwrap();
+        let result = ui.perform_automation(&target(&ui, source), RuntimeUiAutomationAction::Toggle);
+        if gate == "disabled" {
+            let frame = result.unwrap();
+            assert_eq!(frame.events.len(), 1);
+            assert_eq!(frame.events[0].value, Some(UiValue::Bool(true)));
+        } else {
+            assert!(result.is_err(), "enabled override bypassed {gate}");
+        }
+        assert_eq!(document, before);
+    }
+}
+
 #[test]
 fn semantic_activate_text_focus_submit_use_real_runtime_events_and_stale_input_leases() {
     let (prepared, _, button, input) = fixture();

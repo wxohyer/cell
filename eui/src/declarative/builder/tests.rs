@@ -1093,18 +1093,52 @@ fn declarative_slider_applies_its_declared_step_disabled_and_theme_contract() {
 }
 
 #[test]
-fn declarative_checkbox_and_radio_share_checked_binding_contract() {
+fn declarative_checkbox_switch_and_radio_share_checked_binding_contract() {
     let mut output = build(
-        r#"<VBox><Checkbox id="check" text="Check" bind="demo.check"/><RadioButton id="radio" text="Radio" bind="demo.radio"/></VBox>"#,
+        r#"<VBox><Checkbox id="check" text="Check" bind="demo.check"/><Switch id="switch" size="small" checked-text="开" unchecked-text="关" bind="demo.switch"/><RadioButton id="radio" text="Radio" bind="demo.radio"/></VBox>"#,
     );
     let check = output.id("check").unwrap();
     let radio = output.id("radio").unwrap();
+    let switch = output.id("switch").unwrap();
     let mut scene = scene_from(&mut output);
     let values = BTreeMap::from([
         ("demo.check".into(), UiValue::Bool(true)),
         ("demo.radio".into(), UiValue::Bool(true)),
+        ("demo.switch".into(), UiValue::Bool(true)),
     ]);
     assert!(output.apply_bindings(&mut scene, &values));
+    assert!(
+        scene
+            .widget(switch)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Switch>()
+            .unwrap()
+            .checked()
+    );
+    assert!(
+        scene
+            .update(Vec2::new(400., 200.), Default::default())
+            .actions
+            .is_empty(),
+        "model projection must stay silent"
+    );
+    let mut values = values;
+    let frame = scene.update_with_semantics_action(
+        Vec2::new(400., 200.),
+        crate::UiInput {
+            window_focused: Some(true),
+            ..Default::default()
+        },
+        crate::SemanticsActionRequest {
+            target: switch,
+            action: crate::SemanticsAction::Activate,
+        },
+    );
+    assert_eq!(frame.actions.len(), 1);
+    assert_eq!(frame.actions[0].value, crate::UiActionValue::Bool(false));
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["demo.switch"], UiValue::Bool(false));
     assert!(
         scene
             .widget(check)

@@ -34,6 +34,8 @@ pub(crate) fn validate_property_value(
         "name" | "text" => matches!(value, SemanticValue::Text(_)),
         "visible" => matches!(value, SemanticValue::Bool(_)),
         key if key.starts_with("attribute.") => {
+            // The tag-aware Adapter validates size presets and registered on-color;
+            // this transport-level planner must not mistake them for geometry/events.
             let key = &key[10..];
             !key.is_empty()
                 && key.len() <= 128
@@ -41,7 +43,7 @@ pub(crate) fn validate_property_value(
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                 && !key.starts_with("bind")
-                && !key.starts_with("on")
+                && (!key.starts_with("on") || key == "on-color")
                 && !key.starts_with("command")
                 && !key.starts_with("slot-")
                 && !matches!(
@@ -64,7 +66,6 @@ pub(crate) fn validate_property_value(
                         | "x"
                         | "y"
                         | "position"
-                        | "size"
                         | "bounds"
                         | "width"
                         | "height"

@@ -356,6 +356,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         state.enabled = widget.is_enabled();
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::Switch>() {
                         state.value = Some(UiValue::Bool(widget.checked()));
+                        state.enabled = widget.is_enabled();
                     } else if let Some(widget) = widget.as_any().downcast_ref::<eui::Slider>() {
                         state.value = Some(if let Some([start, end]) = widget.range_values() {
                             UiValue::Range {

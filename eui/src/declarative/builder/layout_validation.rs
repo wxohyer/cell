@@ -409,7 +409,7 @@ pub(super) fn resolve_layout(
                         && super::styles::supported_fields(&element.tag).contains(&field.as_str()))
                     || style.sources().contains_key(field))
             {
-                style.override_attribute(field, raw, theme)?;
+                super::override_widget_attribute(&mut style, &element.tag, field, raw, theme)?;
                 if let Some(value) = style.get(field) {
                     attributes.insert(field.clone(), value.to_owned());
                 }

@@ -1504,8 +1504,35 @@ mod tests {
             && point.y <= rect.max.y
     }
 
+    fn font_gate_diagnostics(scene: &UiScene, phase: &str, frame: Option<&eui::UiFrame>) {
+        let font = scene.font_atlas();
+        let font = font.borrow();
+        let version = font.texture_version();
+        eprintln!(
+            "ICON_FONT_GATE {}",
+            serde_json::json!({"phase":phase,
+            "last_error":format!("{:?}",font.last_error()),
+            "font_qualification":{"atlas_identity":version.identity.to_string(),"generation":version.generation,
+                "content_epoch":version.content_epoch,"revision":version.revision,"dpr":font.scale_factor(),
+                "registered_faces":font.font_manager().database().len(),
+                "primary":format!("{:?}",font.font_manager().resolve_font(&eui::FontRequest::default())),
+                "measurement_stamp":"crate-private; public texture/catalog/DPR diagnostics above"},
+            "atlas_dimensions":font.texture_dimensions(),"atlas_bytes":font.texture_data().len(),
+            "rasterizations":font.glyph_rasterizations(),"logical_cache":font.text_layout_cache_stats(),
+            "logical_cache_memory":font.text_layout_cache_memory(),
+            "backend_cache":format!("{:?}",font.font_manager().backend_cache_stats()),
+            "window_focused":scene.is_window_focused(),"focus_generation":scene.focus_generation(),
+            "focused_widget":format!("{:?}",scene.focused_widget()),"overlays":format!("{:?}",scene.overlay_manager().entries()),
+            "frame":frame.map(|frame|serde_json::json!({"actions":frame.actions.len(),"events":frame.ui_events.len(),
+                "mesh_vertices":frame.mesh.vertices.len(),"mesh_glyphs":frame.mesh.glyphs.len(),
+                "mesh_changed":frame.mesh_changed,"timings":format!("{:?}",frame.timings)}))})
+        );
+    }
+
     fn click_scene_button(scene: &mut UiScene, viewport: Vec2, lab_id: WidgetId, button: WidgetId) {
+        font_gate_diagnostics(scene, "click_before_render", None);
         scene.render(viewport);
+        font_gate_diagnostics(scene, "click_after_render", None);
         let path = hit_ancestry(scene.root(), button, Vec2::ZERO)
             .expect("the final button must belong to the active child tree");
         let rect = path.last().unwrap().bounds;
@@ -1540,6 +1567,11 @@ mod tests {
                     pointer_pressed: pressed,
                     ..UiInput::default()
                 },
+            );
+            font_gate_diagnostics(
+                scene,
+                if pressed { "click_down" } else { "click_up" },
+                Some(&frame),
             );
             activated |= frame
                 .actions
@@ -1732,6 +1764,7 @@ mod tests {
             })
             .unwrap();
         runtime.render(viewport);
+        font_gate_diagnostics(runtime.scene(), "drag_initial_render", None);
         let scene = runtime.scene_mut();
         let path = hit_ancestry(scene.root(), lab_id, Vec2::ZERO).unwrap();
         let panel_id = path
@@ -1756,6 +1789,8 @@ mod tests {
             })
             .unwrap();
         scene.render(viewport);
+
+        font_gate_diagnostics(scene, "drag_after_scroll_render", None);
 
         let (source, target, local_source, tab_id) = scene
             .with_widget(lab_id, |widget| {
@@ -1788,6 +1823,7 @@ mod tests {
             }
             let frame =
                 runtime.update_with_input(viewport, &collector.next_frame_with_delta(cursor, 0.0));
+            font_gate_diagnostics(runtime.scene(), stage, Some(&frame));
             runtime.scene().with_widget(lab_id, |widget| {
                 let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
                 let activity = lab.workbench.activity_bar().unwrap().as_any()
@@ -1802,6 +1838,7 @@ mod tests {
             viewport,
             &collector.next_frame_with_delta(Some(source), 0.0),
         );
+        font_gate_diagnostics(runtime.scene(), "ordered_drag_down", Some(&down));
         assert!(down.ui_events.iter().any(|record| record.event.target == tab_id
             && matches!(record.event.kind, eui::UiEventKind::Pointer(pointer)
                 if pointer.kind == eui::PointerEventKind::Down && pointer.position == local_source)),

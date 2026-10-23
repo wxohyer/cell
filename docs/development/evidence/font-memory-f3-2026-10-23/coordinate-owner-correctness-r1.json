@@ -1,0 +1,249 @@
+{
+  "scope": "Coordinate-owner newcandidate correctness/resources only; no newperformance or productGUI claim",
+  "source_FULL_sha256": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "source10_actual_sha256": [
+    {
+      "path": "eui/src/font.rs",
+      "sha256": "4e4ea2bdd6ac8f8cab0b519bd5cb5cb4462186cf979bcb62129b076fbd6cd285"
+    },
+    {
+      "path": "eui/src/font/manager.rs",
+      "sha256": "9cc071fbc44c2d14695c1f17f4a26da97ef19d0dcea75d8b0ba319083fb0ee81"
+    },
+    {
+      "path": "eui/src/font/measurement.rs",
+      "sha256": "416a340f388fb1ca9d4b31a348e4cd0d95918ea598a1836ce4f04ca7430665a5"
+    },
+    {
+      "path": "eui/examples/font_memory_probe.rs",
+      "sha256": "5cf8cb43f936c7220f8810407f9f57f6a1f066c327d1319ff69d39328e7de535"
+    },
+    {
+      "path": "eui/examples/font_memory_probe/support.rs",
+      "sha256": "b26f60e1fd57daca4bb49ef832089d3d26b97378335a83e26b84d3b8c555b985"
+    },
+    {
+      "path": "eui/src/font/backend.rs",
+      "sha256": "56342bc0cb9e1d8b67df8f6dc04cb01522b7bc7185b36b2ba6b494ea5d0c8e66"
+    },
+    {
+      "path": "eui/src/font/cache.rs",
+      "sha256": "95cb100c9d04409ee970569dd0d173585dd1762738c07abe37d9dd4ba32122b0"
+    },
+    {
+      "path": "eui/src/font/data.rs",
+      "sha256": "c2c4c1c8d103efad167ed8c11c082003dddf681310abc5aa52412715bb5e25cf"
+    },
+    {
+      "path": "eui/src/font/paint_projection_tests.rs",
+      "sha256": "ec3e0343f88121ec6581410d98d3c5c60ace7475f2329d0f9a382a83acfd7115"
+    },
+    {
+      "path": "eui/src/renderer.rs",
+      "sha256": "0c080fffba9947e733bf42d542b88bb2be8d08090ae5c1b820ec0167b67af046"
+    }
+  ],
+  "root_reparsed_all_test_groups": {
+    "caller-showcase": {
+      "targets": 1,
+      "passed": 48,
+      "failed": 0,
+      "ignored": 1
+    },
+    "host-font-capacity-gpu": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-cache-owner": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "projection-tests": {
+      "targets": 1,
+      "passed": 24,
+      "failed": 0,
+      "ignored": 0
+    },
+    "eui-all-tests": {
+      "targets": 25,
+      "passed": 982,
+      "failed": 0,
+      "ignored": 9
+    },
+    "host-font-preparation": {
+      "targets": 1,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-owner-budget": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "renderer-tests": {
+      "targets": 1,
+      "passed": 24,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-real-variable-owner": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-owner-shallow-size": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-renderer-atomic": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-font-stream": {
+      "targets": 1,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    "shared-ui-atlas-gpu": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "backend-poststamp": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-backend-owner": {
+      "targets": 1,
+      "passed": 4,
+      "failed": 0,
+      "ignored": 1
+    },
+    "caller-editor-font": {
+      "targets": 1,
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "atlas-poststamp": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "font-tests": {
+      "targets": 1,
+      "passed": 136,
+      "failed": 0,
+      "ignored": 7
+    }
+  },
+  "root_verified_all_recorded_gate_exits_zero": true,
+  "test_binary": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/eui-coordinate-owner-gates-tests",
+    "sha256": "172f86ddb243fac9451d5c36e40381f62f16b9290de93311bd9f24dbb6f51b42"
+  },
+  "native_pointer_bytes": 8,
+  "actual_sizeof_old_instance_key_glyph": [
+    32,
+    64,
+    104
+  ],
+  "actual_sizeof_new_instance_key_glyph": [
+    16,
+    48,
+    88
+  ],
+  "actualGPU_adapter": "Apple M4 IntegratedGpu Metal, capacity test raw printsAdapterInfo",
+  "defaultNone_goal": "new default real measure/paint coordinate owner cost0 and source None branch; not a process allocator trace or zeroArcs whole fontentry",
+  "fixture_SHA256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
+  "independent_low_source_protection": {
+    "complete11888prepost": true,
+    "954LFS211984556B": true,
+    "old16bins12formalvendor": true
+  },
+  "environment": "original archive checker exit1 absent.git retained; toolchain/lockedmetadata0; complete source/LFS entity supplementary verification, no fakeGit",
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/test-summary.json",
+      "sha256": "25bc3bc8d03569e4be8af954d9d72c9f641283914b68aa69dd6fdf524ab5d5e6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/test-binary.json",
+      "sha256": "601087d6d9e87b7fdeb9a423b31081fd1c9820ee4f0244f9101beb7188819118"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/gate-exits.json",
+      "sha256": "79e60d759be65de22cbb79836337a7e183e783f0032fb30ba7b54accc57c4aab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/new-gate-exits.json",
+      "sha256": "3d9213ef45521c7e0d2d8897fc9dcaefb3a1a854e96105ac9961df9b79e79d47"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/caller-exits.json",
+      "sha256": "c4122d1e911f5f5aa113e5b1bb34258ff0e6e5868803507adaaac48b7b5d9b6c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/new-owner-shallow-size.log",
+      "sha256": "20458aaa1ac045972f1aff449b08088d289494df5168deb83b6b82c0241ec9c6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/new-real-variable-owner.log",
+      "sha256": "c16c3684146a9b55a3df02097348f3147483cba066ff76e2e4906041b345a0de"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/eui-all-tests.log",
+      "sha256": "b1949256a93e507fa5084746dc5ac52f1717e4f6e857317b6df134064d23a7f3"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/host-font-capacity-gpu.log",
+      "sha256": "732767c79d3295f3bd1092675134b50b83c16e1b940b883b96bf8ea8ef76c64c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/shared-ui-atlas-gpu.log",
+      "sha256": "a849f96abfd9427698b924d8f2ed08564ee29d461ccf6c317768348c74990147"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/wasm-eui-tests.log",
+      "sha256": "5254d8b6d535badaa3304ad1f9e2463370f2fe871813de3236a5102b9d12b9b4"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/caller-cell-check.log",
+      "sha256": "0b45f5afc1b4cb469172bd6d42f1abde9ff99cc7abf3810c0576dbc94b23817f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/full-inventory-precheck.json",
+      "sha256": "6e940d0f4fdad01ee21587f0ecb32146199d7b9afc7628b8ebe9e0ff47d9b334"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/lfs-entity-verification.json",
+      "sha256": "d0341133ba72e9e56ccd49b5a60446f510f8e79175955810b5a7b3d0e472f8e6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-validation-r1/environment.json",
+      "sha256": "395f9563e6e1961a4c1cc7e21a50480bb8d3655b63ca54751e14e528bb3bf5e3"
+    }
+  ],
+  "not_run": [
+    "new publicCLI build/smoke",
+    "AB/performance/resident/lifecycle",
+    "candidate-specific productNative/Web",
+    "phase acceptance/commit"
+  ]
+}

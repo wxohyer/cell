@@ -1,0 +1,22 @@
+{
+  "status": "final_static_scope_and_known_process_cleanup_review_complete",
+  "acceptance_markdown_sha256": "bb8d7042b8a4639772b156c051769e2b8a74e67031e2f12f9e6b973bbd11f032",
+  "static_receipt": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/final-checks/receipt.json",
+    "sha256": "c7cf08d0a61896681710537f7fd48238e862cab9ee37c5dcbf7d32b36998b3a5"
+  },
+  "known_process_cleanup": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/phase-commits/final-owned-process-cleanup.json",
+    "sha256": "b206aecdd30ae68df6b87a2d1cb99eeb64a41305d13edfb7de7a9bb0f2e8c4f7"
+  },
+  "independent_audit": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/audit/final-scope-review-r1.md",
+    "sha256": "cbd6ea07fc15606c5ab211b678219ce7b484d69a9964ca759745593cf36d833d",
+    "receipt": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/audit/final-scope-review-r1-receipt.json",
+    "receipt_sha256": "6e2d2caee57d2472b8d2abc255a75750aeb4945bc8178a2f57f66d4ee2c5ac1a",
+    "report_text": "# F4 最终范围独立只读核对\n\n**结论：限定范围内无具体阻断，未见验收MD与所引JSON的明显SHA错配或当前候选/旧P1混淆。** 核对HEAD `b29b80b75583fb8c1900c87d015e582113db1da7`（F2 `3f1738db`）；验收MD SHA `bb8d7042b8a4639772b156c051769e2b8a74e67031e2f12f9e6b973bbd11f032`。\n\n| 核心结论 | 核对结果 |\n| --- | --- |\n| 字体增量／冷准备 | 60s 185,557,148→12,541,964B，下降93.2409157%；86,591→9,382µs，下降89.1651557%。MD取位正确，均只针对固定字体探针。 |\n| 热门 | pooled经验P95 10/10、进程P95分布的P95 11/11，比值均1.00；7→9µs中位数增加保留，不冒称产品P95。 |\n| Native十轮 | PID48415，10条run.project与10组ledger；cycle2→10为117,884,032→118,408,320B，增0.44474895%。停止AX后取样窗口及普通ProjectRun范围清楚，不替代EngineLesson/长期泄漏。 |\n| Native numeric-buffer | selected2.9，stored/candidate length2.8；一次public measure容量错误，raster383不变；不是preview改值或drag通过。Native退役无全文buffer回读、迟到Applied未注入的边界保留。 |\n| Native Player／总量 | 389.940448MB为初始未播放、稳定等待15.004s后的快照，采样实际launch+148.929s；暂停未稳定，Quit不等于独立Shell Stop。无F0完整产品AB或精确字体归因。 |\n| Web／未验 | live DPR2→1有证据，恢复2仍未验；原raw记录与errata并存且已明确收窄。IME、当前Native Light、产品startup/首次交互P95等未验未被覆盖。 |\n\n只按 `f3/coordinate-owner-source-manifest-r1.json.overlay_files` 核正式10源，全部匹配（9变化、1原样）；当前FULL均绑定e88，私有QA FULL956a42另列其parent font e88。F2→HEAD及当前工作树的限定通用Collapse/Visibility/trait/bounded文件与Editor Cargo/ui差异均为空；正式QA feature/module不存在，未合通用WIP。\n\n验收MD引用的13份摘要JSON均存在并可解析；其中36个直接、小型JSON/MD证据链接的SHA逐一匹配。EUI 982/9 ignored与QA八测试的摘要计数也相符。原P1热门失败、原CLI生命周期失败与控制实验、Native/Web各自范围分开，没有以旧阶段或工具失败替换当前结论。\n\n本次仅核文档、摘要算式、限定10源及直接小型引用；没有复做40进程/1200调用原始重算、逐ledger/图片验收，也未扫描11888文件、散列大bin、运行Cargo/GUI/采样或修改源码。报告/receipt固定后FULL STOP。\n"
+  },
+  "actual_Web17_artifacts_reverified": true,
+  "no_source_change_since_F3": true,
+  "no_inference_that_all_product_targets_passed": true
+}

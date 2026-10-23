@@ -881,6 +881,11 @@ impl UiScene {
             ..UiFrame::default()
         };
         let mut transaction_layout_passes = 0;
+        let mut pending_paint_requested = false;
+        let mut pending_paint_owners = HashSet::new();
+        let mut input_mesh_preparation = Duration::ZERO;
+        let mut input_mesh_changed = false;
+        let mut input_base_changed = false;
         self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
         for (transaction_index, transaction) in inputs.iter().enumerate() {
@@ -890,6 +895,53 @@ impl UiScene {
                 return self.reject_unpresentable_transactions(&inputs[transaction_index..]);
             }
             let input = &transaction.input;
+            let content_transaction = transaction.accessibility.is_some()
+                || transaction.focus.is_some()
+                || transaction
+                    .semantic
+                    .as_ref()
+                    .is_some_and(|events| !events.is_empty())
+                || !input_is_idle(input, self.last_pointer_position, self.window_focused);
+            if content_transaction {
+                self.refresh_resource_dirtiness();
+                self.dirty |=
+                    tree_invalidation(self.root.as_ref()).needs_paint() || pending_paint_requested;
+                if self.dirty || self.cached_base_checkpoint.is_none() {
+                    // Logical measurement is pixel-free. Complete the existing CPU paint
+                    // candidate before any content event can mutate a Widget. This is not
+                    // a GPU-presented qualification; the Host still owns that boundary.
+                    let preparation_started = Instant::now();
+                    self.prepare_icons_after_layout();
+                    if pending_paint_requested && pending_paint_owners.is_empty() {
+                        pending_paint_owners.insert(self.root.id());
+                    }
+                    self.render_after_layout(
+                        pending_paint_requested.then_some(&pending_paint_owners),
+                    );
+                    input_mesh_preparation += preparation_started.elapsed();
+                    input_mesh_changed |= !self.last_mesh_reused;
+                    input_base_changed |= !self.last_base_mesh_reused;
+                    pending_paint_requested = false;
+                    pending_paint_owners.clear();
+                    if self.font.borrow().last_error().is_some() {
+                        self.cached_base_checkpoint = None;
+                        self.cached_final_composition = None;
+                        self.dirty = true;
+                        let mut rejected =
+                            self.reject_unpresentable_transactions(&inputs[transaction_index..]);
+                        rejected.timings.layout = layout_elapsed;
+                        rejected.timings.mesh = input_mesh_preparation;
+                        rejected.timings.interaction = interaction_started
+                            .elapsed()
+                            .saturating_sub(input_mesh_preparation);
+                        return rejected;
+                    }
+                }
+            }
+            // Keep each transaction's new paint requests separate from the accumulated
+            // frame record, so an already prepared owner does not force every next gate.
+            let prior_paint_requested = std::mem::take(&mut frame.event_paint_requested);
+            let prior_paint_owners = std::mem::take(&mut frame.event_paint_owners);
             let scopes =
                 collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
             self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
@@ -1495,10 +1547,18 @@ impl UiScene {
             frame.post_interaction_layout = false;
             frame.bounded_semantics_edges = None;
             layout_elapsed += transaction_layout_started.elapsed();
+            pending_paint_requested |= frame.event_paint_requested;
+            pending_paint_owners.extend(frame.event_paint_owners.iter().copied());
+            frame.event_paint_requested |= prior_paint_requested;
+            frame.event_paint_owners.extend(prior_paint_owners);
         }
 
+        let prior_paint_owners = std::mem::take(&mut frame.event_paint_owners);
+        let prior_paint_requested = std::mem::take(&mut frame.event_paint_requested);
         self.resolve_clipboard_intents(&mut frame);
         self.apply_clipboard_completions(&mut frame);
+        let completion_paint_requested = frame.event_paint_requested;
+        frame.event_paint_requested |= prior_paint_requested;
 
         let advanced_tree = if animation_only {
             advance_active_widget_frames(
@@ -1592,13 +1652,23 @@ impl UiScene {
             + transaction_layout_passes
             + u32::from(frame.post_interaction_layout);
         frame.timings.layout = layout_elapsed;
-        frame.timings.interaction = interaction_started.elapsed();
+        frame.timings.interaction = interaction_started
+            .elapsed()
+            .saturating_sub(input_mesh_preparation);
         let mesh_started = Instant::now();
-        frame.mesh = self.render_after_layout(Some(&frame.event_paint_owners));
-        frame.mesh_changed = !self.last_mesh_reused;
+        pending_paint_requested |=
+            completion_paint_requested || !frame.event_paint_owners.is_empty();
+        pending_paint_owners.extend(frame.event_paint_owners.iter().copied());
+        frame.event_paint_owners.extend(prior_paint_owners);
+        if pending_paint_requested && pending_paint_owners.is_empty() {
+            pending_paint_owners.insert(self.root.id());
+        }
+        frame.mesh =
+            self.render_after_layout(pending_paint_requested.then_some(&pending_paint_owners));
+        frame.mesh_changed = input_mesh_changed || !self.last_mesh_reused;
         frame.timings.mesh_rebuilt = frame.mesh_changed;
-        frame.timings.base_mesh_reused = self.last_base_mesh_reused;
-        frame.timings.mesh = mesh_started.elapsed();
+        frame.timings.base_mesh_reused = !input_base_changed && self.last_base_mesh_reused;
+        frame.timings.mesh = input_mesh_preparation + mesh_started.elapsed();
         frame.ime_position = self
             .window_focused
             .then(|| self.focused_text_input_caret_position())
@@ -2153,6 +2223,202 @@ mod performance_regression_tests;
 #[cfg(test)]
 mod font_measurement_input_gate_tests {
     use super::*;
+
+    struct GatePaintProbe {
+        id: WidgetId,
+        bounds: Rect,
+        text: String,
+        dirty: WidgetInvalidation,
+        renders: Rc<std::cell::Cell<usize>>,
+        downs: Rc<std::cell::Cell<usize>>,
+        mutate_on_down: bool,
+    }
+    impl Widget for GatePaintProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(200.0, 80.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+            self.dirty = WidgetInvalidation::Paint;
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            self.renders.set(self.renders.get() + 1);
+            renderer.draw_text(Vec2::ZERO, &self.text, math::Color32::white(), 18.0, None);
+        }
+        fn is_dirty(&self) -> bool {
+            self.dirty.needs_paint()
+        }
+        fn invalidation(&self) -> WidgetInvalidation {
+            self.dirty
+        }
+        fn mark_clean(&mut self) {
+            self.dirty = WidgetInvalidation::Clean;
+        }
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+            if ctx.phase() == UiEventPhase::Target
+                && matches!(&event.kind,UiEventKind::Pointer(pointer) if pointer.kind==PointerEventKind::Down)
+            {
+                self.downs.set(self.downs.get() + 1);
+                if self.mutate_on_down {
+                    self.text = "B".into();
+                    self.dirty = WidgetInvalidation::Paint;
+                    ctx.request_paint();
+                }
+            }
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    fn down() -> UiInputTransaction {
+        UiInputTransaction {
+            input: UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+            focus: None,
+            semantic: None,
+            accessibility: None,
+        }
+    }
+    fn gate_probe(
+        mutate_on_down: bool,
+    ) -> (
+        UiScene,
+        Rc<std::cell::Cell<usize>>,
+        Rc<std::cell::Cell<usize>>,
+    ) {
+        let renders = Rc::new(std::cell::Cell::new(0));
+        let downs = Rc::new(std::cell::Cell::new(0));
+        let probe = GatePaintProbe {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            text: "A".into(),
+            dirty: WidgetInvalidation::Layout,
+            renders: renders.clone(),
+            downs: downs.clone(),
+            mutate_on_down,
+        };
+        let mut atlas = FontAtlas::with_manager(crate::FontManager::new());
+        atlas.layout_text("A", 18.0, Vec2::ZERO, None);
+        let mut limits = atlas.limits();
+        limits.max_glyphs = 1;
+        atlas.set_limits(limits).unwrap();
+        (UiScene::with_font(probe, atlas), renders, downs)
+    }
+    #[test]
+    fn pixel_failure_is_found_before_a_text_input_can_consume_the_transaction() {
+        let mut atlas = FontAtlas::with_manager(crate::FontManager::new());
+        atlas.layout_text("A", 18.0, Vec2::ZERO, None);
+        let mut limits = atlas.limits();
+        limits.max_glyphs = 1;
+        atlas.set_limits(limits).unwrap();
+        let mut editor = crate::TextInput::new();
+        editor.set_text("Unprepared glyphs");
+        let id = editor.id();
+        let mut scene = UiScene::with_font(editor, atlas);
+        let frame = scene.update_transactions(
+            Vec2::new(200.0, 80.0),
+            vec![UiInputTransaction {
+                input: UiInput {
+                    text_edit: Some(crate::TextEditState {
+                        insert: Some("X".into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                focus: Some(UiFocusRequest::Widget(id)),
+                semantic: None,
+                accessibility: None,
+            }],
+            0.0,
+        );
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<crate::TextInput>()
+                .unwrap()
+                .text(),
+            "Unprepared glyphs"
+        );
+        assert!(frame.actions.is_empty());
+        assert!(frame.ui_events.is_empty());
+        assert!(scene.pointer_capture.is_none());
+        assert_eq!(
+            scene.font_atlas().borrow().last_error(),
+            Some(crate::FontLoadError::AtlasCapacity)
+        );
+    }
+    #[test]
+    fn paint_only_change_must_prepare_before_the_next_transaction_in_the_same_batch() {
+        let (mut scene, renders, downs) = gate_probe(true);
+        scene.render(Vec2::new(200.0, 80.0));
+        assert_eq!(renders.get(), 1);
+        let frame = scene.update_transactions(Vec2::new(200.0, 80.0), vec![down(), down()], 0.0);
+        assert_eq!(
+            downs.get(),
+            1,
+            "the second event must not reach an unprepared candidate"
+        );
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<GatePaintProbe>()
+                .unwrap()
+                .text,
+            "B"
+        );
+        assert!(frame.actions.is_empty());
+        assert!(frame.mesh.glyphs.is_empty());
+        assert_eq!(
+            scene.font_atlas().borrow().last_error(),
+            Some(crate::FontLoadError::AtlasCapacity)
+        );
+    }
+    #[test]
+    fn clean_content_batches_reuse_prepared_pixels_and_dpr_changes_prepare_once() {
+        let (mut scene, renders, downs) = gate_probe(false);
+        let first =
+            scene.update_transactions(Vec2::new(200.0, 80.0), vec![down(), down(), down()], 0.0);
+        assert_eq!(renders.get(), 1);
+        assert_eq!(downs.get(), 3);
+        assert!(first.mesh_changed);
+        assert!(first.timings.mesh_rebuilt);
+        assert!(!first.timings.base_mesh_reused);
+        let rasterizations = scene.font_atlas().borrow().glyph_rasterizations();
+        for _ in 0..3 {
+            scene.update_transactions(Vec2::new(200.0, 80.0), vec![down(), down()], 0.0);
+        }
+        assert_eq!(renders.get(), 1);
+        assert_eq!(
+            scene.font_atlas().borrow().glyph_rasterizations(),
+            rasterizations
+        );
+        scene.set_scale_factor(2.0);
+        let scaled = scene.update_transactions(Vec2::new(200.0, 80.0), vec![down(), down()], 0.0);
+        assert_eq!(renders.get(), 2);
+        assert!(scaled.mesh_changed);
+        assert_eq!(
+            scene.font_atlas().borrow().glyph_rasterizations(),
+            rasterizations + 1
+        );
+    }
     #[test]
     fn failed_measurement_rejects_pointer_and_ax_input_and_preserves_actual_focus_fact() {
         let mut atlas = FontAtlas::with_manager(crate::FontManager::new());
@@ -2201,5 +2467,260 @@ mod font_measurement_input_gate_tests {
         assert!(scene.is_window_focused());
         assert!(scene.focus_generation() > generation);
         assert!(scene.pointer_capture.is_none());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod font_source_mesh_recovery_repro {
+    use super::*;
+    use std::cell::Cell;
+
+    struct PaintCounter {
+        id: WidgetId,
+        editor: crate::TextInput,
+        paints: Rc<Cell<usize>>,
+        at_down: Rc<Cell<usize>>,
+        portal: bool,
+    }
+    impl Widget for PaintCounter {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            self.editor.preferred_size()
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.editor.layout(origin, size);
+        }
+        fn bounds(&self) -> Rect {
+            self.editor.bounds()
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            // Export capture is not a new normal Scene candidate. A Retainer's
+            // ordinary begin_capture is not recording_widgets and still counts.
+            if !renderer.is_recording_widgets() {
+                self.paints.set(self.paints.get() + 1);
+            }
+            renderer.render_widget(&self.editor);
+        }
+        fn is_dirty(&self) -> bool {
+            self.editor.is_dirty()
+        }
+        fn invalidation(&self) -> WidgetInvalidation {
+            self.editor.invalidation()
+        }
+        fn mark_clean(&mut self) {
+            self.editor.mark_clean();
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            visitor(&self.editor);
+        }
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            visitor(&mut self.editor);
+        }
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+            if ctx.phase() == UiEventPhase::Capture
+                && matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind==PointerEventKind::Down)
+            {
+                self.at_down.set(self.paints.get());
+            }
+        }
+        fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
+            self.portal.then(|| {
+                let mut descriptor =
+                    crate::OverlayDescriptor::popup(crate::OverlayKind::CustomPopup, self.bounds());
+                descriptor.portal = true;
+                descriptor
+            })
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    fn run(mode: &str, ax: bool, export: bool) {
+        let fixture = crate::font::FontSourceRecoveryFixture::new("scene-source-mesh-recovery");
+        let mut editor = crate::TextInput::new();
+        editor.set_text("iiiiWW");
+        let editor_id = editor.id();
+        let paints = Rc::new(Cell::new(0));
+        let at_down = Rc::new(Cell::new(0));
+        let counter = PaintCounter {
+            id: WidgetId::new_v4(),
+            editor,
+            paints: paints.clone(),
+            at_down: at_down.clone(),
+            portal: mode == "portal",
+        };
+        let root: WidgetRef = if mode == "retainer" {
+            Box::new(crate::RetainerPanel::new(Box::new(counter)))
+        } else {
+            Box::new(counter)
+        };
+        let atlas = FontAtlas::with_manager(fixture.manager.clone());
+        let mut scene = UiScene::from_boxed_with_font(root, atlas);
+        fixture.hide();
+        let fallback_mesh = scene.render(Vec2::new(260.0, 80.0));
+        assert!(!fallback_mesh.glyphs.is_empty());
+        assert_eq!(paints.get(), 1);
+        let (size, padding, bounds) = scene
+            .with_widget(editor_id, |widget| {
+                let editor = widget.as_any().downcast_ref::<crate::TextInput>().unwrap();
+                (
+                    editor.style().font_size,
+                    editor.style().padding,
+                    editor.bounds(),
+                )
+            })
+            .unwrap();
+        let service = scene.font_atlas().borrow_mut().measurement_service();
+        let stamp = service.measurement_stamp();
+        // Independent pixel owner gives metric references without touching Scene's atlas,
+        // invalidation flags, cached candidate or input geometry.
+        let mut reference = FontAtlas::with_manager(fixture.manager.clone());
+        let fallback = reference
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                size,
+                crate::TextLayoutOptions::default(),
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+        assert!(!fallback.is_reusable());
+        fixture.restore();
+        assert_eq!(
+            fixture
+                .manager
+                .resolve_fallback(&crate::FontRequest::default(), 'i')
+                .font,
+            Some(fixture.primary)
+        );
+        assert_eq!(service.measurement_stamp(), stamp);
+        let primary = reference
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                size,
+                crate::TextLayoutOptions::default(),
+                &crate::FontRequest::default(),
+            )
+            .unwrap();
+        assert!(primary.is_reusable());
+        let x = (0..1800)
+            .map(|n| n as f32 / 10.0)
+            .find(|x| {
+                primary.geometry.hit_test(Vec2::new(*x, 1.0))
+                    != fallback.geometry.hit_test(Vec2::new(*x, 1.0))
+            })
+            .unwrap();
+        let primary_byte = primary.geometry.hit_test(Vec2::new(x, 1.0));
+        let fallback_byte = fallback.geometry.hit_test(Vec2::new(x, 1.0));
+        if export {
+            let snapshot = scene.mesh_snapshot(Vec2::new(260.0, 80.0));
+            assert!(!snapshot.combined_mesh.glyphs.is_empty());
+            assert!(
+                Arc::ptr_eq(&scene.cached_mesh, &fallback_mesh),
+                "export must not silently replace the normal CPU candidate"
+            );
+            assert_eq!(paints.get(), 1, "export is not a normal candidate repaint");
+        }
+        let frame = if ax {
+            scene.update_with_semantics_action(
+                Vec2::new(260.0, 80.0),
+                UiInput::default(),
+                crate::SemanticsActionRequest {
+                    target: editor_id,
+                    action: crate::SemanticsAction::SetTextSelection {
+                        anchor: primary_byte,
+                        focus: primary_byte,
+                    },
+                },
+            )
+        } else {
+            scene.update_transactions(
+                Vec2::new(260.0, 80.0),
+                vec![UiInputTransaction {
+                    input: UiInput {
+                        pointer: Some(PointerState {
+                            position: Vec2::new(
+                                bounds.min.x + padding.x + x,
+                                (bounds.min.y + bounds.max.y) * 0.5,
+                            ),
+                            pressed: true,
+                            released: false,
+                        }),
+                        pointer_pressed: true,
+                        ..Default::default()
+                    },
+                    focus: None,
+                    semantic: None,
+                    accessibility: None,
+                }],
+                0.0,
+            )
+        };
+        let cursor = scene
+            .with_widget(editor_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::TextInput>()
+                    .unwrap()
+                    .cursor()
+            })
+            .unwrap();
+        eprintln!(
+            "{}",
+            serde_json::json!({"mode":mode,"ax":ax,"export":export,"primary_source_uuid":fixture.primary_source.to_string(),
+            "same_stamp":service.measurement_stamp()==stamp,"paints_before_input":at_down.get(),"paints_after_frame":paints.get(),
+            "primary_hit":primary_byte,"fallback_hit":fallback_byte,"actual_cursor":cursor,
+            "old_cpu_quads":fallback_mesh.glyphs.iter().map(|g|[g.min.x,g.max.x]).collect::<Vec<_>>(),
+            "new_cpu_quads":frame.mesh.glyphs.iter().map(|g|[g.min.x,g.max.x]).collect::<Vec<_>>(),
+            "ime_position":frame.ime_position.map(|p|[p.x,p.y])})
+        );
+        if ax {
+            assert_eq!(cursor, primary_byte);
+            return;
+        }
+        assert!(at_down.get() > 0, "pointer must reach the editor path");
+        // Either reprepare the candidate before input, or keep using the actual last
+        // candidate's fallback hit geometry. Switching geometry alone is never valid.
+        let expected = if at_down.get() == 1 {
+            fallback_byte
+        } else {
+            primary_byte
+        };
+        assert_eq!(
+            cursor, expected,
+            "hit geometry changed source before its CPU candidate was repainted"
+        );
+    }
+    #[test]
+    fn plain_scene_source_restore_keeps_hit_geometry_with_the_current_cpu_mesh() {
+        run("plain", false, false);
+    }
+    #[test]
+    fn retainer_source_restore_keeps_hit_geometry_with_the_current_cpu_mesh() {
+        run("retainer", false, false);
+    }
+    #[test]
+    fn portal_source_restore_keeps_hit_geometry_with_the_current_cpu_mesh() {
+        run("portal", false, false);
+    }
+    #[test]
+    fn ax_selection_source_restore_control() {
+        run("plain", true, false);
+    }
+    #[test]
+    fn plain_export_source_restore_preserves_normal_mesh_hit_geometry() {
+        run("plain", false, true);
+    }
+    #[test]
+    fn retainer_export_source_restore_preserves_normal_mesh_hit_geometry() {
+        run("retainer", false, true);
+    }
+    #[test]
+    fn portal_export_source_restore_preserves_normal_mesh_hit_geometry() {
+        run("portal", false, true);
     }
 }

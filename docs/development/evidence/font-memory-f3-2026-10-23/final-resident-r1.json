@@ -1,0 +1,281 @@
+{
+  "scope": "Final isolated P1 memory resident:6processes18validpoints, text2/dir1 per backend; no Native/fullapp/memoryP95 claim",
+  "source_full_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "candidate_binary_sha256": "8c8ce86d0bd3daa320f6e458030293a82c9c2cb177d8c678933cf6fb4f6693a6",
+  "comparisons": [
+    {
+      "ready_seconds": 5,
+      "f0": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          187531912,
+          187351664
+        ],
+        "text_median_footprint_bytes": 187441788.0,
+        "directory_footprint_bytes": 2015712,
+        "text_minus_directory_bytes": 185426076.0
+      },
+      "p1": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          15073784,
+          15188472
+        ],
+        "text_median_footprint_bytes": 15131128.0,
+        "directory_footprint_bytes": 2212320,
+        "text_minus_directory_bytes": 12918808.0
+      },
+      "increment_reduction_fraction": 0.9303290654762063,
+      "increment_reduction_at_least70percent": true
+    },
+    {
+      "ready_seconds": 15,
+      "f0": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          187531912,
+          187351664
+        ],
+        "text_median_footprint_bytes": 187441788.0,
+        "directory_footprint_bytes": 2015712,
+        "text_minus_directory_bytes": 185426076.0
+      },
+      "p1": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          15073784,
+          15188472
+        ],
+        "text_median_footprint_bytes": 15131128.0,
+        "directory_footprint_bytes": 2212320,
+        "text_minus_directory_bytes": 12918808.0
+      },
+      "increment_reduction_fraction": 0.9303290654762063,
+      "increment_reduction_at_least70percent": true
+    },
+    {
+      "ready_seconds": 60,
+      "f0": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          187531912,
+          187351664
+        ],
+        "text_median_footprint_bytes": 187441788.0,
+        "directory_footprint_bytes": 2015712,
+        "text_minus_directory_bytes": 185426076.0
+      },
+      "p1": {
+        "text_n": 2,
+        "directory_n": 1,
+        "text_raw_footprint_bytes": [
+          15073784,
+          14909944
+        ],
+        "text_median_footprint_bytes": 14991864.0,
+        "directory_footprint_bytes": 2212320,
+        "text_minus_directory_bytes": 12779544.0
+      },
+      "increment_reduction_fraction": 0.9310801141043399,
+      "increment_reduction_at_least70percent": true
+    }
+  ],
+  "physical_raw_by_run": {
+    "text-f0": [
+      {
+        "index": 0,
+        "pid": 86874,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 187531912,
+            "observed_footprint_peak_bytes": 187531912,
+            "rss_bytes": 204095488
+          },
+          "15": {
+            "footprint_bytes": 187531912,
+            "observed_footprint_peak_bytes": 187531912,
+            "rss_bytes": 204095488
+          },
+          "60": {
+            "footprint_bytes": 187531912,
+            "observed_footprint_peak_bytes": 187531912,
+            "rss_bytes": 48594944
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 204095488
+      },
+      {
+        "index": 1,
+        "pid": 87207,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 187351664,
+            "observed_footprint_peak_bytes": 187351664,
+            "rss_bytes": 203931648
+          },
+          "15": {
+            "footprint_bytes": 187351664,
+            "observed_footprint_peak_bytes": 187351664,
+            "rss_bytes": 203931648
+          },
+          "60": {
+            "footprint_bytes": 187351664,
+            "observed_footprint_peak_bytes": 187351664,
+            "rss_bytes": 203931648
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 203931648
+      }
+    ],
+    "text-p1": [
+      {
+        "index": 0,
+        "pid": 87064,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 15073784,
+            "observed_footprint_peak_bytes": 15073784,
+            "rss_bytes": 22593536
+          },
+          "15": {
+            "footprint_bytes": 15073784,
+            "observed_footprint_peak_bytes": 15073784,
+            "rss_bytes": 22593536
+          },
+          "60": {
+            "footprint_bytes": 15073784,
+            "observed_footprint_peak_bytes": 15073784,
+            "rss_bytes": 22593536
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 22626304
+      },
+      {
+        "index": 1,
+        "pid": 87130,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 15188472,
+            "observed_footprint_peak_bytes": 15188472,
+            "rss_bytes": 22708224
+          },
+          "15": {
+            "footprint_bytes": 15188472,
+            "observed_footprint_peak_bytes": 15188472,
+            "rss_bytes": 22708224
+          },
+          "60": {
+            "footprint_bytes": 14909944,
+            "observed_footprint_peak_bytes": 15188472,
+            "rss_bytes": 22708224
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 22708224
+      }
+    ],
+    "directory-f0": [
+      {
+        "index": 0,
+        "pid": 87285,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 2015712,
+            "observed_footprint_peak_bytes": 2015712,
+            "rss_bytes": 8060928
+          },
+          "15": {
+            "footprint_bytes": 2015712,
+            "observed_footprint_peak_bytes": 2015712,
+            "rss_bytes": 8060928
+          },
+          "60": {
+            "footprint_bytes": 2015712,
+            "observed_footprint_peak_bytes": 2015712,
+            "rss_bytes": 6733824
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 8060928
+      }
+    ],
+    "directory-p1": [
+      {
+        "index": 0,
+        "pid": 87369,
+        "memory_at_ready_seconds": {
+          "5": {
+            "footprint_bytes": 2212320,
+            "observed_footprint_peak_bytes": 2212320,
+            "rss_bytes": 8306688
+          },
+          "15": {
+            "footprint_bytes": 2212320,
+            "observed_footprint_peak_bytes": 2212320,
+            "rss_bytes": 8306688
+          },
+          "60": {
+            "footprint_bytes": 2212320,
+            "observed_footprint_peak_bytes": 2212320,
+            "rss_bytes": 6832128
+          }
+        },
+        "whole_process_lifetime_peak_rss_bytes": 8306688
+      }
+    ]
+  },
+  "actual_order": [
+    "text-f0-00",
+    "text-p1-00",
+    "text-p1-01",
+    "text-f0-01",
+    "directory-f0-00",
+    "directory-p1-00"
+  ],
+  "competition": {
+    "system_snapshots": 30,
+    "compiler_observations": [],
+    "load1_range": [
+      1.45,
+      5.94
+    ],
+    "load5_range": [
+      2.32,
+      3.78
+    ],
+    "no_quiet_machine_claim": true
+  },
+  "candidate_owner_observation": {
+    "logical_entries": 1,
+    "glyphs": 1000,
+    "projection_capacity_payload_bytes_included_in_logical_estimate": 24096,
+    "atlas_pixel_bytes": 524288,
+    "active_scopes": 0,
+    "leased_faces": 0,
+    "ready_faces": 3,
+    "prepared_faces": 1,
+    "opened_unprepared_faces": 2,
+    "opaque_heap_bytes": null,
+    "not_fully_released": true
+  },
+  "original_hot_timing_fail_remains": true,
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/final-resident-r1/summary.json",
+      "sha256": "9f01121e4a869f65fa6c71a7981c8df3627928140c0c4252aa0a60ce01c0a473"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/final-resident-r1/root-recheck.json",
+      "sha256": "1f7b194fae58a2d0a7279bea644462f3955a2bed0796ad2ac4686eb9d5b50994"
+    }
+  ],
+  "limits": [
+    "text2/directory1 at eachtime; no memoryP95",
+    "footprint wholeprocess retained memory; peaks wholelifetime RSS or observed footprintpeak not exactfontstagepeak",
+    "runtime mainprobe includes retained report stageValues; no estimated subtraction",
+    "original timingFAIL not replaced by memoryresult"
+  ]
+}

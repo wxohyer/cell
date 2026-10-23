@@ -1,0 +1,43 @@
+{
+  "supplement_to": "root-review.json",
+  "READY_full_manager_stats_literal_equal": true,
+  "READY_live_atlases_each": 0,
+  "all10drop_backend_residency_and_source_memory_constant": true,
+  "retained_warm_backend_residency": {
+    "active_scopes": 0,
+    "hint_instances": 2,
+    "hint_key_coords_capacity_bytes": 0,
+    "hint_slots_capacity": 8,
+    "hint_slots_payload_bytes": 832,
+    "idle_faces": 3,
+    "leased_faces": 0,
+    "negative_entries": 0,
+    "opaque_heap_bytes": null,
+    "opened_unprepared_faces": 1,
+    "owner_value_bytes": 6096,
+    "prepared_faces": 2,
+    "ready_faces": 3,
+    "shaper_owners": 2,
+    "style_owners": 0,
+    "unopened_faces": 0
+  },
+  "retained_source_memory": {
+    "application_bytes": 0,
+    "application_owners": 0,
+    "opaque_system_heap_bytes": 0,
+    "registered_faces": 7,
+    "source_faces": 7,
+    "static_bytes": 11959104,
+    "static_owners": 7,
+    "system_face_sources": 0
+  },
+  "scope": "manager remains alive; 3cache-ready idle faces and2hint/shaper owners retained, active scopes/leasedfaces0, not all owners freed and opaque_heap unknown",
+  "raw_stdout_sha256": {
+    "original": "73066cd95f8d5a77696d35d465d1c385ec786499980f0badca1ed2d7eb95b590",
+    "observer": "a46fc6ffb43b96b5b0c1d0d48caa6c8d4484b63fd5fb82d191d09e1344d578f8"
+  },
+  "raw_supplement": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-lifecycle-r1/root-retained-owner-supplement-r1.json",
+    "sha256": "d45507d78fa3488e64e4315ce83d13771e48382e814e8a02f99900c51a3ee5fc"
+  }
+}

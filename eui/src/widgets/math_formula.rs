@@ -1,7 +1,9 @@
 //! Lightweight, bounded LaTeX mathematics using the shared Scene font atlas.
-use super::widget::text_measure::with_active_font_atlas;
+use super::widget::text_measure::with_font_measurement_service;
 use crate::{
-    font::{FontAtlas, FontFamilyList, FontRequest, TextLayoutOptions, translate_text_layout},
+    font::{
+        FontFamilyList, FontRequest, LogicalMeasurementService, MeasurementStamp, TextLayoutOptions,
+    },
     formula::{
         FormulaDiagnostic, FormulaDiagnosticCode, FormulaLimits, MathStyle, Node,
         layout::{FormulaPaint, PreparedFormula, prepare_formula},
@@ -56,7 +58,7 @@ impl Default for MathFormulaStyle {
     }
 }
 struct PreparedCache {
-    stamp: (Uuid, u64, u32),
+    stamp: MeasurementStamp,
     result: Result<Rc<PreparedFormula>, FormulaDiagnostic>,
 }
 /// A display-only formula. Source edits belong to the embedding application's command system.
@@ -198,6 +200,11 @@ impl MathFormula {
     }
     /// Natural logical dimensions and baseline after the most recent successful preparation.
     pub fn formula_metrics(&self) -> Option<(Vec2, f32)> {
+        // A logical measurement can succeed while its first paint is rejected
+        // by the atlas. Do not expose that failed candidate as ready geometry.
+        if self.preparation_error.borrow().is_some() {
+            return None;
+        }
         self.cache
             .borrow()
             .as_ref()
@@ -232,14 +239,18 @@ impl MathFormula {
     }
     fn prepare(
         &self,
-        atlas: &mut FontAtlas,
+        service: &LogicalMeasurementService,
     ) -> Option<Result<Rc<PreparedFormula>, FormulaDiagnostic>> {
-        if atlas.font_manager().database().is_empty() {
+        if service.is_empty() {
             return None;
         }
-        let stamp = atlas.formula_metrics_stamp();
+        let stamp = service.measurement_stamp();
         if let Some(c) = self.cache.borrow().as_ref() {
-            if c.stamp == stamp {
+            if c.stamp == stamp
+                && c.result
+                    .as_ref()
+                    .map_or(true, |prepared| prepared.is_reusable())
+            {
                 return Some(c.result.clone());
             }
         }
@@ -247,7 +258,7 @@ impl MathFormula {
             let node = self.tree.as_ref().map_err(Clone::clone)?;
             prepare_formula(
                 node,
-                atlas,
+                service,
                 &FontRequest {
                     families: self.style.font_families.clone(),
                     ..Default::default()
@@ -259,7 +270,7 @@ impl MathFormula {
         });
         // Transient atlas failures must re-enter the Host's failure protocol on
         // subsequent attempts, rather than becoming a cached content error.
-        if atlas.last_error().is_some() {
+        if service.last_error().is_some() {
             self.cache.borrow_mut().take();
             *self.preparation_error.borrow_mut() = result.as_ref().err().cloned();
         } else {
@@ -272,12 +283,11 @@ impl MathFormula {
         Some(result)
     }
     fn desired(&self) -> Vec2 {
-        with_active_font_atlas(|atlas| match self.prepare(atlas) {
+        with_font_measurement_service(|service| match self.prepare(service) {
             Some(Ok(p)) => p.size,
             Some(Err(_)) => Vec2::new(self.style.font_size * 4.0, self.style.font_size * 1.5),
             None => Vec2::ZERO,
         })
-        .unwrap_or_else(|| self.formula_metrics().map(|m| m.0).unwrap_or(Vec2::ZERO))
     }
 }
 fn diagnostic(code: FormulaDiagnosticCode, message: &str) -> FormulaDiagnostic {
@@ -370,7 +380,8 @@ impl Widget for MathFormula {
         WidgetSemantics::with_role(SemanticsRole::Text).with_label(label)
     }
     fn render(&self, renderer: &mut Renderer) {
-        let prepared = self.prepare(renderer.formula_font_atlas());
+        let service = renderer.formula_font_atlas().measurement_service();
+        let prepared = self.prepare(&service);
         renderer.push_clip(self.bounds);
         match prepared {
             Some(Ok(prepared)) => {
@@ -381,14 +392,27 @@ impl Widget for MathFormula {
                     MathFormulaAlign::End => extra,
                 };
                 let origin = self.bounds.min + Vec2::new(x, 0.0);
+                let mut painted = true;
                 for item in &prepared.items {
                     match item {
                         FormulaPaint::Text {
-                            layout,
+                            measured,
                             origin: offset,
                         } => {
-                            let translated = translate_text_layout(layout, origin + *offset);
-                            let _ = renderer.draw_text_layout(&translated, self.style.color);
+                            if renderer
+                                .draw_measured_text(measured, origin + *offset, self.style.color)
+                                .is_err()
+                            {
+                                // Keep the measured formula for the next attempt. The
+                                // Host still receives this paint failure from the atlas,
+                                // and the Renderer rejects the complete candidate mesh.
+                                painted = false;
+                                *self.preparation_error.borrow_mut() = Some(diagnostic(
+                                    FormulaDiagnosticCode::Layout,
+                                    "Formula glyph preparation failed",
+                                ));
+                                break;
+                            }
                         }
                         FormulaPaint::Rule { rect } => renderer.draw_rect(
                             Rect::from_min_max(rect.min + origin, rect.max + origin),
@@ -406,6 +430,9 @@ impl Widget for MathFormula {
                             );
                         }
                     }
+                }
+                if painted && renderer.formula_font_atlas().last_error().is_none() {
+                    self.preparation_error.borrow_mut().take();
                 }
             }
             Some(Err(_)) if renderer.formula_font_atlas().last_error().is_some() => {}
@@ -428,5 +455,227 @@ impl Widget for MathFormula {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FontAtlas, FontAtlasLimits, FontManager};
+
+    fn draw(formula: &MathFormula, atlas: &mut FontAtlas) -> cell_graphics::UiMesh {
+        let mut renderer = Renderer::new(atlas, None);
+        formula.render(&mut renderer);
+        renderer.into_mesh()
+    }
+
+    #[test]
+    fn measurement_succeeds_without_pixels_then_paint_failure_retries_same_formula() {
+        let mut formula = MathFormula::new("xyz");
+        formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(500.0, 250.0)));
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        atlas
+            .set_limits(FontAtlasLimits {
+                max_glyphs: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        let version = atlas.texture_version();
+        let pixels = atlas.texture_data().to_vec();
+        let rasterizations = atlas.glyph_rasterizations();
+        let logical = formula
+            .prepare(&mut atlas.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(logical.size.x > 0.0);
+        assert_eq!(atlas.texture_version(), version);
+        assert_eq!(atlas.texture_data(), pixels);
+        assert_eq!(atlas.glyph_rasterizations(), rasterizations);
+        assert!(atlas.last_error().is_none());
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        assert!(formula.formula_metrics().is_some());
+
+        for _ in 0..2 {
+            let mesh = draw(&formula, &mut atlas);
+            assert!(mesh.glyphs.is_empty());
+            assert!(mesh.vertices.is_empty());
+            assert!(atlas.take_error().is_some());
+            assert_eq!(formula.status(), MathFormulaStatus::Error);
+            assert!(formula.formula_metrics().is_none());
+            let retry = formula
+                .prepare(&mut atlas.measurement_service())
+                .unwrap()
+                .unwrap();
+            assert!(Rc::ptr_eq(&logical, &retry));
+            // A successful cache lookup cannot conceal a failed paint.
+            assert_eq!(formula.status(), MathFormulaStatus::Error);
+            assert!(formula.formula_metrics().is_none());
+        }
+
+        atlas.set_limits(FontAtlasLimits::default()).unwrap();
+        assert!(!draw(&formula, &mut atlas).glyphs.is_empty());
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        assert!(formula.formula_metrics().is_some());
+        assert!(atlas.last_error().is_none());
+        assert!(Rc::ptr_eq(
+            &logical,
+            &formula
+                .prepare(&mut atlas.measurement_service())
+                .unwrap()
+                .unwrap(),
+        ));
+    }
+
+    #[test]
+    fn formula_measures_from_scene_service_while_renderer_borrows_atlas() {
+        use super::super::widget::text_measure::with_font_measurement_context;
+
+        let mut formula = MathFormula::new(r"\frac{x^2}{1+x}");
+        formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(500.0, 250.0)));
+        let atlas = Rc::new(RefCell::new(FontAtlas::with_manager(FontManager::new())));
+        with_font_measurement_context(&atlas, || {
+            let mut atlas = atlas.borrow_mut();
+            let version = atlas.texture_version();
+            let rasterizations = atlas.glyph_rasterizations();
+            let mut renderer = Renderer::new(&mut atlas, None);
+            let size = formula.preferred_size();
+            assert!(size.x > 0.0 && size.y > 0.0);
+            let logical = formula
+                .cache
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .result
+                .clone()
+                .unwrap();
+            assert_eq!(renderer.formula_font_atlas().texture_version(), version);
+            assert_eq!(
+                renderer.formula_font_atlas().glyph_rasterizations(),
+                rasterizations
+            );
+            formula.render(&mut renderer);
+            assert!(!renderer.into_mesh().glyphs.is_empty());
+            assert_eq!(formula.formula_metrics().unwrap().0, size);
+            assert!(Rc::ptr_eq(
+                &logical,
+                &formula
+                    .cache
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .result
+                    .clone()
+                    .unwrap(),
+            ));
+            assert!(atlas.last_error().is_none());
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn transient_formula_source_recovers_without_changing_measurement_stamp() {
+        use crate::font::FontSourceRecoveryFixture;
+
+        let fixture = FontSourceRecoveryFixture::new("formula-same-stamp-recovery");
+        let mut formula = MathFormula::new(r"\frac{111}{111}");
+        let mut style = formula.style().clone();
+        style.font_size = 24.0;
+        style.font_families = Some(FontSourceRecoveryFixture::families());
+        formula.set_style(style).unwrap();
+        formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(500.0, 250.0)));
+        let mut atlas = FontAtlas::with_manager(fixture.manager.clone());
+        let service = atlas.measurement_service();
+        let stamp = service.measurement_stamp();
+        let version = atlas.texture_version();
+        let rasterizations = atlas.glyph_rasterizations();
+
+        fixture.hide();
+        let degraded = formula.prepare(&service).unwrap().unwrap();
+        assert!(!degraded.is_reusable());
+        assert!(degraded.items.iter().any(|item| {
+            match item {
+                FormulaPaint::Text { measured, .. } => measured
+                    .source_diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.source == fixture.primary_source),
+                _ => false,
+            }
+        }));
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        assert!(formula.formula_metrics().is_some());
+        assert!(
+            service.last_error().is_none(),
+            "fallback remains renderable"
+        );
+        let retried = formula.prepare(&service).unwrap().unwrap();
+        assert!(!Rc::ptr_eq(&degraded, &retried));
+        assert!(!retried.is_reusable());
+        assert_eq!(retried.size, degraded.size);
+        assert_eq!(service.measurement_stamp(), stamp);
+
+        // Moving the original inode back changes neither the source identity
+        // nor the catalog/DPR stamp. The formula holder must still remeasure.
+        fixture.restore();
+        let recovered = formula.prepare(&service).unwrap().unwrap();
+        assert_eq!(service.measurement_stamp(), stamp);
+        assert!(!Rc::ptr_eq(&retried, &recovered));
+        assert!(recovered.is_reusable());
+        for item in &recovered.items {
+            if let FormulaPaint::Text { measured, .. } = item {
+                assert!(measured.source_diagnostics.is_empty());
+            }
+        }
+        assert!(
+            (recovered.size.x - degraded.size.x).abs() > 0.01,
+            "original monospace digits must replace the narrower fallback digits"
+        );
+        assert!(Rc::ptr_eq(
+            &recovered,
+            &formula.prepare(&service).unwrap().unwrap(),
+        ));
+        assert_eq!(atlas.texture_version(), version);
+        assert_eq!(atlas.glyph_rasterizations(), rasterizations);
+        assert!(!draw(&formula, &mut atlas).glyphs.is_empty());
+        assert_eq!(formula.status(), MathFormulaStatus::Ready);
+        assert_eq!(formula.formula_metrics().unwrap().0, recovered.size);
+        assert!(atlas.last_error().is_none());
+    }
+
+    #[test]
+    fn pixels_can_retire_without_relayout_but_dpr_catalog_and_context_cannot() {
+        let mut formula = MathFormula::new(r"\frac{x^2}{1+x}");
+        formula.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(500.0, 250.0)));
+        let mut atlas = FontAtlas::with_manager(FontManager::new());
+        let first = formula
+            .prepare(&mut atlas.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(!draw(&formula, &mut atlas).glyphs.is_empty());
+        atlas.trim_glyph_cache();
+        let trimmed = formula
+            .prepare(&mut atlas.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(Rc::ptr_eq(&first, &trimmed));
+        assert!(!draw(&formula, &mut atlas).glyphs.is_empty());
+
+        atlas.set_scale_factor(1.5);
+        let scaled = formula
+            .prepare(&mut atlas.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(!Rc::ptr_eq(&first, &scaled));
+        let _ = atlas.font_manager_mut();
+        let changed_catalog = formula
+            .prepare(&mut atlas.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(!Rc::ptr_eq(&scaled, &changed_catalog));
+        let mut other = FontAtlas::with_manager(FontManager::new());
+        let foreign_context = formula
+            .prepare(&mut other.measurement_service())
+            .unwrap()
+            .unwrap();
+        assert!(!Rc::ptr_eq(&changed_catalog, &foreign_context));
     }
 }

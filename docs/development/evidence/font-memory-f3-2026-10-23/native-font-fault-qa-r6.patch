@@ -1,0 +1,1769 @@
+--- a/app/cell_editor/Cargo.toml
++++ b/app/cell_editor/Cargo.toml
+@@ -10,6 +10,8 @@
+ pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
+ pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
+ headless-runtime = ["memory-first-authoring"]
++# Isolated Native QA build only. Never enabled in ordinary product bundles.
++native-font-fault-qa = []
+ scene-demo = []
+ audio-demo = []
+ three-d-acceptance = []
+--- a/app/cell_editor/src/ui.rs
++++ b/app/cell_editor/src/ui.rs
+@@ -71,6 +71,9 @@
+ mod debugger_host;
+ #[path = "ui/effects.rs"]
+ mod effects;
++#[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++#[path = "ui/native_font_fault_qa.rs"]
++mod native_font_fault_qa;
+ 
+ #[path = "ui/function_libraries.rs"]
+ mod function_libraries;
+@@ -273,6 +276,9 @@
+ }
+ 
+ pub struct CellEditor {
++    #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++    native_font_fault_qa: Option<native_font_fault_qa::Probe>,
++
+     #[cfg(not(target_arch = "wasm32"))]
+     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
+     #[cfg(all(unix, not(target_arch = "wasm32")))]
+@@ -670,6 +676,8 @@
+             scene_ui,
+             scene_create_lease: None,
+             scene_parameter_draft: None,
++            #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++            native_font_fault_qa: Some(native_font_fault_qa::Probe::from_env()),
+             author_publication_quiet: recovery_integration::AuthorPublicationQuiet::default(),
+             scene_parameter_blocked: false,
+             application_run_ui: Default::default(),
+@@ -3711,6 +3719,8 @@
+         // Computation receipts service only the original zero-time continuation.
+         // An accepted, due diagnostic projection can separately request a normal
+         // UI frame; ordinary Console traffic keeps its previous scheduling.
++        #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++        self.observe_native_font_fault_service();
+         project_changed
+             || publication_changed
+             || prepared
+@@ -3740,12 +3750,26 @@
+         self.declarative.runtime_mut()
+     }
+ 
++    #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++    fn attach_host_window(&mut self, window: eui_winit::NativeHostWindow) {
++        if let Some(probe) = &mut self.native_font_fault_qa {
++            probe.attach_window(window);
++        }
++    }
++
++    #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++    fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
++        self.observe_native_font_fault_frame(stats);
++    }
++
+     fn ui_preparation_failed(&mut self, error: eui::FontLoadError) {
+         // A presentation failure never cancels accepted Project commands or their
+         // Applied receipts. Only the unavailable view loses input qualification.
+         self.retire_unconfirmed_author_drafts_for_font_failure();
+         self.retire_font_failed_runtime_surface();
+         self.application_run_ui.status = format!("运行视图字体准备失败：{error}");
++        #[cfg(all(feature = "native-font-fault-qa", unix, not(target_arch = "wasm32")))]
++        self.observe_native_font_fault_rejection(error);
+     }
+     fn suspended_ui_window_focus(&mut self, focused: bool) {
+         self.declarative
+--- /dev/null
++++ b/app/cell_editor/src/ui/native_font_fault_qa.rs
+@@ -0,0 +1,1688 @@
++//! Private, default-off Native QA observer. It never edits a Project or creates input.
++use super::CellEditor;
++use crate::application_run_control::AuthorStartGate;
++use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneDocument, SceneEntityId};
++use cell_project::{ProjectEditCursor, ProjectHistoryState, ProjectSessionHandle};
++use eui_winit::{HostFrameStats, NativeHostWindow};
++use serde::Deserialize;
++use serde_json::json;
++use std::rc::Rc;
++use std::time::{Instant, SystemTime, UNIX_EPOCH};
++
++const CONFIG_ENV: &str = "CELL_NATIVE_FONT_FAULT_QA";
++const CONFIG_MAX_BYTES: usize = 16 * 1024;
++const NUMERIC_BUFFER_MAX_BYTES: usize = 128;
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
++#[serde(rename_all = "snake_case")]
++enum CaseKind {
++    #[default]
++    ChangedParameter,
++    NumericBuffer,
++}
++
++struct NumericBufferEvidence {
++    selected_text: String,
++    selection_end: usize,
++    parsed_value: f64,
++    stored_value: f64,
++    edit_revision: u64,
++}
++
++// A read of actual selected bytes; this does not copy to the system clipboard.
++// The Native protocol must select all through real input before this read.
++fn selected_numeric_buffer(
++    number: &eui::InputNumber,
++    original: f64,
++    expected: f64,
++) -> Option<NumericBufferEvidence> {
++    if !original.is_finite()
++        || !expected.is_finite()
++        || original.to_bits() == expected.to_bits()
++        || !number.is_enabled()
++        || number.is_read_only()
++        || !number.is_focused()
++        || !number.has_unconfirmed_edit()
++        || number.error().is_some()
++        || number.value().to_bits() != original.to_bits()
++    {
++        return None;
++    }
++    let selection = number.selection_range()?;
++    let snapshot = eui::Widget::clipboard_snapshot(number)?;
++    let selected_text = snapshot.selected_text?;
++    if selection.start != 0
++        || selection.end != selected_text.len()
++        || selected_text.is_empty()
++        || selected_text.len() > NUMERIC_BUFFER_MAX_BYTES
++    {
++        return None;
++    }
++    let parsed_value = selected_text.parse::<f64>().ok()?;
++    if !parsed_value.is_finite()
++        || parsed_value.to_bits() != expected.to_bits()
++        || parsed_value.to_bits() == original.to_bits()
++    {
++        return None;
++    }
++    Some(NumericBufferEvidence {
++        selected_text,
++        selection_end: selection.end,
++        parsed_value,
++        stored_value: number.value(),
++        edit_revision: snapshot.edit_revision,
++    })
++}
++
++// Limits cover JSON payload bytes, excluding the logger's platform prefix.
++const TARGET_LOG_RECORDS: usize = 512;
++const TARGET_LOG_BYTES: usize = 256 * 1024;
++const TARGET_LOG_RECORD_BYTES: usize = 16 * 1024;
++const TARGET_LOG_STOP_RESERVE: usize = 1024;
++
++struct TargetObservation {
++    started: Instant,
++    callback_seq: u64,
++    generation: u64,
++    last: Option<serde_json::Value>,
++    records: usize,
++    bytes: usize,
++    exhausted: bool,
++}
++
++impl Default for TargetObservation {
++    fn default() -> Self {
++        Self {
++            started: Instant::now(),
++            callback_seq: 0,
++            generation: 0,
++            last: None,
++            records: 0,
++            bytes: 0,
++            exhausted: false,
++        }
++    }
++}
++
++impl TargetObservation {
++    fn advance(&mut self, snapshot: &serde_json::Value) -> bool {
++        self.callback_seq = self.callback_seq.saturating_add(1);
++        let changed = self.last.as_ref() != Some(snapshot);
++        if changed {
++            self.generation = self.generation.saturating_add(1);
++            self.last = Some(snapshot.clone());
++        }
++        changed
++    }
++
++    fn accepts_packet(&self, bytes: usize) -> bool {
++        !self.exhausted
++            && self.records + 1 < TARGET_LOG_RECORDS
++            && bytes <= TARGET_LOG_RECORD_BYTES
++            && self.bytes + bytes + TARGET_LOG_STOP_RESERVE <= TARGET_LOG_BYTES
++    }
++}
++
++fn target_rect(rect: math::Rect) -> [f32; 4] {
++    [rect.min.x, rect.min.y, rect.max.x, rect.max.y]
++}
++
++fn target_visible_rect(
++    bounds: math::Rect,
++    clip: math::Rect,
++    client: math::Rect,
++) -> Option<math::Rect> {
++    if [bounds, clip, client].iter().any(|r| {
++        !target_rect(*r).into_iter().all(f32::is_finite) || r.max.x <= r.min.x || r.max.y <= r.min.y
++    }) {
++        return None;
++    }
++    let min = math::Vec2::new(
++        bounds.min.x.max(clip.min.x).max(client.min.x),
++        bounds.min.y.max(clip.min.y).max(client.min.y),
++    );
++    let max = math::Vec2::new(
++        bounds.max.x.min(clip.max.x).min(client.max.x),
++        bounds.max.y.min(clip.max.y).min(client.max.y),
++    );
++    (max.x > min.x && max.y > min.y).then(|| math::Rect::from_min_max(min, max))
++}
++
++fn target_contains(rect: math::Rect, point: math::Vec2) -> bool {
++    point.x.is_finite()
++        && point.y.is_finite()
++        && point.x > rect.min.x
++        && point.x < rect.max.x
++        && point.y > rect.min.y
++        && point.y < rect.max.y
++}
++
++#[derive(Clone, Copy)]
++struct TargetGeometry {
++    bounds: math::Rect,
++    clip: Option<math::Rect>,
++    enabled: bool,
++}
++
++#[derive(Clone, Copy)]
++struct TargetAncestors {
++    translation: math::Vec2,
++    clip: Option<math::Rect>,
++    enabled: bool,
++}
++
++struct TargetWalkBudget {
++    limits: eui::SemanticsLimits,
++    nodes: usize,
++    child_slots: usize,
++}
++
++fn target_shift(rect: math::Rect, offset: math::Vec2) -> Result<math::Rect, &'static str> {
++    let shifted = math::Rect::from_min_max(rect.min + offset, rect.max + offset);
++    target_rect(shifted)
++        .into_iter()
++        .all(f32::is_finite)
++        .then_some(shifted)
++        .ok_or("nonfinite structural target geometry")
++}
++
++fn target_clip(parent: Option<math::Rect>, child: math::Rect) -> math::Rect {
++    let Some(parent) = parent else {
++        return child;
++    };
++    let min = math::Vec2::new(parent.min.x.max(child.min.x), parent.min.y.max(child.min.y));
++    let max = math::Vec2::new(
++        parent.max.x.min(child.max.x).max(min.x),
++        parent.max.y.min(child.max.y).max(min.y),
++    );
++    math::Rect::from_min_max(min, max)
++}
++
++// Resolve only a known, already-index-validated target. This is not a semantics
++// snapshot or a complete-tree walk. Never call the target leaf's semantics API.
++fn target_geometry_on_path(
++    widget: &dyn eui::Widget,
++    target: eui::WidgetId,
++    inherited: TargetAncestors,
++    depth: usize,
++    budget: &mut TargetWalkBudget,
++) -> Result<Option<TargetGeometry>, &'static str> {
++    if depth > budget.limits.depth || budget.nodes >= budget.limits.nodes {
++        return Err("known-target depth/node budget exhausted");
++    }
++    budget.nodes += 1;
++    if !widget.visibility().is_visible() {
++        return Ok(None);
++    }
++    let enabled = inherited.enabled && widget.is_enabled();
++    if widget.id() == target {
++        return Ok(Some(TargetGeometry {
++            bounds: target_shift(widget.bounds(), inherited.translation)?,
++            clip: inherited.clip,
++            enabled,
++        }));
++    }
++    let Some(count) = widget.bounded_semantics_child_count() else {
++        // with_widget_bounded has already proved that every ancestor on the
++        // target's active structural path supports bounded child access. Thus an
++        // unsupported branch here cannot be that path; no completeness claimed.
++        return Ok(None);
++    };
++    if count
++        > budget
++            .limits
++            .scanned_children
++            .saturating_sub(budget.child_slots)
++    {
++        return Err("known-target scanned-child budget exhausted");
++    }
++    budget.child_slots += count;
++    let clip = widget
++        .hit_test_children_clip()
++        .map(|clip| target_shift(clip, inherited.translation))
++        .transpose()?
++        .map(|clip| target_clip(inherited.clip, clip))
++        .or(inherited.clip);
++    let translation = inherited.translation + widget.children_translation();
++    if !translation.x.is_finite() || !translation.y.is_finite() {
++        return Err("nonfinite structural target translation");
++    }
++    let child_inherited = TargetAncestors {
++        translation,
++        clip,
++        enabled,
++    };
++    for index in 0..count {
++        let Some(child) = widget.bounded_semantics_child(index) else {
++            continue;
++        };
++        if let Some(found) =
++            target_geometry_on_path(child, target, child_inherited, depth + 1, budget)?
++        {
++            return Ok(Some(found));
++        }
++    }
++    Ok(None)
++}
++
++fn known_number_geometry(
++    scene: &eui::UiScene,
++    target: eui::WidgetId,
++    limits: eui::SemanticsLimits,
++) -> Result<TargetGeometry, &'static str> {
++    // This public lookup validates limits, clean/active index, actual focus scope
++    // and bounded support on the real target path before unrelated skips occur.
++    let is_number = scene
++        .with_widget_bounded(target, limits, |widget| {
++            widget.as_any().is::<eui::InputNumber>()
++        })
++        .map_err(|_| "known target active structural path unavailable")?;
++    if !is_number {
++        return Err("known target is not a real InputNumber");
++    }
++    target_geometry_on_path(
++        scene.root(),
++        target,
++        TargetAncestors {
++            translation: math::Vec2::ZERO,
++            clip: None,
++            enabled: true,
++        },
++        1,
++        &mut TargetWalkBudget {
++            limits,
++            nodes: 0,
++            child_slots: 0,
++        },
++    )?
++    .ok_or("validated target not resolved within structural budget")
++}
++
++/// Stable authored identities are supplied once. The new GUI Session's complete
++/// edit cursor/history are captured once from its original already-saved port.
++#[derive(Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Config {
++    run_nonce: String,
++    project: db::ProjectId,
++    scene_asset: db::AssetId,
++    entity: SceneEntityId,
++    component: SceneComponentId,
++    published_revision: u64,
++    author_revision: u64,
++    marker_name: String,
++    original_length: f64,
++    #[serde(default)]
++    case_kind: CaseKind,
++    #[serde(default)]
++    expected_buffer_value: Option<f64>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Phase {
++    Disabled,
++    AwaitingBaseline,
++    Armed,
++    Injected,
++    RetirementVerified,
++    ObservationComplete,
++    Failed,
++}
++
++struct Baseline {
++    session: ProjectSessionHandle,
++    generation: u64,
++    cursor: ProjectEditCursor,
++    history: ProjectHistoryState,
++    scene: SceneDocument,
++    atlas: eui::SharedFontAtlas,
++    atlas_identity: uuid::Uuid,
++}
++
++pub(super) struct Probe {
++    config: Option<Config>,
++    phase: Phase,
++    baseline: Option<Baseline>,
++    window: Option<NativeHostWindow>,
++    injection_count: u32,
++    redraw_count: u32,
++    failure_callback_count: u32,
++    target_observation: TargetObservation,
++    numeric_buffer_focused_before: Option<bool>,
++}
++
++impl Probe {
++    // This observation never calls the author's Session or mutates the retained view.
++    // In particular, its validity is not an additional gate on the original fault test.
++    fn target_geometry(&self, app: &CellEditor) -> Result<serde_json::Value, &'static str> {
++        let config = self.config.as_ref().ok_or("configuration absent")?;
++        if self.phase != Phase::Armed {
++            return Err("fixture is not Armed; old coordinates are invalid");
++        }
++        let baseline = self.baseline.as_ref().ok_or("baseline absent")?;
++        if app.project_controller.current_project_id() != Some(config.project)
++            || app.project_controller.active_document()
++                != Some((config.scene_asset, super::EditorKind::Scene))
++            || app.project_controller.automation_generation() != baseline.generation
++            || app.project_controller.scene_selected_entity() != Some(config.entity)
++            || app.inspector_owner != super::InspectorOwner::Editor
++        {
++            return Err("current source, selection or Inspector owner changed");
++        }
++        let snapshot = app
++            .project_controller
++            .scene_snapshot()
++            .ok_or("Scene absent")?;
++        if snapshot.project != config.project
++            || snapshot.scene_asset != config.scene_asset
++            || snapshot.project_revision.value() != config.published_revision
++            || snapshot.author_revision != config.author_revision
++            || snapshot.author_dirty
++        {
++            return Err("current author source differs from the saved baseline");
++        }
++        let entity = snapshot
++            .scene
++            .entities
++            .get(&config.entity)
++            .ok_or("entity absent")?;
++        let component = snapshot
++            .scene
++            .components
++            .get(&config.component)
++            .ok_or("component absent")?;
++        if entity.name != config.marker_name
++            || component.entity != config.entity
++            || !entity.components.contains(&config.component)
++            || !matches!(&component.kind, SceneComponentKind::CubeMesh(cube)
++                if cube.length.to_bits() == config.original_length.to_bits())
++        {
++            return Err("complete Cube owner identity or confirmed baseline changed");
++        }
++        if app.current_live_gate() != AuthorStartGate::Ready
++            || app.scene_parameter_draft.is_some()
++            || app.scene_ui.parameter_editing()
++            || app.scene_parameter_blocked
++            || app.project_controller.has_pending_operation()
++            || app.project_controller.has_pending_publication()
++            || app.declarative.runtime().has_pending_input_transactions()
++        {
++            return Err("a live Draft, pending input or author operation owns the view");
++        }
++        let view = app
++            .editor_documents
++            .active_scene_ids()
++            .ok_or("Scene view absent")?;
++        let scene = app.declarative.runtime().scene();
++        if !scene.overlay_manager().entries().is_empty() {
++            return Err("an overlay blocks the observation");
++        }
++        let window = self
++            .window
++            .as_ref()
++            .and_then(|w| w.upgrade())
++            .ok_or("window absent")?;
++        if !window.has_focus() || !scene.is_window_focused() {
++            return Err("actual window focus is inactive");
++        }
++        let dpr = window.scale_factor();
++        if !dpr.is_finite() || dpr <= 0. {
++            return Err("invalid window DPR");
++        }
++        let physical = window.inner_size();
++        let logical = physical.to_logical::<f64>(dpr);
++        let client = math::Rect::from_min_max(
++            math::Vec2::ZERO,
++            math::Vec2::new(logical.width as f32, logical.height as f32),
++        );
++        let origin = window
++            .inner_position()
++            .map_err(|_| "client screen origin unavailable")?;
++        let atlas = app.declarative.runtime().font_atlas();
++        let font = atlas
++            .try_borrow()
++            .map_err(|_| "main atlas temporarily borrowed")?;
++        if !Rc::ptr_eq(&atlas, &baseline.atlas)
++            || font.last_error().is_some()
++            || font.texture_version().identity != baseline.atlas_identity
++        {
++            return Err("main atlas identity or healthy preparation qualification changed");
++        }
++        drop(font);
++        let id = app
++            .scene_ui
++            .component_control_id(config.component, "scene-geometry-length")
++            .ok_or("current length control absent")?;
++        let (raw, spinner_width, drag_sensitivity, value, focused, unconfirmed) = scene
++            .with_widget_bounded(id, eui::SemanticsLimits::default(), |widget| {
++                widget
++                    .as_any()
++                    .downcast_ref::<eui::InputNumber>()
++                    .and_then(|number| {
++                        (number.is_enabled()
++                            && !number.is_read_only()
++                            && number.error().is_none()
++                            && number.value().is_finite())
++                        .then(|| {
++                            (
++                                widget.bounds(),
++                                number.style().spinner_width,
++                                number.style().drag_sensitivity,
++                                number.value(),
++                                number.is_focused(),
++                                number.has_unconfirmed_edit(),
++                            )
++                        })
++                    })
++            })
++            .map_err(|error| match error {
++                eui::SemanticsSnapshotError::RootUnavailable => {
++                    "bounded current widget lookup: RootUnavailable"
++                }
++                eui::SemanticsSnapshotError::FocusScopeBlocked => {
++                    "bounded current widget lookup: FocusScopeBlocked"
++                }
++                eui::SemanticsSnapshotError::UnsupportedWidget => {
++                    "bounded current widget lookup: UnsupportedWidget"
++                }
++                eui::SemanticsSnapshotError::BudgetExceeded => {
++                    "bounded current widget lookup: BudgetExceeded"
++                }
++                eui::SemanticsSnapshotError::InvalidGeometry => {
++                    "bounded current widget lookup: InvalidGeometry"
++                }
++            })?
++            .ok_or("target is not an enabled writable healthy InputNumber")?;
++        if unconfirmed || !spinner_width.is_finite() || spinner_width <= 0. {
++            return Err("length control is editing or spinner is unavailable");
++        }
++        let geometry = known_number_geometry(scene, id, eui::SemanticsLimits::default())?;
++        if !geometry.enabled {
++            return Err("structural target inherited eligibility differs");
++        }
++        let bounds = geometry.bounds;
++        let visible = target_visible_rect(bounds, geometry.clip.unwrap_or(client), client)
++            .ok_or("nonfinite, empty or fully clipped geometry")?;
++        // With error=None the control has no error-message row. Start inside the
++        // upper spinner quarter, away from the animated middle split (40..60%).
++        let x = bounds.max.x - spinner_width.min(bounds.width()) * 0.5;
++        let down = math::Vec2::new(x, bounds.min.y + bounds.height() * 0.25);
++        // Match the real InputNumber sensitivity fallback. Less than one whole
++        // sensitivity interval cannot produce a changed Draft during held drag.
++        let sensitivity = if drag_sensitivity.is_finite() && drag_sensitivity > 0. {
++            drag_sensitivity
++        } else {
++            8.
++        };
++        let delta = (sensitivity * 1.25).max(2.);
++        if !delta.is_finite() || delta > 24. || delta >= bounds.height() * 0.65 {
++            return Err("spinner is too small for a meaningful short vertical drag");
++        }
++        let drag = math::Vec2::new(x, down.y + delta);
++        // Sample every <=0.5 logical pixel along the entire proposed short path.
++        // No input is generated. A later OS event must still prove its actual target.
++        let steps = (delta * 2.).ceil() as usize;
++        for step in 0..=steps {
++            let p = down + (drag - down) * (step as f32 / steps as f32);
++            if !target_contains(visible, p) || scene.hit_test_widget(p) != Some(id) {
++                return Err("short spinner path is clipped or routed to another target");
++            }
++        }
++        // Keep each literal below serde_json's macro recursion budget. Fragments
++        // have disjoint keys and retain the original expression/evaluation order.
++        let fragments = [
++            json!({
++                "valid":true,"coordinate_space":"window_logical_pixels",
++                "claim":"current_retained_routing_only; cross-check original input_trace mesh provenance",
++                "target":scene_editor::component_ref(config.scene_asset,config.entity,config.component),
++                "field":"scene-geometry-length","widget":id,"viewport":view.viewport,
++                "session_generation":baseline.generation,"project_revision":snapshot.project_revision,
++                "author_revision":snapshot.author_revision,
++            }),
++            json!({
++                "author_dirty":snapshot.author_dirty,
++                "baseline_cursor":baseline.cursor,"baseline_history":baseline.history,
++                "active_document":"Scene","selected_entity":config.entity,"inspector_owner":"Editor",
++                "bounds":target_rect(bounds),"ancestor_clip":geometry.clip.map(target_rect),
++                "visible":target_rect(visible),"raw_bounds_diagnostic_only":target_rect(raw),
++            }),
++            json!({
++                "spinner_width":spinner_width,"effective_drag_sensitivity":sensitivity,
++                "value":value,"widget_focused":focused,
++                "enabled":true,"read_only":false,"error":false,"unconfirmed":false,
++            }),
++            json!({
++                "down":[down.x,down.y],"drag":[drag.x,drag.y],"up":[drag.x,drag.y],
++                "path_samples":steps+1,"path_hit":id,"path_sample_spacing_max":0.5,
++            }),
++            json!({
++                "window":format!("{:?}",window.id()),"window_focused":true,"scene_window_focused":true,
++                "focus_generation":scene.focus_generation(),"overlay_count":0,
++                "client":target_rect(client),"inner_physical_size":[physical.width,physical.height],
++                "window_dpr":dpr,"client_origin_winit_physical":[origin.x,origin.y],
++                "os_coordinate_mapping":"external coordinate owner; not inferred here",
++            }),
++        ];
++        let mut observation = serde_json::Map::new();
++        for fragment in fragments {
++            // Each fragment above is an object literal, never another JSON type.
++            if let serde_json::Value::Object(fields) = fragment {
++                observation.extend(fields);
++            }
++        }
++        Ok(serde_json::Value::Object(observation))
++    }
++
++    fn observe_target_geometry(&mut self, app: &CellEditor) {
++        if self.config.is_none()
++            || self.target_observation.exhausted
++            || (self.phase != Phase::Armed && self.target_observation.last.is_none())
++        {
++            return;
++        }
++        let snapshot = self
++            .target_geometry(app)
++            .unwrap_or_else(|reason| json!({"valid":false,"reason":reason}));
++        let Some(config) = self.config.as_ref() else {
++            return;
++        };
++        let observation = &mut self.target_observation;
++        let changed = observation.advance(&snapshot);
++        let wall = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .ok()
++            .map(|d| d.as_millis());
++        let packet = json!({
++            "event":if changed {"TargetGeometry"} else {"TargetGeometryAck"},
++            "pid":std::process::id(),"run_nonce":config.run_nonce,
++            "source":if changed {Some(json!({"project":config.project,"scene_asset":config.scene_asset,
++                "entity":config.entity,"component":config.component}))} else {None},
++            "qa_callback_seq":observation.callback_seq,"qa_observation_generation":observation.generation,
++            "wall_unix_ms":wall,"elapsed_since_probe_ms":observation.started.elapsed().as_millis(),
++            "valid":snapshot["valid"],"geometry":if changed {Some(&snapshot)} else {None},
++        }).to_string();
++        if !observation.accepts_packet(packet.len()) {
++            observation.exhausted = true;
++            let stop = json!({"event":"TargetGeometryObservationStopped","valid":false,
++                "pid":std::process::id(),"run_nonce":config.run_nonce,
++                "qa_callback_seq":observation.callback_seq,"qa_observation_generation":observation.generation,
++                "wall_unix_ms":wall,"elapsed_since_probe_ms":observation.started.elapsed().as_millis(),
++                "reason":"observation log budget exhausted; driver must stop using all previous coordinates",
++                "max_records":TARGET_LOG_RECORDS,"max_json_bytes":TARGET_LOG_BYTES,
++                "fault_gate_unchanged":true}).to_string();
++            observation.records += 1;
++            observation.bytes += stop.len();
++            log::info!(target: "cell_font_target_qa", "{stop}");
++            return;
++        }
++        observation.records += 1;
++        observation.bytes += packet.len();
++        log::info!(target: "cell_font_target_qa", "{packet}");
++    }
++
++    pub(super) fn from_env() -> Self {
++        let loaded = match std::env::var(CONFIG_ENV) {
++            Ok(raw) if raw.len() <= CONFIG_MAX_BYTES => serde_json::from_str::<Config>(&raw)
++                .map(Some)
++                .map_err(|error| format!("invalid QA configuration: {error}")),
++            Ok(_) => Err("QA configuration exceeds 16 KiB".into()),
++            Err(std::env::VarError::NotPresent) => Ok(None),
++            Err(_) => Err("QA configuration is not UTF-8".into()),
++        };
++        let mut probe = Self {
++            config: None,
++            phase: Phase::Disabled,
++            baseline: None,
++            window: None,
++            injection_count: 0,
++            redraw_count: 0,
++            failure_callback_count: 0,
++            target_observation: TargetObservation::default(),
++            numeric_buffer_focused_before: None,
++        };
++        match loaded {
++            Ok(Some(config)) => {
++                if config.run_nonce.is_empty()
++                    || config.run_nonce.len() > 64
++                    || !config
++                        .run_nonce
++                        .bytes()
++                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
++                    || config.marker_name.is_empty()
++                    || config.marker_name.len() > 255
++                    || !config.original_length.is_finite()
++                    || config.original_length <= 0.
++                    || (config.case_kind == CaseKind::NumericBuffer
++                        && config.expected_buffer_value.is_none_or(|value| {
++                            !value.is_finite()
++                                || value.to_bits() == config.original_length.to_bits()
++                        }))
++                {
++                    probe.fail("invalid QA nonce, marker or original length");
++                } else {
++                    probe.config = Some(config);
++                    probe.phase = Phase::AwaitingBaseline;
++                    probe.emit("Configured", json!({"config_environment":CONFIG_ENV}));
++                }
++            }
++            Ok(None) => probe.emit("Disabled", json!({"reason":"configuration absent"})),
++            Err(error) => probe.fail(&error),
++        }
++        probe
++    }
++
++    pub(super) fn attach_window(&mut self, window: NativeHostWindow) {
++        if self.window.is_some() {
++            self.fail("the QA observer was attached to more than one Host window");
++            return;
++        }
++        self.window = Some(window);
++    }
++
++    fn emit(&self, event: &str, detail: serde_json::Value) {
++        let config = self.config.as_ref();
++        log::info!(target: "cell_font_fault_qa", "{}", json!({
++            "event":event,"phase":format!("{:?}",self.phase),"pid":std::process::id(),
++            "run_nonce":config.map(|c|c.run_nonce.as_str()),
++            "project":config.map(|c|c.project),"scene_asset":config.map(|c|c.scene_asset),
++            "entity":config.map(|c|c.entity),"component":config.map(|c|c.component),
++            "injection_count":self.injection_count,"redraw_count":self.redraw_count,
++            "redraw_scope":"QA request only; original Host wakeups are independent",
++            "failure_callback_count":self.failure_callback_count,
++            "window":self.window.as_ref().and_then(|w|w.upgrade()).map(|w|format!("{:?}",w.id())),
++            "detail":detail,
++        }));
++    }
++
++    fn fail(&mut self, reason: &str) {
++        self.phase = Phase::Failed;
++        self.emit("FixtureFailed", json!({"reason":reason}));
++    }
++
++    fn capture_baseline(&mut self, app: &CellEditor) -> Result<(), String> {
++        let config = self.config.as_ref().ok_or("QA configuration missing")?;
++        let Some(project) = app.project_controller.current_project_id() else {
++            return Ok(()); // Normal project startup, not a retry of a failed read.
++        };
++        if project != config.project {
++            return Err("opened project differs from the configured QA ProjectId".into());
++        }
++        if app.project_controller.has_pending_operation()
++            || app.project_controller.has_pending_publication()
++        {
++            return Ok(()); // Await the existing startup/Save completion wake.
++        }
++        let Some(asset) = app.project_controller.active_scene_asset() else {
++            return Ok(()); // The operator must open the intended Scene normally.
++        };
++        if asset != config.scene_asset {
++            return Err("active Scene differs from the configured AssetId".into());
++        }
++        let Some(snapshot) = app.project_controller.scene_snapshot() else {
++            return Ok(());
++        };
++        if snapshot.project != config.project
++            || snapshot.scene_asset != config.scene_asset
++            || snapshot.project_revision.value() != config.published_revision
++            || snapshot.author_revision != config.author_revision
++            || snapshot.author_dirty
++        {
++            return Err(
++                "saved Scene identity/revision does not match the configured baseline".into(),
++            );
++        }
++        let entity = snapshot
++            .scene
++            .entities
++            .get(&config.entity)
++            .ok_or("QA entity missing")?;
++        let component = snapshot
++            .scene
++            .components
++            .get(&config.component)
++            .ok_or("QA component missing")?;
++        if entity.name != config.marker_name
++            || component.entity != config.entity
++            || !entity.components.contains(&config.component)
++        {
++            return Err("confirmed marker or complete component owner identity differs".into());
++        }
++        let SceneComponentKind::CubeMesh(cube) = &component.kind else {
++            return Err("configured component is not a CubeMesh".into());
++        };
++        if cube.length.to_bits() != config.original_length.to_bits() {
++            return Err("configured original Cube length differs".into());
++        }
++        if app.scene_parameter_draft.is_some() || app.current_live_gate() != AuthorStartGate::Ready
++        {
++            return Err("a Draft was already active before the saved baseline was observed".into());
++        }
++        let session = app
++            .project_controller
++            .automation_session()
++            .ok_or("original GUI Session absent")?;
++        if session.manifest().project_id != config.project {
++            return Err("the original Session belongs to a different ProjectId".into());
++        }
++        let cursor = session
++            .edit_cursor()
++            .map_err(|e| format!("baseline cursor: {e:?}"))?;
++        let history = session
++            .history_state()
++            .map_err(|e| format!("baseline history: {e:?}"))?;
++        let published = session
++            .current_explorer_snapshot()
++            .map_err(|e| format!("baseline publication: {e:?}"))?
++            .generation;
++        if published != config.published_revision
++            || session
++                .edit_cursor()
++                .map_err(|e| format!("baseline cursor recheck: {e:?}"))?
++                != cursor
++            || !session
++                .session_is_fully_published(config.project, cursor)
++                .map_err(|e| format!("baseline Saved qualification: {e:?}"))?
++        {
++            return Err("the original GUI Session is not the exact stable Saved baseline".into());
++        }
++        let atlas = app.declarative.runtime().font_atlas();
++        let font = atlas
++            .try_borrow()
++            .map_err(|_| "baseline atlas borrow unavailable")?;
++        if font.last_error().is_some() {
++            return Err("a font error existed before this fixture".into());
++        }
++        let atlas_identity = font.texture_version().identity;
++        drop(font);
++        self.baseline = Some(Baseline {
++            session,
++            generation: app.project_controller.automation_generation(),
++            cursor,
++            history,
++            scene: snapshot.scene.clone(),
++            atlas,
++            atlas_identity,
++        });
++        self.phase = Phase::Armed;
++        self.emit(
++            "BaselineReady",
++            json!({"cursor":cursor,"history":history,
++            "published_revision":published,"author_revision":snapshot.author_revision,
++            "atlas_identity":atlas_identity,"saved":true,
++            "session_generation":app.project_controller.automation_generation()}),
++        );
++        Ok(())
++    }
++
++    fn verify_author_unchanged(&self, app: &CellEditor) -> Result<(), String> {
++        let config = self.config.as_ref().ok_or("QA configuration missing")?;
++        let baseline = self.baseline.as_ref().ok_or("saved baseline missing")?;
++        let session = app
++            .project_controller
++            .automation_session()
++            .ok_or("original GUI Session missing")?;
++        if !std::sync::Arc::ptr_eq(&session, &baseline.session)
++            || app.project_controller.automation_generation() != baseline.generation
++            || app.project_controller.current_project_id() != Some(config.project)
++            || app.project_controller.active_scene_asset() != Some(config.scene_asset)
++        {
++            return Err("original project/Session binding changed".into());
++        }
++        let snapshot = app
++            .project_controller
++            .scene_snapshot()
++            .ok_or("author Scene snapshot absent")?;
++        if snapshot.project != config.project
++            || snapshot.scene_asset != config.scene_asset
++            || snapshot.project_revision.value() != config.published_revision
++            || snapshot.author_revision != config.author_revision
++            || snapshot.author_dirty
++            || snapshot.scene != baseline.scene
++        {
++            return Err("author Scene/revision/confirmed marker changed".into());
++        }
++        if session
++            .edit_cursor()
++            .map_err(|e| format!("cursor observation: {e:?}"))?
++            != baseline.cursor
++            || session
++                .history_state()
++                .map_err(|e| format!("history observation: {e:?}"))?
++                != baseline.history
++            || session
++                .current_explorer_snapshot()
++                .map_err(|e| format!("publication observation: {e:?}"))?
++                .generation
++                != config.published_revision
++        {
++            return Err(
++                "author cursor/history/publication changed while the Draft was unconfirmed".into(),
++            );
++        }
++        if session
++            .edit_cursor()
++            .map_err(|e| format!("cursor final recheck: {e:?}"))?
++            != baseline.cursor
++        {
++            return Err("author cursor changed during the observation".into());
++        }
++        let atlas = app.declarative.runtime().font_atlas();
++        if !Rc::ptr_eq(&atlas, &baseline.atlas) {
++            return Err("the main Scene atlas identity changed".into());
++        }
++        Ok(())
++    }
++
++    fn inject_if_changed_draft(
++        &mut self,
++        app: &CellEditor,
++        stats: HostFrameStats,
++    ) -> Result<(), String> {
++        let config = self.config.as_ref().ok_or("QA configuration missing")?;
++        let baseline = self.baseline.as_ref().ok_or("saved baseline missing")?;
++        if app.project_controller.current_project_id() != Some(config.project)
++            || app.project_controller.active_scene_asset() != Some(config.scene_asset)
++            || app.project_controller.automation_generation() != baseline.generation
++        {
++            return Err("fixed target identity changed before injection".into());
++        }
++        let snapshot = app
++            .project_controller
++            .scene_snapshot()
++            .ok_or("fixed Scene snapshot retired")?;
++        if snapshot.project != config.project
++            || snapshot.scene_asset != config.scene_asset
++            || snapshot.author_revision != config.author_revision
++            || snapshot.project_revision.value() != config.published_revision
++            || snapshot.author_dirty
++        {
++            return Err("fixed author revision changed before injection".into());
++        }
++        let Some(draft) = &app.scene_parameter_draft else {
++            return Ok(());
++        };
++        let (component, candidate) = draft.inspector_preview();
++        if component != config.component {
++            return Err("a different component Draft was started".into());
++        }
++        let SceneComponentKind::CubeMesh(candidate) = candidate else {
++            return Err("the actual Draft is not the configured CubeMesh".into());
++        };
++        if candidate.length.to_bits() == config.original_length.to_bits() {
++            return Ok(()); // Real Begin without a changed value is not enough.
++        }
++        self.verify_author_unchanged(app)?;
++        if app.current_live_gate() != AuthorStartGate::DraftActive
++            || app.author_start_gate() != AuthorStartGate::DraftActive
++            || !app.scene_ui.parameter_editing()
++            || app.scene_parameter_blocked
++            || app.project_controller.has_pending_operation()
++            || app.project_controller.has_pending_publication()
++            || app.project_controller.scene_selected_entity() != Some(config.entity)
++            || !app
++                .scene_ui
++                .has_unconfirmed_author_draft(app.declarative.runtime().scene())
++        {
++            return Err(
++                "changed parameter candidate lacks its original active Draft qualification".into(),
++            );
++        }
++        let id = app
++            .scene_ui
++            .component_control_id(config.component, "scene-geometry-length")
++            .ok_or("real length control missing")?;
++        let scene = app.declarative.runtime().scene();
++        let numeric = scene
++            .with_widget(id, |widget| {
++                widget
++                    .as_any()
++                    .downcast_ref::<eui::InputNumber>()
++                    .map(|number| {
++                        (
++                            number.is_enabled(),
++                            number.is_read_only(),
++                            number.is_focused(),
++                            number.has_unconfirmed_edit(),
++                            number.error().is_none(),
++                            number.value(),
++                            widget.bounds(),
++                        )
++                    })
++            })
++            .flatten()
++            .ok_or("length target is not the actual InputNumber")?;
++        if !numeric.0
++            || numeric.1
++            || !numeric.2
++            || !numeric.3
++            || !numeric.4
++            || !numeric.5.is_finite()
++            || numeric.5.to_bits() == config.original_length.to_bits()
++        {
++            return Err("length InputNumber has no real changed unconfirmed edit".into());
++        }
++        let window = self
++            .window
++            .as_ref()
++            .and_then(|w| w.upgrade())
++            .ok_or("real Host window unavailable")?;
++        if !window.has_focus() || !scene.is_window_focused() {
++            return Err(
++                "actual Host/Scene focus is not active; no injected focus fact is allowed".into(),
++            );
++        }
++        let baseline = self.baseline.as_ref().ok_or("baseline missing")?;
++        let atlas = app.declarative.runtime().font_atlas();
++        let mut font = atlas
++            .try_borrow_mut()
++            .map_err(|_| "main atlas is borrowed at the Host callback")?;
++        let dpr = font.scale_factor();
++        if !dpr.is_finite()
++            || dpr <= 0.
++            || font.last_error().is_some()
++            || font.texture_version().identity != baseline.atlas_identity
++        {
++            return Err("main atlas scale/identity/error differs from the healthy baseline".into());
++        }
++        let size = (4096. / dpr).ceil() + 1.;
++        if !size.is_finite() || size * dpr <= 4096. {
++            return Err("cannot establish a finite strictly over-budget physical ppem".into());
++        }
++        self.emit(
++            "ChangedDraftActive",
++            json!({"control":id,"candidate_length":candidate.length,
++            "widget_value":numeric.5,"bounds":format!("{:?}",numeric.6),"dpr":dpr,
++            "cursor":baseline.cursor,"history":baseline.history,
++            "host_frame":format!("{stats:?}"),"claim":"Host queue-present callback, not scanout"}),
++        );
++        let rasterizations = font.glyph_rasterizations();
++        self.phase = Phase::Injected;
++        self.injection_count += 1;
++        let result = font.try_measure_text_size_with_request_and_options(
++            "W",
++            size,
++            eui::TextLayoutOptions::default(),
++            &eui::FontRequest::default(),
++        );
++        let latch = font.last_error();
++        let raster_after = font.glyph_rasterizations();
++        drop(font);
++        if result != Err(eui::FontLoadError::AtlasCapacity)
++            || latch != Some(eui::FontLoadError::AtlasCapacity)
++            || raster_after != rasterizations
++        {
++            return Err("original public measurement did not independently latch the expected pixel-free capacity failure".into());
++        }
++        self.redraw_count += 1;
++        self.emit(
++            "Inject",
++            json!({"logical_size":size,"physical_ppem":size*dpr,
++            "returned_error":format!("{result:?}"),"shared_latch":format!("{latch:?}"),
++            "raster_before":rasterizations,"raster_after":raster_after}),
++        );
++        window.request_redraw();
++        Ok(())
++    }
++
++    fn inject_if_numeric_buffer(
++        &mut self,
++        app: &CellEditor,
++        stats: HostFrameStats,
++    ) -> Result<(), String> {
++        let config = self.config.as_ref().ok_or("QA configuration missing")?;
++        let baseline = self.baseline.as_ref().ok_or("saved baseline missing")?;
++        if app.project_controller.current_project_id() != Some(config.project)
++            || app.project_controller.active_document()
++                != Some((config.scene_asset, super::EditorKind::Scene))
++            || app.project_controller.automation_generation() != baseline.generation
++            || app.inspector_owner != super::InspectorOwner::Editor
++        {
++            return Err("numeric_buffer fixed source/Inspector identity changed".into());
++        }
++        let snapshot = app
++            .project_controller
++            .scene_snapshot()
++            .ok_or("fixed Scene snapshot retired")?;
++        if snapshot.project != config.project
++            || snapshot.scene_asset != config.scene_asset
++            || snapshot.author_revision != config.author_revision
++            || snapshot.project_revision.value() != config.published_revision
++            || snapshot.author_dirty
++        {
++            return Err("numeric_buffer fixed author revision changed".into());
++        }
++        let Some(draft) = &app.scene_parameter_draft else {
++            return Ok(());
++        };
++        let (component, candidate) = draft.inspector_preview();
++        if component != config.component {
++            return Err("numeric_buffer has a different component Draft".into());
++        }
++        let SceneComponentKind::CubeMesh(candidate) = candidate else {
++            return Err("numeric_buffer Draft is not the configured CubeMesh".into());
++        };
++        if candidate.length.to_bits() != config.original_length.to_bits() {
++            return Err(
++                "numeric_buffer case requires the parameter candidate to remain original".into(),
++            );
++        }
++        let expected = config
++            .expected_buffer_value
++            .ok_or("numeric_buffer expected value missing")?;
++        let id = app
++            .scene_ui
++            .component_control_id(config.component, "scene-geometry-length")
++            .ok_or("real length control missing")?;
++        let scene = app.declarative.runtime().scene();
++        let numeric = scene
++            .with_widget(id, |widget| {
++                widget
++                    .as_any()
++                    .downcast_ref::<eui::InputNumber>()
++                    .map(|number| {
++                        (
++                            selected_numeric_buffer(number, config.original_length, expected),
++                            widget.bounds(),
++                        )
++                    })
++            })
++            .flatten()
++            .ok_or("length target is not the actual InputNumber")?;
++        let Some(evidence) = numeric.0 else {
++            return Ok(());
++        };
++        self.verify_author_unchanged(app)?;
++        if app.current_live_gate() != AuthorStartGate::DraftActive
++            || app.author_start_gate() != AuthorStartGate::DraftActive
++            || !app.scene_ui.parameter_editing()
++            || app.scene_parameter_blocked
++            || app.project_controller.has_pending_operation()
++            || app.project_controller.has_pending_publication()
++            || app.project_controller.scene_selected_entity() != Some(config.entity)
++            || scene.focused_widget() != Some(id)
++            || !app.scene_ui.has_unconfirmed_author_draft(scene)
++        {
++            return Err(
++                "numeric_buffer selected edit lacks the original real Draft qualification".into(),
++            );
++        }
++        let window = self
++            .window
++            .as_ref()
++            .and_then(|w| w.upgrade())
++            .ok_or("real Host window unavailable")?;
++        if !window.has_focus() || !scene.is_window_focused() {
++            return Err("numeric_buffer actual Host/Scene focus is inactive".into());
++        }
++        let atlas = app.declarative.runtime().font_atlas();
++        let mut font = atlas
++            .try_borrow_mut()
++            .map_err(|_| "main atlas is borrowed at the Host callback")?;
++        let dpr = font.scale_factor();
++        if !dpr.is_finite()
++            || dpr <= 0.
++            || font.last_error().is_some()
++            || font.texture_version().identity != baseline.atlas_identity
++        {
++            return Err("main atlas scale/identity/error differs from the healthy baseline".into());
++        }
++        let size = (4096. / dpr).ceil() + 1.;
++        if !size.is_finite() || size * dpr <= 4096. {
++            return Err("cannot establish a finite strictly over-budget physical ppem".into());
++        }
++        self.emit("ChangedDraftActive", json!({
++            "case_kind":"numeric_buffer","changed_fact":"selected unconfirmed buffer; parameter preview unchanged",
++            "control":id,"selected_buffer":evidence.selected_text,
++            "selection":[0,evidence.selection_end],"buffer_edit_revision":evidence.edit_revision,
++            "expected_buffer_value":expected,"parsed_buffer_value":evidence.parsed_value,
++            "stored_value":evidence.stored_value,"candidate_length":candidate.length,
++            "numeric_focused_before":true,"bounds":format!("{:?}",numeric.1),
++            "host_frame":format!("{stats:?}"),"claim":"Host queue-present callback, not scanout",
++        }));
++        self.emit("NumericBufferAuthorBaseline", json!({
++            "case_kind":"numeric_buffer","cursor":baseline.cursor,"history":baseline.history,
++            "published_revision":config.published_revision,"author_revision":config.author_revision,
++            "author_unchanged":true,"dpr":dpr,
++        }));
++        let rasterizations = font.glyph_rasterizations();
++        self.numeric_buffer_focused_before = Some(true);
++        self.phase = Phase::Injected;
++        self.injection_count += 1;
++        let result = font.try_measure_text_size_with_request_and_options(
++            "W",
++            size,
++            eui::TextLayoutOptions::default(),
++            &eui::FontRequest::default(),
++        );
++        let latch = font.last_error();
++        let raster_after = font.glyph_rasterizations();
++        drop(font);
++        if result != Err(eui::FontLoadError::AtlasCapacity)
++            || latch != Some(eui::FontLoadError::AtlasCapacity)
++            || raster_after != rasterizations
++        {
++            return Err("original public measurement did not independently latch the expected pixel-free capacity failure".into());
++        }
++        self.redraw_count += 1;
++        self.emit(
++            "Inject",
++            json!({
++                "case_kind":"numeric_buffer","logical_size":size,"physical_ppem":size*dpr,
++                "returned_error":format!("{result:?}"),"shared_latch":format!("{latch:?}"),
++                "raster_before":rasterizations,"raster_after":raster_after,
++            }),
++        );
++        window.request_redraw();
++        Ok(())
++    }
++
++    fn presented(&mut self, app: &CellEditor, stats: HostFrameStats) {
++        let result = match self.phase {
++            Phase::AwaitingBaseline => self.capture_baseline(app),
++            Phase::Armed => match self.config.as_ref().map(|config| config.case_kind) {
++                Some(CaseKind::NumericBuffer) => self.inject_if_numeric_buffer(app, stats),
++                _ => self.inject_if_changed_draft(app, stats),
++            },
++            _ => return,
++        };
++        if let Err(error) = result {
++            self.fail(&error);
++        }
++    }
++
++    fn rejected(&mut self, app: &CellEditor, error: eui::FontLoadError) {
++        if matches!(self.phase, Phase::Disabled | Phase::Failed) {
++            return;
++        }
++        self.failure_callback_count += 1;
++        self.emit("HostFailureObserved", json!({"error":format!("{error:?}")}));
++        let result = (|| {
++            if self.phase != Phase::Injected
++                || self.injection_count != 1
++                || self.redraw_count != 1
++                || self.failure_callback_count != 1
++                || error != eui::FontLoadError::AtlasCapacity
++            {
++                return Err(
++                    "Host rejection does not match exactly one original measurement injection"
++                        .into(),
++                );
++            }
++            self.verify_author_unchanged(app)?;
++            if app.scene_parameter_draft.is_some()
++                || app.scene_ui.parameter_editing()
++                || app.scene_parameter_blocked
++                || app
++                    .scene_ui
++                    .has_unconfirmed_author_draft(app.declarative.runtime().scene())
++            {
++                return Err(
++                    "the original Editor callback did not retire the real unconfirmed Draft".into(),
++                );
++            }
++            let window = self
++                .window
++                .as_ref()
++                .and_then(|w| w.upgrade())
++                .ok_or("Host window retired")?;
++            if !window.has_focus() || !app.declarative.runtime().scene().is_window_focused() {
++                return Err("actual focus changed during the fixture; it cannot prove unchanged-focus retirement".into());
++            }
++            Ok::<(), String>(())
++        })();
++        match result {
++            Ok(()) => {
++                self.phase = Phase::RetirementVerified;
++                self.emit(
++                    "DraftRetired",
++                    json!({"author_unchanged":true,"actual_focus_unchanged":true}),
++                );
++            }
++            Err(error) => self.fail(&error),
++        }
++    }
++
++    fn observe_numeric_buffer_retirement(&mut self, app: &CellEditor) {
++        if self.phase != Phase::RetirementVerified
++            || self
++                .config
++                .as_ref()
++                .is_none_or(|config| config.case_kind != CaseKind::NumericBuffer)
++        {
++            return;
++        }
++        let result = (|| {
++            let config = self.config.as_ref().ok_or("QA configuration missing")?;
++            let id = app
++                .scene_ui
++                .component_control_id(config.component, "scene-geometry-length")
++                .ok_or("numeric_buffer retired length control missing")?;
++            let state = app
++                .declarative
++                .runtime()
++                .scene()
++                .with_widget(id, |widget| {
++                    widget
++                        .as_any()
++                        .downcast_ref::<eui::InputNumber>()
++                        .map(|number| {
++                            (
++                                number.has_unconfirmed_edit(),
++                                number.value(),
++                                number.selection_range(),
++                                eui::Widget::clipboard_snapshot(number)
++                                    .and_then(|snapshot| snapshot.selected_text),
++                                number.is_focused(),
++                            )
++                        })
++                })
++                .flatten()
++                .ok_or("numeric_buffer retired target is not the actual InputNumber")?;
++            if state.0
++                || state.1.to_bits() != config.original_length.to_bits()
++                || state.2.is_some()
++                || state.3.is_some()
++            {
++                return Err(
++                    "numeric_buffer original callback did not clear unconfirmed edit/selection or retain stored value",
++                );
++            }
++            Ok((id, state.1, state.4))
++        })();
++        match result {
++            Ok((id,stored,focused)) => self.emit("NumericBufferRetired", json!({
++                "case_kind":"numeric_buffer","control":id,"has_unconfirmed_edit":false,
++                "stored_value":stored,"selection_after":null,"selected_text_after":null,
++                "numeric_focused_before":self.numeric_buffer_focused_before,"numeric_focused_after":focused,
++                "post_retirement_full_buffer_text_read":false,"full_buffer_cancel_restore_test_required":true,
++                "author_unchanged":"verified by the preceding original Host rejection observer",
++            })),
++            Err(error) => self.fail(error),
++        }
++    }
++
++    fn serviced(&mut self, app: &CellEditor) {
++        if self.phase != Phase::RetirementVerified {
++            return;
++        }
++        // This is only an observation of the original non-presenting Host turn.
++        // No Save/Applied/Published receipt is synthesized by this probe.
++        self.phase = Phase::ObservationComplete;
++        self.emit(
++            "OriginalHostServiceObserved",
++            json!({
++                "pending_author":app.project_controller.has_pending_author_operation(),
++                "pending_publication":app.project_controller.has_pending_publication(),
++                "external_checked_save_and_close_reopen_still_required":true,
++                "native_late_applied_injection":false,
++            }),
++        );
++    }
++}
++
++impl CellEditor {
++    pub(super) fn observe_native_font_fault_frame(&mut self, stats: HostFrameStats) {
++        if let Some(mut probe) = self.native_font_fault_qa.take() {
++            probe.observe_target_geometry(self);
++            probe.presented(self, stats);
++            self.native_font_fault_qa = Some(probe);
++        }
++    }
++    pub(super) fn observe_native_font_fault_rejection(&mut self, error: eui::FontLoadError) {
++        if let Some(mut probe) = self.native_font_fault_qa.take() {
++            probe.rejected(self, error);
++            probe.observe_numeric_buffer_retirement(self);
++            self.native_font_fault_qa = Some(probe);
++        }
++    }
++    pub(super) fn observe_native_font_fault_service(&mut self) {
++        if let Some(mut probe) = self.native_font_fault_qa.take() {
++            probe.serviced(self);
++            self.native_font_fault_qa = Some(probe);
++        }
++    }
++}
++
++#[cfg(test)]
++mod target_geometry_tests {
++    use super::*;
++
++    fn real_scrolling_number() -> (eui::UiScene, eui::WidgetId, eui::WidgetId, math::Vec2) {
++        let mut content = eui::VBox::new();
++        content.set_padding(math::Vec2::ZERO);
++        content.set_spacing(0.);
++        // This unrelated real leaf has no bounded semantics opt-in. Only the
++        // already-validated known target path is being resolved, not a full tree.
++        content.push(eui::InputNumber::new());
++        let mut spacer = eui::SizeBox::new();
++        spacer.set_padding(math::Vec2::ZERO);
++        spacer.set_height(Some(300.));
++        content.push(spacer);
++        let mut number = eui::InputNumber::new();
++        number.set_value(2.);
++        let target = content.push(number);
++        let mut after = eui::SizeBox::new();
++        after.set_padding(math::Vec2::ZERO);
++        after.set_height(Some(300.));
++        content.push(after);
++        let mut scroll = eui::widgets::ScrollView::with_content(Box::new(content));
++        scroll.set_padding(math::Vec2::ZERO);
++        scroll.set_allow_horizontal_scroll(false);
++        let scroll_id = scroll.id();
++        let mut scene = eui::UiScene::new(scroll);
++        let size = math::Vec2::new(300., 200.);
++        scene.update(size, eui::UiInput::default());
++        (scene, target, scroll_id, size)
++    }
++
++    fn scroll_fixture(scene: &mut eui::UiScene, scroll: eui::WidgetId, size: math::Vec2, y: f32) {
++        scene
++            .with_widget_mut_preserving_structure(scroll, |widget| {
++                widget
++                    .as_any_mut()
++                    .downcast_mut::<eui::widgets::ScrollView>()
++                    .unwrap()
++                    .set_scroll_offset(math::Vec2::new(0., y));
++            })
++            .unwrap();
++        scene.update(size, eui::UiInput::default());
++    }
++
++    fn rect(x: f32, y: f32, width: f32, height: f32) -> math::Rect {
++        math::Rect::from_min_max(
++            math::Vec2::new(x, y),
++            math::Vec2::new(x + width, y + height),
++        )
++    }
++
++    #[test]
++    fn clipped_client_geometry_rejects_old_or_nonfinite_points() {
++        let bounds = rect(90., 20., 30., 30.);
++        let visible =
++            target_visible_rect(bounds, rect(0., 25., 200., 15.), rect(0., 0., 100., 100.))
++                .unwrap();
++        assert_eq!(target_rect(visible), [90., 25., 100., 40.]);
++        assert!(target_contains(visible, math::Vec2::new(95., 30.)));
++        assert!(!target_contains(visible, math::Vec2::new(110., 30.)));
++        assert!(!target_contains(visible, math::Vec2::new(95., 22.)));
++        assert!(!target_contains(visible, math::Vec2::new(f32::NAN, 30.)));
++        assert!(
++            target_visible_rect(bounds, rect(0., 60., 100., 20.), rect(0., 0., 100., 100.))
++                .is_none()
++        );
++        assert!(target_visible_rect(bounds, rect(0., 0., f32::INFINITY, 100.), bounds).is_none());
++    }
++
++    #[test]
++    fn same_author_source_does_not_keep_scrolled_geometry_generation_alive() {
++        let mut observation = TargetObservation::default();
++        let original = json!({"author_revision":4,"cursor":0,"widget":"length",
++            "bounds":[900,500,1100,530],"clip":[900,450,1200,700],"valid":true});
++        assert!(observation.advance(&original));
++        let first = observation.generation;
++        assert!(!observation.advance(&original));
++        assert_eq!(observation.generation, first);
++        let mut scrolled = original.clone();
++        scrolled["bounds"] = json!([900, 420, 1100, 450]);
++        assert!(observation.advance(&scrolled));
++        assert_ne!(observation.generation, first);
++        assert_eq!(scrolled["author_revision"], original["author_revision"]);
++        assert_eq!(scrolled["cursor"], original["cursor"]);
++        assert!(observation.advance(&json!({"valid":false,"reason":"clipped"})));
++        assert_eq!(observation.callback_seq, 4);
++    }
++
++    #[test]
++    fn observation_budget_reserves_one_terminal_invalid_record() {
++        let mut observation = TargetObservation::default();
++        observation.records = TARGET_LOG_RECORDS - 2;
++        assert!(observation.accepts_packet(100));
++        observation.records += 1;
++        assert!(!observation.accepts_packet(100));
++        observation.records = 0;
++        observation.bytes = TARGET_LOG_BYTES - TARGET_LOG_STOP_RESERVE - 100;
++        assert!(observation.accepts_packet(100));
++        assert!(!observation.accepts_packet(101));
++        assert!(!observation.accepts_packet(TARGET_LOG_RECORD_BYTES + 1));
++        observation.exhausted = true;
++        assert!(!observation.accepts_packet(0));
++    }
++
++    #[test]
++    fn real_number_structural_geometry_tracks_scroll_clip_and_hit_without_leaf_semantics() {
++        let (mut scene, target, scroll, size) = real_scrolling_number();
++        let limits = eui::SemanticsLimits::default();
++        // Reproduce the r1 API boundary explicitly: the real leaf is readable
++        // structurally but is not opted into the bounded semantics collector.
++        assert!(
++            scene
++                .with_widget_bounded(target, limits, |w| w.as_any().is::<eui::InputNumber>())
++                .unwrap()
++        );
++        assert!(scene.semantics_subtree_bounded(target, limits).is_err());
++        let raw = scene.with_widget(target, |w| w.bounds()).unwrap();
++        scroll_fixture(&mut scene, scroll, size, raw.min.y - 40.);
++        let first = known_number_geometry(&scene, target, limits).unwrap();
++        let translation = scene
++            .with_widget(scroll, |w| w.children_translation())
++            .unwrap();
++        assert!(translation.y < 0.);
++        assert_eq!(first.bounds.min, raw.min + translation);
++        assert!(first.enabled);
++        assert!(first.clip.is_some());
++        let client = rect(0., 0., size.x, size.y);
++        let first_point = first.bounds.min + math::Vec2::new(20., first.bounds.height() * 0.5);
++        assert!(target_contains(
++            target_visible_rect(first.bounds, first.clip.unwrap(), client).unwrap(),
++            first_point
++        ));
++        assert_eq!(scene.hit_test_widget(first_point), Some(target));
++        let mut observations = TargetObservation::default();
++        let source_and_geometry = |geometry: TargetGeometry| {
++            json!({
++                "fixture_author_revision":4,"fixture_cursor":0,"widget":target,
++                "confirmed_length":2.,"bounds":target_rect(geometry.bounds),
++                "clip":geometry.clip.map(target_rect),"valid":true,
++            })
++        };
++        assert!(observations.advance(&source_and_geometry(first)));
++        let generation = observations.generation;
++        scroll_fixture(&mut scene, scroll, size, raw.min.y - 20.);
++        let second = known_number_geometry(&scene, target, limits).unwrap();
++        assert_ne!(first.bounds, second.bounds);
++        assert_eq!(scene.with_widget(target, |w| w.bounds()), Some(raw));
++        assert_eq!(
++            scene.with_widget(target, |w| w
++                .as_any()
++                .downcast_ref::<eui::InputNumber>()
++                .unwrap()
++                .value()),
++            Some(2.)
++        );
++        assert!(observations.advance(&source_and_geometry(second)));
++        assert_ne!(observations.generation, generation);
++        let second_point = second.bounds.min + math::Vec2::new(20., second.bounds.height() * 0.5);
++        assert_eq!(scene.hit_test_widget(second_point), Some(target));
++        scroll_fixture(&mut scene, scroll, size, raw.max.y + 1.);
++        let clipped = known_number_geometry(&scene, target, limits).unwrap();
++        assert!(target_visible_rect(clipped.bounds, clipped.clip.unwrap(), client).is_none());
++        assert_ne!(scene.hit_test_widget(second_point), Some(target));
++    }
++
++    #[test]
++    fn real_number_known_path_geometry_fails_closed_on_structure_budgets() {
++        let (scene, target, _, _) = real_scrolling_number();
++        let mut limits = eui::SemanticsLimits::default();
++        limits.nodes = 1;
++        assert!(known_number_geometry(&scene, target, limits).is_err());
++        limits = eui::SemanticsLimits::default();
++        limits.depth = 1;
++        assert!(known_number_geometry(&scene, target, limits).is_err());
++        limits = eui::SemanticsLimits::default();
++        limits.scanned_children = 1;
++        assert!(known_number_geometry(&scene, target, limits).is_err());
++    }
++}
++
++#[cfg(test)]
++mod numeric_buffer_case_tests {
++    use super::*;
++    use input::{UiInputCollector, UiInputCommand, UiInputKey};
++
++    const SIZE: math::Vec2 = math::Vec2::new(300., 80.);
++
++    fn fixture() -> (eui::UiRuntime, eui::WidgetId, UiInputCollector) {
++        let mut number = eui::InputNumber::new();
++        // Fixture setup only. Probe never writes a value, buffer or input.
++        number.set_value(2.8);
++        number.set_format("#.###");
++        let id = eui::Widget::id(&number);
++        let mut runtime = eui::UiRuntime::new(eui::UiScene::new(number));
++        runtime.focus_widget(id);
++        runtime.update(SIZE);
++        (runtime, id, UiInputCollector::default())
++    }
++
++    fn frame(runtime: &mut eui::UiRuntime, input: &mut UiInputCollector) -> eui::UiFrame {
++        runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.))
++    }
++
++    fn read_number<R>(
++        runtime: &eui::UiRuntime,
++        id: eui::WidgetId,
++        read: impl FnOnce(&eui::InputNumber) -> R,
++    ) -> R {
++        runtime
++            .scene()
++            .with_widget(id, |widget| {
++                read(widget.as_any().downcast_ref::<eui::InputNumber>().unwrap())
++            })
++            .unwrap()
++    }
++
++    #[test]
++    fn legacy_config_defaults_to_changed_parameter() {
++        let config: Config = serde_json::from_value(json!({
++            "run_nonce":"legacy-default","project":"project:01a1661b-8803-7152-ab79-19a70f1363ec",
++            "scene_asset":"asset:01a1661b-bf33-70f1-a5a2-4d868c77f646",
++            "entity":"sceneentity:01a1661c-513e-7273-9b75-6a7c10c26d95",
++            "component":"scenecomponent:01a1661c-5140-72f2-9421-9174b02e3c43",
++            "published_revision":6,"author_revision":4,"marker_name":"fixture","original_length":2.8,
++        })).unwrap();
++        assert_eq!(config.case_kind, CaseKind::ChangedParameter);
++        assert_eq!(config.expected_buffer_value, None);
++    }
++
++    #[test]
++    fn real_numeric_buffer_requires_changed_text_and_selection_before_confirmation() {
++        let (mut runtime, id, mut input) = fixture();
++        read_number(&runtime, id, |number| {
++            assert!(number.is_focused());
++            assert!(!number.has_unconfirmed_edit());
++            assert!(selected_numeric_buffer(number, 2.8, 2.9).is_none());
++        });
++        input.command(UiInputCommand::SelectAll);
++        let selected = frame(&mut runtime, &mut input);
++        assert!(
++            !selected
++                .actions
++                .iter()
++                .any(|a| a.kind == eui::UiActionKind::EditStarted)
++        );
++        read_number(&runtime, id, |number| {
++            assert!(!number.has_unconfirmed_edit());
++            assert!(selected_numeric_buffer(number, 2.8, 2.9).is_none());
++        });
++        input.insert_text("2.9");
++        let edited = frame(&mut runtime, &mut input);
++        assert!(
++            edited
++                .actions
++                .iter()
++                .any(|a| a.source == id && a.kind == eui::UiActionKind::EditStarted)
++        );
++        assert!(!edited.actions.iter().any(|a| matches!(
++            a.kind,
++            eui::UiActionKind::ValueChanged
++                | eui::UiActionKind::EditConfirmed
++                | eui::UiActionKind::Submitted
++        )));
++        read_number(&runtime, id, |number| {
++            assert_eq!(number.value(), 2.8);
++            assert!(number.has_unconfirmed_edit());
++            assert!(selected_numeric_buffer(number, 2.8, 2.9).is_none());
++        });
++        input.command(UiInputCommand::SelectAll);
++        frame(&mut runtime, &mut input);
++        read_number(&runtime, id, |number| {
++            let evidence = selected_numeric_buffer(number, 2.8, 2.9).unwrap();
++            assert_eq!(evidence.selected_text, "2.9");
++            assert_eq!(evidence.selection_end, 3);
++            assert_eq!(evidence.parsed_value, 2.9);
++            assert_eq!(evidence.stored_value, 2.8);
++            assert!(selected_numeric_buffer(number, 2.8, 3.0).is_none());
++            assert!(selected_numeric_buffer(number, 2.8, 2.8).is_none());
++        });
++        // Enter changes the actual stored value and ends this case's eligibility.
++        input.key_input(UiInputKey::Enter, true, false);
++        let confirmed = frame(&mut runtime, &mut input);
++        assert!(
++            confirmed
++                .actions
++                .iter()
++                .any(|a| a.source == id && a.kind == eui::UiActionKind::ValueChanged)
++        );
++        read_number(&runtime, id, |number| {
++            assert_eq!(number.value(), 2.9);
++            assert!(!number.has_unconfirmed_edit());
++            assert!(selected_numeric_buffer(number, 2.8, 2.9).is_none());
++        });
++    }
++
++    #[test]
++    fn real_normal_text_cancel_then_select_all_reads_restored_original_buffer() {
++        let (mut runtime, id, mut input) = fixture();
++        input.command(UiInputCommand::SelectAll);
++        input.insert_text("2.9");
++        frame(&mut runtime, &mut input);
++        input.command(UiInputCommand::SelectAll);
++        frame(&mut runtime, &mut input);
++        assert!(read_number(&runtime, id, |number| selected_numeric_buffer(
++            number, 2.8, 2.9
++        )
++        .is_some()));
++        input.key_input(UiInputKey::Escape, true, false);
++        let cancelled = frame(&mut runtime, &mut input);
++        assert!(
++            cancelled
++                .actions
++                .iter()
++                .any(|a| a.source == id && a.kind == eui::UiActionKind::EditCancelled)
++        );
++        read_number(&runtime, id, |number| {
++            assert_eq!(number.value(), 2.8);
++            assert!(!number.has_unconfirmed_edit());
++            assert_eq!(number.selection_range(), None);
++            assert_eq!(
++                eui::Widget::clipboard_snapshot(number)
++                    .unwrap()
++                    .selected_text,
++                None
++            );
++        });
++        // This extra normal input is test-only, never generated by the Native hook.
++        input.command(UiInputCommand::SelectAll);
++        frame(&mut runtime, &mut input);
++        read_number(&runtime, id, |number| {
++            assert_eq!(
++                eui::Widget::clipboard_snapshot(number)
++                    .unwrap()
++                    .selected_text
++                    .as_deref(),
++                Some("2.8")
++            );
++            assert!(!number.has_unconfirmed_edit());
++            assert!(selected_numeric_buffer(number, 2.8, 2.9).is_none());
++        });
++    }
++}

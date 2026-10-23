@@ -1,0 +1,104 @@
+{
+  "status": "actual_native_player_font_visual_and_control_subset_reopen_complete",
+  "font_source_FULL": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "raw_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-native-player-r1",
+  "root_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-native-player-r1/root-review.json",
+    "sha256": "7333da42cf51b37cbd1b45dd46fce627275378f9755d6ffdca9de6ac16aa7d92"
+  },
+  "observed": {
+    "status": "Native_current_candidate_font_render_control_subset_reopen_complete",
+    "ordinary_signed_main": "1aaf392a65f28dfe51f8345e4750a0633cd83505592e965d3fe0ce05f961b6bb",
+    "packageSHA": "7b074c123707966ed37ec22fcad5eb74c05adad1a4e5d5c00db1a60ed916f6c3",
+    "SavedPR": 58,
+    "actual_passed": [
+      "3Dengine and Chinese UI present",
+      "Compression keyboard delivered confirmedangle180 aftertooltimeout; not replayed",
+      "Explicitplay produced advancingangle321",
+      "normalclose48827/newprocess49894/initial0degree/model/CJK present/normalclose"
+    ],
+    "pause_limit": "one AX pause invocation returned but observedangles224then188 still advanced; stablepause NOTproven; no retries orwindow/AXfix",
+    "stop_scope": "normalapplicationQuit/exit, no dedicatedPlayerShellStop proof",
+    "audio_hearing": false,
+    "tool_time_not_product_latency": true,
+    "all_owned_PIDs_exited": [
+      48827,
+      49894
+    ],
+    "product_totals": {
+      "emptyEditor": {
+        "ledger_phys_footprint_bytes": 79725696,
+        "header_Footprint_bytes": 79725696,
+        "RSS_bytes": 119275520,
+        "scope": "currentwholeproducttotal only; no F0productbaseline or fontallocatorattribution"
+      },
+      "NativePlayerPR58": {
+        "ledger_phys_footprint_bytes": 389940448,
+        "header_Footprint_bytes": 389940448,
+        "RSS_bytes": 76201984,
+        "scope": "currentwholeproducttotal only; no F0productbaseline or fontallocatorattribution"
+      }
+    },
+    "images": {
+      "reopened.png": "8c1b4489a5429bed8efdbc4097799cd7088e1f8a03d3736174b7c4fb5fe5a6ec",
+      "initial.png": "6370dfd1841e2450f2b36d80ae614125e654ebc220f12943ff6ccc690dc2a27d",
+      "after-pause-attempt.png": "9b611afd8b1ee36c2e256e44a59721bf45f839f6535a9bfc34f6b9539b154e36"
+    },
+    "no_source_or_package_change": true,
+    "compression180_observation_source": "original CUA getApp response after timeout recovery showed 180 and focus②; not captured to file at that moment; original compression-ax.txt0 kept",
+    "initial_total_sample_timing": {
+      "sample_start_minus_launch_recorded_seconds": 148.9285180568695,
+      "stable_idle_window_seconds": 15.004066944122314,
+      "not_launch_plus15": true
+    }
+  },
+  "root_review_details": {
+    "checked_utc": "2026-10-23T09:34:16.208261+00:00",
+    "raw_sha256": {
+      "completed-receipt.json": "d3c3ae7f6f27c32772cae08cd9d2cc185af2c555f82d4557b059c34d975399d1",
+      "launch.json": "cee06d8e842fcb6f51412f6f59d470c9fcbe3e5cfcdb3e61dc8363f1b5f74955",
+      "reopen-launch.json": "d64f668702e7d2856f7de7bcb7c9d1e68bd8e52bbb5d71a2695856c73d62bf20",
+      "runtime.log": "5d74175165b0e3d50a87d24d27198faa30f33c336573381752d3aa6b8395b675",
+      "reopen-runtime.log": "eea3d6264a7154dc25c085ded354f3317ccc187f366926a5a32395bfa50a93cf",
+      "verify.stdout": "70185ffef58a21727c369cc209448cb577c3c79d66348582fb7ca98a54fc0c5a",
+      "verify.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "compression-ax.txt": "b525fbf04b62558c5c77e6ab8a91a116dbc77dec7dd8651f3f24b36b8cba92ef",
+      "playing-ax.txt": "d4cb2599d3beeb55b33ab107d18ec2a61d0a79015efea644d19151bc56f168b7",
+      "paused-ax.txt": "87441bc4e6ffcab4aa0c7bcd001e3da8f4334fa7c0da061dcda0d4f715db02f8",
+      "paused-stable-ax.txt": "d8ca40549e1cf99c33ba80e1644a18edd237ccf56349d98e46d235a5f2c3cce5",
+      "steady15s-sample.json": "fa8bf2e4967daa9aae5df903e81cff4920e601b29bb1b28996de90bc39b133da",
+      "steady15s-footprint.log": "5b40193c62fc8b46acbd232830264f5e2c85905e3ee690d58835707bf9f6d8e1",
+      "steady15s-ps.log": "8134bcaf768e42ecf011323e10cbb3312ff26f043166507df4ff13e3709a55a6",
+      "steady15s-vmmap.log": "52e86f621b5db0eabc45fa3c907ab3ca771f4258acf22390bdb24b19b7af6bff",
+      "product-totals.json": "bfb023335d993b3c6989d5e205868e1fedf6a35dbe0048a4fc13b605958ac598",
+      "final-owned-process-cleanup.json": "50300031f44ef1bd3ab34c1de0c6308796ad97c40664ec4df70b3196cd949a36"
+    },
+    "actual_images_SHA_verified_and_root_viewed": {
+      "reopened.png": "8c1b4489a5429bed8efdbc4097799cd7088e1f8a03d3736174b7c4fb5fe5a6ec",
+      "initial.png": "6370dfd1841e2450f2b36d80ae614125e654ebc220f12943ff6ccc690dc2a27d",
+      "after-pause-attempt.png": "9b611afd8b1ee36c2e256e44a59721bf45f839f6535a9bfc34f6b9539b154e36"
+    },
+    "actual_angles_in_retained_AX": {
+      "compression-ax.txt": 0,
+      "playing-ax.txt": 321,
+      "paused-ax.txt": 224,
+      "paused-stable-ax.txt": 188
+    },
+    "compression180_observation_source": "Independent test agent recovered original CUA readonly state180 after unknown input timeout; separate180 file not retained. Original compression-ax remains0.",
+    "normal_processes_exited": [
+      48827,
+      49894
+    ],
+    "signature_actual_sha256": "1aaf392a65f28dfe51f8345e4750a0633cd83505592e965d3fe0ce05f961b6bb",
+    "package_actual_sha256": "7b074c123707966ed37ec22fcad5eb74c05adad1a4e5d5c00db1a60ed916f6c3",
+    "strict_signature_exit": 0,
+    "font_rejection_log_marker_count": 0,
+    "embedded_app_not_launched_flag": "historical build-manifest field; launchPID/runtime/image records prove actual run"
+  },
+  "limits": [
+    "stable Native Pause unproven",
+    "normal application Quit does not prove dedicatedPlayerShellStop",
+    "no audio hearing",
+    "no product startup/interactionP95"
+  ]
+}

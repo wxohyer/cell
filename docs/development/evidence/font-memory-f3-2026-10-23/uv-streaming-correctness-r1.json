@@ -1,0 +1,106 @@
+{
+  "scope": "Isolated final cumulative F3 UV streaming; formal F2 unchanged; CPU correctness/build only",
+  "source_manifest_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "binary": {
+    "binary": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/bin/font_memory_probe-uv-streaming-r1",
+    "binary_sha256": "8c8ce86d0bd3daa320f6e458030293a82c9c2cb177d8c678933cf6fb4f6693a6",
+    "source_manifest_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+    "source_pre_post_equal": true,
+    "old_bins_and_formal_F2_vendor_unchanged": true,
+    "sampling_not_started": true
+  },
+  "tests": {
+    "projection-tests": {
+      "targets": 1,
+      "passed": 22,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-font-stream": {
+      "targets": 1,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    "new-renderer-atomic": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "renderer-tests": {
+      "targets": 1,
+      "passed": 24,
+      "failed": 0,
+      "ignored": 0
+    },
+    "font-tests": {
+      "targets": 1,
+      "passed": 129,
+      "failed": 0,
+      "ignored": 6
+    },
+    "backend-poststamp": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "atlas-poststamp": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "eui-all-tests": {
+      "targets": 25,
+      "passed": 975,
+      "failed": 0,
+      "ignored": 8
+    },
+    "host-font-preparation": {
+      "targets": 1,
+      "passed": 3,
+      "failed": 0,
+      "ignored": 0
+    },
+    "host-font-capacity-gpu": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    "shared-ui-atlas-gpu": {
+      "targets": 1,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "wasm_eui_tests_check_exit": 0,
+  "release_cli_build_exit": 0,
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-validation-r1/test-summary.json",
+      "sha256": "6649860f5cb43342c7a2163f33c4c0dba33add19b8dbf84d0458facb4e9723ad"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-validation-r1/gate-exits.json",
+      "sha256": "fed377a2f6db3570b65e0a12582cf7dd677c6665e3472fb1a0cccca4087680e1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-validation-r1/frozen-probe.json",
+      "sha256": "d58db5734a5180a29f55a83d7aec88c5405b622124b4cfd8905e8925c0bc7431"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/uv-streaming-validation-r1/root-correctness-review.json",
+      "sha256": "7d61024e8092ba21436b06a8b7a1ee9d67a5639b25bfd5df8152999f0c559ecc"
+    }
+  ],
+  "not_covered": [
+    "Performance",
+    "Native final F3 app or Draft",
+    "Final product F4",
+    "Phase completion/commit"
+  ]
+}

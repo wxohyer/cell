@@ -276,30 +276,33 @@ impl<'a> Renderer<'a> {
         widget: &dyn Widget,
         paint: impl FnOnce(&mut Self),
     ) {
-        let Some(capture) = self.widget_capture.as_mut() else {
+        let service = self.font.measurement_service();
+        crate::widgets::widget::with_font_measurement_service_context(service, || {
+            let Some(capture) = self.widget_capture.as_mut() else {
+                paint(self);
+                return;
+            };
+            let span_index = capture.spans.len();
+            let parent = capture.active.last().copied();
+            capture.spans.push(WidgetCaptureSpan {
+                id: widget.id(),
+                widget_type: widget.type_name(),
+                parent,
+                index_start: self.builder.index_count(),
+                index_end: 0,
+                glyph_start: self.builder.glyph_count(),
+                glyph_end: 0,
+            });
+            capture.active.push(span_index);
+
             paint(self);
-            return;
-        };
-        let span_index = capture.spans.len();
-        let parent = capture.active.last().copied();
-        capture.spans.push(WidgetCaptureSpan {
-            id: widget.id(),
-            widget_type: widget.type_name(),
-            parent,
-            index_start: self.builder.index_count(),
-            index_end: 0,
-            glyph_start: self.builder.glyph_count(),
-            glyph_end: 0,
+
+            let capture = self.widget_capture.as_mut().expect("capture stays enabled");
+            debug_assert_eq!(capture.active.pop(), Some(span_index));
+            let span = &mut capture.spans[span_index];
+            span.index_end = self.builder.index_count();
+            span.glyph_end = self.builder.glyph_count();
         });
-        capture.active.push(span_index);
-
-        paint(self);
-
-        let capture = self.widget_capture.as_mut().expect("capture stays enabled");
-        debug_assert_eq!(capture.active.pop(), Some(span_index));
-        let span = &mut capture.spans[span_index];
-        span.index_end = self.builder.index_count();
-        span.glyph_end = self.builder.glyph_count();
     }
 
     pub(crate) fn is_recording_widgets(&self) -> bool {
@@ -939,20 +942,21 @@ impl<'a> Renderer<'a> {
         layout: &TextLayout,
         color: Color32,
     ) -> Result<(), StaleMeshError> {
-        let uvs = self.font.layout_pixel_uvs(layout)?;
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
-        for (glyph, (uv_min, uv_max)) in layout.glyphs.iter().zip(uvs) {
-            self.builder.add_glyph(GlyphQuad {
-                min: glyph.rect.min,
-                max: glyph.rect.max,
-                uv_min,
-                uv_max,
-                color,
-                clip_min,
-                clip_max,
+        let builder = &mut self.builder;
+        self.font.with_layout_pixel_uvs(layout, |view| {
+            view.for_each(|glyph, uv_min, uv_max| {
+                builder.add_glyph(GlyphQuad {
+                    min: glyph.rect.min,
+                    max: glyph.rect.max,
+                    uv_min,
+                    uv_max,
+                    color,
+                    clip_min,
+                    clip_max,
+                });
             });
-        }
-        Ok(())
+        })
     }
 
     pub fn draw_text(
@@ -1020,6 +1024,45 @@ impl<'a> Renderer<'a> {
                 clip_max,
             });
         }
+    }
+
+    /// Logical layout through the same service held by the Scene; no pixel preparation.
+    pub(crate) fn measure_text_with_request(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Result<std::sync::Arc<crate::font::MeasuredText>, crate::font::FontLoadError> {
+        self.font
+            .try_measure_text_with_request_and_options(text, font_size, options, request)
+    }
+    pub(crate) fn draw_measured_text(
+        &mut self,
+        measured: &crate::font::MeasuredText,
+        origin: Vec2,
+        color: Color32,
+    ) -> Result<(), StaleMeshError> {
+        let quads = self
+            .font
+            .measured_pixel_quads(measured, origin)
+            .map_err(|error| {
+                self.font.record_error(error);
+                StaleMeshError::FontAtlas
+            })?;
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
+        for (rect, uv_min, uv_max) in quads {
+            self.builder.add_glyph(GlyphQuad {
+                min: rect.min,
+                max: rect.max,
+                uv_min,
+                uv_max,
+                color,
+                clip_min,
+                clip_max,
+            });
+        }
+        Ok(())
     }
 
     pub fn layout_text_with_request(
@@ -1691,6 +1734,209 @@ mod shadow_clip_tests;
 mod tests {
     use super::*;
 
+    struct PaintMeasurementProbe {
+        id: crate::WidgetId,
+        bounds: Rect,
+        observations: std::rc::Rc<std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>>,
+        overlay_observations: Option<
+            std::rc::Rc<
+                std::cell::RefCell<Vec<(&'static str, crate::font::MeasurementStamp, Vec2)>>,
+            >,
+        >,
+    }
+    impl PaintMeasurementProbe {
+        fn new(
+            observations: std::rc::Rc<
+                std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>,
+            >,
+        ) -> Self {
+            Self {
+                id: crate::WidgetId::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(240.0, 80.0)),
+                observations,
+                overlay_observations: None,
+            }
+        }
+        fn observe_overlay(&self, stage: &'static str) {
+            if let Some(observations) = &self.overlay_observations {
+                observations.borrow_mut().push((
+                    stage,
+                    crate::widgets::widget::text_measure::font_measurement_stamp(),
+                    crate::widgets::widget::estimate_text_size("iiiiWW", 19.0),
+                ));
+            }
+        }
+    }
+    impl crate::Widget for PaintMeasurementProbe {
+        fn id(&self) -> crate::WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(240.0, 80.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            // Menu and Tab also measure from inside paint. This equivalent probe records
+            // the selected context and then paints through the same Renderer instance.
+            let stamp = crate::widgets::widget::text_measure::font_measurement_stamp();
+            let size = crate::widgets::widget::estimate_text_size("iiiiWW", 19.0);
+            self.observations.borrow_mut().push((stamp, size));
+            renderer.draw_text(self.bounds.min, "iiiiWW", Color32::white(), 19.0, None);
+        }
+        fn is_dirty(&self) -> bool {
+            true
+        }
+        fn invalidation(&self) -> crate::WidgetInvalidation {
+            crate::WidgetInvalidation::Paint
+        }
+        fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
+            self.overlay_observations.as_ref()?;
+            self.observe_overlay("descriptor");
+            Some(crate::OverlayDescriptor::popup(
+                crate::OverlayKind::CustomPopup,
+                self.bounds,
+            ))
+        }
+        fn prepare_overlay(&mut self, _: Rect) {
+            self.observe_overlay("prepare");
+        }
+        fn render_overlay(&self, renderer: &mut Renderer) {
+            self.observe_overlay("nonportal_paint");
+            self.render(renderer);
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    fn custom_paint_font() -> FontAtlas {
+        let mut fonts = crate::FontManager::empty();
+        fonts
+            .register_font(
+                "Paint Mono",
+                include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            )
+            .unwrap();
+        fonts.set_default_family(
+            crate::FontRole::Ui,
+            crate::FontFamilyList::new([crate::FontFamily::named("Paint Mono")]),
+        );
+        let mut atlas = FontAtlas::with_manager(fonts);
+        atlas.set_scale_factor(2.0);
+        atlas
+    }
+    #[test]
+    fn ordinary_and_capture_renderer_paint_measure_from_their_custom_font_and_dpr() {
+        for capture in [false, true] {
+            let mut font = custom_paint_font();
+            let service = font.measurement_service();
+            let expected = service
+                .try_measure_text_with_request_and_options(
+                    "iiiiWW",
+                    19.0,
+                    TextLayoutOptions::default(),
+                    &FontRequest::default(),
+                )
+                .unwrap();
+            let previous = crate::widgets::widget::text_measure::active_font_measurement_stamp();
+            let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let widget = PaintMeasurementProbe::new(observations.clone());
+            let mut renderer = if capture {
+                Renderer::new_with_widget_capture(&mut font, None)
+            } else {
+                Renderer::new(&mut font, None)
+            };
+            renderer.render_widget(&widget);
+            assert!(!renderer.into_mesh().glyphs.is_empty());
+            assert_eq!(
+                &*observations.borrow(),
+                &[(service.measurement_stamp(), expected.bounds.size())]
+            );
+            assert_eq!(
+                crate::widgets::widget::text_measure::active_font_measurement_stamp(),
+                previous
+            );
+        }
+    }
+    #[test]
+    fn direct_scene_render_and_export_snapshot_keep_paint_measurement_on_the_scene_service() {
+        let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let widget = PaintMeasurementProbe::new(observations.clone());
+        let id = widget.id();
+        let mut font = custom_paint_font();
+        let service = font.measurement_service();
+        let expected = service
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        let mut scene = crate::UiScene::with_font(widget, font);
+        assert!(!scene.render(Vec2::new(240.0, 80.0)).glyphs.is_empty());
+        let snapshot = scene.mesh_snapshot(Vec2::new(240.0, 80.0));
+        assert!(!snapshot.combined_mesh.glyphs.is_empty());
+        assert!(snapshot.nodes.iter().any(|node| node.id == id));
+        assert!(observations.borrow().len() >= 2);
+        assert!(
+            observations
+                .borrow()
+                .iter()
+                .all(|actual| *actual == (service.measurement_stamp(), expected.bounds.size()))
+        );
+        assert_eq!(
+            snapshot.font_atlas.pixels,
+            scene.font_atlas().borrow().texture_data()
+        );
+    }
+    #[test]
+    fn direct_render_and_snapshot_keep_overlay_preparation_descriptors_and_nonportal_paint_in_scope()
+     {
+        let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let overlays = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut widget = PaintMeasurementProbe::new(observations);
+        widget.overlay_observations = Some(overlays.clone());
+        let mut font = custom_paint_font();
+        let service = font.measurement_service();
+        let expected = service
+            .try_measure_text_with_request_and_options(
+                "iiiiWW",
+                19.0,
+                TextLayoutOptions::default(),
+                &FontRequest::default(),
+            )
+            .unwrap();
+        let mut scene = crate::UiScene::with_font(widget, font);
+        overlays.borrow_mut().clear();
+        for snapshot in [false, false, true] {
+            if snapshot {
+                scene.mesh_snapshot(Vec2::new(240.0, 80.0));
+            } else {
+                scene.root_mut();
+                scene.render(Vec2::new(240.0, 80.0));
+            }
+        }
+        let actual = overlays.borrow();
+        for stage in ["descriptor", "prepare", "nonportal_paint"] {
+            assert!(
+                actual.iter().any(|entry| entry.0 == stage),
+                "missing {stage}"
+            );
+        }
+        assert!(actual.iter().all(
+            |entry| entry.1 == service.measurement_stamp() && entry.2 == expected.bounds.size()
+        ));
+    }
+
     #[test]
     fn color_paint_checker_cost_is_constant_and_rounded_shapes_stay_bounded() {
         let mut font = FontAtlas::default();
@@ -2324,5 +2570,89 @@ mod tests {
             &FontRequest::default().with_weight(crate::FontWeight::SEMIBOLD),
         );
         assert_ne!(regular.glyphs[0].uv_min, semibold.glyphs[0].uv_min);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod uv_streaming_atomic_tests {
+    use super::*;
+    use crate::font::{FontAtlasLimits, FontLoadError, FontSourceRecoveryFixture};
+
+    #[test]
+    fn rejected_layouts_leave_raw_builder_and_merged_tail_range_unchanged() {
+        let fixture = FontSourceRecoveryFixture::new("uv-streaming-builder-atomicity");
+        let mut foreign_font = FontAtlas::default();
+        let foreign = foreign_font.layout_text("BA", 18.0, Vec2::ZERO, None);
+        assert_eq!(foreign.error(), None);
+        for failure in 0..4 {
+            let mut font = FontAtlas::with_manager(fixture.manager.clone());
+            let good = font.layout_text("AB", 18.0, Vec2::ZERO, None);
+            assert_eq!(good.error(), None);
+            assert_eq!(good.glyphs.len(), 2);
+            let mut renderer = Renderer::new(&mut font, None);
+            renderer.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(40.0)),
+                Some(Color32::white()),
+                None,
+            );
+            renderer.draw_text_layout(&good, Color32::white()).unwrap();
+            // Read the real unfinalized builder using its existing consuming API,
+            // then seed it back. This bypasses into_mesh's error-latch clearing.
+            let before = std::mem::take(&mut renderer.builder).finish();
+            assert!(!before.vertices.is_empty());
+            assert_eq!(before.glyphs.len(), 2);
+            assert_eq!(
+                before.draw_ranges.last().unwrap().kind,
+                cell_graphics::UiDrawKind::Glyph
+            );
+            renderer.builder.append_mesh(&before);
+            let checkpoint = format!("{:?}", renderer.builder.checkpoint());
+            let mut bad = good.clone();
+            let expected_error = match failure {
+                0 => {
+                    // Header remains the target atlas; the leading glyph is valid.
+                    // Only the last source comes from an unrelated real font source.
+                    *bad.glyphs.last_mut().unwrap() = foreign.glyphs[0].clone();
+                    Some(FontLoadError::Invalid(
+                        "retained glyph font source identity changed",
+                    ))
+                }
+                1 => {
+                    bad = foreign.clone();
+                    None
+                }
+                2 => {
+                    renderer.font.trim_glyph_cache();
+                    renderer
+                        .font
+                        .set_limits(FontAtlasLimits {
+                            max_glyphs: 1,
+                            ..renderer.font.limits()
+                        })
+                        .unwrap();
+                    Some(FontLoadError::AtlasCapacity)
+                }
+                _ => {
+                    renderer.font.record_error(FontLoadError::Allocation);
+                    Some(FontLoadError::Allocation)
+                }
+            };
+            assert_eq!(
+                renderer.draw_text_layout(&bad, Color32::white()),
+                Err(StaleMeshError::FontAtlas)
+            );
+            assert_eq!(format!("{:?}", renderer.builder.checkpoint()), checkpoint);
+            assert_eq!(renderer.font.take_error(), expected_error);
+            let after = renderer.builder.finish(); // Deliberately do not call into_mesh.
+            assert_eq!(after.vertices, before.vertices);
+            assert_eq!(after.indices, before.indices);
+            assert_eq!(after.glyphs, before.glyphs);
+            assert_eq!(after.primitives, before.primitives);
+            assert_eq!(after.draw_ranges, before.draw_ranges);
+            assert_eq!(after.font_mapping, before.font_mapping);
+            assert_eq!(after.image_mapping, before.image_mapping);
+            assert!(after.paint_images.is_empty());
+            assert!(before.paint_images.is_empty());
+        }
     }
 }

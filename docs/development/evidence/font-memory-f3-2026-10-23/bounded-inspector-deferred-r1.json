@@ -1,0 +1,101 @@
+{
+  "status": "diagnosed general bounded Inspector issue deferred by user font-first scope; not fixed/not promoted",
+  "actual_typed_error": {
+    "elapsed_since_probe_ms": 60185,
+    "event": "TargetGeometry",
+    "geometry": {
+      "reason": "bounded current widget lookup: UnsupportedWidget",
+      "valid": false
+    },
+    "pid": 26572,
+    "qa_callback_seq": 4,
+    "qa_observation_generation": 2,
+    "run_nonce": "coor-native-draft-typed-r1",
+    "source": {
+      "component": "scenecomponent:01a1661c-5140-72f2-9421-9174b02e3c43",
+      "entity": "sceneentity:01a1661c-513e-7273-9b75-6a7c10c26d95",
+      "project": "project:01a1661b-8803-7152-ab79-19a70f1363ec",
+      "scene_asset": "asset:01a1661b-bf33-70f1-a5a2-4d868c77f646"
+    },
+    "valid": false,
+    "wall_unix_ms": 1792736935780
+  },
+  "root_verified_preclose_original_GUI": {
+    "context": {
+      "author_cursor": {
+        "seq": 0,
+        "session": "projectedit:01a16771-d46d-7c83-b253-73f01c985392"
+      },
+      "host_startup": "067b090e-9661-41a7-881b-c9a68db8a97a",
+      "project": "project:01a1661b-8803-7152-ab79-19a70f1363ec",
+      "published_revision": 6,
+      "session_generation": 1
+    },
+    "cursor": {
+      "seq": 0,
+      "session": "projectedit:01a16771-d46d-7c83-b253-73f01c985392"
+    },
+    "fully_published": true,
+    "project": "project:01a1661b-8803-7152-ab79-19a70f1363ec",
+    "publication_uncertain": false,
+    "published_revision": 6,
+    "recovery_required": false,
+    "recovery_synced": {
+      "seq": 0,
+      "session": "projectedit:01a16771-d46d-7c83-b253-73f01c985392"
+    },
+    "save_in_flight": false,
+    "saved_through": {
+      "seq": 0,
+      "session": "projectedit:01a16771-d46d-7c83-b253-73f01c985392"
+    },
+    "unpublished": false
+  },
+  "fontfault_case": "unexercised; CG0/inject0; clean normalclose",
+  "preexisting_widgets_5formal_and_e88_unchanged": true,
+  "deferred_WIP_not_formatted_compiled_tested_audited": true,
+  "ordinary_font_core_and_bench_authorities_preserved": true,
+  "root_actual_typed_app_hash_and_signature_checked": true,
+  "artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-draft-typed-run-r1/all-qa-observations.json",
+      "sha256": "20da1de8c1fd0166617f45fb7b1674ac3a199ac39151c46fb12d2daa1ceedae0"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-draft-typed-run-r1/preclose-status.jsonl",
+      "sha256": "1a2a796fde555778c1c9bd0823f533c775ac4ceba31e2920bea91341a80f7916"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-draft-typed-run-r1/typed-case-receipt.json",
+      "sha256": "abe4f0fc1ed5bb06297b6cbc1fc27f3ddfe1779c3aa930a1cc18cd4277b13926"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-draft-typed-run-r1/baseline-no-shadow.png",
+      "sha256": "d9cb96c8dfaeb9dde7e86c3e509153c7206c715412ba51418765bec5c6cff06a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/audit/native-target-reachability-diagnosis-r1.md",
+      "sha256": "bb53a86a0d545930586957262e19c0d74173fb5aa62a35216e05fe04edf1a551"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/audit/inspector-bounded-structure-proposal-r1.md",
+      "sha256": "a9055da35bc958a351510e7d69358983c01da8f127b200a4c7d59e2c77ddf695"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/audit/bounded-inspector-support-proposal-r1.md",
+      "sha256": "885fe8549526124d2a520fba22156668ab5f25524e5e33f7c3ac5e42597d8349"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/inspector-bounded-structure-staging-r1/source-manifest.json",
+      "sha256": "602b1583665433fbc231c9c4f33b1b14822944581117e7df7eac4acdf7075567"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/inspector-bounded-structure-staging-r1/DEFERRED-WIP.patch",
+      "sha256": "0a021545065cecfdfb744f5641a8e0b2ecd0dd2ea4b32e66c7d12e866a1dee0f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/inspector-bounded-structure-staging-r1/DEFERRED.md",
+      "sha256": "086be7a76c55697dcb5dfd339a1129fcf9973c66f348f5d308c82a657cc6d61f"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "Frozen F0 inputs. Preserve these bytes and old-backend geometry when reviewing the replacement backend. Explicit new shaping expectations are frozen separately after configuration review.",
+  "latin": "Cell Editor 0123456789: Hello, Blueprint!\nAVATAR To WA — fi ffi office affine\n  leading / trailing  \n\nlast line\n",
+  "cjk": "字体启动内存与首次交互\n中文课件：蓝图、场景、属性、控制台。\n确认修改后保存，再次打开检查文字与公式。",
+  "mixed": "Cell 编辑器 2026：Hello 蓝图\n位置 x = 12.5，速度 v = 3 m/s\nInspector 属性 / Console 控制台\n保存 Save → 重新打开 Reopen",
+  "shaping": "AVATAR To WA fi ffi office affine\né ä ô / é ä ô\n组合符与 fallback cluster：中é文\nwrap office fi ffi AVATAR To WA",
+  "grapheme": "Aé👨‍👩‍👧‍👦中\nfirst\n第二行\n\nlast\n",
+  "math": "f(x) = ax² + bx + c\nx = (−b ± √(b² − 4ac)) / 2a\nα β γ ∑ ∫ ∞ ≤ ≥ ≠ π",
+  "ladder": {
+    "first_codepoint": 19968,
+    "counts": [1, 100, 1000, 5000],
+    "description": "Consecutive CJK ideographs U+4E00 onward. A successful cold ladder requires exactly N rasterizations and N drawable glyphs; missing-glyph aliases or atlas failures are errors, never successful low-memory results."
+  }
+}

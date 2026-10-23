@@ -30,25 +30,17 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
     )];
     #[cfg(target_os = "macos")]
     {
-        let mut catalog = fontdb::Database::new();
-        catalog.load_system_fonts();
-        let id = catalog
-            .faces()
-            .find(|face| {
-                face.weight.0 == 400
-                    && face.style == fontdb::Style::Normal
-                    && face.families.iter().any(|(name, _)| name == "PingFang SC")
-            })
-            .unwrap()
-            .id;
         let mut manager = FontManager::empty();
-        catalog
-            .with_face_data(id, |bytes, index| {
-                manager
-                    .register_font_collection_face("QA PingFang SC", bytes, index)
-                    .unwrap()
-            })
-            .unwrap();
+        // Keep native acceptance on the mapped system source; copying a whole TTC
+        // into an application font would consume the application byte budget.
+        let report = manager.register_system_fonts();
+        let resolution = manager.resolve_font(&FontRequest::families(FontFamilyList::new([
+            FontFamily::named("PingFang SC"),
+        ])));
+        assert_eq!(resolution.status, FontResolutionStatus::Exact, "{report:?}");
+        assert_eq!(resolution.family.as_deref(), Some("PingFang SC"));
+        assert_eq!(resolution.source, Some(FontSourceKind::System));
+        assert_eq!(manager.source_memory_stats().application_bytes, 0);
         manager
             .register_font(
                 "QA Inter fallback",
@@ -58,7 +50,7 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
         manager.set_default_family(
             FontRole::Ui,
             FontFamilyList::new([
-                FontFamily::named("QA PingFang SC"),
+                FontFamily::named("PingFang SC"),
                 FontFamily::named("QA Inter fallback"),
             ]),
         );

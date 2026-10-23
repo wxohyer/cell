@@ -11,8 +11,9 @@ animation = { path = "../animation", default-features = false }
 chrono = { workspace = true }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
-fontdue = { workspace = true }
-ttf-parser = { workspace = true }
+skrifa = { workspace = true }
+harfrust = { workspace = true }
+vello_cpu = { workspace = true }
 unicode-segmentation = { workspace = true }
 lru = { workspace = true }
 image = { workspace = true, features = ["png"] }
@@ -26,6 +27,9 @@ web-time = { workspace = true }
 fontdb = { workspace = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
 [[bench]]

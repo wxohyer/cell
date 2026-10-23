@@ -77,32 +77,37 @@ Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)�
 复用正常构建器的结构、source-key、节点/深度预算、factory、style 与 binding 检查，并返回
 明确诊断。它只返回验证结果，不交付可供 Runtime 使用的临时 Widget 树。
 
-内部复用私有 font measurement context，在作用域内使用无字体 database 的临时 atlas；
+内部复用私有 font measurement context，在作用域内使用无字体 database 的逻辑测量服务；
 构造控件时不初始化平台字体、不解析字体轮廓，也不进行真实 glyph 测量。派生几何被丢弃，
 不成为作者事实。现有 RAII context 在嵌套和 panic 时恢复外层状态，没有公开的 global bypass 开关。
 正常 `UiDocument::build`、Runtime/Scene 字体上下文与真实文本测量路径保持不变。
 
 ## 字体工作集与图集边界
 
-默认 `FontManager` 注册字体目录与 fallback 次序，不提前编译每份字体的全部字形轮廓。
-当前文本先通过轻量 cmap 查询实际使用的 face，再由 fontdue 准备这些 face；系统 TTC 数据由
-既有 fontdb 读取 Adapter 借用，不为每个 face 复制整份文件。应用显式注册仍同步验证并返回
-可恢复错误。中文兜底、系统字族、字重／斜体及本来的匹配次序继续保留。
+启动／首次文字的独立进程基线使用[字体内存探针](docs/font-memory-probe.md)；
+它与真实窗口、GPU 和浏览器验收分开记录。
 
-`FontId` 仍是 manager 局部、只追加的稳定身份。一次布局将实际 face 映射为 fontdue 的紧凑
-索引，`TextGeometry`、字形和后续 DPI 重建使用同一映射；clone manager 不共享可变注册表。
-默认不可变来源和已注册的相同 face 可共享解析结果；内容来源身份与局部 FontId 分开。
-进程内字体专用 cache 以 single-flight 避免首次重复解析，并串行展开轮廓；布局／栅格化期间
-持短 `Arc` 租约；cache miss 完成后将总 ready face 数向 4 的软目标收敛，只回收无活跃租约项。
-显式 trim 则清理可回收的空闲轮廓；活跃租约可能使总数超过软目标。
-活跃租约退出不会触发全表扫描，因此最后一批布局结束后也可能暂时超出目标，直至下一次
-miss 或 trim；这不是“随时最多 4 份”的硬约束。
-`parsed_font_cache_stats` 报告次数、命中、失败、驱逐和解析耗时，
-`trim_unused_parsed_fonts` 仅清空闲轮廓，不删除字体身份或其他窗口仍在使用的数据。
-建议在项目／窗口退役或明确的内存压力边界调用，不在每帧扫描字体 cache。
-这是软工作集政策；fontdue 的单 face 几何输出没有硬字节预算，不将其冒称进程内存上界。
+默认 `FontManager` 只注册字体目录与 fallback 次序，不展开整个 face 的字形轮廓。
+生产后端统一使用 Skrifa 的 cmap／metrics／按字形轮廓、Harfrust 的 run shaping 和 Vello CPU
+的灰度像素准备；共享代码不再依赖 Fontdue。系统 TTC 字节仍由既有 fontdb Adapter 借用，
+只访问布局真正需要的来源；应用显式注册同步校验必需表，并返回可恢复错误。
 
-字形像素仍仅由 `FontAtlas` 保存，不另建全局 bitmap 副本；原有文本布局 LRU 和
+`FontId` 是 manager 局部身份，缓存另带不可变来源 UUID、TTC face index 与实例参数，
+不能把两个 manager 的同整数 ID 当成同一字体。clone manager 不共享可变注册表。
+同一来源的 backend owner 共享按需 shaper／hinting 状态；cache 将总 ready face 数向 4 的
+软目标收敛，只回收空闲 owner，活跃租约可使总数超出目标。注册、测量、绘制及 manager 退役负责
+收敛；`trim_unused_backend_faces` 在明确的空闲／内存压力边界回收可释放 owner。
+`backend_cache_stats` 报告 metadata、source access、shaper、hinting、outline、raster 及
+scratch 高水位；兼容入口 `parsed_font_cache_stats` 的旧 Fontdue 计数保持零。
+第三方内部 heap 和分配器开销并非硬预算，不把逻辑额度冒称进程内存上限。
+
+逻辑测量服务只保存 `Arc<MeasuredText>` 与共享编辑几何，不拥有像素图集。Scene 和 Renderer
+使用同一目录／DPR 的 service；Renderer 已借用 atlas 时也不回退到另一份字体目录。
+Scene 外的普通、带选项和编辑测量共用一份 2 MiB 逻辑 LRU；作者验证使用独立空服务。
+纯 measure 可以按需准备 shaper／hinting／精确 ink，但不栅格化、不写 atlas、不改变纹理版本。
+公开 `TextLayout` 继续表示可绘制 quads，首次 paint 才从同一逻辑结果准备像素。
+
+字形像素仍仅由 `FontAtlas` 保存，不另建全局 bitmap 副本；唯一逻辑布局 LRU 和
 TextureVersion 的多消费者上传协议继续使用。默认灰度图集最长边 4096、像素 16 MiB、
 最多 65536 个字形；宿主可用 `FontAtlasLimits`／`set_limits` 对齐实际设备上限。
 栅格化之前先取得 metrics，检查条目数、实际摆放、扩容尺寸、乘法和像素额度；返回的真实
@@ -115,7 +120,7 @@ metrics／bitmap 仍须匹配已准入计划。已知无法准入的字形不进
 携带 `error()`，Renderer 拒绝绘制，并通过 `FontAtlas::take_error` 向 Host 交付错误；有准备
 错误的 Renderer 不发布部分 UI mesh。宿主必须将该错误接入整帧失败与输入／语义门，不能
 保留旧画面却继续按失败的新几何接受操作。字体准备保持同步；不引入异步字体交换、换行
-跳动或 Web 主线程阻塞等待另一个字体线程的协议。未来按字形后端或异步准备另行设计。
+跳动或 Web 主线程阻塞等待另一个字体线程的协议。完整 Bidi、彩色 Emoji 与异步准备仍需独立设计。
 
 ## 设计边界
 
@@ -225,6 +230,7 @@ cargo run --locked -p ui_showcase
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [字体重构当前验收与限制](../docs/development/font-memory-refactor-acceptance.md)
 - [LaTeX 数学公式 Widget 设计](docs/math-formula-design.md)
 - [数学公式实施与验收](docs/math-formula-implementation.md)
 - [数学公式视觉优化与浏览器对照](docs/math-formula-visual-tuning.md)

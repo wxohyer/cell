@@ -34,7 +34,7 @@ cell_id = { workspace = true, features = ["system-generator"] }
 db = { path = "../db" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# Standalone browser GPU consumers also need ahash/fontdue randomness without a winit host.
+# Standalone browser GPU consumers also need ahash randomness without a winit host.
 getrandom = { workspace = true, features = ["wasm_js"] }
 js-sys = { workspace = true }
 web-sys = { workspace = true }

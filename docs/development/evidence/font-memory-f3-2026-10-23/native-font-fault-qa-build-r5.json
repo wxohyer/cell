@@ -1,0 +1,39 @@
+{
+  "status": "eight_private_regressions_passed_and_QA_native_app_built_not_runtime_acceptance",
+  "module_sha256": "d1dc6a08a8916f4a1f6c3548cb82a2aaf05191e85aef791db228833da52c82ba",
+  "QA_source_FULL": "956a42a402429f21aa2df6ee10c80d707bbb5cbd9643018f0ee5a0e5fd2af2ba",
+  "parent_font_FULL": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "actual_test_binary_sha256": "fa7cc364f753ffe1b54af6393b9212c3bdadf6aef1cf1c0dc6aeef36500f4792",
+  "test_log": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-qa-build-r1/numeric-eight-tests-r5.log",
+    "sha256": "b83ead051fa791357387cd0a183228c69501af4fea11edb86ab56999b02d1059"
+  },
+  "actual_tests": [
+    "ui::native_font_fault_qa::numeric_buffer_case_tests::legacy_config_defaults_to_changed_parameter",
+    "ui::native_font_fault_qa::numeric_buffer_case_tests::real_normal_text_cancel_then_select_all_reads_restored_original_buffer",
+    "ui::native_font_fault_qa::numeric_buffer_case_tests::real_numeric_buffer_requires_changed_text_and_selection_before_confirmation",
+    "ui::native_font_fault_qa::target_geometry_tests::clipped_client_geometry_rejects_old_or_nonfinite_points",
+    "ui::native_font_fault_qa::target_geometry_tests::observation_budget_reserves_one_terminal_invalid_record",
+    "ui::native_font_fault_qa::target_geometry_tests::real_number_known_path_geometry_fails_closed_on_structure_budgets",
+    "ui::native_font_fault_qa::target_geometry_tests::real_number_structural_geometry_tracks_scroll_clip_and_hit_without_leaf_semantics",
+    "ui::native_font_fault_qa::target_geometry_tests::same_author_source_does_not_keep_scrolled_geometry_generation_alive"
+  ],
+  "results": {
+    "passed": 8,
+    "failed": 0,
+    "ignored": 0
+  },
+  "signed_main_sha256": "0eb06d26bbbaabf3f1f25abd17720a111184a5fe466c7df5b7293ea4b91e9154",
+  "raw_binary_sha256": "302132a95b2b793c7d46a082bcfad00d6325883bf380f1c7e742e160a9d982ef",
+  "helper_sha256": "8da373d9d00ea59390fc99fa4e61caa2a344cde3400db985bb1f6c6fd27dba4f",
+  "manifest": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-qa-build-r1/qa-app-manifest-r5.json",
+    "sha256": "1a46a23c4a8ec329a6e6813f2eb3de5c065720b4b8b5dcc68321b4e4eba5fac3"
+  },
+  "root_package_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-native-qa-build-r1/root-qa-build-review-r5.json",
+    "sha256": "880e741a73d7a3d6bc16b9b78ad18d0af5f651bcbe84f5c077e3783d2d3bb0c0"
+  },
+  "formal_product_QA_wiring": false,
+  "Native_Draft_failure_save_reopen": "separate actual runtime gate"
+}

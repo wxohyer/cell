@@ -1,5 +1,6 @@
 //! Immutable face sources and allocation-free coverage, separate from parsed outlines.
 use super::FontLoadError;
+use skrifa::{FontRef, MetadataProvider, raw::TableProvider};
 use std::sync::Arc;
 
 pub(super) enum FaceBytes {
@@ -26,11 +27,7 @@ impl FaceData {
             bytes,
             collection_index,
         });
-        source.with_bytes(|bytes| {
-            ttf_parser::Face::parse(bytes, collection_index)
-                .map(|_| ())
-                .map_err(|_| FontLoadError::Invalid("font metadata or collection index is invalid"))
-        })?;
+        source.with_bytes(|bytes| validate_metadata(bytes, collection_index).map(|_| ()))?;
         Ok(source)
     }
 
@@ -63,24 +60,52 @@ impl FaceData {
         }
     }
 
-    /// Matches fontdue's nonzero cmap mappings without compiling any glyph outlines.
-    /// The callback consumes all requested characters while the source mapping is open once.
+    /// The exact Skrifa charmap selected by shaping/outline metadata, with no outline
+    /// preparation. Do not scan all cmap subtables and accept conflicting mappings.
     pub fn covered(&self, characters: &[char]) -> Result<Vec<bool>, FontLoadError> {
+        if characters.len() > super::backend::BackendLimits::default().glyphs {
+            return Err(FontLoadError::AtlasCapacity);
+        }
         self.with_bytes(|bytes| {
-            let face = ttf_parser::Face::parse(bytes, self.collection_index)
-                .map_err(|_| FontLoadError::Invalid("font metadata is no longer valid"))?;
-            Ok(characters
+            let font = validate_metadata(bytes, self.collection_index)?;
+            let cmap = font.charmap();
+            let mut result = Vec::new();
+            result
+                .try_reserve_exact(characters.len())
+                .map_err(|_| FontLoadError::Allocation)?;
+            for &ch in characters {
+                result.push(
+                    super::backend::is_ignorable(ch)
+                        || cmap.map(ch).is_some_and(|g| g.to_u32() != 0),
+                );
+            }
+            Ok(result)
+        })
+    }
+    pub fn covered_clusters(&self, clusters: &[&str]) -> Result<Vec<bool>, FontLoadError> {
+        let limits = super::backend::BackendLimits::default();
+        if clusters.len() > limits.glyphs
+            || clusters
                 .iter()
-                .map(|character| {
-                    face.tables().cmap.is_some_and(|table| {
-                        table.subtables.into_iter().any(|subtable| {
-                            subtable
-                                .glyph_index(*character as u32)
-                                .is_some_and(|glyph| glyph.0 != 0)
-                        })
-                    })
-                })
-                .collect())
+                .try_fold(0usize, |n, s| n.checked_add(s.len()))
+                .is_none_or(|n| n > limits.text_bytes)
+        {
+            return Err(FontLoadError::AtlasCapacity);
+        }
+        self.with_bytes(|bytes| {
+            let font = validate_metadata(bytes, self.collection_index)?;
+            let cmap = font.charmap();
+            let mut result = Vec::new();
+            result
+                .try_reserve_exact(clusters.len())
+                .map_err(|_| FontLoadError::Allocation)?;
+            for text in clusters {
+                result.push(text.chars().all(|ch| {
+                    super::backend::is_ignorable(ch)
+                        || cmap.map(ch).is_some_and(|g| g.to_u32() != 0)
+                }));
+            }
+            Ok(result)
         })
     }
 
@@ -93,6 +118,131 @@ impl FaceData {
                 FaceBytes::System { .. } => false,
             }
     }
+    /// Reuse immutable raw bytes across different TTC face identities. The caller still
+    /// creates/validates a distinct FaceData UUID/index; system mappings never become an
+    /// application byte owner and this comparison does not open their data.
+    pub fn shared_application_bytes(&self, bytes: &[u8]) -> Option<FaceBytes> {
+        match &self.bytes {
+            FaceBytes::Static(existing) if *existing == bytes => Some(FaceBytes::Static(*existing)),
+            FaceBytes::Application(existing) if existing.as_ref() == bytes => {
+                Some(FaceBytes::Application(existing.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Test-only TTC assembled from the existing unmodified Inter/Mono sfnt tables. Collection
+/// table offsets are absolute, and head.checkSumAdjustment is zero as required for TTC.
+#[cfg(test)]
+pub(super) fn test_two_face_collection() -> Vec<u8> {
+    let fonts: [&[u8]; 2] = [
+        include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
+        include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+    ];
+    let mut collection = vec![0u8; 20];
+    collection[0..4].copy_from_slice(b"ttcf");
+    collection[4..8].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    collection[8..12].copy_from_slice(&2u32.to_be_bytes());
+    for (index, font) in fonts.iter().enumerate() {
+        while collection.len() % 4 != 0 {
+            collection.push(0);
+        }
+        let base = collection.len();
+        collection[12 + index * 4..16 + index * 4]
+            .copy_from_slice(&u32::try_from(base).unwrap().to_be_bytes());
+        collection.extend_from_slice(font);
+        assert!(font.len() >= 12);
+        let count = u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize;
+        assert!(12 + count * 16 <= font.len());
+        for record in 0..count {
+            let entry = 12 + record * 16;
+            let offset =
+                u32::from_be_bytes(font[entry + 8..entry + 12].try_into().unwrap()) as usize;
+            let len = u32::from_be_bytes(font[entry + 12..entry + 16].try_into().unwrap()) as usize;
+            assert!(offset.checked_add(len).is_some_and(|end| end <= font.len()));
+            let absolute = base.checked_add(offset).unwrap();
+            collection[base + entry + 8..base + entry + 12]
+                .copy_from_slice(&u32::try_from(absolute).unwrap().to_be_bytes());
+            if &font[entry..entry + 4] == b"head" {
+                assert!(len >= 12);
+                collection[absolute + 8..absolute + 12].fill(0);
+            }
+        }
+    }
+    collection
+}
+
+#[cfg(test)]
+mod shared_byte_tests {
+    use super::*;
+    #[test]
+    fn distinct_collection_faces_share_one_application_byte_owner_and_retire_together() {
+        let bytes: Arc<[u8]> = Arc::from(test_two_face_collection());
+        let weak = Arc::downgrade(&bytes);
+        let a = FaceData::new(FaceBytes::Application(bytes.clone()), 0).unwrap();
+        let b = FaceData::new(a.shared_application_bytes(&bytes).unwrap(), 1).unwrap();
+        assert_ne!(a.key, b.key);
+        assert_ne!(a.collection_index, b.collection_index);
+        let (FaceBytes::Application(a_bytes), FaceBytes::Application(b_bytes)) =
+            (&a.bytes, &b.bytes)
+        else {
+            panic!("application byte ownership changed");
+        };
+        assert!(Arc::ptr_eq(a_bytes, b_bytes));
+        let units = |face: &FaceData| {
+            face.with_bytes(|bytes| {
+                Ok(validate_metadata(bytes, face.collection_index)?
+                    .head()
+                    .unwrap()
+                    .units_per_em())
+            })
+            .unwrap()
+        };
+        assert_ne!(
+            units(&a),
+            units(&b),
+            "the fixture faces must actually read different sfnt metadata"
+        );
+        drop(bytes);
+        drop(a);
+        assert!(weak.upgrade().is_some());
+        drop(b);
+        assert!(weak.upgrade().is_none());
+    }
+    #[test]
+    fn raw_owner_reuse_does_not_alias_a_distinct_face_or_accept_different_bytes() {
+        let bytes = test_two_face_collection();
+        let face = FaceData::new(FaceBytes::Application(Arc::from(bytes.clone())), 0).unwrap();
+        assert!(face.same_application(&bytes, 0));
+        assert!(!face.same_application(&bytes, 1));
+        assert!(face.shared_application_bytes(&bytes).is_some());
+        let mut changed = bytes;
+        changed.push(0);
+        assert!(face.shared_application_bytes(&changed).is_none());
+    }
+}
+
+/// Validate mandatory metadata without expanding a face or constructing hint/shaper data.
+fn validate_metadata(bytes: &[u8], index: u32) -> Result<FontRef<'_>, FontLoadError> {
+    let font = FontRef::from_index(bytes, index)
+        .map_err(|_| FontLoadError::Invalid("font metadata or collection index is invalid"))?;
+    let head = font
+        .head()
+        .map_err(|_| FontLoadError::Invalid("head table"))?;
+    let maxp = font
+        .maxp()
+        .map_err(|_| FontLoadError::Invalid("maxp table"))?;
+    if head.units_per_em() == 0 || maxp.num_glyphs() == 0 {
+        return Err(FontLoadError::Invalid("empty font metrics"));
+    }
+    font.hhea()
+        .map_err(|_| FontLoadError::Invalid("hhea table"))?;
+    font.hmtx()
+        .map_err(|_| FontLoadError::Invalid("hmtx table"))?;
+    font.cmap()
+        .map_err(|_| FontLoadError::Invalid("cmap table"))?;
+    Ok(font)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

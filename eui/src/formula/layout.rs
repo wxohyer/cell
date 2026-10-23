@@ -3,11 +3,13 @@
 //! Intermediate coordinates are relative to a mathematical baseline. Only the
 //! final preparation translates the complete advance/ink union to a zero origin.
 
+use std::sync::Arc;
+
 use math::{Rect, Vec2};
 
 use crate::font::{
-    FontAtlas, FontFamily, FontFamilyList, FontRequest, FontStyle, MATH_FAMILY, TextBoundary,
-    TextGeometry, TextGlyph, TextLayout, TextLayoutOptions, TextLine,
+    FontFamily, FontFamilyList, FontRequest, FontStyle, LogicalMeasurementService, MATH_FAMILY,
+    MeasuredText, TextLayoutOptions,
 };
 
 use super::{
@@ -21,9 +23,9 @@ const MAX_DIMENSION: f32 = 65536.0;
 
 #[derive(Clone, Debug)]
 pub(crate) enum FormulaPaint {
-    /// The atlas layout stays at zero; origin positions it in formula coordinates.
+    /// The shared logical result has no UVs; origin places it in formula coordinates.
     Text {
-        layout: TextLayout,
+        measured: Arc<MeasuredText>,
         origin: Vec2,
     },
     Rule {
@@ -58,6 +60,18 @@ pub(crate) struct PreparedFormula {
     /// Baseline measured downward from the normalized top edge.
     pub(crate) baseline: f32,
     pub(crate) items: Vec<FormulaPaint>,
+}
+
+impl PreparedFormula {
+    /// A transient source failure may have produced a valid fallback formula.
+    /// Keep its current metrics, but remeasure on the next request so a source
+    /// that recovers under the same catalog stamp can regain its original face.
+    pub(crate) fn is_reusable(&self) -> bool {
+        self.items.iter().all(|item| match item {
+            FormulaPaint::Text { measured, .. } => measured.is_reusable(),
+            FormulaPaint::Rule { .. } | FormulaPaint::Path { .. } => true,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +224,7 @@ impl Budget {
 }
 
 struct LayoutEngine<'a> {
-    atlas: &'a mut FontAtlas,
+    service: &'a LogicalMeasurementService,
     request: &'a FontRequest,
     font_size: f32,
     /// Raster edge allowance and path AA feather, both in logical pixels.
@@ -221,7 +235,7 @@ struct LayoutEngine<'a> {
 
 pub(crate) fn prepare_formula(
     node: &Node,
-    atlas: &mut FontAtlas,
+    service: &LogicalMeasurementService,
     request: &FontRequest,
     font_size: f32,
     style: MathStyle,
@@ -232,15 +246,15 @@ pub(crate) fn prepare_formula(
             "Formula font size must be between 8 and 128 logical pixels",
         ));
     }
-    if atlas.font_manager().database().is_empty() {
+    if service.is_empty() {
         return Err(diagnostic(
             FormulaDiagnosticCode::Layout,
             "Formula font context is not prepared",
         ));
     }
-    let feather = 1.0 / atlas.scale_factor().max(0.001);
+    let feather = 1.0 / service.scale_factor().max(0.001);
     let mut engine = LayoutEngine {
-        atlas,
+        service,
         request,
         font_size,
         feather,
@@ -351,15 +365,9 @@ impl LayoutEngine<'_> {
             return Err(budget_error());
         }
         self.budget.glyphs += glyphs;
-        // Reserve a conservative vector-capacity estimate before asking the
-        // common atlas to allocate a text layout. Glyph bitmap storage remains
-        // governed by FontAtlas's own budget.
-        let bytes = std::mem::size_of::<TextLayout>()
-            + std::mem::size_of::<TextGeometry>()
-            + 2 * std::mem::size_of::<TextLine>()
-            + 2 * glyphs * std::mem::size_of::<TextGlyph>()
-            + (4 * glyphs + 2) * std::mem::size_of::<TextBoundary>();
-        self.budget.paint(0, bytes)?;
+        // Semantic atoms keep their own face/style selection and do not shape
+        // across mathematical boundaries. Explicit text nodes remain text runs,
+        // preserving the common shaper's standard kerning, ligatures and marks.
         let mut request = self.request.clone();
         if request.families.is_none() {
             request.families = Some(FontFamilyList::new([FontFamily::named(MATH_FAMILY)]));
@@ -369,18 +377,17 @@ impl LayoutEngine<'_> {
         } else {
             FontStyle::Italic
         };
-        if !self.atlas.formula_text_supported(text, &request) {
+        if !self.service.formula_text_supported(text, &request) {
             return Err(diagnostic(
                 FormulaDiagnosticCode::MissingGlyph,
                 "The configured fonts do not cover a formula character",
             ));
         }
-        let layout = self
-            .atlas
-            .try_layout_text_with_request_and_options(
+        let measured = self
+            .service
+            .try_measure_text_with_request_and_options(
                 text,
                 self.em(level),
-                Vec2::ZERO,
                 TextLayoutOptions {
                     max_width: None,
                     line_height: 1.0,
@@ -393,13 +400,34 @@ impl LayoutEngine<'_> {
                     "Formula font preparation failed",
                 )
             })?;
-        let Some(line) = layout.geometry.lines.first() else {
+        // Coverage alone cannot prove that a shaped cluster exists. Preserve
+        // the formula's explicit missing-glyph diagnostic instead of accepting
+        // the text service's ordinary-UI replacement glyph.
+        if !measured.missing_clusters.is_empty()
+            || measured.glyphs.iter().any(|glyph| glyph.missing)
+        {
+            return Err(diagnostic(
+                FormulaDiagnosticCode::MissingGlyph,
+                "The configured fonts cannot shape a formula character",
+            ));
+        }
+        // Count a 1:n shaping expansion as well as source characters. A long
+        // text node and many separate atoms share the same whole-tree budget.
+        let extra_glyphs = measured.glyphs.len().saturating_sub(glyphs);
+        if extra_glyphs > self.limits.max_glyphs.saturating_sub(self.budget.glyphs) {
+            return Err(budget_error());
+        }
+        self.budget.glyphs += extra_glyphs;
+        // An Arc is only the handle: charge the retained glyph/run/geometry
+        // allocations conservatively for every paint item, even when shared.
+        self.budget.paint(0, measured.conservative_bytes())?;
+        let Some(line) = measured.geometry.lines.first() else {
             return Err(diagnostic(
                 FormulaDiagnosticCode::Layout,
                 "Formula text has no baseline metrics",
             ));
         };
-        if layout.geometry.lines.len() != 1 {
+        if measured.geometry.lines.len() != 1 {
             return Err(diagnostic(
                 FormulaDiagnosticCode::Layout,
                 "Formula text runs must have a single baseline",
@@ -410,14 +438,18 @@ impl LayoutEngine<'_> {
             advance: line.advance_width,
             ..Default::default()
         };
-        for glyph in &layout.glyphs {
-            let ink = translated(glyph.rect, origin);
-            result.include_ink(ink);
-            result.include_paint(expanded(ink, self.feather * 0.5));
-            result.ascent = result.ascent.max(-ink.min.y);
-            result.descent = result.descent.max(ink.max.y);
+        for glyph in &measured.glyphs {
+            if let Some(rect) = glyph.ink_rect {
+                let ink = translated(rect, origin);
+                result.include_ink(ink);
+                result.ascent = result.ascent.max(-ink.min.y);
+                result.descent = result.descent.max(ink.max.y);
+            }
+            if let Some(rect) = glyph.paint_rect {
+                result.include_paint(expanded(translated(rect, origin), self.feather * 0.5));
+            }
         }
-        result.items.push(FormulaPaint::Text { layout, origin });
+        result.items.push(FormulaPaint::Text { measured, origin });
         Ok(result)
     }
 

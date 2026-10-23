@@ -1,0 +1,147 @@
+{
+  "status": "actual frozen F2 Native confirmed-author font fault/save/explicitrepair/normalclose/reopen succeeded; not formal F3 acceptance",
+  "original_instance": "89a95a36-eb7f-42a7-ba61-c1fe5aa93042",
+  "original_pid": 77547,
+  "reopen_instance": "d59ce1fc-462a-4235-9990-2955d353cace",
+  "reopen_pid": 80111,
+  "project": "project:01a14ee3-be14-7ea2-ad06-6d6d4ffbb47d",
+  "asset": "asset:01a14ee4-587e-7740-a1af-3aa1be4fd544",
+  "label_semantic_ref": {
+    "identity": {
+      "document": "01a14ee4-587e-7740-a1af-3aa1be4fd544",
+      "identity": "document_path",
+      "path": "ui/widget/uinode:01a14eef-863c-7401-a1d9-6c3e8dd0c5f9"
+    },
+    "kind": "ui.widget"
+  },
+  "dpr": 2,
+  "physical_size": [
+    2880,
+    1800
+  ],
+  "logical_size": [
+    1440,
+    900
+  ],
+  "fault_font_size_logical": 4097,
+  "physical_ppem": 8194,
+  "safe_gate": "formal F2 measurement rejects >4096 physical ppem before faces/shape/raster; no hugebitmap request",
+  "marker": "FAULT-W",
+  "stages": [
+    {
+      "step": "normal marker GUI save",
+      "published_revision": 11,
+      "cursor": 1
+    },
+    {
+      "step": "normal18 checked and save",
+      "published_revision": 12,
+      "cursor": 2
+    },
+    {
+      "step": "fault4097 accepted",
+      "published_revision": 12,
+      "cursor": 3,
+      "history_undo_len": 5
+    },
+    {
+      "step": "fault save completed applied",
+      "published_revision": 13,
+      "cursor": 3,
+      "fully_published": true
+    },
+    {
+      "step": "explicitrepair18 accepted",
+      "published_revision": 13,
+      "cursor": 4,
+      "history_undo_len": 7
+    },
+    {
+      "step": "repair save completed applied",
+      "published_revision": 14,
+      "cursor": 4,
+      "fully_published": true
+    },
+    {
+      "step": "newprocess reopen",
+      "published_revision": 14,
+      "newcursor": 0,
+      "font_size": 18,
+      "marker_preserved": true,
+      "normal_content_input": "component search Label visible and filtered"
+    }
+  ],
+  "host_error": "UI candidate rejected; content input suspended: font glyph atlas capacity exceeded",
+  "ax_content_retired": true,
+  "keyboard_pointer_attempts_did_not_mutate_confirmed_author_document": true,
+  "samewindow_live_recovery_claim": false,
+  "old_frame_retained_not_new_input_success": true,
+  "no_unknown_or_pending_write_retries": true,
+  "all_prepare_apply_save_receipts_completed": true,
+  "normal_close_both_processes_no_kill": true,
+  "source_F2_bundle_sha256": "ad813a8e8cf2f9bc287a58cff062e66cdb800a1bae80427a04dc654a68a9ebe4",
+  "not_verified": [
+    "unconfirmed Draft failure",
+    "paint-only capacity failure",
+    "real IME candidate/preedit/commit retirement",
+    "DPR migration",
+    "F3 finalpackage",
+    "P95/audio"
+  ],
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/reopened-normal-input.png",
+      "sha256": "cfe1992459d0df9bbe4b03a295d8e5fc88c1884c66dadee9fcc38341ecd27ca3",
+      "capture": "exactwindow and view_image inspected"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/font-fault-window.png",
+      "sha256": "30d49c21557a137eb19ba84d3703a7585c0f51b4f70f94a6d985c784119c7ef0",
+      "capture": "exactwindow and view_image inspected"
+    }
+  ],
+  "root_review": {
+    "both_exact_window_images_viewed": true,
+    "raw_prepare_apply_save_and_reopen_receipts_read": true,
+    "author_marker_and_font_values_independently_asserted": true,
+    "exact_F2_signed_main_rehashed": true
+  },
+  "raw_evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/completed-receipt.json",
+      "sha256": "d2b79c7d6743977083bd4be0e7248f9380c9c413cf7c7694e5b03cfea8f42d1b"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/fault-prepare.jsonl",
+      "sha256": "785f3a9e15a44de2e8606bbbb499a36ad1287b877f82d1f1b58146c61557df02"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/fault-apply.jsonl",
+      "sha256": "32131e580505767af6f86c6ab0265c2044eba7e10a28d678d1d828e1c5fd4aae"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/fault-save.jsonl",
+      "sha256": "6d0ad54018dd1e389c2938324efc6fa478b1be2845dbf937b38393dedb7cc601"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/repair-apply.jsonl",
+      "sha256": "9e438285cdd31a6fbad7cb51c7af04a5585575a88271e9a390fc97798bbe06df"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/repair-save.jsonl",
+      "sha256": "1bef16b717afa2f1ceea91a3c340e807ec2d943e12f3d65365c2c0895d48baa0"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/reopen-status.jsonl",
+      "sha256": "8e53df67afe457ee3190e07a5bf0ef4da08cc3350df7e9025d350175a646ada5"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/reopen-document.jsonl",
+      "sha256": "940518fe67014f9f3ad8325d8dd55d09ce12f5e7a1f7cebb6adc6614eab540d1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-font-fault-qa-r1/root-review.json",
+      "sha256": "8a24082d2dd1a4bfe3b631ea77089998b86a14d2842011da250119ae6dc360c2"
+    }
+  ]
+}

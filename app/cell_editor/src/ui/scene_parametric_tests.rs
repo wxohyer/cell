@@ -978,6 +978,34 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
         .scene_ui
         .component_control_id(component, "scene-geometry-length")
         .unwrap();
+    fn spinner_point(app: &CellEditor, id: eui::WidgetId) -> Option<(Vec2, math::Rect)> {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let number = widget.as_any().downcast_ref::<eui::InputNumber>()?;
+                let bounds = widget.bounds();
+                let spinner_width = number.style().spinner_width.min(bounds.width());
+                if !number.is_enabled()
+                    || number.is_read_only()
+                    || number.error().is_some()
+                    || spinner_width <= 0.
+                    || bounds.height() <= 0.
+                {
+                    return None;
+                }
+                // The normal field has no error line. Pick the actual right-hand
+                // increment button, safely inside its upper half and arranged bounds.
+                Some((
+                    Vec2::new(
+                        bounds.max.x - spinner_width * 0.5,
+                        bounds.min.y + bounds.height() * 0.25,
+                    ),
+                    bounds,
+                ))
+            })
+            .flatten()
+    }
     fn frame(app: &mut CellEditor, input: &mut UiInputCollector) -> Vec<UiAction> {
         let mut normalized = input::InputManager::new().next_frame_with_delta(0.);
         *normalized.ui_mut() = input.next_frame_with_delta(None, 0.);
@@ -993,16 +1021,7 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
     // Use the real retained row and scroll policy, as the Numeric interaction
     // regression above does; no manufactured author UiAction enters this case.
     for _ in 0..12 {
-        let point = f
-            .app
-            .declarative
-            .runtime()
-            .scene()
-            .semantics_tree()
-            .and_then(|tree| {
-                tree.find(length)
-                    .map(|node| node.bounds.min + Vec2::new(40., 15.))
-            });
+        let point = spinner_point(&f.app, length).map(|(point, _)| point);
         if point.is_some_and(|point| {
             f.app.declarative.runtime().scene().hit_test_widget(point) == Some(length)
         }) {
@@ -1012,29 +1031,20 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
         input.scroll(Vec2::new(0., 160.));
         frame(&mut f.app, &mut input);
     }
-    let point = f
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .semantics_tree()
-        .unwrap()
-        .find(length)
-        .unwrap()
-        .bounds
-        .min
-        + Vec2::new(40., 15.);
+    let (point, bounds) = spinner_point(&f.app, length)
+        .expect("length must expose an enabled, writable spinner in its arranged bounds");
     assert_eq!(
         f.app.declarative.runtime().scene().hit_test_widget(point),
-        Some(length)
+        Some(length),
+        "length spinner must be visible: point={point:?}, bounds={bounds:?}"
     );
     input.pointer_moved(point);
     input.primary_pressed();
     let mut actions = frame(&mut f.app, &mut input);
-    // InputNumber begins pointer dragging on Down and emits ValueChanged
-    // during a held horizontal move. Release would Confirm, so keep the real
-    // capture held across the font-failure retirement boundary.
-    input.pointer_moved(point + Vec2::new(64., 0.));
+    // The right-hand spinner begins on Down; a held upward move changes
+    // the value. Text-field horizontal movement only selects text. Release
+    // would Confirm, so keep capture held across font-failure retirement.
+    input.pointer_moved(point + Vec2::new(0., -64.));
     actions.extend(frame(&mut f.app, &mut input));
     assert!(
         actions

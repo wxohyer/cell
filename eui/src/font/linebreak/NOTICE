@@ -1,0 +1,6 @@
+Unicode 10 line breaking data, copied without modification from fontdue 0.8.0 src/unicode/tables.rs.
+Original: Copyright 2016 The xi-editor Authors, Apache-2.0.
+Source: https://docs.rs/crate/fontdue/0.8.0/source/src/unicode/tables.rs
+SHA-256: 60057ed6d4d95bd655d25380963fc78abd5f1b029dbfe55e007945657fec5627
+
+The EUI wrapper uses safe char iteration; no private UTF-8 decoder or Fontdue layout engine was copied.

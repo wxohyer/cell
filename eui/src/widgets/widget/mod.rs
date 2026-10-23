@@ -26,7 +26,10 @@ pub use state::{
     SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
 };
 pub use text_edit_state::TextEditState;
-pub(crate) use text_measure::{editing_text_layout_with_request, with_font_measurement_context};
+pub(crate) use text_measure::{
+    active_font_measurement_stamp, editing_text_layout_with_request, font_measurement_stamp,
+    with_font_measurement_context, with_font_measurement_service_context,
+};
 pub use text_measure::{
     estimate_text_size, estimate_text_size_with_font, estimate_text_size_with_options,
 };

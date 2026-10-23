@@ -1,7 +1,5 @@
-//! Logical editing geometry from the same fontdue layout used for raster quads.
-use fontdue::{Font, layout::Layout};
+//! Logical LTR editing geometry shared by shaping, measurement and drawable quads.
 use math::{Rect, Vec2};
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug)]
 pub struct TextBoundary {
@@ -12,7 +10,7 @@ pub struct TextBoundary {
 pub struct TextLine {
     pub top: f32,
     pub height: f32,
-    /// Logical metrics from the same fontdue layout used for glyphs.
+    /// Logical metrics from the same shaped lines used for drawable glyphs.
     pub baseline: f32,
     pub ascent: f32,
     pub descent: f32,
@@ -33,83 +31,6 @@ impl TextGeometry {
                 .sum::<usize>()
     }
 
-    pub(super) fn build(
-        text: &str,
-        layout: &Layout<usize>,
-        fonts: &[&Font],
-        scale: f32,
-        line_height: f32,
-        font_size: f32,
-    ) -> Self {
-        let stops = text
-            .grapheme_indices(true)
-            .map(|(i, _)| i)
-            .chain([text.len()])
-            .collect::<std::collections::HashSet<_>>();
-        let mut result = Self::default();
-        let mut next_byte = 0;
-        for line in layout.lines().into_iter().flatten() {
-            let mut boundaries = Vec::<TextBoundary>::new();
-            let mut end_x = 0.0;
-            let mut advance_width = 0.0_f32;
-            for glyph in layout
-                .glyphs()
-                .get(line.glyph_start..=line.glyph_end)
-                .unwrap_or(&[])
-            {
-                let byte = glyph.user_data + glyph.byte_offset;
-                if glyph.parent == '\n' || glyph.parent == '\r' {
-                    next_byte = byte + glyph.parent.len_utf8();
-                    continue;
-                }
-                let metrics =
-                    fonts[glyph.font_index].metrics_indexed(glyph.key.glyph_index, glyph.key.px);
-                let x = (glyph.x - metrics.bounds.xmin.floor()) / scale;
-                if stops.contains(&byte) {
-                    if boundaries.last().is_some_and(|b| b.byte == byte) {
-                        boundaries.pop();
-                    }
-                    boundaries.push(TextBoundary { byte, x });
-                }
-                next_byte = byte + glyph.parent.len_utf8();
-                end_x = x + metrics.advance_width.ceil() / scale;
-                advance_width = advance_width.max(x + metrics.advance_width / scale);
-                if stops.contains(&next_byte) {
-                    boundaries.push(TextBoundary {
-                        byte: next_byte,
-                        x: end_x,
-                    });
-                }
-            }
-            if boundaries.is_empty() {
-                boundaries.push(TextBoundary {
-                    byte: next_byte,
-                    x: end_x,
-                });
-            }
-            result.lines.push(TextLine {
-                top: (line.baseline_y - line.max_ascent) / scale,
-                height: font_size * line_height,
-                baseline: line.baseline_y / scale,
-                ascent: line.max_ascent.max(0.0) / scale,
-                descent: (-line.min_descent).max(0.0) / scale,
-                advance_width,
-                boundaries,
-            });
-        }
-        if result.lines.is_empty() {
-            result.lines.push(TextLine {
-                top: 0.0,
-                height: font_size * line_height,
-                baseline: 0.0,
-                ascent: 0.0,
-                descent: 0.0,
-                advance_width: 0.0,
-                boundaries: vec![TextBoundary { byte: 0, x: 0.0 }],
-            });
-        }
-        result
-    }
     /// Line lookup by y, then a binary search over selectable boundaries by x.
     pub fn hit_test(&self, point: Vec2) -> usize {
         let index = self

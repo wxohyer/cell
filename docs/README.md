@@ -67,10 +67,15 @@
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)
 - [EUI 统一布局契约与编辑器接入详细设计（提案）](architecture/eui-layout-system.md)
+- [字体启动内存重构：源码审查与详细设计（已批准）](architecture/font-memory-refactor-design.md)
 - [Cell 语义系统](architecture/semantic-system.md)
 
 ## 开发
 
+- [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
+- [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)
+- [字体内存重构当前验收结论](development/font-memory-refactor-acceptance.md)
+- [字体迁移中发现的后续事项](development/font-memory-refactor-followups.md)
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
 - [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2/C3/C4a/C4b 已完成各自范围）](development/cell-editor-cli-plan.md)

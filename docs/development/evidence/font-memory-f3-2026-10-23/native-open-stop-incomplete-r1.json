@@ -1,0 +1,162 @@
+{
+  "status": "INCOMPLETE no strict10 or fontowner/no-leak claim",
+  "original_pid": 96432,
+  "gui_controlled_run_stop_observed_cycles": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "attempt1": "stopped observed before agentStop; invalid",
+  "attempt7": "physical sample missing due partialJSONDecodeError retained",
+  "attempt8": "not started originalPID gone",
+  "attempt9_10": "not run no replacements",
+  "exit": "CloseRequested/WindowDestroyed/LoopExiting normal sequence observed; causeunknown",
+  "physical_samples": [
+    {
+      "cycle": 2,
+      "ledger_phys_footprint_bytes": 125961368,
+      "header_Footprint_bytes": 125961368,
+      "actual_delay_seconds": 34.90866994857788,
+      "mode": "2s after AX confirmed Stop disabled; sample later if tool scheduling already passed target"
+    },
+    {
+      "cycle": 3,
+      "ledger_phys_footprint_bytes": 83870872,
+      "header_Footprint_bytes": 83870872,
+      "actual_delay_seconds": 33.51518106460571,
+      "mode": "2s after AX confirmed Stop disabled; sample later if tool scheduling already passed target"
+    },
+    {
+      "cycle": 4,
+      "ledger_phys_footprint_bytes": 130286744,
+      "header_Footprint_bytes": 130286744,
+      "actual_delay_seconds": 2.006450653076172,
+      "mode": "prestarted read-only watcher localmtime+2s; different from cycles1..3"
+    },
+    {
+      "cycle": 5,
+      "ledger_phys_footprint_bytes": 130352280,
+      "header_Footprint_bytes": 130352280,
+      "actual_delay_seconds": 2.0014960765838623,
+      "mode": "prestarted read-only watcher localmtime+2s; different from cycles1..3"
+    },
+    {
+      "cycle": 6,
+      "ledger_phys_footprint_bytes": 130352280,
+      "header_Footprint_bytes": 130303128,
+      "actual_delay_seconds": 2.0304582118988037,
+      "mode": "prestarted read-only watcher localmtime+2s; different from cycles1..3"
+    }
+  ],
+  "metric": "original declaredparser ledger phys_footprint; header separately reported, sameoutput can differ, no cause inferred",
+  "root_initial_assertion_correction": "initial review wrongly required header==ledger; kept original assertionfail receipt, reviewed actual parser and both raw fields, no raw modification/resampling",
+  "sampling_windows_mixed": true,
+  "actual_runtime_observation_error": {
+    "code": "unsupported",
+    "message": "CLI supports reads, checked author/session/recovery and feature-enabled original runtime requests only; legacy writes and arbitrary view/MCP controls are unavailable"
+  },
+  "runtime_complete_stop_receipts_available": false,
+  "font_allocator_owner_stats_available": false,
+  "author_recheck": {
+    "source": "separate headless_read_only after originalexit, not originalGUI session cursor",
+    "SavedPR": 17,
+    "document_revision": 13,
+    "full_target": {
+      "identity": {
+        "document": "01a14ee4-587e-7740-a1af-3aa1be4fd544",
+        "identity": "document_path",
+        "path": "ui/widget/uinode:01a14eef-863c-7401-a1d9-6c3e8dd0c5f9"
+      },
+      "kind": "ui.widget"
+    },
+    "marker": "F3-CONFIRMED-W",
+    "font_size": 18,
+    "dirty": false
+  },
+  "root_visual_review": "cycle02 real UI testdialog/CJK/marker/caret visible; actual displayed string ycle02 QA, no exact intendedcycle02 claim",
+  "evidence": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/partial-completed-receipt.json",
+      "sha256": "1130edd249fdcc45fcfe08818cfd446d9769046546a02b6f9cfefdbca776d958"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/document-after-exit.jsonl",
+      "sha256": "badbeb403f99b68084201a072d8b8fe45f94749924665047c24ee37298e7036e"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/saved-after-original-exit.jsonl",
+      "sha256": "3c4dd2b09ded20c30e847532cbf1ea5b344b5fdc263a1c8f6857c8b8aa25e178"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/runtime.log",
+      "sha256": "9813fac6852b9b381022327747064bc155191496e0232202ff39f51feb86e4df"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle01-live.jsonl",
+      "sha256": "9bb1d813f54f33f01cef1f6ecf64fcd61316c802dbf344db85592a359261e469"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle02-live-input.png",
+      "sha256": "54e0d8cf21560b66977bc09b16e42922816bc9017f5f3ce495222bbd865bff18"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/root-review-attempt-r1.json",
+      "sha256": "2ce08c4f8c0d4c04355dbc0b4fedda1cc281c35eb420190c9a3227b94428b7c1"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle06-metric-correction-receipt.json",
+      "sha256": "102cdb83dfe3380be046d0f1f10ed48359381a09e8b7ab5c93da3977e2f5b3b6"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/sample_stop.py",
+      "sha256": "c1086af0bdaa3bcc1e75db5945f5f9cf6c2e8b54dc3c1d29d32383922d1a0062"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/watch_stop_samples.py",
+      "sha256": "46754f96f4627c1df410222de0c957e2ac568173c0520ccc05d66cbb07b7305f"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle02-sample.json",
+      "sha256": "bcd2e9fcc4c7a42609d331f5c62bf8ae59414653d94e6f720a99a4f422f776dc"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle03-sample.json",
+      "sha256": "64babc45674e531aa7ab5f1b8657b48898b1e0a0b899cc8209e5611fd1136029"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle04-sample.json",
+      "sha256": "6e9f29b21ffa8bae205303c4b33548903a8d528d140e112e918311a88466b007"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle05-sample.json",
+      "sha256": "10243bb0072491e5277044507c55709659a47b49b4f0c769c6d582cf85b4fde9"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle06-sample.json",
+      "sha256": "65515754b5c57261fc72a2e96698996dd99b3cdeb8c24a55221016f7a45ced28"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle02-stop-footprint.log",
+      "sha256": "62e9037222afc453b416169af1f38d3669f10ade080a05ef89969d5a82c51122"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle03-stop-footprint.log",
+      "sha256": "91091f8b73b6e1f178862e395dadddc8cb8a6616c7df74ef10fd3ca50c32cbef"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle04-stop-footprint.log",
+      "sha256": "be4b6a433d25b9f4d815914906009558d14b3ed1547b282e491acc7d3cc0bcf8"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle05-stop-footprint.log",
+      "sha256": "52365382a037e3dcfd3bbabbf521cf9ceff6cc1bc01b399e9404be0a65e203ad"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/native-open-stop-r1/cycle06-stop-footprint.log",
+      "sha256": "f782a743d995d3a5aebf6aed88bd036bb1db58c2163ea9b9835c91d353ccc98d"
+    }
+  ]
+}

@@ -16,6 +16,7 @@ web-time = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
+input = { path = "../input", default-features = false }
 serde_json = { workspace = true }
 
 [[bench]]

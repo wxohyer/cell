@@ -1053,6 +1053,42 @@ impl Widget for Collapse {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        self.items.len().checked_mul(2)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        let item = self.items.get(index / 2)?;
+        if index % 2 == 0 {
+            item.header_extra.as_deref()
+        } else if item.motion.value() > 0.0 {
+            Some(item.content.as_ref())
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        let item = self.items.get_mut(index / 2)?;
+        if index % 2 == 0 {
+            item.header_extra
+                .as_mut()
+                .map(|extra| extra.as_mut() as &mut dyn Widget)
+        } else if item.motion.value() > 0.0 {
+            Some(item.content.as_mut())
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_clip(&self, index: usize) -> Option<Rect> {
+        if index % 2 == 0 {
+            return None;
+        }
+        let body = self.items.get(index / 2)?.body_bounds;
+        Some(if body.height() > f32::EPSILON {
+            body
+        } else {
+            Rect::from_min_max(body.min, body.min)
+        })
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for item in &self.items {
             if let Some(extra) = &item.header_extra {
@@ -1245,6 +1281,201 @@ impl Collapse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct OverflowPaint {
+        id: WidgetId,
+        bounds: Rect,
+        color: Color32,
+    }
+    impl OverflowPaint {
+        fn new(color: Color32) -> Self {
+            Self {
+                id: WidgetId::new_v4(),
+                bounds: zero_rect(),
+                color,
+            }
+        }
+    }
+    impl Widget for OverflowPaint {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(220., 160.)
+        }
+        fn layout(&mut self, origin: Vec2, _: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + self.preferred_size());
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    self.bounds.min - Vec2::splat(1000.),
+                    self.bounds.max + Vec2::splat(1000.),
+                ),
+                Some(self.color),
+                None,
+            );
+        }
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn bounded_fixed_slots_follow_motion_and_independent_painted_body_clips() {
+        let colors = [
+            Color32::from_rgb(231, 11, 17),
+            Color32::from_rgb(17, 229, 13),
+        ];
+        let mut collapse = Collapse::new();
+        let mut first =
+            CollapseItem::new("one", "One", OverflowPaint::new(colors[0])).with_expanded(true);
+        let extra = crate::Button::new("header extra");
+        let extra_id = extra.id();
+        first.set_header_extra(Box::new(extra), 160., 8.);
+        collapse.add_item(first).unwrap();
+        collapse
+            .add_item(CollapseItem::new(
+                "two",
+                "Two",
+                OverflowPaint::new(colors[1]),
+            ))
+            .unwrap();
+        let body_ids = collapse
+            .items
+            .iter()
+            .map(|i| i.content.id())
+            .collect::<Vec<_>>();
+        assert_eq!(collapse.bounded_semantics_child_count(), Some(4));
+        assert_eq!(
+            collapse.bounded_semantics_child(0).map(Widget::id),
+            Some(extra_id)
+        );
+        assert!(collapse.bounded_semantics_child(2).is_none());
+        assert!(collapse.bounded_semantics_child(3).is_none());
+        assert!(collapse.bounded_semantics_child(4).is_none());
+        assert!(collapse.bounded_semantics_child_mut(usize::MAX).is_none());
+        assert!(collapse.bounded_semantics_child_clip(4).is_none());
+        collapse.set_expanded("two", true);
+        assert!(
+            collapse.bounded_semantics_child(3).is_none(),
+            "target expanded is not active motion yet"
+        );
+        for (open, delta) in [(true, 0.06), (false, 0.025), (true, 1.)] {
+            collapse.set_expanded("two", open);
+            collapse.advance_motion(delta, MotionTheme::default());
+            collapse.layout(Vec2::new(23., 37.), Vec2::new(400., 600.));
+            assert!(collapse.items[1].motion.value() > 0.);
+            for index in 0..4 {
+                let immutable = collapse.bounded_semantics_child(index).map(Widget::id);
+                assert_eq!(
+                    immutable,
+                    collapse.bounded_semantics_child_mut(index).map(|w| w.id())
+                );
+            }
+            assert_eq!(
+                collapse.bounded_semantics_child(3).map(Widget::id),
+                Some(body_ids[1])
+            );
+            assert!(collapse.bounded_semantics_child_clip(0).is_none());
+            let mut atlas = FontAtlas::default();
+            let mut renderer = Renderer::new(&mut atlas, None);
+            collapse.render(&mut renderer);
+            let mesh = renderer.into_mesh();
+            for (i, color) in colors.into_iter().enumerate() {
+                let clip = collapse.bounded_semantics_child_clip(2 * i + 1).unwrap();
+                assert_eq!(clip, collapse.items[i].body_bounds);
+                let vertices = mesh
+                    .vertices
+                    .iter()
+                    .filter(|v| v.color == color)
+                    .collect::<Vec<_>>();
+                assert_eq!(vertices.len(), 4, "one unmodified solid rectangle quad");
+                // graphics::add_rect_with_clip keeps the original quad. The
+                // production ui.wgsl fragment shader discards screen positions
+                // outside the per-vertex clip_min/clip_max; CPU positions are
+                // deliberately allowed to overflow.
+                assert!(
+                    vertices
+                        .iter()
+                        .all(|v| v.clip_min == clip.min && v.clip_max == clip.max)
+                );
+                let raw_min = vertices.iter().fold(Vec2::splat(f32::INFINITY), |p, v| {
+                    Vec2::new(p.x.min(v.pos.x), p.y.min(v.pos.y))
+                });
+                let raw_max = vertices
+                    .iter()
+                    .fold(Vec2::splat(f32::NEG_INFINITY), |p, v| {
+                        Vec2::new(p.x.max(v.pos.x), p.y.max(v.pos.y))
+                    });
+                assert!(
+                    raw_min.x < clip.min.x
+                        && raw_min.y < clip.min.y
+                        && raw_max.x > clip.max.x
+                        && raw_max.y > clip.max.y,
+                    "fixture must draw beyond every body edge so shader clipping is necessary"
+                );
+                let effective_min = Vec2::new(
+                    raw_min.x.max(vertices[0].clip_min.x),
+                    raw_min.y.max(vertices[0].clip_min.y),
+                );
+                let effective_max = Vec2::new(
+                    raw_max.x.min(vertices[0].clip_max.x),
+                    raw_max.y.min(vertices[0].clip_max.y),
+                );
+                assert_eq!(Rect::from_min_max(effective_min, effective_max), clip);
+                // Sample the actual shader discard boundary against this
+                // item's independent painted body, including four overflow pixels.
+                let center = (clip.min + clip.max) * 0.5;
+                let shader_keeps = |p: Vec2| {
+                    !(p.x < vertices[0].clip_min.x
+                        || p.x > vertices[0].clip_max.x
+                        || p.y < vertices[0].clip_min.y
+                        || p.y > vertices[0].clip_max.y)
+                };
+                assert!(shader_keeps(center));
+                for outside in [
+                    Vec2::new(clip.min.x - 1., center.y),
+                    Vec2::new(clip.max.x + 1., center.y),
+                    Vec2::new(center.x, clip.min.y - 1.),
+                    Vec2::new(center.x, clip.max.y + 1.),
+                ] {
+                    assert!(
+                        outside.x > raw_min.x
+                            && outside.x < raw_max.x
+                            && outside.y > raw_min.y
+                            && outside.y < raw_max.y
+                    );
+                    assert!(
+                        !shader_keeps(outside),
+                        "overflow fragment must be discarded for this item"
+                    );
+                }
+            }
+        }
+        collapse.set_expanded("two", false);
+        collapse.advance_motion(1., MotionTheme::default());
+        collapse.layout(Vec2::ZERO, Vec2::new(400., 600.));
+        assert!(collapse.bounded_semantics_child(3).is_none());
+        let clip = collapse.bounded_semantics_child_clip(3).unwrap();
+        assert_eq!(clip.min, clip.max);
+        collapse.set_expanded("two", true);
+        collapse.advance_motion(1., MotionTheme::default());
+        assert_eq!(
+            collapse.bounded_semantics_child(3).unwrap().id(),
+            body_ids[1]
+        );
+    }
 
     #[test]
     fn identical_active_keys_leave_clean_layout_but_changed_keys_still_animate() {

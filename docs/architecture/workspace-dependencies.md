@@ -331,6 +331,7 @@ flowchart LR
     p46 -->|"normal"| p55
     p47 -->|"normal"| p26
     p47 -->|"normal"| p46
+    p47 -->|"dev"| p53
     p47 -->|"normal"| p55
     p48 -->|"normal"| p19
     p48 -->|"normal"| p57
@@ -503,6 +504,7 @@ flowchart LR
 - `cell_ui_eui -> eui_components`: The shared author/runtime registry registers trusted component author contracts without moving Plot or application dependencies into EUI or cell_ui.
 - `editor_resources -> cell_resources`: Project authorization adapter reuses the unique neutral CPU resource cache and byte-admission implementation.
 - `effect_render_shared -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
+- `eui_components -> input (dev)`: ViewNavigation keyboard regressions consume canonical Space press/release through UiInputCollector and UiRuntime; this test-only edge disables input ECS defaults and adds no production input, platform host or domain dependency.
 - `scene_editor_frontend -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.
 - `scene_view -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.

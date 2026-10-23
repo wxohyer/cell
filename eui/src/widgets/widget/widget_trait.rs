@@ -340,6 +340,14 @@ pub trait Widget: Any {
     fn bounded_semantics_child_mut(&mut self, _index: usize) -> Option<&mut dyn Widget> {
         None
     }
+    /// Additional clip for one bounded child slot, in the parent's retained
+    /// coordinate space (before `children_translation`). Constant-time and
+    /// read-only; None adds no clip. Empty clips mean no visible child pixels.
+    /// Consumers must validate the slot against `bounded_semantics_child_count`
+    /// first. This does not declare another scroll viewport or change routing.
+    fn bounded_semantics_child_clip(&self, _index: usize) -> Option<Rect> {
+        None
+    }
     fn bounded_select_options(
         &self,
         _budget: &mut crate::SemanticsBudget,

@@ -646,25 +646,31 @@ mod tests {
             decode(&scene, id, &frame.actions),
             [ViewNavigationAction::SelectAxis(NavigationAxis::PositiveZ)]
         );
+        let mut runtime = eui::UiRuntime::new(scene);
+        // The dev-only input dependency drives canonical keyboard edges here;
+        // ViewNavigation production remains independent of input and host policy.
+        let mut input = input::UiInputCollector::default();
         for (axis, button) in buttons {
             assert_eq!(
-                scene.with_widget(button, |w| w.semantics().label),
+                runtime.scene().with_widget(button, |w| w.semantics().label),
                 Some(Some(axis.label().into()))
             );
-            scene.request_focus(button);
-            scene.update(SIZE, UiInput::default());
-            assert_eq!(scene.focused_widget(), Some(button));
-            let frame = scene.update(
-                SIZE,
-                UiInput {
-                    activate: true,
-                    ..Default::default()
-                },
-            );
+            runtime.scene_mut().request_focus(button);
+            runtime.update(SIZE);
+            assert_eq!(runtime.scene().focused_widget(), Some(button));
+            // Native Buttons activate Space on release, not on the down edge.
+            // Consume the same ordered canonical key edges as the real Host.
+            input.key_input(input::UiInputKey::Space, true, false);
+            let down = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+            assert!(decode(runtime.scene(), id, &down.actions).is_empty());
+            input.key_input(input::UiInputKey::Space, false, false);
+            let released = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
             assert_eq!(
-                decode(&scene, id, &frame.actions),
+                decode(runtime.scene(), id, &released.actions),
                 [ViewNavigationAction::SelectAxis(axis)]
             );
+            let idle = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+            assert!(decode(runtime.scene(), id, &idle.actions).is_empty());
         }
     }
     #[test]

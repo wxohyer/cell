@@ -10,8 +10,8 @@
 | 阶段 | 实现 | 测试与实际运行 | 提交 |
 | --- | --- | --- | --- |
 | C1 Button 最终样式一次应用 | 已完成 | 自动回归、Native 两态视觉、Web 主题运行；限制见下 | `1be3ac7c` |
-| C2 Plot 合同回归 | 已完成 | 22 独立测试通过；正式 Native Player VM 实际参数更新 | 本节随 C2 提交 |
-| C3 Inspector 有界观察 | 隔离候选已验证，待整合 | bounded 25/25、Scene 66/66；实际运行待做 | 待提交 |
+| C2 Plot 合同回归 | 已完成 | 22 独立测试通过；正式 Native Player VM 实际参数更新 | `34b6d03f` |
+| C3 Inspector 有界观察 | 已完成 | EUI 1068、Scene 66、components 318、GPU 1；Native 观察与重开完成，Web 导入受限 | 本节随 C3 提交 |
 | C4 流式报告与旧接口清理 | 隔离候选已冻结，待整合 | 隔离测试及报告对比通过；最终集成采样待做 | 待提交 |
 
 原始生成物统一在 `/Volumes/App/codex/cell-font-followups-review-2026-10-23/implementation/`。
@@ -56,3 +56,34 @@ Web 在 1710×952、DPR2 的实际 Canvas 上完成 Dark→Light→Dark→Light�
 标准 Quit 成功且 PID2033 退出。逐帧 Sampling 连续性由完整点序回归验证，截图只证明实际终态；
 本阶段未新跑 Web Player VM。初始二次式在当前视口有裁剪现象，按测试收尾范围记录，未扩大为课件视觉修复。
 文档、fmt、diff 检查通过。来源、精确命令、产物和限制见[C2 回执](evidence/font-memory-closeout-2026-10-23/c2.json)。
+
+## C3：Inspector 有界观察
+
+Collapse 使用固定潜在槽和每项正文 clip，Visibility 仅公开活动子项；InputNumber 复用单一语义描述，
+补齐有界只读叶节点。祖先定位与子树收集共用 clip/translation 合成；不开放 guarded 数值写入。
+部分正文绘制可超出祖先布局 bounds，实际 Host 取点仍须同帧 hit-test 核验，不能把所有绘制像素当可操作点。
+
+Sol 6.1 High 独立源码审查无阻断项；补充正向 guarded Focus/自动滚动回归后，
+集成完整 EUI 1068 通过、0 失败、9 忽略，真实 Cube 模板 2、完整 Scene 前端 66、真实 GPU 回读 1 通过。
+实际产品 hosts feature 的六包 wasm 检查通过；完整 components 和最小 Scene-only wasm 暴露两项旧基线问题，
+原日志已保留：旧导航测试仅发 Space down，现改正式按下/释放并保护 down/idle 不触发；
+Scene-only Web 音频 Adapter 的现有 wasm-bindgen 依赖改由 scene 自己启用。
+新增 eui_components→input 仅为测试依赖，精确登记边界规则和理由；Cargo.lock 只增加该内部边，
+所有 641 包的名称、版本、source、checksum 不变。修后完整 components 318/318、
+原最小 Scene-only 五包 wasm、fmt/docs/diff/依赖边界检查全部通过；原失败日志继续保留。
+
+正式源码不含私有 QA hook。生成目录的只读诊断构建绑定集成生产源，实际 Native 中选中 Cube，
+观测长度 2.8、字段身份、滚动后可见几何、原 Input target 和实际提交 mesh 批次；
+折叠完成与对象切换后旧字段 RootUnavailable，重新展开恢复。正常退出并重开后，
+作品持久身份和值保持，Session/Widget 身份更新。完整权威查询终页 next_cursor=null，
+Project revision=6、Document revision=4、dirty=false、author cursor=0、Undo/Redo=0/0；
+Content/project.json 未改变，重开后的完整语义快照相同。
+
+Web 构建、启动与 DPR2 Canvas 已验证；正式目录导入被工具取消，尚未得到实际 Cube 项目。
+工具要求 Chrome 扩展启用文件网址访问权限，IAB 替代不可用；用户决定未返回前不更改持久权限，
+不将启动截图或编译结果冒充 Web 字段、作者状态与重开验收。Hidden/新 modal 场景仅有自动化覆盖。
+主代理已查看展开、折叠、重开三张截图；折叠图中 Cube 消失早于折叠动作，
+发生在首次 DPR 误校准滚轮落到场景视口之后，支持相机缩放解释；无相机矩阵，
+该图只用于 Inspector 折叠观察，不作为隔离的 3D 渲染对照。原始与签名二进制 SHA 分列，
+Mach-O 17 个 sections 内容一致，实际执行签名包校验通过。
+细分来源与原始证据见[C3 回执](evidence/font-memory-closeout-2026-10-23/c3.json)。

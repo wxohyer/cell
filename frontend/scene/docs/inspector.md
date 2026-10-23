@@ -119,3 +119,22 @@ Prefab 不展示抢占主监听器的操作。结构能力由 Adapter affordance
 
 试听与停止是独立运行意图，交给 Host 的预览会话，不写作品 Revision、dirty 或 Undo。
 标题、组件组和层级使用声音图标；声音范围可视化与实际播放由运行/视口 Host 接入。
+
+
+## Cube 长度字段的有界只读观察
+
+从 `ComponentInspectors::control_id(Some(component), "scene-geometry-length")` 解析当前字段，
+组件组继续按项目、Scene 资源、实体和组件完整身份复用；不能按 label、旧路径或 WidgetId
+推导作者目标。正常帧建立干净活动索引后，可用 `with_widget_bounded` 验证真实 InputNumber，
+用 `semantics_subtree_bounded` 获取同 ID 的单叶值、禁用状态和窗口逻辑 bounds/clip。
+该入口不要求兄弟 Dropdown、Typography 或颜色控件开放 bounded semantics。
+
+正式 ScrollView、Collapse 正文和两层 Visibility 的裁剪/活动状态都参与观察。隐藏、完全折叠、
+切换 Tab、组件退休、实体切换或索引未就绪时，旧目标不可用；开合过渡只报告实际正文 clip，
+空的 bounds/clip/client 交集不可作为输入位置。宿主还应关联当前窗口/DPR、完整来源版本、
+已接受 mesh 与实际输入 target；通用快照不能替代这些门，也不能证明任意像素遮挡。
+
+保留式回归使用正式 ApplicationLayerHost / Workbench / Secondary SideBarHost / TabView 链、
+本模块 Inspector 模板及动态组件模板，覆盖两个 Cube 的独立身份、滚动和命中、隐藏/折叠、
+Tab 切换、组件/实体退休，以及作者序列化重建视图。只读观察前后作者字节、版本、dirty 与焦点
+保持；这类回归不替代 Native 窗口视觉、真实输入和 ProjectSession 保存重开验收。

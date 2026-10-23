@@ -29,8 +29,10 @@ Saved PR6、原 fresh cursor0、fully published；全程 CG0、字体注入0，�
 未格式化、未编译、未测试、未审查，也未接入 QA。正式源码、字体候选及已测二进制均未覆盖，
 不得把它当作可合入补丁或已修复结果。
 
-当前字体故障验收使用具体 Native 控件的最新 AX/窗口图像与实际输入轨迹核对目标，
-保留原字体故障、Draft、Input、Project Command 和作者状态保护规则；不声称上述通用查询已恢复。
+原字体故障验收使用具体 Native 控件的 AX/窗口图像与实际输入轨迹核对目标，
+原记录保留，不回写为通用查询通过。后续 C3 已补齐实际 Cube 字段包装链的有界访问、
+逐项正文裁剪和 InputNumber 只读语义；集成回归及本次 Native 观察/正常重开已通过。
+Web 项目导入仍受工具环境限制，平台结论分列，见[收尾实施记录](font-memory-followups-closeout-progress.md#c3inspector-有界观察)。
 
 ## 公开探针报告保留与内存观测
 

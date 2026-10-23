@@ -66,7 +66,9 @@ PR5/cursor0/fullyPublished、无pending；没有发作者编辑／Save／Run后�
 Player两项 `pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces` 与
 `two_curve_parameter_generation_replaces_old_geometry_together_without_advancing_runtime_in_pump`
 分别在 `plot_tests.rs:541`／`:319` 的Sampling空点断言失败；旧Fontdue e312控制同样复现，
-本轮保留失败而未改政策或测试期望。原控制回执位于任务生成物
+字体迁移阶段保留失败而未改政策或测试期望。后续 C2 已按现行 last-valid 合同修正这两项旧预期，
+并加强完整分段/参数冻结/错误清理回归，见[收尾实施记录](font-memory-followups-closeout-progress.md#c2plot-合同回归)。
+原控制回执位于任务生成物
 `f2/player-plot-e312-control-receipt.json`，详细结果见[实施记录](font-memory-refactor-progress.md)。
 
 ## main 合并回归中的 Button 主题失效级别

@@ -1,0 +1,110 @@
+{
+  "status": "actual_web_font_acceptance_complete_with_DPR_restore_observation_limit",
+  "source_FULL": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "raw_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-runtime-r1",
+  "raw_receipt": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-runtime-r1/web-runtime-receipt-before-DPR-correction.json",
+    "sha256": "7ac93063fb78209c20b7b8855e4e8a276872ac894d4829c90f53f1213fe45aaa"
+  },
+  "root_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-runtime-r1/root-review.json",
+    "sha256": "9104a36835470db733a89b05d3aa67f364f391a62dc1a399384cdd0b4e0d7904"
+  },
+  "source_and_artifacts": {
+    "manifest": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-validation-r1/artifact-manifest.json",
+    "sha256": "f09eeca9cd6c13b5cddcdb9aa1fec4c24cad7864a7a8fafd99e8adffcf0268fa",
+    "actual_17_files_verified_unchanged": true
+  },
+  "showcase": [
+    "actual CJK and Latin input selection",
+    "number125",
+    "radical fraction sub/sup and edited formula",
+    "Dark to Light",
+    "DPR2 canvas3420x1792 to DPR1 canvas1710x896 actual",
+    "override cleared and actual reload Overview"
+  ],
+  "DPR_errata": "Original raw third record DPR2 still has canvas1710x896; restored screenshot identical to DPR1. No restored2 buffer assertion. Original receipt full2-to1-to2 claim is narrowed by this root review.",
+  "player": {
+    "package": "EngineLesson-web.cellapp",
+    "PR": 58,
+    "package_sha256": "26054b8837158c9e4011769ad3995366ea730308e2e3e54e14397e961fa0e04c",
+    "actual": [
+      "user button Start to running",
+      "3Dengine and Chinese UI actual",
+      "Compression button changed angle0to180 andpiston/description",
+      "Shell pause:paused, resume:running, stop:stopped",
+      "reload and user Start to running then Stop"
+    ]
+  },
+  "states_sha256": "31ed15aa512ecad745fd37510f33d6eaab408e12ebc594cf0031eb683dff0ffa",
+  "reloaded_state_sha256": "1c865846255cab620fc3b83871b41d86d6c97370a835b550f60463df22271846",
+  "all13_images": {
+    "showcase-formula-restored-dpr2.png": "478ef95e5cdc342d072ef66ab71f4e0ebe2a470c1ff831493445ec800d635d98",
+    "showcase-overview-dpr2.png": "af4bd73ab14ed293bdeff340ad8e3b1f0c853be23d293f78f2bf24a59b328ef9",
+    "showcase-reloaded.png": "5c7689411a7048368dbacbf825dbdfa070a3fc41894d2c4d09d71bfc9b70c2fd",
+    "player-running-initial.png": "c9909abc194e378851e3874f5b617b9507df151676b3a05145796eb114355246",
+    "player-compression.png": "d7a4a4f45e5b6cca778ccd810369a704793dd33dbcdf992cccb8a3576b3d249b",
+    "player-paused.png": "13a80bb02d6d3653afc68c26f3efd3cc9404a904dbca2b8a24108b101f62082e",
+    "player-stopped.png": "d6841b85e5aa06b1bf46f0aaee8fc882451211f5b5431107aea891ab089abffa",
+    "player-reloaded-running.png": "d9726612e7c83736ad29ccfa4e4b635078133af5a7357595f81e56f78c198ba6",
+    "showcase-number125.png": "418808160b085304dc6f9292a6a3ada5a88e4a27869a4e64b61fe5d0c595b7aa",
+    "showcase-input-selection.png": "54281985b242230d23140c4f27e1d1f8357bf41ba73f573f5ec92b9699fc035c",
+    "showcase-formula-root.png": "ba03c11ed549d155da26868ef0e81f40b63048dd4a7991c1252427dd585c4aee",
+    "showcase-formula-light-dpr2.png": "782cfd7cb8e63581d7f7c7b1aa1c7a252862dbd181e64d1560a95724aad59522",
+    "showcase-formula-light-dpr1.png": "478ef95e5cdc342d072ef66ab71f4e0ebe2a470c1ff831493445ec800d635d98"
+  },
+  "root_personally_viewed_all13": true,
+  "owned_cleanup": {
+    "only_owned_server_pids_SIGTERM": [
+      35525,
+      35526
+    ],
+    "own_tabs_closed": [
+      1849948303,
+      1849948307
+    ],
+    "DPR_override_cleared": true
+  },
+  "root_ps_both_absent": true,
+  "console": {
+    "showcase": {
+      "entries": 0,
+      "warning_error_entries": []
+    },
+    "player": {
+      "entries": 0,
+      "warning_error_entries": []
+    }
+  },
+  "network": {
+    "showcase": [
+      "127.0.0.1 - - [23/Oct/2026 15:56:36] \"GET /favicon.ico HTTP/1.1\" 404 -"
+    ],
+    "player": [
+      "127.0.0.1 - - [23/Oct/2026 16:06:37] \"GET /favicon.ico HTTP/1.1\" 404 -"
+    ]
+  },
+  "limitations": [
+    "Three category glyphs bundled absent per frozen independentHB fixture, unchanged knownlimit",
+    "No IME/batchtyping claim; per-character input only",
+    "Early CDP key dispatch unsupported and no pointerMove click ineffective retained as tool limitation",
+    "performance API unavailable in read-only evaluate; server rawnetwork logs retained instead",
+    "Initial unknown field edits and viewport change not attributed to app or ourinputs",
+    "No audio hearing/startupP95/NativeDPR claim",
+    "One state() query TypeError is our wrong function call; correct public state property read subsequently"
+  ],
+  "corrected_runtime_receipt": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-runtime-r1/web-runtime-receipt.json",
+    "sha256": "539777d7f6b2327415893a3acf1aa813b4d494428b2c4b11bb23f91a34d24940"
+  },
+  "DPR_errata_receipt": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-runtime-r1/dpr-restoration-errata.json",
+    "sha256": "0dacafc6595df0f4b9ff566aa5878a681b68e94b574c94409cbf5655376f2e60"
+  },
+  "bounded_final_DPR_attempt": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-dpr-live-r2/attempt-receipt.json",
+    "sha256": "5c9f93e777264937f02d7b66635628fbca8ac2421441f84798e19f7fea16891b",
+    "actual_DPR_commands": 0,
+    "result": "tool refused capability/session; no initial2/live1/live2 observation in this attempt; no font/runtime fix"
+  }
+}

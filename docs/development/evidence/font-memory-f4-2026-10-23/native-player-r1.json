@@ -1,0 +1,55 @@
+{
+  "status": "finalPlayer actualEngineLesson Native visual/control/reopen smoke complete",
+  "signed_main_sha256": "3ce5b053c8be31b45182af92c7765ba69fa358df5c951efea5ef39cf631dfe87",
+  "package_sha256": "7b074c123707966ed37ec22fcad5eb74c05adad1a4e5d5c00db1a60ed916f6c3",
+  "SavedPR": 58,
+  "profile": "native.raster",
+  "pids": [
+    90754,
+    93742
+  ],
+  "actual_visible": [
+    "CJKUI control labels",
+    "3Dengine eventually present after initialUI-only image",
+    "Compressionclick angle180 and mechanics/labels changed",
+    "Play advanced angle384",
+    "Pause stable538 across twoAXsamples",
+    "samepackage newprocess starts angle0 and fullengine appears"
+  ],
+  "earliest_UI_only_screenshot_preserved": true,
+  "initial_AX_click_and_menu_state_tool_limitation_preserved": true,
+  "tool_seconds_not_startup_or_latency_metric": true,
+  "no_audio_heard_claim": true,
+  "normalclose_both": true,
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/native-player-validation-r1/enginelesson-reopened.png",
+      "sha256": "f7488d4671f9d8df3600351b2b5ae4736a2cc67b7abec6883b7248afc6bee5f2"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/native-player-validation-r1/enginelesson-compression.png",
+      "sha256": "e10a43e3fbaeee575ca5a307dcd73431fe3c04d9c3012e13771c0390c6a4ca25"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/native-player-validation-r1/enginelesson-initial.png",
+      "sha256": "6d4db73528fc0101416bab73b9807c1dd361ca97d7ec6a297490ab1c539d410a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/native-player-validation-r1/enginelesson-paused.png",
+      "sha256": "64769bda9753bf95ab4a0652c9196e46d8f676be38f081af288d4b36560b79f3"
+    }
+  ],
+  "not_verified": [
+    "10NativeOpenStopcycles",
+    "nativeownerresource_stats",
+    "genuineIME",
+    "P95startup/input",
+    "audioaudible"
+  ],
+  "root_review": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/native-player-validation-r1/root-review.json",
+    "sha256": "0cca356ad51ae7b5c8655e6ea18d85c673e5368b8d2e8348fd7722c93ec92832"
+  },
+  "source_full_sha256": "2c59af4d6c0ead7c850bc3dc627fb4f6fd0876a2cc01aa4476d702a9e64a2341",
+  "phase_pass": false
+}

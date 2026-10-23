@@ -1,10 +1,10 @@
 # 字体启动内存重构：源码审查与详细设计
 
-状态：**用户已于 2026-10-22 批准；F2 已提交，F3 字节一致整合与最终 Native/Web 验证推进中，当前状态见实施记录**。
+状态：**用户已于 2026-10-22 批准；生产后端迁移与本轮字体范围验证已落地，实际结果和未覆盖项见当前结论**。
 审查工作区为 `/Volumes/App/worktrees/bb2b/Cell`，源码基线
 `8815d26b7998223a3bd21d9d0c7a54a20d3d7d02`（detached HEAD，开始时工作区干净）。
 本文记录源码审查、已批准设计与[施工方案](../development/font-memory-refactor-plan.md)。
-实施、当前性能与验证证据见[阶段记录](../development/font-memory-refactor-progress.md)。历史数值不作为当前实测。
+实施、当前性能与验证证据见[阶段记录](../development/font-memory-refactor-progress.md)。历史数值不作为当前实测；[当前验收结论](../development/font-memory-refactor-acceptance.md)区分已验范围与产品限制。
 路线修订：用户提出直接采用 `skrifa + harfrust + vello_cpu`，本稿已据此调整；
 此前 ab_glyph 首选提案被替代；用户已明确授权此修订版的 F0–F4 实施、验证与独立提交。
 

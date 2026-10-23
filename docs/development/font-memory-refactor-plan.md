@@ -1,8 +1,8 @@
 # 字体启动内存重构施工与验收方案
 
-状态：**用户已于 2026-10-22 批准；F0/F1 已完成限定范围验收，F2 已于 2026-10-23 提交，继续 F3/F4 的实测与阶段交付**。
+状态：**用户已于 2026-10-22 批准；F0/F1 已完成限定范围验收，F0–F3 已阶段提交，F4 本轮字体范围证据已归档；未关闭产品项见当前结论**。
 对应[源码审查与详细设计](../architecture/font-memory-refactor-design.md)。
-阶段状态与实际验证见[实施记录](font-memory-refactor-progress.md)，历史运行结果不作为本次测试。
+阶段状态与实际验证见[实施记录](font-memory-refactor-progress.md)和[当前结论](font-memory-refactor-acceptance.md)，历史运行结果不作为本次测试。
 路线已按用户补充改为直接采用 `skrifa + harfrust + vello_cpu`；不再先实施 ab_glyph 过渡版。
 
 ## 1. 组织与实施原则

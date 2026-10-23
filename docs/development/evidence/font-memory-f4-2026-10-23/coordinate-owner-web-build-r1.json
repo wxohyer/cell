@@ -1,0 +1,72 @@
+{
+  "source_FULL": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "all3commands_exit0": [
+    {
+      "label": "editor-wasm",
+      "command": [
+        "cargo",
+        "check",
+        "--offline",
+        "--locked",
+        "--release",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "--target",
+        "wasm32-unknown-unknown"
+      ],
+      "cwd": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-source-r1",
+      "exit_code": 0
+    },
+    {
+      "label": "showcase",
+      "command": [
+        "trunk",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--cargo-profile",
+        "release",
+        "--dist",
+        "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-showcase-dist-r1"
+      ],
+      "cwd": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-source-r1/examples/eui/ui_showcase",
+      "exit_code": 0
+    },
+    {
+      "label": "player",
+      "command": [
+        "trunk",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--cargo-profile",
+        "release",
+        "--dist",
+        "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-player-dist-r1"
+      ],
+      "cwd": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-source-r1/app/cell",
+      "exit_code": 0
+    }
+  ],
+  "actual_all17artifact_hashes_matched": true,
+  "source10_and_lock_current_prepost_match": true,
+  "original_player_optimization_z_preserved": true,
+  "original_showcase_optimization_0_preserved": true,
+  "log_sha256": {
+    "editor-wasm-build.log": "48410d91380cebf8ff38991e599cb070e4f6ea7219a59e6434ad24941c03dfd1",
+    "player-build.log": "f53c96a050233b86128a3fe2ced8a8c2026fa30231ce01f8bfab59c3ee91560c",
+    "showcase-build.log": "f97ac54dcd515086968c3678e79481cbc86fe51d11d02b69f6a0d04d4643036f"
+  },
+  "browser": "notyet",
+  "artifact_manifest": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-web-validation-r1/artifact-manifest.json",
+    "sha256": "f09eeca9cd6c13b5cddcdb9aa1fec4c24cad7864a7a8fafd99e8adffcf0268fa"
+  },
+  "tool_manifest": {
+    "path": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/tools/manifest.json",
+    "sha256": "a12a9dfce846b37a9e84aac56bf81f81e68b30670870d1ba04d1af2f3a7483d0"
+  }
+}

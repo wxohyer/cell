@@ -48,3 +48,19 @@ Saved PR6、原 fresh cursor0、fully published；全程 CG0、字体注入0，�
 ProjectID（标题为抛物线实验室），先前“未接入旧项目”的瞬时判断已明确更正。只读回执为
 PR5/cursor0/fullyPublished、无pending；没有发作者编辑／Save／Run后正常关闭。后续以明确路径
 新PID48415完成10轮，不把面板准备计入轮次，不按窗口标题推断真实根路径或外部行为原因。
+
+## 最终Native Player控制观察
+
+当前coor普通Player的模型／中文与播放推进、新进程重开均有实证。一次暂停AX操作返回后，
+原只读角度224→188仍在变化，故稳定暂停未证明；不把已发操作当效果通过，不将未知原因归为字体。
+先前键盘调用超时后先只读恢复确认压缩180，未盲重复。Stop仅正常应用Quit，不冒称独立Shell Stop。
+后续应先固定真实输入送达与当前状态证据，再决定是否存在产品控制问题。见
+[最终Native Player范围](evidence/font-memory-f4-2026-10-23/coordinate-owner-native-player-r1.json)。
+
+## 既有Plot Sampling断言
+
+Player两项 `pending_author_handler_blocks_parameter_freeze_until_its_queue_quiesces` 与
+`two_curve_parameter_generation_replaces_old_geometry_together_without_advancing_runtime_in_pump`
+分别在 `plot_tests.rs:541`／`:319` 的Sampling空点断言失败；旧Fontdue e312控制同样复现，
+本轮保留失败而未改政策或测试期望。原控制回执位于任务生成物
+`f2/player-plot-e312-control-receipt.json`，详细结果见[实施记录](font-memory-refactor-progress.md)。

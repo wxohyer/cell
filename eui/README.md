@@ -225,6 +225,7 @@ cargo run --locked -p ui_showcase
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [字体重构当前验收与限制](../docs/development/font-memory-refactor-acceptance.md)
 - [LaTeX 数学公式 Widget 设计](docs/math-formula-design.md)
 - [数学公式实施与验收](docs/math-formula-implementation.md)
 - [数学公式视觉优化与浏览器对照](docs/math-formula-visual-tuning.md)

@@ -74,6 +74,8 @@
 
 - [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
 - [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)
+- [字体内存重构当前验收结论](development/font-memory-refactor-acceptance.md)
+- [字体迁移中发现的后续事项](development/font-memory-refactor-followups.md)
 - [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
 - [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
 - [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2/C3/C4a/C4b 已完成各自范围）](development/cell-editor-cli-plan.md)

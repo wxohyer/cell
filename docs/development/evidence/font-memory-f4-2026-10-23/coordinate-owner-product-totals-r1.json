@@ -1,0 +1,80 @@
+{
+  "status": "current_product_total_snapshots_not_F0_product_AB_or_font_attribution",
+  "units": "bytes; decimalMB = bytes/1000000; psRSS KiB converted by1024",
+  "source_FULL": "e88fb1d05ca27124562a1ddf4385f9fe388b74ee74c906604c095b64ea6a03b3",
+  "products": {
+    "empty_editor": {
+      "PID": 46914,
+      "footprint_bytes": 79725696,
+      "header_bytes": 79725696,
+      "sample_reported_peak_bytes": 191841408,
+      "RSS_bytes": 119275520,
+      "raw_sha256": {
+        "empty15s-footprint.log": "6fb2119405468c8723f4c1847aa4ab53110cb415d4810a409bb856a0d74cd41a",
+        "empty15s-ps.log": "490a8064775cd1ee2b67f786248d3ee07c21acfef0ac1848cfb6e3c0ea46c2be",
+        "empty15s-sample.json": "3d2b415cf9e0d2886cc39ae71646e0c89700f20f5ed886cdecf50f1abe939d84",
+        "empty15s-vmmap.log": "7624ffc3b1bb35fadffebd920a1e75b294c88a6ab399a9cbdf8e927075b464db"
+      },
+      "raw_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f3/coordinate-owner-editor-lifecycle-native-r1",
+      "timing": {
+        "after_launch_seconds": 15.00517254100123,
+        "sample_start": 1792745562.956258,
+        "scope": "empty editor currenttotal, no F0productbaseline, excluded lifecyclecycles",
+        "footprint_exit": 0,
+        "ps_exit": 0,
+        "vmmap_exit": 0,
+        "sample_end": 1792745564.7972841
+      },
+      "vmmap_tag_lines": [
+        "IOKit                               80K      64K      64K       0K       0K      16K       0K        5 ",
+        "IOSurface                         40.4M    40.2M    40.2M       0K       0K    40.2M       0K       10 ",
+        "Malloc Small                      37.9M    13.2M    13.2M    3856K       0K       0K       0K       69         see MALLOC ZONE table below",
+        "Malloc Small (empty)              22.1M     272K     272K     560K       0K       0K       0K       13         see MALLOC ZONE table below",
+        "mapped file                      307.9M    15.9M       0K       0K       0K       0K       0K       31 "
+      ]
+    },
+    "player_PR58_initial": {
+      "PID": 48827,
+      "footprint_bytes": 389940448,
+      "header_bytes": 389940448,
+      "sample_reported_peak_bytes": 574948576,
+      "RSS_bytes": 76201984,
+      "raw_sha256": {
+        "steady15s-footprint.log": "5b40193c62fc8b46acbd232830264f5e2c85905e3ee690d58835707bf9f6d8e1",
+        "steady15s-ps.log": "8134bcaf768e42ecf011323e10cbb3312ff26f043166507df4ff13e3709a55a6",
+        "steady15s-sample.json": "fa8bf2e4967daa9aae5df903e81cff4920e601b29bb1b28996de90bc39b133da",
+        "steady15s-vmmap.log": "52e86f621b5db0eabc45fa3c907ab3ca771f4258acf22390bdb24b19b7af6bff"
+      },
+      "raw_root": "/Volumes/App/codex/cell-font-refactor-2026-10-22/f4/coordinate-owner-native-player-r1",
+      "timing": {
+        "scope": "currentNativePlayerPR58 total only no F0baseline/fontattribution",
+        "idle_observation_start": 1792746614.4640121,
+        "sample_start": 1792746629.468079,
+        "PID": 48827,
+        "footprint_exit": 0,
+        "ps_exit": 0,
+        "vmmap_exit": 0,
+        "sample_end": 1792746631.280475
+      },
+      "vmmap_tag_lines": [
+        "IOKit                               80K      64K      64K       0K       0K      16K       0K        5 ",
+        "IOSurface                         47.8M    47.6M       0K    47.6M       0K    47.6M       0K       13 ",
+        "Malloc Small                     154.4M    8432K    8432K   116.2M       0K       0K       0K      102         see MALLOC ZONE table below",
+        "Malloc Small (empty)              13.6M      32K      32K      96K       0K       0K       0K       10         see MALLOC ZONE table below",
+        "mapped file                      228.8M    3648K       0K       0K       0K       0K       0K       32 "
+      ],
+      "actual_sample_after_launch_seconds": 148.9285180568695,
+      "actual_wait_after_idle_observation_seconds": 15.004066944122314
+    }
+  },
+  "target_context": {
+    "empty_editor_400MB": true,
+    "PR58_initial_900MB": true
+  },
+  "limits": [
+    "one sample each, no product P95",
+    "Player initial paused scene, before control activation; not all running phases or lifetimefinalpeak",
+    "No F0 product baseline or precise fontCPU/GPU allocator attribution",
+    "Footprint/RSS/vmmap tag and shared pages are not additive; never sum as one unified-memory bill"
+  ]
+}

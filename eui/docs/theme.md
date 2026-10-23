@@ -97,6 +97,10 @@ Paint/Layout setter 和整份样式所有权判定；`stateful` 的状态只在�
 请求 Layout。未声明字段以当前主题为基线，不再因只写一个字号而冻结默认深色样式。
 SVG Icon 的声明式 color 同样在绘制时读取最新值，显式 `SvgIconOptions` 仍拥有其颜色。
 
+Button 的声明式适配器在 prepare 中完成 size preset、作者覆盖和运行时样式所有权的
+解析，commit 一次应用最终样式与尺寸元数据。纯颜色换肤和重复同主题不会因暂时重置
+字号或 padding 额外请求 Layout；真正的最终度量变化仍请求 Layout，且不会清除已有失效。
+
 `on-accent` 是 Accent 表面上的语义前景色，并与 Accent 一起接受 4.5:1 对比度校验；按钮、
 Badge 和工作台主要操作不应再各自硬编码白色。
 

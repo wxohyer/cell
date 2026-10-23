@@ -46,6 +46,13 @@ size 支持 small、medium/middle、large；shape 支持 default、circle、roun
 `enabled="false"` 保持兼容，disabled 为 true 时优先禁用。
 文本绑定保留原协议；loading 由宿主通过 Widget setter 控制，不新建绑定值协议。
 
+声明式样式先从主题取得类型基线，再应用显式 size preset，最后叠加作者的字号、
+padding、width 等字段；运行时通过 `style_mut` 接管后保留整份样式。
+主题更新一次写入最终样式和 size 元数据，以最终几何比较决定 Paint/Layout，
+不会先对实际按钮重新应用 preset 而产生短暂的 Layout；已有失效仍被保留。
+公开 `set_size` 继续表示重新应用整档 preset，即使传入当前 size，也会覆盖已自定义的
+字号、padding、最小尺寸与圆角。声明式更新不调用这个公开 setter。
+
 ## 输入、绘制与宿主职责
 
 启用按钮使用 Pointer 光标，键盘焦点提供独立轮廓。移出释放、Escape、

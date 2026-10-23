@@ -3,6 +3,10 @@
 本页收集与字体后端本身无关的问题。按用户 2026-10-23 的范围要求，本轮不扩大修复，
 不把未完成的通用控件改动混入字体阶段提交。
 
+2026-10-23 合并后的源码复核、重点排序与旧代码清理范围见
+[重点收尾实施计划（已批准）](font-memory-followups-closeout-plan.md)。
+用户已批准编码及计划列出的旧代码清理；各项修复状态以[实施记录](font-memory-followups-closeout-progress.md)为准。
+
 ## Inspector 的有界结构查询
 
 实际 Native 诊断已确认：`with_widget_bounded` 查询 Cube 长度控件返回
@@ -77,3 +81,6 @@ Player两项 `pending_author_handler_blocks_parameter_freeze_until_its_queue_qui
 完整 EUI `--no-fail-fast` 回归为 1054 通过、1 失败、9 忽略，唯一失败即此项。
 按字体优先范围留待独立控件任务处理。原日志与独立审查保留在任务生成目录
 `merge-main-2026-10-23/eui-all-tests-r4b.log` 和 `fixture-audit-r4.md`。
+
+C1 已在独立收尾分支修复上述 Button 最终样式应用问题，完整 EUI 回归恢复通过。
+具体提交阶段、Native/Web 观察与保留限制见[收尾实施记录](font-memory-followups-closeout-progress.md#c1最终样式一次应用)。

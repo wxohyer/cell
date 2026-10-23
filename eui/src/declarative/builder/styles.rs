@@ -77,12 +77,6 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                 let owned = previous.is_some_and(|(value, owned)| {
                     *owned || button.declarative_style_owned() || button.style() != value
                 });
-                let mut prepared =
-                    ButtonStyle::from_theme_kind(theme, button_kind(&element("Button"), style)?);
-                apply_author_button_style(&element("Button"), style, &mut prepared)?;
-                if owned {
-                    prepared = *button.style();
-                }
                 let size = match property(&element("Button"), style, "size") {
                     None => None,
                     Some("small") => Some(crate::widgets::ButtonSize::Small),
@@ -90,11 +84,14 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                     Some("large") => Some(crate::widgets::ButtonSize::Large),
                     _ => return Err(build_error(&element("Button"), "invalid Button size")),
                 };
-                if !owned && let Some(size) = size {
-                    let mut sized = Button::new("").with_style(prepared);
-                    sized.set_size(size);
-                    prepared = *sized.style();
-                    apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                let mut prepared =
+                    ButtonStyle::from_theme_kind(theme, button_kind(&element("Button"), style)?);
+                if let Some(size) = size {
+                    size.apply(&mut prepared);
+                }
+                apply_author_button_style(&element("Button"), style, &mut prepared)?;
+                if owned {
+                    prepared = *button.style();
                 }
                 let shape = match property(&element("Button"), style, "shape").unwrap_or("default")
                 {
@@ -123,8 +120,10 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
                         .as_any_mut()
                         .downcast_mut::<Button>()
                         .expect("validated Button");
-                    button.set_size(size.unwrap_or(crate::widgets::ButtonSize::Medium));
-                    button.set_declarative_style(prepared);
+                    button.set_declarative_style(
+                        prepared,
+                        size.unwrap_or(crate::widgets::ButtonSize::Medium),
+                    );
                     button.set_shape(shape);
                     button.set_icon_placement(placement);
                     button.set_danger(danger);
